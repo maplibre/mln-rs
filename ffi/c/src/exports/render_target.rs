@@ -5,52 +5,41 @@
 
 use mln_ffi_runtime::api::map::{LogicalExtent, LogicalSize};
 use mln_ffi_runtime::api::render_target::{
-    self, AndroidWindowTarget, D3d12BorrowedTexture, D3d12BorrowedTexturesTarget,
-    D3d12CompositionTarget, DmaBufFormat, EglContextDescriptor, ExportedRingTarget,
-    GpuExportKinds, MetalBorrowedTexture, MetalBorrowedTexturesTarget, MetalLayerTarget,
-    OffscreenTarget, OhosWindowTarget, OpenGlBorrowedTexture,
-    OpenGlBorrowedTexturesTarget, OpenGlContextDescriptor, OpenGlSurfaceTarget,
-    PhysicalSize, RenderTarget, VulkanBorrowedTexture, VulkanBorrowedTexturesTarget,
-    VulkanNonDispatchableHandle, VulkanSurfaceTarget, WaylandSurfaceTarget,
-    WebCanvasTarget, WebGlBorrowedTexture, WebGlBorrowedTexturesTarget,
-    WebGlContextDescriptor, WebGpuBorrowedTexture, WebGpuBorrowedTexturesTarget,
-    WglContextDescriptor, Win32WindowTarget, XlibWindowTarget,
+    self, AndroidWindowTarget, D3d12BorrowedTexture, D3d12BorrowedTexturesTarget, D3d12CompositionTarget, DmaBufFormat,
+    EglContextDescriptor, ExportedRingTarget, GpuExportKinds, MetalBorrowedTexture, MetalBorrowedTexturesTarget,
+    MetalLayerTarget, OffscreenTarget, OhosWindowTarget, OpenGlBorrowedTexture, OpenGlBorrowedTexturesTarget,
+    OpenGlContextDescriptor, OpenGlSurfaceTarget, PhysicalSize, RenderTarget, VulkanBorrowedTexture,
+    VulkanBorrowedTexturesTarget, VulkanNonDispatchableHandle, VulkanSurfaceTarget, WaylandSurfaceTarget,
+    WebCanvasTarget, WebGlBorrowedTexture, WebGlBorrowedTexturesTarget, WebGlContextDescriptor, WebGpuBorrowedTexture,
+    WebGpuBorrowedTexturesTarget, WglContextDescriptor, Win32WindowTarget, XlibWindowTarget,
 };
 use mln_ffi_runtime::vocab::NativePointer;
 
-use crate::abi;
-use crate::buffer;
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_OPEN_GL_CONTEXT_PLATFORM_EGL, MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL,
-    MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
-    MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
+    MLN_OPEN_GL_CONTEXT_PLATFORM_EGL, MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
+    MLN_RENDER_TARGET_KIND_ANDROID_WINDOW, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
     MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_METAL_LAYER,
     MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_RENDER_TARGET_KIND_OHOS_WINDOW,
-    MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
-    MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_VULKAN_SURFACE, MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE,
-    MLN_RENDER_TARGET_KIND_WEB_CANVAS, MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW,
-    mln_android_window_target, mln_d3d12_borrowed_texture,
-    mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_diagnostic,
-    mln_dma_buf_format, mln_egl_context_descriptor, mln_exported_ring_target,
-    mln_logical_extent, mln_logical_size, mln_metal_borrowed_texture,
-    mln_metal_borrowed_textures_target, mln_metal_layer_target, mln_offscreen_target,
-    mln_ohos_window_target, mln_open_gl_borrowed_texture,
-    mln_open_gl_borrowed_textures_target, mln_open_gl_context_descriptor,
-    mln_open_gl_context_provider_flags, mln_open_gl_surface_target, mln_physical_size,
+    MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
+    MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_VULKAN_SURFACE,
+    MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_WEB_CANVAS,
+    MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_android_window_target,
+    mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_diagnostic,
+    mln_dma_buf_format, mln_egl_context_descriptor, mln_exported_ring_target, mln_logical_extent, mln_logical_size,
+    mln_metal_borrowed_texture, mln_metal_borrowed_textures_target, mln_metal_layer_target, mln_offscreen_target,
+    mln_ohos_window_target, mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
+    mln_open_gl_context_descriptor, mln_open_gl_context_provider_flags, mln_open_gl_surface_target, mln_physical_size,
     mln_render_backend_flags, mln_render_target, mln_status, mln_vulkan_borrowed_texture,
-    mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target,
-    mln_wayland_surface_target, mln_web_canvas_target, mln_web_gl_borrowed_texture,
-    mln_web_gl_borrowed_textures_target, mln_web_gl_context_descriptor,
-    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target,
-    mln_wgl_context_descriptor, mln_win32_window_target, mln_xlib_window_target,
+    mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target, mln_wayland_surface_target, mln_web_canvas_target,
+    mln_web_gl_borrowed_texture, mln_web_gl_borrowed_textures_target, mln_web_gl_context_descriptor,
+    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target, mln_wgl_context_descriptor,
+    mln_win32_window_target, mln_xlib_window_target,
 };
+use crate::{abi, buffer};
 
 /// Reads a caller's `mln_open_gl_context_descriptor`: the variant that its kind names.
 ///
@@ -97,9 +86,7 @@ pub(crate) unsafe fn read_open_gl_context_descriptor(
 /// `target` is null or points to a readable `mln_render_target` of the size it declares, whose kind
 /// names the member of its data that is initialized, with views and arrays that are valid for the
 /// header's use of them.
-pub(crate) unsafe fn read_render_target(
-    target: *const mln_render_target,
-) -> Result<RenderTarget, Error> {
+pub(crate) unsafe fn read_render_target(target: *const mln_render_target) -> Result<RenderTarget, Error> {
     // SAFETY: the caller's contract.
     let target = unsafe { abi::read_sized(target) }?;
     match target.kind {
@@ -223,25 +210,13 @@ pub(crate) unsafe fn read_render_target(
 
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
-    LogicalExtent {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-    }
+    LogicalExtent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Decodes a caller's `mln_wgl_context_descriptor`.
-fn decode_wgl_context_descriptor(
-    value: mln_wgl_context_descriptor,
-) -> Result<WglContextDescriptor, Error> {
-    let device_context = abi::native_pointer(
-        value.device_context,
-        "mln_wgl_context_descriptor.device_context",
-    )?;
-    let share_context = abi::native_pointer(
-        value.share_context,
-        "mln_wgl_context_descriptor.share_context",
-    )?;
+fn decode_wgl_context_descriptor(value: mln_wgl_context_descriptor) -> Result<WglContextDescriptor, Error> {
+    let device_context = abi::native_pointer(value.device_context, "mln_wgl_context_descriptor.device_context")?;
+    let share_context = abi::native_pointer(value.share_context, "mln_wgl_context_descriptor.share_context")?;
     Ok(WglContextDescriptor {
         device_context,
         share_context,
@@ -250,18 +225,10 @@ fn decode_wgl_context_descriptor(
 }
 
 /// Decodes a caller's `mln_egl_context_descriptor`.
-fn decode_egl_context_descriptor(
-    value: mln_egl_context_descriptor,
-) -> Result<EglContextDescriptor, Error> {
-    let display = abi::native_pointer(
-        value.display,
-        "mln_egl_context_descriptor.display",
-    )?;
+fn decode_egl_context_descriptor(value: mln_egl_context_descriptor) -> Result<EglContextDescriptor, Error> {
+    let display = abi::native_pointer(value.display, "mln_egl_context_descriptor.display")?;
     let config = abi::native_pointer(value.config, "mln_egl_context_descriptor.config")?;
-    let share_context = abi::native_pointer(
-        value.share_context,
-        "mln_egl_context_descriptor.share_context",
-    )?;
+    let share_context = abi::native_pointer(value.share_context, "mln_egl_context_descriptor.share_context")?;
     Ok(EglContextDescriptor {
         display,
         config,
@@ -271,103 +238,56 @@ fn decode_egl_context_descriptor(
 }
 
 /// Decodes a caller's `mln_web_gl_context_descriptor`.
-fn decode_web_gl_context_descriptor(
-    value: mln_web_gl_context_descriptor,
-) -> Result<WebGlContextDescriptor, Error> {
-    let context = abi::web_object(
-        value.context,
-        "mln_web_gl_context_descriptor.context",
-    )?;
+fn decode_web_gl_context_descriptor(value: mln_web_gl_context_descriptor) -> Result<WebGlContextDescriptor, Error> {
+    let context = abi::web_object(value.context, "mln_web_gl_context_descriptor.context")?;
     Ok(WebGlContextDescriptor { context })
 }
 
 /// Decodes a caller's `mln_offscreen_target`.
 fn decode_offscreen_target(value: mln_offscreen_target) -> OffscreenTarget {
-    OffscreenTarget {
-        logical_size: decode_logical_size(value.logical_size),
-    }
+    OffscreenTarget { logical_size: decode_logical_size(value.logical_size) }
 }
 
 /// Decodes a caller's `mln_metal_layer_target`.
-fn decode_metal_layer_target(
-    value: mln_metal_layer_target,
-) -> Result<MetalLayerTarget, Error> {
+fn decode_metal_layer_target(value: mln_metal_layer_target) -> Result<MetalLayerTarget, Error> {
     let layer = abi::native_pointer(value.layer, "mln_metal_layer_target.layer")?;
-    Ok(MetalLayerTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        layer,
-    })
+    Ok(MetalLayerTarget { logical_size: decode_logical_size(value.logical_size), layer })
 }
 
 /// Decodes a caller's `mln_win32_window_target`.
-fn decode_win32_window_target(
-    value: mln_win32_window_target,
-) -> Result<Win32WindowTarget, Error> {
+fn decode_win32_window_target(value: mln_win32_window_target) -> Result<Win32WindowTarget, Error> {
     let window = abi::native_pointer(value.window, "mln_win32_window_target.window")?;
-    Ok(Win32WindowTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        window,
-    })
+    Ok(Win32WindowTarget { logical_size: decode_logical_size(value.logical_size), window })
 }
 
 /// Decodes a caller's `mln_xlib_window_target`.
-fn decode_xlib_window_target(
-    value: mln_xlib_window_target,
-) -> Result<XlibWindowTarget, Error> {
+fn decode_xlib_window_target(value: mln_xlib_window_target) -> Result<XlibWindowTarget, Error> {
     let display = abi::native_pointer(value.display, "mln_xlib_window_target.display")?;
     let window = abi::native_id(value.window, "mln_xlib_window_target.window")?;
-    Ok(XlibWindowTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        display,
-        window,
-    })
+    Ok(XlibWindowTarget { logical_size: decode_logical_size(value.logical_size), display, window })
 }
 
 /// Decodes a caller's `mln_wayland_surface_target`.
-fn decode_wayland_surface_target(
-    value: mln_wayland_surface_target,
-) -> Result<WaylandSurfaceTarget, Error> {
-    let display = abi::native_pointer(
-        value.display,
-        "mln_wayland_surface_target.display",
-    )?;
-    let surface = abi::native_pointer(
-        value.surface,
-        "mln_wayland_surface_target.surface",
-    )?;
-    Ok(WaylandSurfaceTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        display,
-        surface,
-    })
+fn decode_wayland_surface_target(value: mln_wayland_surface_target) -> Result<WaylandSurfaceTarget, Error> {
+    let display = abi::native_pointer(value.display, "mln_wayland_surface_target.display")?;
+    let surface = abi::native_pointer(value.surface, "mln_wayland_surface_target.surface")?;
+    Ok(WaylandSurfaceTarget { logical_size: decode_logical_size(value.logical_size), display, surface })
 }
 
 /// Decodes a caller's `mln_android_window_target`.
-fn decode_android_window_target(
-    value: mln_android_window_target,
-) -> Result<AndroidWindowTarget, Error> {
+fn decode_android_window_target(value: mln_android_window_target) -> Result<AndroidWindowTarget, Error> {
     let window = abi::native_pointer(value.window, "mln_android_window_target.window")?;
-    Ok(AndroidWindowTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        window,
-    })
+    Ok(AndroidWindowTarget { logical_size: decode_logical_size(value.logical_size), window })
 }
 
 /// Decodes a caller's `mln_ohos_window_target`.
-fn decode_ohos_window_target(
-    value: mln_ohos_window_target,
-) -> Result<OhosWindowTarget, Error> {
+fn decode_ohos_window_target(value: mln_ohos_window_target) -> Result<OhosWindowTarget, Error> {
     let window = abi::native_pointer(value.window, "mln_ohos_window_target.window")?;
-    Ok(OhosWindowTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        window,
-    })
+    Ok(OhosWindowTarget { logical_size: decode_logical_size(value.logical_size), window })
 }
 
 /// Decodes a caller's `mln_vulkan_surface_target`.
-fn decode_vulkan_surface_target(
-    value: mln_vulkan_surface_target,
-) -> VulkanSurfaceTarget {
+fn decode_vulkan_surface_target(value: mln_vulkan_surface_target) -> VulkanSurfaceTarget {
     VulkanSurfaceTarget {
         logical_size: decode_logical_size(value.logical_size),
         surface: VulkanNonDispatchableHandle(value.surface),
@@ -375,17 +295,9 @@ fn decode_vulkan_surface_target(
 }
 
 /// Decodes a caller's `mln_open_gl_surface_target`.
-fn decode_open_gl_surface_target(
-    value: mln_open_gl_surface_target,
-) -> Result<OpenGlSurfaceTarget, Error> {
-    let surface = abi::native_pointer(
-        value.surface,
-        "mln_open_gl_surface_target.surface",
-    )?;
-    Ok(OpenGlSurfaceTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        surface,
-    })
+fn decode_open_gl_surface_target(value: mln_open_gl_surface_target) -> Result<OpenGlSurfaceTarget, Error> {
+    let surface = abi::native_pointer(value.surface, "mln_open_gl_surface_target.surface")?;
+    Ok(OpenGlSurfaceTarget { logical_size: decode_logical_size(value.logical_size), surface })
 }
 
 /// Decodes a caller's `mln_metal_borrowed_textures_target`.
@@ -402,10 +314,7 @@ unsafe fn decode_metal_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_metal_borrowed_textures_target.textures",
-                    "mln_metal_borrowed_textures_target.texture_count",
-                ),
+                ("mln_metal_borrowed_textures_target.textures", "mln_metal_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -457,10 +366,7 @@ unsafe fn decode_vulkan_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_vulkan_borrowed_textures_target.textures",
-                    "mln_vulkan_borrowed_textures_target.texture_count",
-                ),
+                ("mln_vulkan_borrowed_textures_target.textures", "mln_vulkan_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -470,10 +376,7 @@ unsafe fn decode_vulkan_borrowed_textures_target(
         }
         list
     };
-    let owner = abi::enumeration(
-        value.owner,
-        "mln_vulkan_borrowed_textures_target.owner",
-    )?;
+    let owner = abi::enumeration(value.owner, "mln_vulkan_borrowed_textures_target.owner")?;
     let depth_textures = {
         // SAFETY: the caller's array.
         let items = unsafe {
@@ -521,10 +424,7 @@ unsafe fn decode_open_gl_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_open_gl_borrowed_textures_target.textures",
-                    "mln_open_gl_borrowed_textures_target.texture_count",
-                ),
+                ("mln_open_gl_borrowed_textures_target.textures", "mln_open_gl_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -577,10 +477,7 @@ unsafe fn decode_web_gpu_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_web_gpu_borrowed_textures_target.textures",
-                    "mln_web_gpu_borrowed_textures_target.texture_count",
-                ),
+                ("mln_web_gpu_borrowed_textures_target.textures", "mln_web_gpu_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -591,10 +488,7 @@ unsafe fn decode_web_gpu_borrowed_textures_target(
         list
     };
     // SAFETY: the caller's view.
-    let format = unsafe {
-        buffer::text(value.format, "mln_web_gpu_borrowed_textures_target.format")
-    }?
-        .to_owned();
+    let format = unsafe { buffer::text(value.format, "mln_web_gpu_borrowed_textures_target.format") }?.to_owned();
     let depth_textures = {
         // SAFETY: the caller's array.
         let items = unsafe {
@@ -615,12 +509,8 @@ unsafe fn decode_web_gpu_borrowed_textures_target(
         list
     };
     // SAFETY: the caller's view.
-    let depth_format = unsafe {
-        buffer::text(
-            value.depth_format,
-            "mln_web_gpu_borrowed_textures_target.depth_format",
-        )
-    }?;
+    let depth_format =
+        unsafe { buffer::text(value.depth_format, "mln_web_gpu_borrowed_textures_target.depth_format") }?;
     Ok(WebGpuBorrowedTexturesTarget {
         logical_size: decode_logical_size(value.logical_size),
         physical_width: value.physical_width,
@@ -637,23 +527,15 @@ unsafe fn decode_web_gpu_borrowed_textures_target(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_exported_ring_target(
-    value: mln_exported_ring_target,
-) -> Result<ExportedRingTarget, Error> {
-    let export_kinds = GpuExportKinds::from_bits(
-        value.export_kinds,
-        "mln_exported_ring_target.export_kinds",
-    )?;
+unsafe fn decode_exported_ring_target(value: mln_exported_ring_target) -> Result<ExportedRingTarget, Error> {
+    let export_kinds = GpuExportKinds::from_bits(value.export_kinds, "mln_exported_ring_target.export_kinds")?;
     let dma_buf_formats = {
         // SAFETY: the caller's array.
         let items = unsafe {
             buffer::items(
                 value.dma_buf_formats,
                 value.dma_buf_format_count,
-                (
-                    "mln_exported_ring_target.dma_buf_formats",
-                    "mln_exported_ring_target.dma_buf_format_count",
-                ),
+                ("mln_exported_ring_target.dma_buf_formats", "mln_exported_ring_target.dma_buf_format_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -677,9 +559,7 @@ unsafe fn decode_exported_ring_target(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_web_canvas_target(
-    value: mln_web_canvas_target,
-) -> Result<WebCanvasTarget, Error> {
+unsafe fn decode_web_canvas_target(value: mln_web_canvas_target) -> Result<WebCanvasTarget, Error> {
     let canvas = abi::web_object(value.canvas, "mln_web_canvas_target.canvas")?;
     // SAFETY: the caller's view.
     let format = unsafe { buffer::text(value.format, "mln_web_canvas_target.format") }?;
@@ -704,10 +584,7 @@ unsafe fn decode_d3d12_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_d3d12_borrowed_textures_target.textures",
-                    "mln_d3d12_borrowed_textures_target.texture_count",
-                ),
+                ("mln_d3d12_borrowed_textures_target.textures", "mln_d3d12_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -748,19 +625,10 @@ unsafe fn decode_d3d12_borrowed_textures_target(
 }
 
 /// Decodes a caller's `mln_d3d12_composition_target`.
-fn decode_d3d12_composition_target(
-    value: mln_d3d12_composition_target,
-) -> Result<D3d12CompositionTarget, Error> {
+fn decode_d3d12_composition_target(value: mln_d3d12_composition_target) -> Result<D3d12CompositionTarget, Error> {
     let kind = abi::enumeration(value.kind, "mln_d3d12_composition_target.kind")?;
-    let object = abi::native_pointer(
-        value.object,
-        "mln_d3d12_composition_target.object",
-    )?;
-    Ok(D3d12CompositionTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        kind,
-        object,
-    })
+    let object = abi::native_pointer(value.object, "mln_d3d12_composition_target.object")?;
+    Ok(D3d12CompositionTarget { logical_size: decode_logical_size(value.logical_size), kind, object })
 }
 
 /// Decodes a caller's `mln_web_gl_borrowed_textures_target`.
@@ -777,10 +645,7 @@ unsafe fn decode_web_gl_borrowed_textures_target(
             buffer::items(
                 value.textures,
                 value.texture_count,
-                (
-                    "mln_web_gl_borrowed_textures_target.textures",
-                    "mln_web_gl_borrowed_textures_target.texture_count",
-                ),
+                ("mln_web_gl_borrowed_textures_target.textures", "mln_web_gl_borrowed_textures_target.texture_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -820,27 +685,17 @@ unsafe fn decode_web_gl_borrowed_textures_target(
 
 /// Decodes a caller's `mln_logical_size`.
 fn decode_logical_size(value: mln_logical_size) -> LogicalSize {
-    LogicalSize {
-        width: value.width,
-        height: value.height,
-    }
+    LogicalSize { width: value.width, height: value.height }
 }
 
 /// Decodes a caller's `mln_metal_borrowed_texture`.
-fn decode_metal_borrowed_texture(
-    value: mln_metal_borrowed_texture,
-) -> Result<MetalBorrowedTexture, Error> {
-    let texture = abi::native_pointer(
-        value.texture,
-        "mln_metal_borrowed_texture.texture",
-    )?;
+fn decode_metal_borrowed_texture(value: mln_metal_borrowed_texture) -> Result<MetalBorrowedTexture, Error> {
+    let texture = abi::native_pointer(value.texture, "mln_metal_borrowed_texture.texture")?;
     Ok(MetalBorrowedTexture { texture })
 }
 
 /// Decodes a caller's `mln_vulkan_borrowed_texture`.
-fn decode_vulkan_borrowed_texture(
-    value: mln_vulkan_borrowed_texture,
-) -> VulkanBorrowedTexture {
+fn decode_vulkan_borrowed_texture(value: mln_vulkan_borrowed_texture) -> VulkanBorrowedTexture {
     VulkanBorrowedTexture {
         image: VulkanNonDispatchableHandle(value.image),
         image_view: VulkanNonDispatchableHandle(value.image_view),
@@ -848,57 +703,37 @@ fn decode_vulkan_borrowed_texture(
 }
 
 /// Decodes a caller's `mln_open_gl_borrowed_texture`.
-fn decode_open_gl_borrowed_texture(
-    value: mln_open_gl_borrowed_texture,
-) -> Result<OpenGlBorrowedTexture, Error> {
+fn decode_open_gl_borrowed_texture(value: mln_open_gl_borrowed_texture) -> Result<OpenGlBorrowedTexture, Error> {
     let texture = abi::native_id(value.texture, "mln_open_gl_borrowed_texture.texture")?;
     Ok(OpenGlBorrowedTexture { texture })
 }
 
 /// Decodes a caller's `mln_web_gpu_borrowed_texture`.
-fn decode_web_gpu_borrowed_texture(
-    value: mln_web_gpu_borrowed_texture,
-) -> Result<WebGpuBorrowedTexture, Error> {
-    let texture = abi::web_object(
-        value.texture,
-        "mln_web_gpu_borrowed_texture.texture",
-    )?;
+fn decode_web_gpu_borrowed_texture(value: mln_web_gpu_borrowed_texture) -> Result<WebGpuBorrowedTexture, Error> {
+    let texture = abi::web_object(value.texture, "mln_web_gpu_borrowed_texture.texture")?;
     Ok(WebGpuBorrowedTexture { texture })
 }
 
 /// Decodes a caller's `mln_dma_buf_format`.
 fn decode_dma_buf_format(value: mln_dma_buf_format) -> DmaBufFormat {
-    DmaBufFormat {
-        fourcc: value.fourcc,
-        modifier: value.modifier,
-    }
+    DmaBufFormat { fourcc: value.fourcc, modifier: value.modifier }
 }
 
 /// Decodes a caller's `mln_d3d12_borrowed_texture`.
-fn decode_d3d12_borrowed_texture(
-    value: mln_d3d12_borrowed_texture,
-) -> Result<D3d12BorrowedTexture, Error> {
-    let resource = abi::native_pointer(
-        value.resource,
-        "mln_d3d12_borrowed_texture.resource",
-    )?;
+fn decode_d3d12_borrowed_texture(value: mln_d3d12_borrowed_texture) -> Result<D3d12BorrowedTexture, Error> {
+    let resource = abi::native_pointer(value.resource, "mln_d3d12_borrowed_texture.resource")?;
     Ok(D3d12BorrowedTexture { resource })
 }
 
 /// Decodes a caller's `mln_web_gl_borrowed_texture`.
-fn decode_web_gl_borrowed_texture(
-    value: mln_web_gl_borrowed_texture,
-) -> Result<WebGlBorrowedTexture, Error> {
+fn decode_web_gl_borrowed_texture(value: mln_web_gl_borrowed_texture) -> Result<WebGlBorrowedTexture, Error> {
     let texture = abi::web_object(value.texture, "mln_web_gl_borrowed_texture.texture")?;
     Ok(WebGlBorrowedTexture { texture })
 }
 
 /// Encodes a `mln_physical_size` for the caller.
 fn encode_physical_size(value: PhysicalSize) -> mln_physical_size {
-    mln_physical_size {
-        width: value.width,
-        height: value.height,
-    }
+    mln_physical_size { width: value.width, height: value.height }
 }
 
 /// Computes the size in pixels of a target with a logical size and scale factor.

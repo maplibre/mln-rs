@@ -16,32 +16,17 @@ pub(crate) fn lat_lng_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `LatLng`.
-pub(crate) fn decode_lat_lng(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::LatLng> {
+pub(crate) fn decode_lat_lng(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::LatLng> {
     runtime::value::instance(value, lat_lng_class(value.py())?, name)?;
     Ok(api::values::LatLng {
-        latitude: runtime::value::extract(
-            &runtime::value::field(value, "latitude")?,
-            name.field("latitude"),
-        )?,
-        longitude: runtime::value::extract(
-            &runtime::value::field(value, "longitude")?,
-            name.field("longitude"),
-        )?,
+        latitude: runtime::value::extract(&runtime::value::field(value, "latitude")?, name.field("latitude"))?,
+        longitude: runtime::value::extract(&runtime::value::field(value, "longitude")?, name.field("longitude"))?,
     })
 }
 
 /// `value` as an instance of `LatLng`.
-pub(crate) fn encode_lat_lng(
-    py: Python<'_>,
-    value: api::values::LatLng,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.latitude)?,
-        runtime::value::encode(py, value.longitude)?,
-    ];
+pub(crate) fn encode_lat_lng(py: Python<'_>, value: api::values::LatLng) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.latitude)?, runtime::value::encode(py, value.longitude)?];
     lat_lng_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -52,14 +37,10 @@ pub(crate) fn debug_overlays_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an integer of `DebugOverlays`'s bits.
-pub(crate) fn decode_debug_overlays(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::DebugOverlays> {
+pub(crate) fn decode_debug_overlays(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::DebugOverlays> {
     let bits = runtime::value::extract::<u64>(value, name)?;
     let known = api::values::DebugOverlays::from_bits_truncate(u64::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::values::DebugOverlays::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::values::DebugOverlays::from_bits_truncate)
 }
 
 /// The class `mln.values.Edges`.
@@ -69,39 +50,23 @@ pub(crate) fn edges_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `Edges`.
-pub(crate) fn encode_edges(
-    py: Python<'_>,
-    value: api::values::Edges,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_edges(py: Python<'_>, value: api::values::Edges) -> PyResult<Bound<'_, PyAny>> {
     let fields = PyDict::new(py);
-    fields
-        .set_item(
-            "top",
-            runtime::value::encode_optional(py, value.top, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "bottom",
-            runtime::value::encode_optional(py, value.bottom, runtime::value::encode)?,
-        )?;
+    fields.set_item("top", runtime::value::encode_optional(py, value.top, runtime::value::encode)?)?;
+    fields.set_item("bottom", runtime::value::encode_optional(py, value.bottom, runtime::value::encode)?)?;
     edges_class(py)?.call((), Some(&fields))
 }
 
 /// `value`, an instance of `Edges`.
-pub(crate) fn decode_edges(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::Edges> {
+pub(crate) fn decode_edges(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::Edges> {
     runtime::value::instance(value, edges_class(value.py())?, name)?;
     Ok(api::values::Edges {
-        top: runtime::value::optional(
-            &runtime::value::field(value, "top")?,
-            |value| runtime::value::extract(value, name.field("top")),
-        )?,
-        bottom: runtime::value::optional(
-            &runtime::value::field(value, "bottom")?,
-            |value| runtime::value::extract(value, name.field("bottom")),
-        )?,
+        top: runtime::value::optional(&runtime::value::field(value, "top")?, |value| {
+            runtime::value::extract(value, name.field("top"))
+        })?,
+        bottom: runtime::value::optional(&runtime::value::field(value, "bottom")?, |value| {
+            runtime::value::extract(value, name.field("bottom"))
+        })?,
     })
 }
 
@@ -112,22 +77,11 @@ pub(crate) fn camera_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value` as an instance of `CameraOptions`.
-pub(crate) fn encode_camera_options(
-    py: Python<'_>,
-    value: api::values::CameraOptions,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_camera_options(py: Python<'_>, value: api::values::CameraOptions) -> PyResult<Bound<'_, PyAny>> {
     let fields = PyDict::new(py);
-    fields
-        .set_item(
-            "center",
-            runtime::value::encode_optional(py, value.center, encode_lat_lng)?,
-        )?;
+    fields.set_item("center", runtime::value::encode_optional(py, value.center, encode_lat_lng)?)?;
     fields.set_item("padding", encode_edges(py, value.padding)?)?;
-    fields
-        .set_item(
-            "surface",
-            runtime::value::encode_optional(py, value.surface, encode_surface)?,
-        )?;
+    fields.set_item("surface", runtime::value::encode_optional(py, value.surface, encode_surface)?)?;
     camera_options_class(py)?.call((), Some(&fields))
 }
 
@@ -138,17 +92,10 @@ pub(crate) fn source_state_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value` as an instance of `SourceState`.
-pub(crate) fn encode_source_state(
-    py: Python<'_>,
-    value: api::values::SourceState,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_source_state(py: Python<'_>, value: api::values::SourceState) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_optional(py, value.zoom, runtime::value::encode)?,
-        runtime::value::encode_optional(
-            py,
-            value.error,
-            crate::generated::errors::encode_kind,
-        )?,
+        runtime::value::encode_optional(py, value.error, crate::generated::errors::encode_kind)?,
     ];
     source_state_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -160,10 +107,7 @@ pub(crate) fn detached_surface_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 }
 
 /// `value`, an instance of one of `Surface`'s classes.
-pub(crate) fn decode_surface(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::Surface> {
+pub(crate) fn decode_surface(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::Surface> {
     let py = value.py();
     if value.is_instance(detached_surface_class(py)?)? {
         return Ok(api::values::Surface::Detached);
@@ -177,10 +121,7 @@ pub(crate) fn decode_surface(
 }
 
 /// `value` as an instance of its `Surface` class.
-pub(crate) fn encode_surface(
-    py: Python<'_>,
-    value: api::values::Surface,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_surface(py: Python<'_>, value: api::values::Surface) -> PyResult<Bound<'_, PyAny>> {
     match value {
         api::values::Surface::Detached => detached_surface_class(py)?.call0(),
         api::values::Surface::Anchored(payload) => encode_lat_lng(py, payload),
@@ -194,14 +135,8 @@ pub(crate) fn map_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `MapStatus`.
-pub(crate) fn encode_map_status(
-    py: Python<'_>,
-    value: api::values::MapStatus,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_surface(py, value.surface)?,
-        runtime::value::encode_optional(py, value.leader, encode_map)?,
-    ];
+pub(crate) fn encode_map_status(py: Python<'_>, value: api::values::MapStatus) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_surface(py, value.surface)?, runtime::value::encode_optional(py, value.leader, encode_map)?];
     map_status_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -212,53 +147,29 @@ pub(crate) fn native_window_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `NativeWindow`.
-pub(crate) fn decode_native_window(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::NativeWindow> {
+pub(crate) fn decode_native_window(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::NativeWindow> {
     runtime::value::instance(value, native_window_class(value.py())?, name)?;
     Ok(api::values::NativeWindow {
-        window: runtime::value::native_pointer(
-            &runtime::value::field(value, "window")?,
-            name.field("window"),
-        )?,
-        display: runtime::value::optional(
-            &runtime::value::field(value, "display")?,
-            |value| runtime::value::native_pointer(value, name.field("display")),
-        )?,
-        texture: runtime::value::optional(
-            &runtime::value::field(value, "texture")?,
-            |value| runtime::value::native_id(value, name.field("texture")),
-        )?,
-        canvas: runtime::value::optional(
-            &runtime::value::field(value, "canvas")?,
-            |value| runtime::value::web_object(value, name.field("canvas")),
-        )?,
+        window: runtime::value::native_pointer(&runtime::value::field(value, "window")?, name.field("window"))?,
+        display: runtime::value::optional(&runtime::value::field(value, "display")?, |value| {
+            runtime::value::native_pointer(value, name.field("display"))
+        })?,
+        texture: runtime::value::optional(&runtime::value::field(value, "texture")?, |value| {
+            runtime::value::native_id(value, name.field("texture"))
+        })?,
+        canvas: runtime::value::optional(&runtime::value::field(value, "canvas")?, |value| {
+            runtime::value::web_object(value, name.field("canvas"))
+        })?,
     })
 }
 
 /// `value` as an instance of `NativeWindow`.
-pub(crate) fn encode_native_window(
-    py: Python<'_>,
-    value: api::values::NativeWindow,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_native_window(py: Python<'_>, value: api::values::NativeWindow) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_native_pointer(py, value.window)?,
-        runtime::value::encode_optional(
-            py,
-            value.display,
-            runtime::value::encode_native_pointer,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.texture,
-            runtime::value::encode_native_id,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.canvas,
-            runtime::value::encode_web_object,
-        )?,
+        runtime::value::encode_optional(py, value.display, runtime::value::encode_native_pointer)?,
+        runtime::value::encode_optional(py, value.texture, runtime::value::encode_native_id)?,
+        runtime::value::encode_optional(py, value.canvas, runtime::value::encode_web_object)?,
     ];
     native_window_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -273,23 +184,14 @@ pub(crate) struct PyMap(runtime::object::Handle<api::values::Map>);
 static MAP_OBJECTS: runtime::object::Identity<api::values::Map> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `Map` that holds it, or a new one.
-pub(crate) fn encode_map(
-    py: Python<'_>,
-    object: api::values::Map,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = MAP_OBJECTS
-        .wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
+pub(crate) fn encode_map(py: Python<'_>, object: api::values::Map) -> PyResult<Bound<'_, PyAny>> {
+    let python = MAP_OBJECTS.wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
     Ok(python.into_any())
 }
 
 /// The map that `value`, a `Map`, holds.
-pub(crate) fn decode_map(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::values::Map> {
-    let python = value
-        .cast::<PyMap>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Map"))?;
+pub(crate) fn decode_map(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::Map> {
+    let python = value.cast::<PyMap>().map_err(|_| runtime::value::type_error(value, name, "a Map"))?;
     python.get().0.get(value.py())
 }
 
@@ -326,23 +228,13 @@ impl PyMap {
         padding: Option<&Bound<'py, PyAny>>,
         surface: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
-        let center = runtime::value::optional_arg(
-            center,
-            |value| decode_lat_lng(value, Name::Arg("center")),
-        )?;
+        let center = runtime::value::optional_arg(center, |value| decode_lat_lng(value, Name::Arg("center")))?;
         let padding = padding
             .map(|value| decode_edges(value, Name::Arg("padding")))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let surface = runtime::value::optional_arg(
-            surface,
-            |value| decode_surface(value, Name::Arg("surface")),
-        )?;
-        let param_options = api::values::CameraOptions {
-            center,
-            padding,
-            surface,
-        };
+        let surface = runtime::value::optional_arg(surface, |value| decode_surface(value, Name::Arg("surface")))?;
+        let param_options = api::values::CameraOptions { center, padding, surface };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.jump_to(param_options))
     }
@@ -359,22 +251,11 @@ impl PyMap {
         edges: Option<&Bound<'py, PyAny>>,
         zooms: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
-        let edges = runtime::value::optional_arg(
-            edges,
-            |value| decode_edges(value, Name::Arg("edges")),
-        )?;
-        let zooms = runtime::value::optional_arg(
-            zooms,
-            |value| runtime::value::list(
-                value,
-                Name::Arg("zooms"),
-                runtime::value::extract,
-            ),
-        )?;
-        let param_options = api::values::PaddingOptions {
-            edges,
-            zooms,
-        };
+        let edges = runtime::value::optional_arg(edges, |value| decode_edges(value, Name::Arg("edges")))?;
+        let zooms = runtime::value::optional_arg(zooms, |value| {
+            runtime::value::list(value, Name::Arg("zooms"), runtime::value::extract)
+        })?;
+        let param_options = api::values::PaddingOptions { edges, zooms };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.pad(param_options))
     }
@@ -389,18 +270,10 @@ impl PyMap {
         zoom: Option<&Bound<'py, PyAny>>,
         overlays: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
-        let center = runtime::value::optional_arg(
-            center,
-            |value| decode_lat_lng(value, Name::Arg("center")),
-        )?;
-        let zoom = runtime::value::optional_arg(
-            zoom,
-            |value| runtime::value::extract(value, Name::Arg("zoom")),
-        )?;
-        let overlays = runtime::value::optional_arg(
-            overlays,
-            |value| decode_debug_overlays(value, Name::Arg("overlays")),
-        )?;
+        let center = runtime::value::optional_arg(center, |value| decode_lat_lng(value, Name::Arg("center")))?;
+        let zoom = runtime::value::optional_arg(zoom, |value| runtime::value::extract(value, Name::Arg("zoom")))?;
+        let overlays =
+            runtime::value::optional_arg(overlays, |value| decode_debug_overlays(value, Name::Arg("overlays")))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_center(center, zoom, overlays))
     }
@@ -431,11 +304,7 @@ impl PyMap {
 
     /// Reads a source's state, or none when the map has no such source.
     #[pyo3(signature = (id))]
-    fn get_source_state<'py>(
-        &self,
-        py: Python<'py>,
-        id: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn get_source_state<'py>(&self, py: Python<'py>, id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let id = runtime::value::lent_text(id, Name::Arg("id"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_source_state(&id))?;
@@ -491,26 +360,15 @@ impl PyMap {
 
     /// Follows another map, or stops following for none.
     #[pyo3(signature = (*, leader = None))]
-    fn follow<'py>(
-        &self,
-        py: Python<'py>,
-        leader: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<()> {
-        let leader = runtime::value::optional_arg(
-            leader,
-            |value| decode_map(value, Name::Arg("leader")),
-        )?;
+    fn follow<'py>(&self, py: Python<'py>, leader: Option<&Bound<'py, PyAny>>) -> PyResult<()> {
+        let leader = runtime::value::optional_arg(leader, |value| decode_map(value, Name::Arg("leader")))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.follow(leader.as_ref()))
     }
 
     /// Draws into a window from now on.
     #[pyo3(signature = (window))]
-    fn set_window<'py>(
-        &self,
-        py: Python<'py>,
-        window: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_window<'py>(&self, py: Python<'py>, window: &Bound<'py, PyAny>) -> PyResult<()> {
         let window = decode_native_window(window, Name::Arg("window"))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_window(window))

@@ -1296,11 +1296,7 @@ unsafe impl crate::abi::Versioned for mln_plugin_tile_response {
     const NAME: &'static str = "mln_plugin_tile_response";
 }
 pub type mln_plugin_source_fetch_tile_callback = Option<
-    unsafe extern "C" fn(
-        user_data: *mut c_void,
-        info: *const mln_plugin_tile_fetch_info,
-        request: mln_tile_request,
-    ),
+    unsafe extern "C" fn(user_data: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request),
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1369,9 +1365,7 @@ pub struct mln_rendered_feature_query_options {
     pub layer_id_count: usize,
     pub filter: mln_buffer_view,
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_rendered_feature_query_options, size) == 0
-);
+const _: () = assert!(core::mem::offset_of!(mln_rendered_feature_query_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_rendered_feature_query_options {
     const NAME: &'static str = "mln_rendered_feature_query_options";
 }
@@ -1383,9 +1377,7 @@ pub struct mln_source_feature_query_options {
     pub source_layer_id_count: usize,
     pub filter: mln_buffer_view,
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_source_feature_query_options, size) == 0
-);
+const _: () = assert!(core::mem::offset_of!(mln_source_feature_query_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_source_feature_query_options {
     const NAME: &'static str = "mln_source_feature_query_options";
 }
@@ -1634,9 +1626,7 @@ pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_fl
 pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
 pub type mln_open_gl_context_provider_flags = u32;
 pub const KNOWN_OPEN_GL_CONTEXT_PROVIDER_FLAGS: mln_open_gl_context_provider_flags = 7;
-pub type mln_queue_lock_callback = Option<
-    unsafe extern "C" fn(user_data: *mut c_void, locked: bool),
->;
+pub type mln_queue_lock_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, locked: bool)>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_queue_lock {
@@ -2159,9 +2149,8 @@ const _: () = assert!(core::mem::offset_of!(mln_runtime_event_list, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_list {
     const NAME: &'static str = "mln_runtime_event_list";
 }
-pub type mln_runtime_event_callback = Option<
-    unsafe extern "C" fn(user_data: *mut c_void, events: *const mln_runtime_event_list),
->;
+pub type mln_runtime_event_callback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, events: *const mln_runtime_event_list)>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_handler {
@@ -2296,11 +2285,7 @@ unsafe impl crate::abi::Versioned for mln_resource_route {
     const NAME: &'static str = "mln_resource_route";
 }
 pub type mln_resource_provider_callback = Option<
-    unsafe extern "C" fn(
-        user_data: *mut c_void,
-        info: *const mln_resource_request_info,
-        request: mln_resource_request,
-    ),
+    unsafe extern "C" fn(user_data: *mut c_void, info: *const mln_resource_request_info, request: mln_resource_request),
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

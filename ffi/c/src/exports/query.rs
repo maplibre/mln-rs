@@ -4,26 +4,22 @@
 
 use mln_ffi_runtime::api::map::{ScreenBox, ScreenPoint};
 use mln_ffi_runtime::api::query::{
-    RenderedFeature, RenderedFeatureQueryOptions, RenderedQueryGeometry,
-    ScreenLineString, SourceFeature, SourceFeatureQueryOptions,
+    RenderedFeature, RenderedFeatureQueryOptions, RenderedQueryGeometry, ScreenLineString, SourceFeature,
+    SourceFeatureQueryOptions,
 };
 use mln_ffi_runtime::api::render_session::RenderSession;
 use mln_ffi_runtime::vocab::Json;
 
-use crate::abi;
-use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::generated::types::{
     MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX, MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
-    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, mln_buffer_view, mln_completion,
-    mln_diagnostic, mln_render_session, mln_rendered_feature,
-    mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_screen_box,
-    mln_screen_line_string, mln_screen_point, mln_source_feature,
-    mln_source_feature_query_options, mln_status,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT, mln_buffer_view, mln_completion, mln_diagnostic, mln_render_session,
+    mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_screen_box,
+    mln_screen_line_string, mln_screen_point, mln_source_feature, mln_source_feature_query_options, mln_status,
 };
-use crate::handles;
 use crate::lend::Memory;
+use crate::{abi, buffer, handles};
 
 /// Reads a caller's `mln_rendered_feature_query_options`, where null means the defaults.
 ///
@@ -47,31 +43,20 @@ unsafe fn read_rendered_feature_query_options(
             buffer::items(
                 (*options).layer_ids,
                 (*options).layer_id_count,
-                (
-                    "mln_rendered_feature_query_options.layer_ids",
-                    "mln_rendered_feature_query_options.layer_id_count",
-                ),
+                ("mln_rendered_feature_query_options.layer_ids", "mln_rendered_feature_query_options.layer_id_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
         for item in items {
             // SAFETY: the caller's view.
-            let item = unsafe {
-                buffer::text(*item, "mln_rendered_feature_query_options.layer_ids")
-            }?
-                .to_owned();
+            let item = unsafe { buffer::text(*item, "mln_rendered_feature_query_options.layer_ids") }?.to_owned();
             list.push(item);
         }
         list
     };
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let filter = unsafe {
-        buffer::text((*options).filter, "mln_rendered_feature_query_options.filter")
-    }?;
-    Ok(RenderedFeatureQueryOptions {
-        layer_ids,
-        filter: (!filter.is_empty()).then(|| Json(filter.to_owned())),
-    })
+    let filter = unsafe { buffer::text((*options).filter, "mln_rendered_feature_query_options.filter") }?;
+    Ok(RenderedFeatureQueryOptions { layer_ids, filter: (!filter.is_empty()).then(|| Json(filter.to_owned())) })
 }
 
 /// Reads a caller's `mln_source_feature_query_options`, where null means the defaults.
@@ -105,22 +90,14 @@ unsafe fn read_source_feature_query_options(
         let mut list = Vec::with_capacity(items.len());
         for item in items {
             // SAFETY: the caller's view.
-            let item = unsafe {
-                buffer::text(*item, "mln_source_feature_query_options.source_layer_ids")
-            }?
-                .to_owned();
+            let item = unsafe { buffer::text(*item, "mln_source_feature_query_options.source_layer_ids") }?.to_owned();
             list.push(item);
         }
         list
     };
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let filter = unsafe {
-        buffer::text((*options).filter, "mln_source_feature_query_options.filter")
-    }?;
-    Ok(SourceFeatureQueryOptions {
-        source_layer_ids,
-        filter: (!filter.is_empty()).then(|| Json(filter.to_owned())),
-    })
+    let filter = unsafe { buffer::text((*options).filter, "mln_source_feature_query_options.filter") }?;
+    Ok(SourceFeatureQueryOptions { source_layer_ids, filter: (!filter.is_empty()).then(|| Json(filter.to_owned())) })
 }
 
 /// Reads a caller's `mln_rendered_query_geometry`: the variant that its kind names.
@@ -159,18 +136,12 @@ pub(crate) unsafe fn read_rendered_query_geometry(
 
 /// Decodes a caller's `mln_screen_point`.
 fn decode_screen_point(value: mln_screen_point) -> ScreenPoint {
-    ScreenPoint {
-        x: value.x,
-        y: value.y,
-    }
+    ScreenPoint { x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_screen_box`.
 fn decode_screen_box(value: mln_screen_box) -> ScreenBox {
-    ScreenBox {
-        min: decode_screen_point(value.min),
-        max: decode_screen_point(value.max),
-    }
+    ScreenBox { min: decode_screen_point(value.min), max: decode_screen_point(value.max) }
 }
 
 /// Decodes a caller's `mln_screen_line_string`.
@@ -178,9 +149,7 @@ fn decode_screen_box(value: mln_screen_box) -> ScreenBox {
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_screen_line_string(
-    value: mln_screen_line_string,
-) -> Result<ScreenLineString, Error> {
+unsafe fn decode_screen_line_string(value: mln_screen_line_string) -> Result<ScreenLineString, Error> {
     let points = {
         // SAFETY: the caller's array.
         let items = unsafe {
@@ -201,10 +170,7 @@ unsafe fn decode_screen_line_string(
 }
 
 /// Encodes a `mln_rendered_feature` for the caller, copying what it points to into `memory`.
-fn encode_rendered_feature(
-    value: RenderedFeature,
-    memory: &mut Memory,
-) -> mln_rendered_feature {
+fn encode_rendered_feature(value: RenderedFeature, memory: &mut Memory) -> mln_rendered_feature {
     let RenderedFeature { feature, layer_id, source_id, source_layer_id, state } = value;
     mln_rendered_feature {
         feature: memory.text(&feature.0),
@@ -216,10 +182,7 @@ fn encode_rendered_feature(
 }
 
 /// Encodes a `mln_source_feature` for the caller, copying what it points to into `memory`.
-fn encode_source_feature(
-    value: SourceFeature,
-    memory: &mut Memory,
-) -> mln_source_feature {
+fn encode_source_feature(value: SourceFeature, memory: &mut Memory) -> mln_source_feature {
     let SourceFeature { feature, source_layer_id } = value;
     mln_source_feature {
         feature: memory.text(&feature.0),
@@ -254,15 +217,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_query_rendered_features(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.query_rendered_features(geometry, options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(value, encode_rendered_feature))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::list(value, encode_rendered_feature))
+        });
         Ok(())
     })
 }
@@ -293,15 +250,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_query_source_features(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.query_source_features(source_id, options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(value, encode_source_feature))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::list(value, encode_source_feature))
+        });
         Ok(())
     })
 }
@@ -336,18 +287,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_children(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.get_cluster_children(source_id, cluster_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -380,18 +322,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_leaves(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.get_cluster_leaves(source_id, cluster_id, limit, offset)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -421,11 +354,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_cluster_expansion_zoom(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.get_cluster_expansion_zoom(source_id, cluster_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from).map(Plain),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from).map(Plain));
         Ok(())
     })
 }

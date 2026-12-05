@@ -22,9 +22,12 @@ such as the error types of each language that each category of error maps to. An
 emitter never fails on a shape that it can't project yet: it leaves the item out
 and lists it with why in its binding's API dump.
 
-`mise run generate:bindings` writes the committed files. The tests compare the
-model of the fixture surface (`tests/fixtures/surface/expected.json`) and each
-emitter's output for it with snapshots; `BINDING_GEN_BLESS=1` rewrites them.
+`mise run generate:bindings` writes the committed files, and formats the Rust
+among them with the nightly rustfmt that dprint runs (`mise run install-nightly`
+installs it), so that `mise run check` keeps them formatted. The tests compare
+the model of the fixture surface (`tests/fixtures/surface/expected.json`) and
+each emitter's output for it with snapshots; `BINDING_GEN_BLESS=1` rewrites
+them.
 
 The fixture surface holds every shape of the model, which ffi/runtime's surface
 may not use yet, and it compiles: `fixture` builds it as the binding surface,

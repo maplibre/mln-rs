@@ -17,27 +17,15 @@ pub(crate) struct PyRegistry(runtime::object::Handle<api::registry::Registry>);
 static REGISTRY_OBJECTS: runtime::object::Identity<api::registry::Registry> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `Registry` that holds it, or a new one.
-pub(crate) fn encode_registry(
-    py: Python<'_>,
-    object: api::registry::Registry,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = REGISTRY_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyRegistry(runtime::object::Handle::new(object, "registry")),
-        )?;
+pub(crate) fn encode_registry(py: Python<'_>, object: api::registry::Registry) -> PyResult<Bound<'_, PyAny>> {
+    let python =
+        REGISTRY_OBJECTS.wrap(py, object, |object| PyRegistry(runtime::object::Handle::new(object, "registry")))?;
     Ok(python.into_any())
 }
 
 /// The registry that `value`, a `Registry`, holds.
-pub(crate) fn decode_registry(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::registry::Registry> {
-    let python = value
-        .cast::<PyRegistry>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
+pub(crate) fn decode_registry(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::registry::Registry> {
+    let python = value.cast::<PyRegistry>().map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
     python.get().0.get(value.py())
 }
 
@@ -50,24 +38,18 @@ pub(crate) fn decode_registry(
 /// :meth:`Register the built-ins <mln.registry.RegistryBuilder.register_builtins>` and any other
 /// layer or source types, and then :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
 #[pyclass(frozen, weakref, module = "mln.registry", name = "RegistryBuilder")]
-pub(crate) struct PyRegistryBuilder(
-    runtime::object::Handle<api::registry::RegistryBuilder>,
-);
+pub(crate) struct PyRegistryBuilder(runtime::object::Handle<api::registry::RegistryBuilder>);
 
 /// The Python object of each registry builder.
-static REGISTRY_BUILDER_OBJECTS: runtime::object::Identity<
-    api::registry::RegistryBuilder,
-> = runtime::object::Identity::new();
+static REGISTRY_BUILDER_OBJECTS: runtime::object::Identity<api::registry::RegistryBuilder> =
+    runtime::object::Identity::new();
 
 #[pymethods]
 impl PyRegistryBuilder {
     #[new]
     #[pyo3(signature = ())]
     fn new(py: Python<'_>) -> PyResult<Self> {
-        let created = runtime::call(
-            py,
-            move || Ok(api::registry::RegistryBuilder::create()),
-        )?;
+        let created = runtime::call(py, move || Ok(api::registry::RegistryBuilder::create()))?;
         Ok(Self(runtime::object::Handle::new(created, "registry builder")))
     }
 
@@ -148,10 +130,7 @@ impl PyRegistryBuilder {
             fetches_optional = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn tile_requests<'py>(
         &self,
         py: Python<'py>,
@@ -166,41 +145,23 @@ impl PyRegistryBuilder {
         fetches_optional: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let name = runtime::value::text(name, Name::Arg("name"))?;
-        let kind = crate::generated::plugin_source::decode_plugin_source_kind_options(
-            kind,
-            Name::Arg("kind"),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let tile_size = runtime::value::optional_arg(
-            tile_size,
-            |value| runtime::value::extract(value, Name::Arg("tile_size")),
-        )?;
-        let scheme = runtime::value::optional_arg(
-            scheme,
-            |value| runtime::value::enumeration(value, Name::Arg("scheme")),
-        )?;
-        let bounds = runtime::value::optional_arg(
-            bounds,
-            |value| crate::generated::map::decode_lat_lng_bounds(
-                value,
-                Name::Arg("bounds"),
-            ),
-        )?;
-        let attribution = runtime::value::optional_arg(
-            attribution,
-            |value| runtime::value::text(value, Name::Arg("attribution")),
-        )?;
-        let fetches_optional = runtime::value::optional_arg(
-            fetches_optional,
-            |value| runtime::value::extract(value, Name::Arg("fetches_optional")),
-        )?;
+        let kind = crate::generated::plugin_source::decode_plugin_source_kind_options(kind, Name::Arg("kind"))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let tile_size =
+            runtime::value::optional_arg(tile_size, |value| runtime::value::extract(value, Name::Arg("tile_size")))?;
+        let scheme =
+            runtime::value::optional_arg(scheme, |value| runtime::value::enumeration(value, Name::Arg("scheme")))?;
+        let bounds = runtime::value::optional_arg(bounds, |value| {
+            crate::generated::map::decode_lat_lng_bounds(value, Name::Arg("bounds"))
+        })?;
+        let attribution =
+            runtime::value::optional_arg(attribution, |value| runtime::value::text(value, Name::Arg("attribution")))?;
+        let fetches_optional = runtime::value::optional_arg(fetches_optional, |value| {
+            runtime::value::extract(value, Name::Arg("fetches_optional"))
+        })?;
         let param_options = api::plugin_source::PluginSourceTypeOptions {
             name,
             kind,
@@ -212,24 +173,14 @@ impl PyRegistryBuilder {
             attribution,
             fetches_optional,
         };
-        let (sender, stream) = runtime::stream::channel(
-            256,
-            runtime::stream::Overflow::DropNewest,
-        );
+        let (sender, stream) = runtime::stream::channel(256, runtime::stream::Overflow::DropNewest);
         let param_handler = api::plugin_source::PluginSourceHandler {
-            callback: Box::new(
-                crate::generated::plugin_source::PluginSourceFetchTileCallbackStream(
-                    sender,
-                ),
-            ),
+            callback: Box::new(crate::generated::plugin_source::PluginSourceFetchTileCallbackStream(sender)),
         };
         let object = self.0.get(py)?;
-        runtime::call(
-            py,
-            move || runtime::stream::register(|| {
-                object.register_source_type(param_options, param_handler)
-            }),
-        )?;
+        runtime::call(py, move || {
+            runtime::stream::register(|| object.register_source_type(param_options, param_handler))
+        })?;
         Ok(Bound::new(py, stream)?.into_any())
     }
 }

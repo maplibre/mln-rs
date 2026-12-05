@@ -6,56 +6,52 @@ use core::mem::zeroed;
 
 use mln_ffi_runtime::api::map::{LatLng, LatLngBounds, Map, MapUpdate, UnitBezier};
 use mln_ffi_runtime::api::style::{
-    GeoJsonSourceInfo, GeoJsonSourceOptions, ImageContent, ImageStretch,
-    PremultipliedRgba8Image, StyleImageInfo, StyleImageOptions, StyleLayerInfo,
-    StyleSourceInfo, StyleSourceTileInfo, StyleTransitionOptions,
+    GeoJsonSourceInfo, GeoJsonSourceOptions, ImageContent, ImageStretch, PremultipliedRgba8Image, StyleImageInfo,
+    StyleImageOptions, StyleLayerInfo, StyleSourceInfo, StyleSourceTileInfo, StyleTransitionOptions,
 };
 use mln_ffi_runtime::vocab::{Enumeration, Json};
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_GEO_JSON_SOURCE_OPTION_BUFFER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER,
-    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM,
-    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS,
-    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS, MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS,
-    MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM,
-    MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, MLN_STYLE_IMAGE_INFO_CONTENT,
-    MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH,
-    MLN_STYLE_IMAGE_OPTION_CONTENT, MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED,
-    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, MLN_STYLE_IMAGE_OPTION_SDF,
-    MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
-    MLN_STYLE_SOURCE_INFO_BOUNDS, MLN_STYLE_SOURCE_INFO_GEO_JSON,
-    MLN_STYLE_SOURCE_INFO_RASTER_ENCODING, MLN_STYLE_SOURCE_INFO_TILE_JSON,
-    MLN_STYLE_SOURCE_INFO_TILE_SIZE, MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING,
-    MLN_STYLE_TRANSITION_OPTION_DELAY_MS, MLN_STYLE_TRANSITION_OPTION_DURATION_MS,
-    MLN_STYLE_TRANSITION_OPTION_EASING,
-    MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, mln_buffer_view,
-    mln_completion, mln_diagnostic, mln_geo_json_source_info,
-    mln_geo_json_source_option_fields, mln_geo_json_source_options, mln_image_content,
-    mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_map_update,
-    mln_premultiplied_rgba8_image, mln_status, mln_style_image_info,
-    mln_style_image_option_fields, mln_style_image_options, mln_style_layer_info,
-    mln_style_source_info, mln_style_source_tile_info,
-    mln_style_transition_option_fields, mln_style_transition_options, mln_unit_bezier,
+    MLN_GEO_JSON_SOURCE_OPTION_BUFFER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM,
+    MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS, MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS,
+    MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS, MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM,
+    MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, MLN_STYLE_IMAGE_INFO_CONTENT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT,
+    MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH, MLN_STYLE_IMAGE_OPTION_CONTENT, MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED,
+    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, MLN_STYLE_IMAGE_OPTION_SDF, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT,
+    MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH, MLN_STYLE_SOURCE_INFO_BOUNDS, MLN_STYLE_SOURCE_INFO_GEO_JSON,
+    MLN_STYLE_SOURCE_INFO_RASTER_ENCODING, MLN_STYLE_SOURCE_INFO_TILE_JSON, MLN_STYLE_SOURCE_INFO_TILE_SIZE,
+    MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING, MLN_STYLE_TRANSITION_OPTION_DELAY_MS,
+    MLN_STYLE_TRANSITION_OPTION_DURATION_MS, MLN_STYLE_TRANSITION_OPTION_EASING,
+    MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, mln_buffer_view, mln_completion, mln_diagnostic,
+    mln_geo_json_source_info, mln_geo_json_source_option_fields, mln_geo_json_source_options, mln_image_content,
+    mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map, mln_map_update, mln_premultiplied_rgba8_image,
+    mln_status, mln_style_image_info, mln_style_image_option_fields, mln_style_image_options, mln_style_layer_info,
+    mln_style_source_info, mln_style_source_tile_info, mln_style_transition_option_fields,
+    mln_style_transition_options, mln_unit_bezier,
 };
-use crate::handles;
 use crate::lend::Memory;
+use crate::{buffer, handles};
 
 /// The bits of `mln_geo_json_source_option_fields` that name a field.
 const KNOWN_GEO_JSON_SOURCE_OPTION_FIELDS: mln_geo_json_source_option_fields = MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM
-    | MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM | MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE
-    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM | MLN_GEO_JSON_SOURCE_OPTION_BUFFER
+    | MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM
+    | MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE
+    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM
+    | MLN_GEO_JSON_SOURCE_OPTION_BUFFER
     | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS
     | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS
-    | MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER;
+    | MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS
+    | MLN_GEO_JSON_SOURCE_OPTION_CLUSTER;
 
 /// The bits of `mln_style_image_option_fields` that name a field.
 const KNOWN_STYLE_IMAGE_OPTION_FIELDS: mln_style_image_option_fields = MLN_STYLE_IMAGE_OPTION_CONTENT
-    | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT
-    | MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO | MLN_STYLE_IMAGE_OPTION_SDF
+    | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH
+    | MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT
+    | MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO
+    | MLN_STYLE_IMAGE_OPTION_SDF
     | MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED;
 
 /// The bits of `mln_style_transition_option_fields` that name a field.
@@ -86,72 +82,36 @@ unsafe fn read_geo_json_source_options(
         "mln_geo_json_source_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_zoom = unsafe {
-        fields.read(MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM, &raw const (*options).min_zoom)
-    };
+    let min_zoom = unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM, &raw const (*options).min_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_zoom = unsafe {
-        fields.read(MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, &raw const (*options).max_zoom)
-    };
+    let max_zoom = unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, &raw const (*options).max_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let tolerance = unsafe {
-        fields
-            .read(MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, &raw const (*options).tolerance)
-    };
+    let tolerance = unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, &raw const (*options).tolerance) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let cluster_max_zoom = unsafe {
-        fields
-            .read(
-                MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM,
-                &raw const (*options).cluster_max_zoom,
-            )
-    };
+    let cluster_max_zoom =
+        unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM, &raw const (*options).cluster_max_zoom) };
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let cluster_properties = unsafe {
-        buffer::text(
-            (*options).cluster_properties,
-            "mln_geo_json_source_options.cluster_properties",
-        )
-    }?;
+    let cluster_properties =
+        unsafe { buffer::text((*options).cluster_properties, "mln_geo_json_source_options.cluster_properties") }?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let buffer = unsafe {
-        fields.read(MLN_GEO_JSON_SOURCE_OPTION_BUFFER, &raw const (*options).buffer)
-    };
+    let buffer = unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_BUFFER, &raw const (*options).buffer) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let cluster_radius = unsafe {
-        fields
-            .read(
-                MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS,
-                &raw const (*options).cluster_radius,
-            )
-    };
+    let cluster_radius =
+        unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS, &raw const (*options).cluster_radius) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let cluster_min_points = unsafe {
-        fields
-            .read(
-                MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS,
-                &raw const (*options).cluster_min_points,
-            )
-    };
+    let cluster_min_points =
+        unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS, &raw const (*options).cluster_min_points) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let line_metrics = unsafe {
-        fields
-            .read(
-                MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS,
-                &raw const (*options).line_metrics,
-            )
-    };
+    let line_metrics =
+        unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS, &raw const (*options).line_metrics) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let cluster = unsafe {
-        fields.read(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER, &raw const (*options).cluster)
-    };
+    let cluster = unsafe { fields.read(MLN_GEO_JSON_SOURCE_OPTION_CLUSTER, &raw const (*options).cluster) };
     Ok(GeoJsonSourceOptions {
         min_zoom,
         max_zoom,
         tolerance,
         cluster_max_zoom,
-        cluster_properties: (!cluster_properties.is_empty())
-            .then(|| Json(cluster_properties.to_owned())),
+        cluster_properties: (!cluster_properties.is_empty()).then(|| Json(cluster_properties.to_owned())),
         buffer,
         cluster_radius,
         cluster_min_points,
@@ -166,9 +126,7 @@ unsafe fn read_geo_json_source_options(
 ///
 /// `options` is null or points to a readable `mln_style_image_options` of the size it declares,
 /// whose members are valid for the header's use of them.
-unsafe fn read_style_image_options(
-    options: *const mln_style_image_options,
-) -> Result<StyleImageOptions, Error> {
+unsafe fn read_style_image_options(options: *const mln_style_image_options) -> Result<StyleImageOptions, Error> {
     if options.is_null() {
         return Ok(StyleImageOptions::default());
     }
@@ -176,11 +134,8 @@ unsafe fn read_style_image_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_STYLE_IMAGE_OPTION_FIELDS,
-        "mln_style_image_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_STYLE_IMAGE_OPTION_FIELDS, "mln_style_image_options.fields")?;
     let stretch_x = {
         // SAFETY: the caller's contract: a member without a bit is initialized, and its array
         // valid.
@@ -188,10 +143,7 @@ unsafe fn read_style_image_options(
             buffer::items(
                 (*options).stretch_x,
                 (*options).stretch_x_count,
-                (
-                    "mln_style_image_options.stretch_x",
-                    "mln_style_image_options.stretch_x_count",
-                ),
+                ("mln_style_image_options.stretch_x", "mln_style_image_options.stretch_x_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -208,10 +160,7 @@ unsafe fn read_style_image_options(
             buffer::items(
                 (*options).stretch_y,
                 (*options).stretch_y_count,
-                (
-                    "mln_style_image_options.stretch_y",
-                    "mln_style_image_options.stretch_y_count",
-                ),
+                ("mln_style_image_options.stretch_y", "mln_style_image_options.stretch_y_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -222,54 +171,28 @@ unsafe fn read_style_image_options(
         list
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let content = unsafe {
-        fields.read(MLN_STYLE_IMAGE_OPTION_CONTENT, &raw const (*options).content)
-    };
+    let content = unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_CONTENT, &raw const (*options).content) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let text_fit_width = unsafe {
-        fields
-            .read(
-                MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
-                &raw const (*options).text_fit_width,
-            )
-    };
+    let text_fit_width =
+        unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH, &raw const (*options).text_fit_width) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let text_fit_height = unsafe {
-        fields
-            .read(
-                MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT,
-                &raw const (*options).text_fit_height,
-            )
-    };
+    let text_fit_height =
+        unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, &raw const (*options).text_fit_height) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pixel_ratio = unsafe {
-        fields
-            .read(MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, &raw const (*options).pixel_ratio)
-    };
+    let pixel_ratio = unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, &raw const (*options).pixel_ratio) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let sdf = unsafe {
-        fields.read(MLN_STYLE_IMAGE_OPTION_SDF, &raw const (*options).sdf)
-    };
+    let sdf = unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_SDF, &raw const (*options).sdf) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let keep_unused = unsafe {
-        fields
-            .read(MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED, &raw const (*options).keep_unused)
-    };
+    let keep_unused = unsafe { fields.read(MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED, &raw const (*options).keep_unused) };
     Ok(StyleImageOptions {
         stretch_x,
         stretch_y,
         content: content.map(decode_image_content),
         text_fit_width: text_fit_width
-            .map(|value| abi::enumeration(
-                value,
-                "mln_style_image_options.text_fit_width",
-            ))
+            .map(|value| abi::enumeration(value, "mln_style_image_options.text_fit_width"))
             .transpose()?,
         text_fit_height: text_fit_height
-            .map(|value| abi::enumeration(
-                value,
-                "mln_style_image_options.text_fit_height",
-            ))
+            .map(|value| abi::enumeration(value, "mln_style_image_options.text_fit_height"))
             .transpose()?,
         pixel_ratio,
         sdf,
@@ -299,29 +222,19 @@ unsafe fn read_style_transition_options(
         "mln_style_transition_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_ms = unsafe {
-        fields
-            .read(
-                MLN_STYLE_TRANSITION_OPTION_DURATION_MS,
-                &raw const (*options).duration_ms,
-            )
-    };
+    let duration_ms =
+        unsafe { fields.read(MLN_STYLE_TRANSITION_OPTION_DURATION_MS, &raw const (*options).duration_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let delay_ms = unsafe {
-        fields.read(MLN_STYLE_TRANSITION_OPTION_DELAY_MS, &raw const (*options).delay_ms)
-    };
+    let delay_ms = unsafe { fields.read(MLN_STYLE_TRANSITION_OPTION_DELAY_MS, &raw const (*options).delay_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let enable_placement_transitions = unsafe {
-        fields
-            .read(
-                MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
-                &raw const (*options).enable_placement_transitions,
-            )
+        fields.read(
+            MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS,
+            &raw const (*options).enable_placement_transitions,
+        )
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let easing = unsafe {
-        fields.read(MLN_STYLE_TRANSITION_OPTION_EASING, &raw const (*options).easing)
-    };
+    let easing = unsafe { fields.read(MLN_STYLE_TRANSITION_OPTION_EASING, &raw const (*options).easing) };
     Ok(StyleTransitionOptions {
         duration_ms,
         delay_ms,
@@ -343,70 +256,40 @@ unsafe fn decode_premultiplied_rgba8_image(
         buffer::items(
             value.pixels,
             value.byte_length,
-            (
-                "mln_premultiplied_rgba8_image.pixels",
-                "mln_premultiplied_rgba8_image.byte_length",
-            ),
+            ("mln_premultiplied_rgba8_image.pixels", "mln_premultiplied_rgba8_image.byte_length"),
         )
     }?
-        .to_vec();
-    Ok(PremultipliedRgba8Image {
-        width: value.width,
-        height: value.height,
-        stride: value.stride,
-        pixels,
-    })
+    .to_vec();
+    Ok(PremultipliedRgba8Image { width: value.width, height: value.height, stride: value.stride, pixels })
 }
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Decodes a caller's `mln_image_stretch`.
 fn decode_image_stretch(value: mln_image_stretch) -> ImageStretch {
-    ImageStretch {
-        from: value.from,
-        to: value.to,
-    }
+    ImageStretch { from: value.from, to: value.to }
 }
 
 /// Decodes a caller's `mln_image_content`.
 fn decode_image_content(value: mln_image_content) -> ImageContent {
-    ImageContent {
-        left: value.left,
-        top: value.top,
-        right: value.right,
-        bottom: value.bottom,
-    }
+    ImageContent { left: value.left, top: value.top, right: value.right, bottom: value.bottom }
 }
 
 /// Decodes a caller's `mln_unit_bezier`.
 fn decode_unit_bezier(value: mln_unit_bezier) -> UnitBezier {
-    UnitBezier {
-        x1: value.x1,
-        y1: value.y1,
-        x2: value.x2,
-        y2: value.y2,
-    }
+    UnitBezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
 }
 
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
-    mln_map_update {
-        generation: value.generation,
-        render_update_generation: value.render_update_generation,
-    }
+    mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_style_source_info` for the caller, copying what it points to into `memory`.
-fn encode_style_source_info(
-    value: StyleSourceInfo,
-    memory: &mut Memory,
-) -> mln_style_source_info {
+fn encode_style_source_info(value: StyleSourceInfo, memory: &mut Memory) -> mln_style_source_info {
     let StyleSourceInfo {
         id,
         source_type,
@@ -424,16 +307,9 @@ fn encode_style_source_info(
         fields: if tile_json.is_some() { MLN_STYLE_SOURCE_INFO_TILE_JSON } else { 0 }
             | if bounds.is_some() { MLN_STYLE_SOURCE_INFO_BOUNDS } else { 0 }
             | if tile_size.is_some() { MLN_STYLE_SOURCE_INFO_TILE_SIZE } else { 0 }
-            | if vector_encoding.is_some() {
-                MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING
-            } else {
-                0
-            }
-            | if raster_encoding.is_some() {
-                MLN_STYLE_SOURCE_INFO_RASTER_ENCODING
-            } else {
-                0
-            } | if geo_json.is_some() { MLN_STYLE_SOURCE_INFO_GEO_JSON } else { 0 },
+            | if vector_encoding.is_some() { MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING } else { 0 }
+            | if raster_encoding.is_some() { MLN_STYLE_SOURCE_INFO_RASTER_ENCODING } else { 0 }
+            | if geo_json.is_some() { MLN_STYLE_SOURCE_INFO_GEO_JSON } else { 0 },
         id: memory.text(&id),
         source_type: source_type.value(),
         is_volatile,
@@ -442,46 +318,29 @@ fn encode_style_source_info(
         tile_json: if let Some(value) = tile_json {
             encode_style_source_tile_info(value, memory)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         bounds: if let Some(value) = bounds {
             encode_lat_lng_bounds(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         tile_size: tile_size.unwrap_or_default(),
-        vector_encoding: if let Some(value) = vector_encoding {
-            value.value()
-        } else {
-            0
-        },
-        raster_encoding: if let Some(value) = raster_encoding {
-            value.value()
-        } else {
-            0
-        },
+        vector_encoding: if let Some(value) = vector_encoding { value.value() } else { 0 },
+        raster_encoding: if let Some(value) = raster_encoding { value.value() } else { 0 },
         geo_json: if let Some(value) = geo_json {
             encode_geo_json_source_info(value, memory)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
     }
 }
 
 /// Encodes a `mln_style_image_info` for the caller, copying what it points to into `memory`.
-fn encode_style_image_info(
-    value: StyleImageInfo,
-    memory: &mut Memory,
-) -> mln_style_image_info {
+fn encode_style_image_info(value: StyleImageInfo, memory: &mut Memory) -> mln_style_image_info {
     let StyleImageInfo {
         width,
         height,
@@ -496,22 +355,12 @@ fn encode_style_image_info(
         keep_unused,
     } = value;
     let (pixels, pixels_size) = memory.items(pixels);
-    let (stretch_x, stretch_x_count) = memory
-        .list(stretch_x, |value, _| encode_image_stretch(value));
-    let (stretch_y, stretch_y_count) = memory
-        .list(stretch_y, |value, _| encode_image_stretch(value));
+    let (stretch_x, stretch_x_count) = memory.list(stretch_x, |value, _| encode_image_stretch(value));
+    let (stretch_y, stretch_y_count) = memory.list(stretch_y, |value, _| encode_image_stretch(value));
     mln_style_image_info {
         fields: if content.is_some() { MLN_STYLE_IMAGE_INFO_CONTENT } else { 0 }
-            | if text_fit_width.is_some() {
-                MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH
-            } else {
-                0
-            }
-            | if text_fit_height.is_some() {
-                MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT
-            } else {
-                0
-            },
+            | if text_fit_width.is_some() { MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH } else { 0 }
+            | if text_fit_height.is_some() { MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT } else { 0 },
         width,
         height,
         pixels,
@@ -523,17 +372,11 @@ fn encode_style_image_info(
         content: if let Some(value) = content {
             encode_image_content(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         text_fit_width: if let Some(value) = text_fit_width { value.value() } else { 0 },
-        text_fit_height: if let Some(value) = text_fit_height {
-            value.value()
-        } else {
-            0
-        },
+        text_fit_height: if let Some(value) = text_fit_height { value.value() } else { 0 },
         pixel_ratio,
         sdf,
         keep_unused,
@@ -542,26 +385,12 @@ fn encode_style_image_info(
 
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
-    mln_lat_lng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_style_layer_info` for the caller, copying what it points to into `memory`.
-fn encode_style_layer_info(
-    value: StyleLayerInfo,
-    memory: &mut Memory,
-) -> mln_style_layer_info {
-    let StyleLayerInfo {
-        id,
-        layer_type,
-        source_id,
-        source_layer,
-        min_zoom,
-        max_zoom,
-        visibility,
-    } = value;
+fn encode_style_layer_info(value: StyleLayerInfo, memory: &mut Memory) -> mln_style_layer_info {
+    let StyleLayerInfo { id, layer_type, source_id, source_layer, min_zoom, max_zoom, visibility } = value;
     mln_style_layer_info {
         id: memory.text(&id),
         layer_type: memory.text(&layer_type),
@@ -575,77 +404,43 @@ fn encode_style_layer_info(
 
 /// Encodes a `mln_style_transition_options` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_style_transition_options(
-    value: StyleTransitionOptions,
-) -> mln_style_transition_options {
+fn encode_style_transition_options(value: StyleTransitionOptions) -> mln_style_transition_options {
     mln_style_transition_options {
         size: 0,
-        fields: if value.duration_ms.is_some() {
-            MLN_STYLE_TRANSITION_OPTION_DURATION_MS
-        } else {
-            0
-        }
-            | if value.delay_ms.is_some() {
-                MLN_STYLE_TRANSITION_OPTION_DELAY_MS
-            } else {
-                0
-            }
+        fields: if value.duration_ms.is_some() { MLN_STYLE_TRANSITION_OPTION_DURATION_MS } else { 0 }
+            | if value.delay_ms.is_some() { MLN_STYLE_TRANSITION_OPTION_DELAY_MS } else { 0 }
             | if value.enable_placement_transitions.is_some() {
                 MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
             } else {
                 0
             }
-            | if value.easing.is_some() {
-                MLN_STYLE_TRANSITION_OPTION_EASING
-            } else {
-                0
-            },
+            | if value.easing.is_some() { MLN_STYLE_TRANSITION_OPTION_EASING } else { 0 },
         duration_ms: value.duration_ms.unwrap_or_default(),
         delay_ms: value.delay_ms.unwrap_or_default(),
-        enable_placement_transitions: value
-            .enable_placement_transitions
-            .unwrap_or_default(),
+        enable_placement_transitions: value.enable_placement_transitions.unwrap_or_default(),
         easing: if let Some(value) = value.easing {
             encode_unit_bezier(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
     }
 }
 
 /// Encodes a `mln_style_source_tile_info` for the caller, copying what it points to into `memory`.
-fn encode_style_source_tile_info(
-    value: StyleSourceTileInfo,
-    memory: &mut Memory,
-) -> mln_style_source_tile_info {
+fn encode_style_source_tile_info(value: StyleSourceTileInfo, memory: &mut Memory) -> mln_style_source_tile_info {
     let StyleSourceTileInfo { tile_urls, min_zoom, max_zoom, scheme } = value;
-    let (tile_urls, tile_url_count) = memory
-        .list(tile_urls, |value, memory| memory.text(&value));
-    mln_style_source_tile_info {
-        tile_urls,
-        tile_url_count,
-        min_zoom,
-        max_zoom,
-        scheme: scheme.value(),
-    }
+    let (tile_urls, tile_url_count) = memory.list(tile_urls, |value, memory| memory.text(&value));
+    mln_style_source_tile_info { tile_urls, tile_url_count, min_zoom, max_zoom, scheme: scheme.value() }
 }
 
 /// Encodes a `mln_lat_lng_bounds` for the caller.
 fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
-    mln_lat_lng_bounds {
-        southwest: encode_lat_lng(value.southwest),
-        northeast: encode_lat_lng(value.northeast),
-    }
+    mln_lat_lng_bounds { southwest: encode_lat_lng(value.southwest), northeast: encode_lat_lng(value.northeast) }
 }
 
 /// Encodes a `mln_geo_json_source_info` for the caller, copying what it points to into `memory`.
-fn encode_geo_json_source_info(
-    value: GeoJsonSourceInfo,
-    memory: &mut Memory,
-) -> mln_geo_json_source_info {
+fn encode_geo_json_source_info(value: GeoJsonSourceInfo, memory: &mut Memory) -> mln_geo_json_source_info {
     let GeoJsonSourceInfo {
         min_zoom,
         max_zoom,
@@ -663,8 +458,7 @@ fn encode_geo_json_source_info(
         max_zoom,
         tolerance,
         cluster_max_zoom,
-        cluster_properties: memory
-            .optional_text(cluster_properties.as_ref().map(|json| json.0.as_str())),
+        cluster_properties: memory.optional_text(cluster_properties.as_ref().map(|json| json.0.as_str())),
         buffer,
         cluster_radius,
         cluster_min_points,
@@ -675,30 +469,17 @@ fn encode_geo_json_source_info(
 
 /// Encodes a `mln_image_stretch` for the caller.
 fn encode_image_stretch(value: ImageStretch) -> mln_image_stretch {
-    mln_image_stretch {
-        from: value.from,
-        to: value.to,
-    }
+    mln_image_stretch { from: value.from, to: value.to }
 }
 
 /// Encodes a `mln_image_content` for the caller.
 fn encode_image_content(value: ImageContent) -> mln_image_content {
-    mln_image_content {
-        left: value.left,
-        top: value.top,
-        right: value.right,
-        bottom: value.bottom,
-    }
+    mln_image_content { left: value.left, top: value.top, right: value.right, bottom: value.bottom }
 }
 
 /// Encodes a `mln_unit_bezier` for the caller.
 fn encode_unit_bezier(value: UnitBezier) -> mln_unit_bezier {
-    mln_unit_bezier {
-        x1: value.x1,
-        y1: value.y1,
-        x2: value.x2,
-        y2: value.y2,
-    }
+    mln_unit_bezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
 }
 
 /// Sets a value that the style's `global-state`
@@ -721,24 +502,13 @@ pub(crate) unsafe extern "C" fn mln_map_set_global_state_property(
         // SAFETY: the caller's view.
         let property_name = unsafe { buffer::text(property_name, "property_name") }?;
         // SAFETY: the caller's view.
-        let property_value = Json(
-            unsafe { buffer::text(property_value, "property_value") }?.to_owned(),
-        );
+        let property_value = Json(unsafe { buffer::text(property_value, "property_value") }?.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_global_state_property(property_name, property_value)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -759,18 +529,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_global_state(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_global_state()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -796,24 +557,13 @@ pub(crate) unsafe extern "C" fn mln_map_add_style_source_json(
         // SAFETY: the caller's view.
         let source_id = unsafe { buffer::text(source_id, "source_id") }?;
         // SAFETY: the caller's view.
-        let source_json = Json(
-            unsafe { buffer::text(source_json, "source_json") }?.to_owned(),
-        );
+        let source_json = Json(unsafe { buffer::text(source_json, "source_json") }?.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.add_style_source_json(source_id, source_json)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -837,18 +587,9 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_source(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.remove_style_source(source_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -875,15 +616,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_source(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_source(source_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(value, encode_style_source_info))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, encode_style_source_info))
+        });
         Ok(())
     })
 }
@@ -910,18 +645,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_source_volatile(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_style_source_volatile(source_id, is_volatile)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -942,15 +668,9 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_sources(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.list_style_sources()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(value, encode_style_source_info))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::list(value, encode_style_source_info))
+        });
         Ok(())
     })
 }
@@ -987,20 +707,10 @@ pub(crate) unsafe extern "C" fn mln_map_add_geo_json_source(
         let attribution = (!attribution.is_empty()).then(|| attribution.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map
-            .add_geo_json_source(source_id, options, attribution.as_deref())?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        let started = map.add_geo_json_source(source_id, options, attribution.as_deref())?;
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1028,18 +738,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_url(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_geo_json_source_url(source_id, url)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1075,18 +776,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_data(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_geo_json_source_data(source_id, data)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1115,18 +807,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_geo_json_source_synchronous_tiling(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_geo_json_source_synchronous_tiling(source_id, enabled)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1159,18 +842,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_image(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_style_image(image_id, image, options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1194,18 +868,9 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_image(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.remove_style_image(image_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1229,15 +894,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_image(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_image(image_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(value, encode_style_image_info))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, encode_style_image_info))
+        });
         Ok(())
     })
 }
@@ -1266,13 +925,7 @@ pub(crate) unsafe extern "C" fn mln_map_add_image_source_image(
         let source_id = unsafe { buffer::text(source_id, "source_id") }?;
         let coordinates = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    coordinates,
-                    coordinate_count,
-                    ("coordinates", "coordinate_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(coordinates, coordinate_count, ("coordinates", "coordinate_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_lat_lng(*item);
@@ -1287,18 +940,9 @@ pub(crate) unsafe extern "C" fn mln_map_add_image_source_image(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.add_image_source_image(source_id, &coordinates, image)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1326,18 +970,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_image_source_url(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_image_source_url(source_id, url)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1367,18 +1002,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_image_source_image(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_image_source_image(source_id, image)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1406,13 +1032,7 @@ pub(crate) unsafe extern "C" fn mln_map_set_image_source_coordinates(
         let source_id = unsafe { buffer::text(source_id, "source_id") }?;
         let coordinates = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    coordinates,
-                    coordinate_count,
-                    ("coordinates", "coordinate_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(coordinates, coordinate_count, ("coordinates", "coordinate_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_lat_lng(*item);
@@ -1423,18 +1043,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_image_source_coordinates(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_image_source_coordinates(source_id, &coordinates)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1458,15 +1069,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_image_source_coordinates(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_image_source_coordinates(source_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(value, |value, _| encode_lat_lng(value)))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::list(value, |value, _| encode_lat_lng(value)))
+        });
         Ok(())
     })
 }
@@ -1491,30 +1096,16 @@ pub(crate) unsafe extern "C" fn mln_map_add_style_layer_json(
     export!(out_diagnostic, {
         let map = handles::resolve::<Map>(map)?;
         // SAFETY: the caller's view.
-        let layer_json = Json(
-            unsafe { buffer::text(layer_json, "layer_json") }?.to_owned(),
-        );
+        let layer_json = Json(unsafe { buffer::text(layer_json, "layer_json") }?.to_owned());
         // SAFETY: the caller's view.
-        let before_layer_id = unsafe {
-            buffer::text(before_layer_id, "before_layer_id")
-        }?;
-        let before_layer_id = (!before_layer_id.is_empty())
-            .then(|| before_layer_id.to_owned());
+        let before_layer_id = unsafe { buffer::text(before_layer_id, "before_layer_id") }?;
+        let before_layer_id = (!before_layer_id.is_empty()).then(|| before_layer_id.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.add_style_layer_json(layer_json, before_layer_id.as_deref())?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1538,18 +1129,9 @@ pub(crate) unsafe extern "C" fn mln_map_remove_style_layer(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.remove_style_layer(layer_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1573,15 +1155,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_layer(layer_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(value, encode_style_layer_info))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, encode_style_layer_info))
+        });
         Ok(())
     })
 }
@@ -1602,15 +1178,9 @@ pub(crate) unsafe extern "C" fn mln_map_list_style_layers(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.list_style_layers()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(value, encode_style_layer_info))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::list(value, encode_style_layer_info))
+        });
         Ok(())
     })
 }
@@ -1635,26 +1205,14 @@ pub(crate) unsafe extern "C" fn mln_map_move_style_layer(
         // SAFETY: the caller's view.
         let layer_id = unsafe { buffer::text(layer_id, "layer_id") }?;
         // SAFETY: the caller's view.
-        let before_layer_id = unsafe {
-            buffer::text(before_layer_id, "before_layer_id")
-        }?;
-        let before_layer_id = (!before_layer_id.is_empty())
-            .then(|| before_layer_id.to_owned());
+        let before_layer_id = unsafe { buffer::text(before_layer_id, "before_layer_id") }?;
+        let before_layer_id = (!before_layer_id.is_empty()).then(|| before_layer_id.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.move_style_layer(layer_id, before_layer_id.as_deref())?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1679,18 +1237,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer_json(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_layer_json(layer_id)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -1719,24 +1268,13 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_root_property(
         // SAFETY: the caller's view.
         let property_name = unsafe { buffer::text(property_name, "property_name") }?;
         // SAFETY: the caller's view.
-        let property_value = Json(
-            unsafe { buffer::text(property_value, "property_value") }?.to_owned(),
-        );
+        let property_value = Json(unsafe { buffer::text(property_value, "property_value") }?.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_style_root_property(property_name, property_value)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1766,18 +1304,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_root_property(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_root_property(property_name)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -1801,18 +1330,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_transition_options(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_style_transition_options(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1833,23 +1353,15 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_transition_options(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_transition_options()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_style_transition_options(value);
-                            encoded.size = size_of::<mln_style_transition_options>()
-                                as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_style_transition_options(value);
+                    encoded.size = size_of::<mln_style_transition_options>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1881,25 +1393,13 @@ pub(crate) unsafe extern "C" fn mln_map_set_style_layer_property(
         // SAFETY: the caller's view.
         let property_name = unsafe { buffer::text(property_name, "property_name") }?;
         // SAFETY: the caller's view.
-        let property_value = Json(
-            unsafe { buffer::text(property_value, "property_value") }?.to_owned(),
-        );
+        let property_value = Json(unsafe { buffer::text(property_value, "property_value") }?.to_owned());
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map
-            .set_style_layer_property(layer_id, property_name, property_value)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        let started = map.set_style_layer_property(layer_id, property_name, property_value)?;
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1930,18 +1430,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer_property(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_style_layer_property(layer_id, property_name)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::optional(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -1967,13 +1458,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
         let map = handles::resolve::<Map>(map)?;
         let function_names = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    function_names,
-                    function_count,
-                    ("function_names", "function_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(function_names, function_count, ("function_names", "function_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 // SAFETY: the caller's view.
@@ -1985,18 +1470,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.invalidate_expression_functions(&function_names)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }

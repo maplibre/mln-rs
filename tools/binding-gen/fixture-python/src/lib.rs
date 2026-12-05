@@ -13,7 +13,6 @@
 )]
 
 #[expect(clippy::doc_markdown, reason = "its docs are Python's docstrings, in reStructuredText")]
-#[rustfmt::skip]
 #[path = "../../tests/fixtures/surface/python/adapter/mod.rs"]
 mod generated;
 #[path = "../../../../bindings/python/src/runtime/mod.rs"]

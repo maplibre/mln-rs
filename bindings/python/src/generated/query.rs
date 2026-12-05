@@ -37,27 +37,15 @@ pub(crate) fn decode_rendered_query_geometry(
 ) -> PyResult<api::query::RenderedQueryGeometry> {
     let py = value.py();
     if value.is_instance(crate::generated::map::screen_point_class(py)?)? {
-        return Ok(
-            api::query::RenderedQueryGeometry::Point(
-                crate::generated::map::decode_screen_point(value, name)?,
-            ),
-        );
+        return Ok(api::query::RenderedQueryGeometry::Point(crate::generated::map::decode_screen_point(value, name)?));
     }
 
     if value.is_instance(crate::generated::map::screen_box_class(py)?)? {
-        return Ok(
-            api::query::RenderedQueryGeometry::Box(
-                crate::generated::map::decode_screen_box(value, name)?,
-            ),
-        );
+        return Ok(api::query::RenderedQueryGeometry::Box(crate::generated::map::decode_screen_box(value, name)?));
     }
 
     if value.is_instance(screen_line_string_class(py)?)? {
-        return Ok(
-            api::query::RenderedQueryGeometry::LineString(
-                decode_screen_line_string(value, name)?,
-            ),
-        );
+        return Ok(api::query::RenderedQueryGeometry::LineString(decode_screen_line_string(value, name)?));
     }
 
     Err(runtime::value::type_error(value, name, "a RenderedQueryGeometry"))
@@ -78,16 +66,8 @@ pub(crate) fn encode_rendered_feature(
         runtime::value::encode_json(py, &value.feature)?,
         runtime::value::encode(py, value.layer_id)?,
         runtime::value::encode(py, value.source_id)?,
-        runtime::value::encode_optional(
-            py,
-            value.source_layer_id,
-            runtime::value::encode,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.state,
-            |py, value| runtime::value::encode_json(py, &value),
-        )?,
+        runtime::value::encode_optional(py, value.source_layer_id, runtime::value::encode)?,
+        runtime::value::encode_optional(py, value.state, |py, value| runtime::value::encode_json(py, &value))?,
     ];
     rendered_feature_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -99,17 +79,10 @@ pub(crate) fn source_feature_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value` as an instance of `SourceFeature`.
-pub(crate) fn encode_source_feature(
-    py: Python<'_>,
-    value: api::query::SourceFeature,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_source_feature(py: Python<'_>, value: api::query::SourceFeature) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_json(py, &value.feature)?,
-        runtime::value::encode_optional(
-            py,
-            value.source_layer_id,
-            runtime::value::encode,
-        )?,
+        runtime::value::encode_optional(py, value.source_layer_id, runtime::value::encode)?,
     ];
     source_feature_class(py)?.call1(PyTuple::new(py, fields)?)
 }

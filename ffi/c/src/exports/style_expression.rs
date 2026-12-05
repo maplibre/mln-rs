@@ -8,35 +8,33 @@ use mln_ffi_runtime::api::map::LatLng;
 use mln_ffi_runtime::api::registry::Registry;
 use mln_ffi_runtime::api::style::CanonicalTileId;
 use mln_ffi_runtime::api::style_expression::{
-    StyleExpression, StyleExpressionCamera, StyleExpressionInfo, StyleExpressionInputs,
-    StyleExpressionOptions, StyleExpressionType,
+    StyleExpression, StyleExpressionCamera, StyleExpressionInfo, StyleExpressionInputs, StyleExpressionOptions,
+    StyleExpressionType,
 };
 use mln_ffi_runtime::vocab::Json;
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_STYLE_EXPRESSION_INPUT_CAMERA, MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID,
     MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, MLN_STYLE_EXPRESSION_INPUT_ZOOM,
-    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_OPTION_REGISTRY,
-    mln_buffer_view, mln_canonical_tile_id, mln_diagnostic, mln_lat_lng, mln_status,
-    mln_style_expression, mln_style_expression_camera, mln_style_expression_info,
-    mln_style_expression_input_fields, mln_style_expression_inputs,
-    mln_style_expression_option_fields, mln_style_expression_options,
-    mln_style_expression_type,
+    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_buffer_view,
+    mln_canonical_tile_id, mln_diagnostic, mln_lat_lng, mln_status, mln_style_expression, mln_style_expression_camera,
+    mln_style_expression_info, mln_style_expression_input_fields, mln_style_expression_inputs,
+    mln_style_expression_option_fields, mln_style_expression_options, mln_style_expression_type,
 };
-use crate::handles;
+use crate::{buffer, handles};
 
 /// The bits of `mln_style_expression_input_fields` that name a field.
 const KNOWN_STYLE_EXPRESSION_INPUT_FIELDS: mln_style_expression_input_fields = MLN_STYLE_EXPRESSION_INPUT_ZOOM
     | MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER
-    | MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID | MLN_STYLE_EXPRESSION_INPUT_CAMERA;
+    | MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID
+    | MLN_STYLE_EXPRESSION_INPUT_CAMERA;
 
 /// The bits of `mln_style_expression_option_fields` that name a field.
-const KNOWN_STYLE_EXPRESSION_OPTION_FIELDS: mln_style_expression_option_fields = MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE
-    | MLN_STYLE_EXPRESSION_OPTION_REGISTRY;
+const KNOWN_STYLE_EXPRESSION_OPTION_FIELDS: mln_style_expression_option_fields =
+    MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE | MLN_STYLE_EXPRESSION_OPTION_REGISTRY;
 
 /// Reads a caller's `mln_style_expression_options`, where null means the defaults.
 ///
@@ -60,23 +58,13 @@ unsafe fn read_style_expression_options(
         "mln_style_expression_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let expected_type = unsafe {
-        fields
-            .read(
-                MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE,
-                &raw const (*options).expected_type,
-            )
-    };
+    let expected_type =
+        unsafe { fields.read(MLN_STYLE_EXPRESSION_OPTION_EXPECTED_TYPE, &raw const (*options).expected_type) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let registry = unsafe {
-        fields.read(MLN_STYLE_EXPRESSION_OPTION_REGISTRY, &raw const (*options).registry)
-    };
+    let registry = unsafe { fields.read(MLN_STYLE_EXPRESSION_OPTION_REGISTRY, &raw const (*options).registry) };
     Ok(StyleExpressionOptions {
         expected_type: expected_type.map(decode_style_expression_type).transpose()?,
-        registry: registry
-            .map(handles::resolve_nullable::<Registry>)
-            .transpose()?
-            .flatten(),
+        registry: registry.map(handles::resolve_nullable::<Registry>).transpose()?.flatten(),
     })
 }
 
@@ -102,40 +90,20 @@ unsafe fn read_style_expression_inputs(
         "mln_style_expression_inputs.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom = unsafe {
-        fields.read(MLN_STYLE_EXPRESSION_INPUT_ZOOM, &raw const (*inputs).zoom)
-    };
+    let zoom = unsafe { fields.read(MLN_STYLE_EXPRESSION_INPUT_ZOOM, &raw const (*inputs).zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let color_ramp_parameter = unsafe {
-        fields
-            .read(
-                MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER,
-                &raw const (*inputs).color_ramp_parameter,
-            )
+        fields.read(MLN_STYLE_EXPRESSION_INPUT_COLOR_RAMP_PARAMETER, &raw const (*inputs).color_ramp_parameter)
     };
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let feature = unsafe {
-        buffer::text((*inputs).feature, "mln_style_expression_inputs.feature")
-    }?;
+    let feature = unsafe { buffer::text((*inputs).feature, "mln_style_expression_inputs.feature") }?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let feature_state = unsafe {
-        buffer::text(
-            (*inputs).feature_state,
-            "mln_style_expression_inputs.feature_state",
-        )
-    }?;
+    let feature_state = unsafe { buffer::text((*inputs).feature_state, "mln_style_expression_inputs.feature_state") }?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let global_state = unsafe {
-        buffer::text((*inputs).global_state, "mln_style_expression_inputs.global_state")
-    }?;
+    let global_state = unsafe { buffer::text((*inputs).global_state, "mln_style_expression_inputs.global_state") }?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let canonical_tile_id = unsafe {
-        fields
-            .read(
-                MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID,
-                &raw const (*inputs).canonical_tile_id,
-            )
-    };
+    let canonical_tile_id =
+        unsafe { fields.read(MLN_STYLE_EXPRESSION_INPUT_CANONICAL_TILE_ID, &raw const (*inputs).canonical_tile_id) };
     let available_images = {
         // SAFETY: the caller's contract: a member without a bit is initialized, and its array
         // valid.
@@ -143,33 +111,24 @@ unsafe fn read_style_expression_inputs(
             buffer::items(
                 (*inputs).available_images,
                 (*inputs).available_image_count,
-                (
-                    "mln_style_expression_inputs.available_images",
-                    "mln_style_expression_inputs.available_image_count",
-                ),
+                ("mln_style_expression_inputs.available_images", "mln_style_expression_inputs.available_image_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
         for item in items {
             // SAFETY: the caller's view.
-            let item = unsafe {
-                buffer::text(*item, "mln_style_expression_inputs.available_images")
-            }?
-                .to_owned();
+            let item = unsafe { buffer::text(*item, "mln_style_expression_inputs.available_images") }?.to_owned();
             list.push(item);
         }
         list
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let camera = unsafe {
-        fields.read(MLN_STYLE_EXPRESSION_INPUT_CAMERA, &raw const (*inputs).camera)
-    };
+    let camera = unsafe { fields.read(MLN_STYLE_EXPRESSION_INPUT_CAMERA, &raw const (*inputs).camera) };
     Ok(StyleExpressionInputs {
         zoom,
         color_ramp_parameter,
         feature: (!feature.is_empty()).then(|| Json(feature.to_owned())),
-        feature_state: (!feature_state.is_empty())
-            .then(|| Json(feature_state.to_owned())),
+        feature_state: (!feature_state.is_empty()).then(|| Json(feature_state.to_owned())),
         global_state: (!global_state.is_empty()).then(|| Json(global_state.to_owned())),
         canonical_tile_id: canonical_tile_id.map(decode_canonical_tile_id),
         available_images,
@@ -178,34 +137,19 @@ unsafe fn read_style_expression_inputs(
 }
 
 /// Decodes a caller's `mln_style_expression_type`.
-fn decode_style_expression_type(
-    value: mln_style_expression_type,
-) -> Result<StyleExpressionType, Error> {
+fn decode_style_expression_type(value: mln_style_expression_type) -> Result<StyleExpressionType, Error> {
     let kind = abi::enumeration(value.kind, "mln_style_expression_type.kind")?;
-    let item_kind = abi::enumeration(
-        value.item_kind,
-        "mln_style_expression_type.item_kind",
-    )?;
-    Ok(StyleExpressionType {
-        kind,
-        item_kind,
-        item_count: value.item_count,
-    })
+    let item_kind = abi::enumeration(value.item_kind, "mln_style_expression_type.item_kind")?;
+    Ok(StyleExpressionType { kind, item_kind, item_count: value.item_count })
 }
 
 /// Decodes a caller's `mln_canonical_tile_id`.
 fn decode_canonical_tile_id(value: mln_canonical_tile_id) -> CanonicalTileId {
-    CanonicalTileId {
-        z: value.z,
-        x: value.x,
-        y: value.y,
-    }
+    CanonicalTileId { z: value.z, x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_style_expression_camera`.
-fn decode_style_expression_camera(
-    value: mln_style_expression_camera,
-) -> StyleExpressionCamera {
+fn decode_style_expression_camera(value: mln_style_expression_camera) -> StyleExpressionCamera {
     StyleExpressionCamera {
         zoom: value.zoom,
         bearing: value.bearing,
@@ -223,17 +167,12 @@ fn decode_style_expression_camera(
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_style_expression_info` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_style_expression_info(
-    value: StyleExpressionInfo,
-) -> mln_style_expression_info {
+fn encode_style_expression_info(value: StyleExpressionInfo) -> mln_style_expression_info {
     mln_style_expression_info {
         size: 0,
         is_feature_constant: value.is_feature_constant,
@@ -257,13 +196,9 @@ pub(crate) unsafe extern "C" fn mln_style_expression_create(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let out_expression = unsafe {
-            handles::out_handle(out_expression, "out_expression")
-        }?;
+        let out_expression = unsafe { handles::out_handle(out_expression, "out_expression") }?;
         // SAFETY: the caller's view.
-        let expression = Json(
-            unsafe { buffer::text(expression, "expression") }?.to_owned(),
-        );
+        let expression = Json(unsafe { buffer::text(expression, "expression") }?.to_owned());
         // SAFETY: the caller's contract.
         let options = unsafe { read_style_expression_options(options) }?;
         let reservation = handles::reserve::<StyleExpression>()?;
@@ -323,25 +258,14 @@ pub(crate) unsafe extern "C" fn mln_style_expression_evaluate(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        buffer::check_text_output(
-            out_json,
-            json_capacity,
-            out_json_length,
-            ("out_json", "out_json_length"),
-        )?;
+        buffer::check_text_output(out_json, json_capacity, out_json_length, ("out_json", "out_json_length"))?;
         let expression = handles::resolve::<StyleExpression>(expression)?;
         // SAFETY: the caller's contract.
         let inputs = unsafe { read_style_expression_inputs(inputs) }?;
         let json = expression.evaluate(inputs)?;
         // SAFETY: the caller's contract.
         unsafe {
-            buffer::write_text(
-                &json.0,
-                out_json,
-                json_capacity,
-                out_json_length,
-                ("out_json", "out_json_length"),
-            )
+            buffer::write_text(&json.0, out_json, json_capacity, out_json_length, ("out_json", "out_json_length"))
         }?;
         Ok(())
     })

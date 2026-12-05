@@ -8,10 +8,13 @@
 //! `ffi/c/src/exports`, the Python binding's extension module in
 //! `bindings/python/src/generated`, and the Python and Zig bindings' public
 //! API dumps. Emitters read only that model, never the Rust sources, but
-//! for the handwritten ends of C headers (`ffi/c/handwritten`).
+//! for the handwritten ends of C headers (`ffi/c/handwritten`). The
+//! generated Rust is formatted with the nightly rustfmt that dprint runs
+//! ([`rustfmt`]).
 
 pub mod emit;
 pub mod extract;
+pub mod rustfmt;
 #[cfg(test)]
 mod snapshot;
 
@@ -55,12 +58,22 @@ pub fn api_json(api: &Api) -> String {
     json
 }
 
-/// Every file that the generator writes for the repository at `repo`.
+/// Every file that the generator writes for the repository at `repo`, its
+/// Rust formatted as [`rustfmt::format`] does.
 ///
 /// # Errors
 ///
-/// The sources' errors, each with its file and line, or an emitter's.
+/// The sources' errors, each with its file and line, an emitter's, or
+/// rustfmt's, such as that the pinned rustfmt isn't installed.
 pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
+    let mut outputs = emit_all(repo)?;
+    rustfmt::format(repo, &mut outputs).map_err(|error| extract::Errors(vec![error.to_string()]))?;
+    Ok(outputs)
+}
+
+/// Every file that the generator writes for the repository at `repo`, its
+/// Rust as the emitters write it, before rustfmt.
+fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
     let support = std::fs::read_to_string(repo.join(emit::zig::SUPPORT))
         .map_err(|error| extract::Errors(vec![format!("{}: {error}", emit::zig::SUPPORT)]))?;
@@ -131,15 +144,33 @@ pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
 /// The generated files of the repository at `repo` that differ from what
 /// the generator writes, and the [`orphans`] that it no longer writes.
 ///
+/// Without the pinned rustfmt, a Rust file is compared as syn parses it and
+/// prettyplease prints it, which leaves out its formatting and comments:
+/// CI, which has the pinned rustfmt, compares them exactly.
+///
 /// # Errors
 ///
-/// The sources' errors, each with its file and line, or an emitter's.
+/// The sources' errors, each with its file and line, an emitter's, or
+/// rustfmt's when it rejects a file.
 pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
-    let outputs = generate(repo)?;
+    let mut outputs = emit_all(repo)?;
+    let exact = match rustfmt::format(repo, &mut outputs) {
+        Ok(()) => true,
+        Err(rustfmt::Error::Missing(_)) => false,
+        Err(error @ rustfmt::Error::Failed(_)) => return Err(extract::Errors(vec![error.to_string()])),
+    };
     let orphans = orphans(repo, &outputs);
     Ok(outputs
         .into_iter()
-        .filter(|output| std::fs::read_to_string(repo.join(&output.path)).ok().as_deref() != Some(&output.contents))
+        .filter(|output| {
+            let committed = std::fs::read_to_string(repo.join(&output.path)).ok();
+            let rust = output.path.extension().is_some_and(|extension| extension == "rs");
+            match committed {
+                Some(committed) if rust && !exact => rustfmt::normalized(&committed)
+                    .is_none_or(|committed| Some(committed) != rustfmt::normalized(&output.contents)),
+                committed => committed.as_deref() != Some(&output.contents),
+            }
+        })
         .map(|output| output.path)
         .chain(orphans)
         .collect())

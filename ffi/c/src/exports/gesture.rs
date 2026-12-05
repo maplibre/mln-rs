@@ -13,88 +13,70 @@
 use core::mem::zeroed;
 
 use mln_ffi_runtime::api::gesture::{
-    GestureAxes, GestureAxisOptions, GestureBehaviorOptions, GestureBoxZoomOptions,
-    GestureDelta, GestureDeltaEnd, GestureDeltaOptions, GestureDragDecision,
-    GestureDragOptions, GestureDragPending, GestureEvent, GestureFling, GestureInput,
-    GestureMetrics, GestureModes, GestureNotch, GestureNotchEvent, GestureOptions,
-    GesturePanOptions, GesturePinchOptions, GesturePointer, GesturePointerDown,
-    GesturePointerFlags, GestureRecognizer, GestureResult, GestureTap,
-    GestureTapDragOptions, GestureTapZoomOptions, MomentumDecay, MomentumSnap,
+    GestureAxes, GestureAxisOptions, GestureBehaviorOptions, GestureBoxZoomOptions, GestureDelta, GestureDeltaEnd,
+    GestureDeltaOptions, GestureDragDecision, GestureDragOptions, GestureDragPending, GestureEvent, GestureFling,
+    GestureInput, GestureMetrics, GestureModes, GestureNotch, GestureNotchEvent, GestureOptions, GesturePanOptions,
+    GesturePinchOptions, GesturePointer, GesturePointerDown, GesturePointerFlags, GestureRecognizer, GestureResult,
+    GestureTap, GestureTapDragOptions, GestureTapZoomOptions, MomentumDecay, MomentumSnap,
 };
 use mln_ffi_runtime::api::map::{Map, ScreenBox, ScreenPoint, UnitBezier};
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_GESTURE_AXIS_OPTION_ENABLED, MLN_GESTURE_AXIS_OPTION_GLIDES,
-    MLN_GESTURE_AXIS_OPTION_MOMENTUM, MLN_GESTURE_AXIS_OPTION_NOTCHES,
-    MLN_GESTURE_AXIS_OPTION_SNAP, MLN_GESTURE_AXIS_OPTION_SNAPS,
-    MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS, MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED,
-    MLN_GESTURE_DELTA_ANCHOR, MLN_GESTURE_DELTA_END_FLING,
-    MLN_GESTURE_DELTA_OPTION_IDLE_MS, MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
-    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_OPTION_PAN,
-    MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR, MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX,
-    MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, MLN_GESTURE_EVENT_KIND_DOUBLE_TAP,
-    MLN_GESTURE_EVENT_KIND_DRAG_PENDING, MLN_GESTURE_EVENT_KIND_LONG_PRESS,
-    MLN_GESTURE_EVENT_KIND_NOTCH, MLN_GESTURE_EVENT_KIND_SINGLE_TAP,
-    MLN_GESTURE_EVENT_KIND_TAP, MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP,
-    MLN_GESTURE_FLING_ANCHOR, MLN_GESTURE_INPUT_KIND_DELTA,
-    MLN_GESTURE_INPUT_KIND_DELTA_CANCEL, MLN_GESTURE_INPUT_KIND_DELTA_END,
-    MLN_GESTURE_INPUT_KIND_DRAG_DECISION, MLN_GESTURE_INPUT_KIND_MODES,
-    MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, MLN_GESTURE_INPUT_KIND_POINTER_DOWN,
-    MLN_GESTURE_INPUT_KIND_POINTER_MOVE, MLN_GESTURE_INPUT_KIND_POINTER_UP,
-    MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP,
-    MLN_GESTURE_METRIC_LONG_PRESS_MS, MLN_GESTURE_METRIC_PINCH_PITCH_SLOP,
+    MLN_GESTURE_AXIS_OPTION_ENABLED, MLN_GESTURE_AXIS_OPTION_GLIDES, MLN_GESTURE_AXIS_OPTION_MOMENTUM,
+    MLN_GESTURE_AXIS_OPTION_NOTCHES, MLN_GESTURE_AXIS_OPTION_SNAP, MLN_GESTURE_AXIS_OPTION_SNAPS,
+    MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS, MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, MLN_GESTURE_DELTA_ANCHOR,
+    MLN_GESTURE_DELTA_END_FLING, MLN_GESTURE_DELTA_OPTION_IDLE_MS, MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
+    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_OPTION_PAN, MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR,
+    MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX, MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX,
+    MLN_GESTURE_EVENT_KIND_DOUBLE_TAP, MLN_GESTURE_EVENT_KIND_DRAG_PENDING, MLN_GESTURE_EVENT_KIND_LONG_PRESS,
+    MLN_GESTURE_EVENT_KIND_NOTCH, MLN_GESTURE_EVENT_KIND_SINGLE_TAP, MLN_GESTURE_EVENT_KIND_TAP,
+    MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP, MLN_GESTURE_FLING_ANCHOR, MLN_GESTURE_INPUT_KIND_DELTA,
+    MLN_GESTURE_INPUT_KIND_DELTA_CANCEL, MLN_GESTURE_INPUT_KIND_DELTA_END, MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
+    MLN_GESTURE_INPUT_KIND_MODES, MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, MLN_GESTURE_INPUT_KIND_POINTER_DOWN,
+    MLN_GESTURE_INPUT_KIND_POINTER_MOVE, MLN_GESTURE_INPUT_KIND_POINTER_UP, MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS,
+    MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP, MLN_GESTURE_METRIC_LONG_PRESS_MS, MLN_GESTURE_METRIC_PINCH_PITCH_SLOP,
     MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD, MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD,
-    MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP,
-    MLN_GESTURE_PAN_OPTION_ENABLED, MLN_GESTURE_PAN_OPTION_GLIDES,
-    MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_PINCH_OPTION_PAN,
-    MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX,
-    MLN_GESTURE_PINCH_OPTION_ROTATE, MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR,
-    MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM,
-    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, MLN_GESTURE_RESULT_BOX_ZOOM,
-    MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR,
-    MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX,
-    MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED,
-    MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT,
-    MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING,
-    MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE,
-    MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL,
-    MLN_MOMENTUM_DECAY_REFERENCE_SPEED, MLN_MOMENTUM_DECAY_STOP_SPEED,
-    MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
-    MLN_MOMENTUM_SNAP_TOLERANCE, mln_diagnostic, mln_gesture_axes,
-    mln_gesture_axis_option_fields, mln_gesture_axis_options,
-    mln_gesture_behavior_options, mln_gesture_box_zoom_option_fields,
-    mln_gesture_box_zoom_options, mln_gesture_delta, mln_gesture_delta_end,
-    mln_gesture_delta_end_fields, mln_gesture_delta_fields,
-    mln_gesture_delta_option_fields, mln_gesture_delta_options,
-    mln_gesture_drag_decision, mln_gesture_drag_option_fields, mln_gesture_drag_options,
-    mln_gesture_drag_pending, mln_gesture_event, mln_gesture_event_data,
-    mln_gesture_fling, mln_gesture_fling_fields, mln_gesture_input,
-    mln_gesture_metric_fields, mln_gesture_metrics, mln_gesture_notch,
-    mln_gesture_notch_event, mln_gesture_options, mln_gesture_pan_option_fields,
-    mln_gesture_pan_options, mln_gesture_pinch_option_fields, mln_gesture_pinch_options,
-    mln_gesture_pointer, mln_gesture_pointer_down, mln_gesture_recognizer,
-    mln_gesture_result, mln_gesture_tap, mln_gesture_tap_drag_option_fields,
-    mln_gesture_tap_drag_options, mln_gesture_tap_zoom_option_fields,
-    mln_gesture_tap_zoom_options, mln_map, mln_momentum_decay, mln_momentum_decay_fields,
-    mln_momentum_snap, mln_momentum_snap_fields, mln_screen_box, mln_screen_point,
-    mln_status, mln_unit_bezier,
+    MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP, MLN_GESTURE_PAN_OPTION_ENABLED,
+    MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_PINCH_OPTION_PAN,
+    MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX, MLN_GESTURE_PINCH_OPTION_ROTATE,
+    MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR, MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM,
+    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, MLN_GESTURE_RESULT_BOX_ZOOM, MLN_GESTURE_RESULT_EVENT_CAPACITY,
+    MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX,
+    MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS,
+    MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING,
+    MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED,
+    MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
+    MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
+    MLN_MOMENTUM_SNAP_TOLERANCE, mln_diagnostic, mln_gesture_axes, mln_gesture_axis_option_fields,
+    mln_gesture_axis_options, mln_gesture_behavior_options, mln_gesture_box_zoom_option_fields,
+    mln_gesture_box_zoom_options, mln_gesture_delta, mln_gesture_delta_end, mln_gesture_delta_end_fields,
+    mln_gesture_delta_fields, mln_gesture_delta_option_fields, mln_gesture_delta_options, mln_gesture_drag_decision,
+    mln_gesture_drag_option_fields, mln_gesture_drag_options, mln_gesture_drag_pending, mln_gesture_event,
+    mln_gesture_event_data, mln_gesture_fling, mln_gesture_fling_fields, mln_gesture_input, mln_gesture_metric_fields,
+    mln_gesture_metrics, mln_gesture_notch, mln_gesture_notch_event, mln_gesture_options,
+    mln_gesture_pan_option_fields, mln_gesture_pan_options, mln_gesture_pinch_option_fields, mln_gesture_pinch_options,
+    mln_gesture_pointer, mln_gesture_pointer_down, mln_gesture_recognizer, mln_gesture_result, mln_gesture_tap,
+    mln_gesture_tap_drag_option_fields, mln_gesture_tap_drag_options, mln_gesture_tap_zoom_option_fields,
+    mln_gesture_tap_zoom_options, mln_map, mln_momentum_decay, mln_momentum_decay_fields, mln_momentum_snap,
+    mln_momentum_snap_fields, mln_screen_box, mln_screen_point, mln_status, mln_unit_bezier,
 };
-use crate::handles;
+use crate::{buffer, handles};
 
 /// The bits of `mln_gesture_axis_option_fields` that name a field.
 const KNOWN_GESTURE_AXIS_OPTION_FIELDS: mln_gesture_axis_option_fields = MLN_GESTURE_AXIS_OPTION_ENABLED
-    | MLN_GESTURE_AXIS_OPTION_GLIDES | MLN_GESTURE_AXIS_OPTION_MOMENTUM
-    | MLN_GESTURE_AXIS_OPTION_SNAPS | MLN_GESTURE_AXIS_OPTION_SNAP
+    | MLN_GESTURE_AXIS_OPTION_GLIDES
+    | MLN_GESTURE_AXIS_OPTION_MOMENTUM
+    | MLN_GESTURE_AXIS_OPTION_SNAPS
+    | MLN_GESTURE_AXIS_OPTION_SNAP
     | MLN_GESTURE_AXIS_OPTION_NOTCHES;
 
 /// The bits of `mln_gesture_box_zoom_option_fields` that name a field.
-const KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS: mln_gesture_box_zoom_option_fields = MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED
-    | MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS;
+const KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS: mln_gesture_box_zoom_option_fields =
+    MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED | MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS;
 
 /// The bits of `mln_gesture_delta_end_fields` that name a field.
 const KNOWN_GESTURE_DELTA_END_FIELDS: mln_gesture_delta_end_fields = MLN_GESTURE_DELTA_END_FLING;
@@ -104,7 +86,8 @@ const KNOWN_GESTURE_DELTA_FIELDS: mln_gesture_delta_fields = MLN_GESTURE_DELTA_A
 
 /// The bits of `mln_gesture_delta_option_fields` that name a field.
 const KNOWN_GESTURE_DELTA_OPTION_FIELDS: mln_gesture_delta_option_fields = MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS
-    | MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM | MLN_GESTURE_DELTA_OPTION_IDLE_MS;
+    | MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM
+    | MLN_GESTURE_DELTA_OPTION_IDLE_MS;
 
 /// The bits of `mln_gesture_drag_option_fields` that name a field.
 const KNOWN_GESTURE_DRAG_OPTION_FIELDS: mln_gesture_drag_option_fields = MLN_GESTURE_DRAG_OPTION_PAN
@@ -117,42 +100,51 @@ const KNOWN_GESTURE_FLING_FIELDS: mln_gesture_fling_fields = MLN_GESTURE_FLING_A
 
 /// The bits of `mln_gesture_metric_fields` that name a field.
 const KNOWN_GESTURE_METRIC_FIELDS: mln_gesture_metric_fields = MLN_GESTURE_METRIC_TOUCH_SLOP
-    | MLN_GESTURE_METRIC_POINTER_SLOP | MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP
-    | MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS | MLN_GESTURE_METRIC_LONG_PRESS_MS
-    | MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD | MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD
+    | MLN_GESTURE_METRIC_POINTER_SLOP
+    | MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP
+    | MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS
+    | MLN_GESTURE_METRIC_LONG_PRESS_MS
+    | MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD
+    | MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD
     | MLN_GESTURE_METRIC_PINCH_PITCH_SLOP;
 
 /// The bits of `mln_gesture_pan_option_fields` that name a field.
-const KNOWN_GESTURE_PAN_OPTION_FIELDS: mln_gesture_pan_option_fields = MLN_GESTURE_PAN_OPTION_ENABLED
-    | MLN_GESTURE_PAN_OPTION_GLIDES | MLN_GESTURE_PAN_OPTION_MOMENTUM;
+const KNOWN_GESTURE_PAN_OPTION_FIELDS: mln_gesture_pan_option_fields =
+    MLN_GESTURE_PAN_OPTION_ENABLED | MLN_GESTURE_PAN_OPTION_GLIDES | MLN_GESTURE_PAN_OPTION_MOMENTUM;
 
 /// The bits of `mln_gesture_pinch_option_fields` that name a field.
 const KNOWN_GESTURE_PINCH_OPTION_FIELDS: mln_gesture_pinch_option_fields = MLN_GESTURE_PINCH_OPTION_PAN
-    | MLN_GESTURE_PINCH_OPTION_ZOOM | MLN_GESTURE_PINCH_OPTION_ROTATE
-    | MLN_GESTURE_PINCH_OPTION_PITCH | MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM
-    | MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR | MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR
+    | MLN_GESTURE_PINCH_OPTION_ZOOM
+    | MLN_GESTURE_PINCH_OPTION_ROTATE
+    | MLN_GESTURE_PINCH_OPTION_PITCH
+    | MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM
+    | MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR
+    | MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR
     | MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX;
 
 /// The bits of `mln_gesture_tap_drag_option_fields` that name a field.
-const KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS: mln_gesture_tap_drag_option_fields = MLN_GESTURE_TAP_DRAG_OPTION_ENABLED
-    | MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX | MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR;
+const KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS: mln_gesture_tap_drag_option_fields =
+    MLN_GESTURE_TAP_DRAG_OPTION_ENABLED | MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX | MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR;
 
 /// The bits of `mln_gesture_tap_zoom_option_fields` that name a field.
-const KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS: mln_gesture_tap_zoom_option_fields = MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED
-    | MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS | MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR;
+const KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS: mln_gesture_tap_zoom_option_fields =
+    MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED | MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS | MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR;
 
 /// The bits of `mln_momentum_decay_fields` that name a field.
 const KNOWN_MOMENTUM_DECAY_FIELDS: mln_momentum_decay_fields = MLN_MOMENTUM_DECAY_MODEL
-    | MLN_MOMENTUM_DECAY_HALF_LIFE_MS | MLN_MOMENTUM_DECAY_STOP_SPEED
-    | MLN_MOMENTUM_DECAY_REFERENCE_SPEED | MLN_MOMENTUM_DECAY_DURATION_MS
-    | MLN_MOMENTUM_DECAY_DURATION_EXPONENT | MLN_MOMENTUM_DECAY_EASING
-    | MLN_MOMENTUM_DECAY_MIN_SPEED | MLN_MOMENTUM_DECAY_MAX_SPEED
+    | MLN_MOMENTUM_DECAY_HALF_LIFE_MS
+    | MLN_MOMENTUM_DECAY_STOP_SPEED
+    | MLN_MOMENTUM_DECAY_REFERENCE_SPEED
+    | MLN_MOMENTUM_DECAY_DURATION_MS
+    | MLN_MOMENTUM_DECAY_DURATION_EXPONENT
+    | MLN_MOMENTUM_DECAY_EASING
+    | MLN_MOMENTUM_DECAY_MIN_SPEED
+    | MLN_MOMENTUM_DECAY_MAX_SPEED
     | MLN_MOMENTUM_DECAY_MAX_DISTANCE;
 
 /// The bits of `mln_momentum_snap_fields` that name a field.
-const KNOWN_MOMENTUM_SNAP_FIELDS: mln_momentum_snap_fields = MLN_MOMENTUM_SNAP_SPACING
-    | MLN_MOMENTUM_SNAP_OFFSET | MLN_MOMENTUM_SNAP_TOLERANCE
-    | MLN_MOMENTUM_SNAP_DURATION_MS;
+const KNOWN_MOMENTUM_SNAP_FIELDS: mln_momentum_snap_fields =
+    MLN_MOMENTUM_SNAP_SPACING | MLN_MOMENTUM_SNAP_OFFSET | MLN_MOMENTUM_SNAP_TOLERANCE | MLN_MOMENTUM_SNAP_DURATION_MS;
 
 /// Reads a caller's `mln_gesture_options`, where null means the defaults.
 ///
@@ -160,9 +152,7 @@ const KNOWN_MOMENTUM_SNAP_FIELDS: mln_momentum_snap_fields = MLN_MOMENTUM_SNAP_S
 ///
 /// `options` is null or points to a readable `mln_gesture_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_gesture_options(
-    options: *const mln_gesture_options,
-) -> Result<GestureOptions, Error> {
+unsafe fn read_gesture_options(options: *const mln_gesture_options) -> Result<GestureOptions, Error> {
     if options.is_null() {
         return Ok(GestureOptions::default());
     }
@@ -172,16 +162,10 @@ unsafe fn read_gesture_options(
     // SAFETY: the caller's contract: the options' members are valid.
     let axes = unsafe { decode_gesture_axes(&raw const (*options).axes) }?;
     // SAFETY: the caller's contract: the options' members are valid.
-    let gestures = unsafe {
-        decode_gesture_behavior_options(&raw const (*options).gestures)
-    }?;
+    let gestures = unsafe { decode_gesture_behavior_options(&raw const (*options).gestures) }?;
     // SAFETY: the caller's contract: the options' members are valid.
     let metrics = unsafe { decode_gesture_metrics(&raw const (*options).metrics) }?;
-    Ok(GestureOptions {
-        axes,
-        gestures,
-        metrics,
-    })
+    Ok(GestureOptions { axes, gestures, metrics })
 }
 
 /// Decodes the `mln_gesture_axes` in a caller's struct.
@@ -190,9 +174,7 @@ unsafe fn read_gesture_options(
 ///
 /// `axes` points to a readable `mln_gesture_axes`, whose members are valid for the header's use of
 /// them.
-unsafe fn decode_gesture_axes(
-    axes: *const mln_gesture_axes,
-) -> Result<GestureAxes, Error> {
+unsafe fn decode_gesture_axes(axes: *const mln_gesture_axes) -> Result<GestureAxes, Error> {
     // SAFETY: the caller's contract: the options' members are valid.
     let pan = unsafe { decode_gesture_pan_options(&raw const (*axes).pan) }?;
     // SAFETY: the caller's contract: the options' members are valid.
@@ -201,12 +183,7 @@ unsafe fn decode_gesture_axes(
     let bearing = unsafe { decode_gesture_axis_options(&raw const (*axes).bearing) }?;
     // SAFETY: the caller's contract: the options' members are valid.
     let pitch = unsafe { decode_gesture_axis_options(&raw const (*axes).pitch) }?;
-    Ok(GestureAxes {
-        pan,
-        zoom,
-        bearing,
-        pitch,
-    })
+    Ok(GestureAxes { pan, zoom, bearing, pitch })
 }
 
 /// Decodes the `mln_gesture_behavior_options` in a caller's struct.
@@ -223,32 +200,16 @@ unsafe fn decode_gesture_behavior_options(
     // SAFETY: the caller's contract: the options' members are valid.
     let pinch = unsafe { decode_gesture_pinch_options(&raw const (*options).pinch) }?;
     // SAFETY: the caller's contract: the options' members are valid.
-    let tap_drag = unsafe {
-        decode_gesture_tap_drag_options(&raw const (*options).tap_drag)
-    }?;
+    let tap_drag = unsafe { decode_gesture_tap_drag_options(&raw const (*options).tap_drag) }?;
     // SAFETY: the caller's contract: the options' members are valid.
-    let double_tap = unsafe {
-        decode_gesture_tap_zoom_options(&raw const (*options).double_tap)
-    }?;
+    let double_tap = unsafe { decode_gesture_tap_zoom_options(&raw const (*options).double_tap) }?;
     // SAFETY: the caller's contract: the options' members are valid.
-    let two_finger_tap = unsafe {
-        decode_gesture_tap_zoom_options(&raw const (*options).two_finger_tap)
-    }?;
+    let two_finger_tap = unsafe { decode_gesture_tap_zoom_options(&raw const (*options).two_finger_tap) }?;
     // SAFETY: the caller's contract: the options' members are valid.
-    let box_zoom = unsafe {
-        decode_gesture_box_zoom_options(&raw const (*options).box_zoom)
-    }?;
+    let box_zoom = unsafe { decode_gesture_box_zoom_options(&raw const (*options).box_zoom) }?;
     // SAFETY: the caller's contract: the options' members are valid.
     let deltas = unsafe { decode_gesture_delta_options(&raw const (*options).deltas) }?;
-    Ok(GestureBehaviorOptions {
-        drag,
-        pinch,
-        tap_drag,
-        double_tap,
-        two_finger_tap,
-        box_zoom,
-        deltas,
-    })
+    Ok(GestureBehaviorOptions { drag, pinch, tap_drag, double_tap, two_finger_tap, box_zoom, deltas })
 }
 
 /// Decodes the `mln_gesture_metrics` in a caller's struct.
@@ -257,68 +218,30 @@ unsafe fn decode_gesture_behavior_options(
 ///
 /// `metrics` points to a readable `mln_gesture_metrics`, whose members are valid for the header's
 /// use of them.
-unsafe fn decode_gesture_metrics(
-    metrics: *const mln_gesture_metrics,
-) -> Result<GestureMetrics, Error> {
+unsafe fn decode_gesture_metrics(metrics: *const mln_gesture_metrics) -> Result<GestureMetrics, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*metrics).fields },
-        KNOWN_GESTURE_METRIC_FIELDS,
-        "mln_gesture_metrics.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*metrics).fields }, KNOWN_GESTURE_METRIC_FIELDS, "mln_gesture_metrics.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let touch_slop = unsafe {
-        fields.read(MLN_GESTURE_METRIC_TOUCH_SLOP, &raw const (*metrics).touch_slop)
-    };
+    let touch_slop = unsafe { fields.read(MLN_GESTURE_METRIC_TOUCH_SLOP, &raw const (*metrics).touch_slop) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pointer_slop = unsafe {
-        fields.read(MLN_GESTURE_METRIC_POINTER_SLOP, &raw const (*metrics).pointer_slop)
-    };
+    let pointer_slop = unsafe { fields.read(MLN_GESTURE_METRIC_POINTER_SLOP, &raw const (*metrics).pointer_slop) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let double_tap_slop = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP,
-                &raw const (*metrics).double_tap_slop,
-            )
-    };
+    let double_tap_slop =
+        unsafe { fields.read(MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP, &raw const (*metrics).double_tap_slop) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let double_tap_interval_ms = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS,
-                &raw const (*metrics).double_tap_interval_ms,
-            )
-    };
+    let double_tap_interval_ms =
+        unsafe { fields.read(MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, &raw const (*metrics).double_tap_interval_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let long_press_ms = unsafe {
-        fields
-            .read(MLN_GESTURE_METRIC_LONG_PRESS_MS, &raw const (*metrics).long_press_ms)
-    };
+    let long_press_ms = unsafe { fields.read(MLN_GESTURE_METRIC_LONG_PRESS_MS, &raw const (*metrics).long_press_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pinch_zoom_threshold = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD,
-                &raw const (*metrics).pinch_zoom_threshold,
-            )
-    };
+    let pinch_zoom_threshold =
+        unsafe { fields.read(MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD, &raw const (*metrics).pinch_zoom_threshold) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pinch_rotate_threshold = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD,
-                &raw const (*metrics).pinch_rotate_threshold,
-            )
-    };
+    let pinch_rotate_threshold =
+        unsafe { fields.read(MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD, &raw const (*metrics).pinch_rotate_threshold) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pinch_pitch_slop = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_METRIC_PINCH_PITCH_SLOP,
-                &raw const (*metrics).pinch_pitch_slop,
-            )
-    };
+    let pinch_pitch_slop =
+        unsafe { fields.read(MLN_GESTURE_METRIC_PINCH_PITCH_SLOP, &raw const (*metrics).pinch_pitch_slop) };
     Ok(GestureMetrics {
         touch_slop,
         pointer_slop,
@@ -337,23 +260,14 @@ unsafe fn decode_gesture_metrics(
 ///
 /// `options` points to a readable `mln_gesture_pan_options`, whose members are valid for the
 /// header's use of them.
-unsafe fn decode_gesture_pan_options(
-    options: *const mln_gesture_pan_options,
-) -> Result<GesturePanOptions, Error> {
+unsafe fn decode_gesture_pan_options(options: *const mln_gesture_pan_options) -> Result<GesturePanOptions, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_GESTURE_PAN_OPTION_FIELDS,
-        "mln_gesture_pan_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_GESTURE_PAN_OPTION_FIELDS, "mln_gesture_pan_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let enabled = unsafe {
-        fields.read(MLN_GESTURE_PAN_OPTION_ENABLED, &raw const (*options).enabled)
-    };
+    let enabled = unsafe { fields.read(MLN_GESTURE_PAN_OPTION_ENABLED, &raw const (*options).enabled) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let glides = unsafe {
-        fields.read(MLN_GESTURE_PAN_OPTION_GLIDES, &raw const (*options).glides)
-    };
+    let glides = unsafe { fields.read(MLN_GESTURE_PAN_OPTION_GLIDES, &raw const (*options).glides) };
     let momentum = if fields.has(MLN_GESTURE_PAN_OPTION_MOMENTUM) {
         // SAFETY: the caller's contract: the options' members are valid.
         let momentum = unsafe { decode_momentum_decay(&raw const (*options).momentum) }?;
@@ -361,11 +275,7 @@ unsafe fn decode_gesture_pan_options(
     } else {
         None
     };
-    Ok(GesturePanOptions {
-        enabled,
-        glides,
-        momentum,
-    })
+    Ok(GesturePanOptions { enabled, glides, momentum })
 }
 
 /// Decodes the `mln_gesture_axis_options` in a caller's struct.
@@ -374,23 +284,14 @@ unsafe fn decode_gesture_pan_options(
 ///
 /// `options` points to a readable `mln_gesture_axis_options`, whose members are valid for the
 /// header's use of them.
-unsafe fn decode_gesture_axis_options(
-    options: *const mln_gesture_axis_options,
-) -> Result<GestureAxisOptions, Error> {
+unsafe fn decode_gesture_axis_options(options: *const mln_gesture_axis_options) -> Result<GestureAxisOptions, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_GESTURE_AXIS_OPTION_FIELDS,
-        "mln_gesture_axis_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_GESTURE_AXIS_OPTION_FIELDS, "mln_gesture_axis_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let enabled = unsafe {
-        fields.read(MLN_GESTURE_AXIS_OPTION_ENABLED, &raw const (*options).enabled)
-    };
+    let enabled = unsafe { fields.read(MLN_GESTURE_AXIS_OPTION_ENABLED, &raw const (*options).enabled) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let glides = unsafe {
-        fields.read(MLN_GESTURE_AXIS_OPTION_GLIDES, &raw const (*options).glides)
-    };
+    let glides = unsafe { fields.read(MLN_GESTURE_AXIS_OPTION_GLIDES, &raw const (*options).glides) };
     let momentum = if fields.has(MLN_GESTURE_AXIS_OPTION_MOMENTUM) {
         // SAFETY: the caller's contract: the options' members are valid.
         let momentum = unsafe { decode_momentum_decay(&raw const (*options).momentum) }?;
@@ -399,9 +300,7 @@ unsafe fn decode_gesture_axis_options(
         None
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let snaps = unsafe {
-        fields.read(MLN_GESTURE_AXIS_OPTION_SNAPS, &raw const (*options).snaps)
-    };
+    let snaps = unsafe { fields.read(MLN_GESTURE_AXIS_OPTION_SNAPS, &raw const (*options).snaps) };
     let snap = if fields.has(MLN_GESTURE_AXIS_OPTION_SNAP) {
         // SAFETY: the caller's contract: the options' members are valid.
         let snap = unsafe { decode_momentum_snap(&raw const (*options).snap) }?;
@@ -417,10 +316,7 @@ unsafe fn decode_gesture_axis_options(
                 buffer::items(
                     (*options).notches,
                     (*options).notch_count,
-                    (
-                        "mln_gesture_axis_options.notches",
-                        "mln_gesture_axis_options.notch_count",
-                    ),
+                    ("mln_gesture_axis_options.notches", "mln_gesture_axis_options.notch_count"),
                 )
             }?;
             let mut list = Vec::with_capacity(items.len());
@@ -434,14 +330,7 @@ unsafe fn decode_gesture_axis_options(
     } else {
         None
     };
-    Ok(GestureAxisOptions {
-        enabled,
-        glides,
-        momentum,
-        snaps,
-        snap,
-        notches,
-    })
+    Ok(GestureAxisOptions { enabled, glides, momentum, snaps, snap, notches })
 }
 
 /// Decodes the `mln_gesture_drag_options` in a caller's struct.
@@ -450,52 +339,28 @@ unsafe fn decode_gesture_axis_options(
 ///
 /// `options` points to a readable `mln_gesture_drag_options`, whose members are valid for the
 /// header's use of them.
-unsafe fn decode_gesture_drag_options(
-    options: *const mln_gesture_drag_options,
-) -> Result<GestureDragOptions, Error> {
+unsafe fn decode_gesture_drag_options(options: *const mln_gesture_drag_options) -> Result<GestureDragOptions, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_GESTURE_DRAG_OPTION_FIELDS,
-        "mln_gesture_drag_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_GESTURE_DRAG_OPTION_FIELDS, "mln_gesture_drag_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pan = unsafe {
-        fields.read(MLN_GESTURE_DRAG_OPTION_PAN, &raw const (*options).pan)
-    };
+    let pan = unsafe { fields.read(MLN_GESTURE_DRAG_OPTION_PAN, &raw const (*options).pan) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let rotate_bearing_per_px = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX,
-                &raw const (*options).rotate_bearing_per_px,
-            )
+        fields.read(MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX, &raw const (*options).rotate_bearing_per_px)
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let rotate_pitch_per_px = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX,
-                &raw const (*options).rotate_pitch_per_px,
-            )
-    };
+    let rotate_pitch_per_px =
+        unsafe { fields.read(MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, &raw const (*options).rotate_pitch_per_px) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let rotate_anchor = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR,
-                &raw const (*options).rotate_anchor,
-            )
-    };
+    let rotate_anchor =
+        unsafe { fields.read(MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR, &raw const (*options).rotate_anchor) };
     Ok(GestureDragOptions {
         pan,
         rotate_bearing_per_px,
         rotate_pitch_per_px,
         rotate_anchor: rotate_anchor
-            .map(|value| abi::enumeration(
-                value,
-                "mln_gesture_drag_options.rotate_anchor",
-            ))
+            .map(|value| abi::enumeration(value, "mln_gesture_drag_options.rotate_anchor"))
             .transpose()?,
     })
 }
@@ -516,53 +381,24 @@ unsafe fn decode_gesture_pinch_options(
         "mln_gesture_pinch_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pan = unsafe {
-        fields.read(MLN_GESTURE_PINCH_OPTION_PAN, &raw const (*options).pan)
-    };
+    let pan = unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_PAN, &raw const (*options).pan) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom = unsafe {
-        fields.read(MLN_GESTURE_PINCH_OPTION_ZOOM, &raw const (*options).zoom)
-    };
+    let zoom = unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_ZOOM, &raw const (*options).zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let rotate = unsafe {
-        fields.read(MLN_GESTURE_PINCH_OPTION_ROTATE, &raw const (*options).rotate)
-    };
+    let rotate = unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_ROTATE, &raw const (*options).rotate) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch = unsafe {
-        fields.read(MLN_GESTURE_PINCH_OPTION_PITCH, &raw const (*options).pitch)
-    };
+    let pitch = unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_PITCH, &raw const (*options).pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let rotate_during_zoom = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM,
-                &raw const (*options).rotate_during_zoom,
-            )
-    };
+    let rotate_during_zoom =
+        unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, &raw const (*options).rotate_during_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom_anchor = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR,
-                &raw const (*options).zoom_anchor,
-            )
-    };
+    let zoom_anchor = unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, &raw const (*options).zoom_anchor) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let rotate_anchor = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR,
-                &raw const (*options).rotate_anchor,
-            )
-    };
+    let rotate_anchor =
+        unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR, &raw const (*options).rotate_anchor) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch_per_px = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX,
-                &raw const (*options).pitch_per_px,
-            )
-    };
+    let pitch_per_px =
+        unsafe { fields.read(MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX, &raw const (*options).pitch_per_px) };
     Ok(GesturePinchOptions {
         pan,
         zoom,
@@ -570,16 +406,10 @@ unsafe fn decode_gesture_pinch_options(
         pitch,
         rotate_during_zoom,
         zoom_anchor: zoom_anchor
-            .map(|value| abi::enumeration(
-                value,
-                "mln_gesture_pinch_options.zoom_anchor",
-            ))
+            .map(|value| abi::enumeration(value, "mln_gesture_pinch_options.zoom_anchor"))
             .transpose()?,
         rotate_anchor: rotate_anchor
-            .map(|value| abi::enumeration(
-                value,
-                "mln_gesture_pinch_options.rotate_anchor",
-            ))
+            .map(|value| abi::enumeration(value, "mln_gesture_pinch_options.rotate_anchor"))
             .transpose()?,
         pitch_per_px,
     })
@@ -601,27 +431,16 @@ unsafe fn decode_gesture_tap_drag_options(
         "mln_gesture_tap_drag_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let enabled = unsafe {
-        fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, &raw const (*options).enabled)
-    };
+    let enabled = unsafe { fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, &raw const (*options).enabled) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom_per_px = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX,
-                &raw const (*options).zoom_per_px,
-            )
-    };
+    let zoom_per_px =
+        unsafe { fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX, &raw const (*options).zoom_per_px) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let anchor = unsafe {
-        fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, &raw const (*options).anchor)
-    };
+    let anchor = unsafe { fields.read(MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, &raw const (*options).anchor) };
     Ok(GestureTapDragOptions {
         enabled,
         zoom_per_px,
-        anchor: anchor
-            .map(|value| abi::enumeration(value, "mln_gesture_tap_drag_options.anchor"))
-            .transpose()?,
+        anchor: anchor.map(|value| abi::enumeration(value, "mln_gesture_tap_drag_options.anchor")).transpose()?,
     })
 }
 
@@ -641,27 +460,16 @@ unsafe fn decode_gesture_tap_zoom_options(
         "mln_gesture_tap_zoom_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let enabled = unsafe {
-        fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, &raw const (*options).enabled)
-    };
+    let enabled = unsafe { fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, &raw const (*options).enabled) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom_levels = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS,
-                &raw const (*options).zoom_levels,
-            )
-    };
+    let zoom_levels =
+        unsafe { fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, &raw const (*options).zoom_levels) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let anchor = unsafe {
-        fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, &raw const (*options).anchor)
-    };
+    let anchor = unsafe { fields.read(MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, &raw const (*options).anchor) };
     Ok(GestureTapZoomOptions {
         enabled,
         zoom_levels,
-        anchor: anchor
-            .map(|value| abi::enumeration(value, "mln_gesture_tap_zoom_options.anchor"))
-            .transpose()?,
+        anchor: anchor.map(|value| abi::enumeration(value, "mln_gesture_tap_zoom_options.anchor")).transpose()?,
     })
 }
 
@@ -681,21 +489,11 @@ unsafe fn decode_gesture_box_zoom_options(
         "mln_gesture_box_zoom_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let enabled = unsafe {
-        fields.read(MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, &raw const (*options).enabled)
-    };
+    let enabled = unsafe { fields.read(MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, &raw const (*options).enabled) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_ms = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS,
-                &raw const (*options).duration_ms,
-            )
-    };
-    Ok(GestureBoxZoomOptions {
-        enabled,
-        duration_ms,
-    })
+    let duration_ms =
+        unsafe { fields.read(MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS, &raw const (*options).duration_ms) };
+    Ok(GestureBoxZoomOptions { enabled, duration_ms })
 }
 
 /// Decodes the `mln_gesture_delta_options` in a caller's struct.
@@ -714,30 +512,14 @@ unsafe fn decode_gesture_delta_options(
         "mln_gesture_delta_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let step_duration_ms = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS,
-                &raw const (*options).step_duration_ms,
-            )
-    };
+    let step_duration_ms =
+        unsafe { fields.read(MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, &raw const (*options).step_duration_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_step_zoom = unsafe {
-        fields
-            .read(
-                MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
-                &raw const (*options).max_step_zoom,
-            )
-    };
+    let max_step_zoom =
+        unsafe { fields.read(MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM, &raw const (*options).max_step_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let idle_ms = unsafe {
-        fields.read(MLN_GESTURE_DELTA_OPTION_IDLE_MS, &raw const (*options).idle_ms)
-    };
-    Ok(GestureDeltaOptions {
-        step_duration_ms,
-        max_step_zoom,
-        idle_ms,
-    })
+    let idle_ms = unsafe { fields.read(MLN_GESTURE_DELTA_OPTION_IDLE_MS, &raw const (*options).idle_ms) };
+    Ok(GestureDeltaOptions { step_duration_ms, max_step_zoom, idle_ms })
 }
 
 /// Decodes the `mln_momentum_decay` in a caller's struct.
@@ -746,67 +528,33 @@ unsafe fn decode_gesture_delta_options(
 ///
 /// `decay` points to a readable `mln_momentum_decay`, whose members are valid for the header's use
 /// of them.
-unsafe fn decode_momentum_decay(
-    decay: *const mln_momentum_decay,
-) -> Result<MomentumDecay, Error> {
+unsafe fn decode_momentum_decay(decay: *const mln_momentum_decay) -> Result<MomentumDecay, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*decay).fields },
-        KNOWN_MOMENTUM_DECAY_FIELDS,
-        "mln_momentum_decay.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*decay).fields }, KNOWN_MOMENTUM_DECAY_FIELDS, "mln_momentum_decay.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let model = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_MODEL, &raw const (*decay).model)
-    };
+    let model = unsafe { fields.read(MLN_MOMENTUM_DECAY_MODEL, &raw const (*decay).model) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let half_life_ms = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_HALF_LIFE_MS, &raw const (*decay).half_life_ms)
-    };
+    let half_life_ms = unsafe { fields.read(MLN_MOMENTUM_DECAY_HALF_LIFE_MS, &raw const (*decay).half_life_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let stop_speed = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_STOP_SPEED, &raw const (*decay).stop_speed)
-    };
+    let stop_speed = unsafe { fields.read(MLN_MOMENTUM_DECAY_STOP_SPEED, &raw const (*decay).stop_speed) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let reference_speed = unsafe {
-        fields
-            .read(
-                MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
-                &raw const (*decay).reference_speed,
-            )
-    };
+    let reference_speed =
+        unsafe { fields.read(MLN_MOMENTUM_DECAY_REFERENCE_SPEED, &raw const (*decay).reference_speed) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_ms = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_DURATION_MS, &raw const (*decay).duration_ms)
-    };
+    let duration_ms = unsafe { fields.read(MLN_MOMENTUM_DECAY_DURATION_MS, &raw const (*decay).duration_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_exponent = unsafe {
-        fields
-            .read(
-                MLN_MOMENTUM_DECAY_DURATION_EXPONENT,
-                &raw const (*decay).duration_exponent,
-            )
-    };
+    let duration_exponent =
+        unsafe { fields.read(MLN_MOMENTUM_DECAY_DURATION_EXPONENT, &raw const (*decay).duration_exponent) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let easing = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_EASING, &raw const (*decay).easing)
-    };
+    let easing = unsafe { fields.read(MLN_MOMENTUM_DECAY_EASING, &raw const (*decay).easing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_speed = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_MIN_SPEED, &raw const (*decay).min_speed)
-    };
+    let min_speed = unsafe { fields.read(MLN_MOMENTUM_DECAY_MIN_SPEED, &raw const (*decay).min_speed) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_speed = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_MAX_SPEED, &raw const (*decay).max_speed)
-    };
+    let max_speed = unsafe { fields.read(MLN_MOMENTUM_DECAY_MAX_SPEED, &raw const (*decay).max_speed) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_distance = unsafe {
-        fields.read(MLN_MOMENTUM_DECAY_MAX_DISTANCE, &raw const (*decay).max_distance)
-    };
+    let max_distance = unsafe { fields.read(MLN_MOMENTUM_DECAY_MAX_DISTANCE, &raw const (*decay).max_distance) };
     Ok(MomentumDecay {
-        model: model
-            .map(|value| abi::enumeration(value, "mln_momentum_decay.model"))
-            .transpose()?,
+        model: model.map(|value| abi::enumeration(value, "mln_momentum_decay.model")).transpose()?,
         half_life_ms,
         stop_speed,
         reference_speed,
@@ -825,37 +573,18 @@ unsafe fn decode_momentum_decay(
 ///
 /// `snap` points to a readable `mln_momentum_snap`, whose members are valid for the header's use of
 /// them.
-unsafe fn decode_momentum_snap(
-    snap: *const mln_momentum_snap,
-) -> Result<MomentumSnap, Error> {
+unsafe fn decode_momentum_snap(snap: *const mln_momentum_snap) -> Result<MomentumSnap, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*snap).fields },
-        KNOWN_MOMENTUM_SNAP_FIELDS,
-        "mln_momentum_snap.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*snap).fields }, KNOWN_MOMENTUM_SNAP_FIELDS, "mln_momentum_snap.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let spacing = unsafe {
-        fields.read(MLN_MOMENTUM_SNAP_SPACING, &raw const (*snap).spacing)
-    };
+    let spacing = unsafe { fields.read(MLN_MOMENTUM_SNAP_SPACING, &raw const (*snap).spacing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let offset = unsafe {
-        fields.read(MLN_MOMENTUM_SNAP_OFFSET, &raw const (*snap).offset)
-    };
+    let offset = unsafe { fields.read(MLN_MOMENTUM_SNAP_OFFSET, &raw const (*snap).offset) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let tolerance = unsafe {
-        fields.read(MLN_MOMENTUM_SNAP_TOLERANCE, &raw const (*snap).tolerance)
-    };
+    let tolerance = unsafe { fields.read(MLN_MOMENTUM_SNAP_TOLERANCE, &raw const (*snap).tolerance) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_ms = unsafe {
-        fields.read(MLN_MOMENTUM_SNAP_DURATION_MS, &raw const (*snap).duration_ms)
-    };
-    Ok(MomentumSnap {
-        spacing,
-        offset,
-        tolerance,
-        duration_ms,
-    })
+    let duration_ms = unsafe { fields.read(MLN_MOMENTUM_SNAP_DURATION_MS, &raw const (*snap).duration_ms) };
+    Ok(MomentumSnap { spacing, offset, tolerance, duration_ms })
 }
 
 /// Reads a caller's `mln_gesture_input`: the variant that its kind names.
@@ -865,9 +594,7 @@ unsafe fn decode_momentum_snap(
 /// `input` is null or points to a readable `mln_gesture_input` of the size it declares, whose kind
 /// names the member of its data that is initialized, with views and arrays that are valid for the
 /// header's use of them.
-pub(crate) unsafe fn read_gesture_input(
-    input: *const mln_gesture_input,
-) -> Result<GestureInput, Error> {
+pub(crate) unsafe fn read_gesture_input(input: *const mln_gesture_input) -> Result<GestureInput, Error> {
     // SAFETY: the caller's contract.
     let input = unsafe { abi::read_sized(input) }?;
     match input.kind {
@@ -922,42 +649,21 @@ pub(crate) unsafe fn read_gesture_input(
 }
 
 /// Decodes a caller's `mln_gesture_pointer_down`.
-fn decode_gesture_pointer_down(
-    value: mln_gesture_pointer_down,
-) -> Result<GesturePointerDown, Error> {
+fn decode_gesture_pointer_down(value: mln_gesture_pointer_down) -> Result<GesturePointerDown, Error> {
     let kind = abi::enumeration(value.kind, "mln_gesture_pointer_down.kind")?;
-    let drag_action = abi::enumeration(
-        value.drag_action,
-        "mln_gesture_pointer_down.drag_action",
-    )?;
-    let flags = GesturePointerFlags::from_bits(
-        value.flags,
-        "mln_gesture_pointer_down.flags",
-    )?;
-    Ok(GesturePointerDown {
-        id: value.id,
-        kind,
-        position: decode_screen_point(value.position),
-        drag_action,
-        flags,
-    })
+    let drag_action = abi::enumeration(value.drag_action, "mln_gesture_pointer_down.drag_action")?;
+    let flags = GesturePointerFlags::from_bits(value.flags, "mln_gesture_pointer_down.flags")?;
+    Ok(GesturePointerDown { id: value.id, kind, position: decode_screen_point(value.position), drag_action, flags })
 }
 
 /// Decodes a caller's `mln_gesture_pointer`.
 fn decode_gesture_pointer(value: mln_gesture_pointer) -> GesturePointer {
-    GesturePointer {
-        id: value.id,
-        position: decode_screen_point(value.position),
-    }
+    GesturePointer { id: value.id, position: decode_screen_point(value.position) }
 }
 
 /// Decodes a caller's `mln_gesture_delta`.
 fn decode_gesture_delta(value: mln_gesture_delta) -> Result<GestureDelta, Error> {
-    let fields = Fields::new(
-        value.fields,
-        KNOWN_GESTURE_DELTA_FIELDS,
-        "mln_gesture_delta.fields",
-    )?;
+    let fields = Fields::new(value.fields, KNOWN_GESTURE_DELTA_FIELDS, "mln_gesture_delta.fields")?;
     let anchor = fields.get(MLN_GESTURE_DELTA_ANCHOR, value.anchor);
     Ok(GestureDelta {
         anchor: anchor.map(decode_screen_point),
@@ -970,49 +676,26 @@ fn decode_gesture_delta(value: mln_gesture_delta) -> Result<GestureDelta, Error>
 }
 
 /// Decodes a caller's `mln_gesture_delta_end`.
-fn decode_gesture_delta_end(
-    value: mln_gesture_delta_end,
-) -> Result<GestureDeltaEnd, Error> {
-    let fields = Fields::new(
-        value.fields,
-        KNOWN_GESTURE_DELTA_END_FIELDS,
-        "mln_gesture_delta_end.fields",
-    )?;
+fn decode_gesture_delta_end(value: mln_gesture_delta_end) -> Result<GestureDeltaEnd, Error> {
+    let fields = Fields::new(value.fields, KNOWN_GESTURE_DELTA_END_FIELDS, "mln_gesture_delta_end.fields")?;
     let fling = fields.get(MLN_GESTURE_DELTA_END_FLING, value.fling);
-    Ok(GestureDeltaEnd {
-        fling: fling.map(decode_gesture_fling).transpose()?,
-    })
+    Ok(GestureDeltaEnd { fling: fling.map(decode_gesture_fling).transpose()? })
 }
 
 /// Decodes a caller's `mln_gesture_drag_decision`.
-fn decode_gesture_drag_decision(
-    value: mln_gesture_drag_decision,
-) -> Result<GestureDragDecision, Error> {
-    let drag_action = abi::enumeration(
-        value.drag_action,
-        "mln_gesture_drag_decision.drag_action",
-    )?;
-    Ok(GestureDragDecision {
-        id: value.id,
-        drag_action,
-    })
+fn decode_gesture_drag_decision(value: mln_gesture_drag_decision) -> Result<GestureDragDecision, Error> {
+    let drag_action = abi::enumeration(value.drag_action, "mln_gesture_drag_decision.drag_action")?;
+    Ok(GestureDragDecision { id: value.id, drag_action })
 }
 
 /// Decodes a caller's `mln_screen_point`.
 fn decode_screen_point(value: mln_screen_point) -> ScreenPoint {
-    ScreenPoint {
-        x: value.x,
-        y: value.y,
-    }
+    ScreenPoint { x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_gesture_fling`.
 fn decode_gesture_fling(value: mln_gesture_fling) -> Result<GestureFling, Error> {
-    let fields = Fields::new(
-        value.fields,
-        KNOWN_GESTURE_FLING_FIELDS,
-        "mln_gesture_fling.fields",
-    )?;
+    let fields = Fields::new(value.fields, KNOWN_GESTURE_FLING_FIELDS, "mln_gesture_fling.fields")?;
     let anchor = fields.get(MLN_GESTURE_FLING_ANCHOR, value.anchor);
     Ok(GestureFling {
         anchor: anchor.map(decode_screen_point),
@@ -1025,21 +708,12 @@ fn decode_gesture_fling(value: mln_gesture_fling) -> Result<GestureFling, Error>
 
 /// Decodes a caller's `mln_gesture_notch`.
 fn decode_gesture_notch(value: mln_gesture_notch) -> GestureNotch {
-    GestureNotch {
-        spacing: value.spacing,
-        offset: value.offset,
-        kind: value.kind,
-    }
+    GestureNotch { spacing: value.spacing, offset: value.offset, kind: value.kind }
 }
 
 /// Decodes a caller's `mln_unit_bezier`.
 fn decode_unit_bezier(value: mln_unit_bezier) -> UnitBezier {
-    UnitBezier {
-        x1: value.x1,
-        y1: value.y1,
-        x2: value.x2,
-        y2: value.y2,
-    }
+    UnitBezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
 }
 
 /// Encodes a `mln_gesture_result` for the caller. Its `size` stays the caller's, as
@@ -1066,10 +740,8 @@ fn encode_gesture_result(value: GestureResult) -> mln_gesture_result {
         box_zoom: if let Some(value) = value.box_zoom {
             encode_screen_box(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         events,
         event_count,
@@ -1079,10 +751,7 @@ fn encode_gesture_result(value: GestureResult) -> mln_gesture_result {
 
 /// Encodes a `mln_screen_box` for the caller.
 fn encode_screen_box(value: ScreenBox) -> mln_screen_box {
-    mln_screen_box {
-        min: encode_screen_point(value.min),
-        max: encode_screen_point(value.max),
-    }
+    mln_screen_box { min: encode_screen_point(value.min), max: encode_screen_point(value.max) }
 }
 
 /// Encodes a `mln_gesture_event` for the caller.
@@ -1170,27 +839,17 @@ fn encode_gesture_event(value: GestureEvent) -> mln_gesture_event {
 
 /// Encodes a `mln_screen_point` for the caller.
 fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
-    mln_screen_point {
-        x: value.x,
-        y: value.y,
-    }
+    mln_screen_point { x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_gesture_tap` for the caller.
 fn encode_gesture_tap(value: GestureTap) -> mln_gesture_tap {
-    mln_gesture_tap {
-        id: value.id,
-        position: encode_screen_point(value.position),
-    }
+    mln_gesture_tap { id: value.id, position: encode_screen_point(value.position) }
 }
 
 /// Encodes a `mln_gesture_notch_event` for the caller.
 fn encode_gesture_notch_event(value: GestureNotchEvent) -> mln_gesture_notch_event {
-    mln_gesture_notch_event {
-        axis: value.axis.value(),
-        kind: value.kind,
-        value: value.value,
-    }
+    mln_gesture_notch_event { axis: value.axis.value(), kind: value.kind, value: value.value }
 }
 
 /// Encodes a `mln_gesture_drag_pending` for the caller.
@@ -1206,14 +865,10 @@ fn encode_gesture_drag_pending(value: GestureDragPending) -> mln_gesture_drag_pe
 /// which the surface keeps it within.
 fn check_gesture_result(value: &GestureResult) -> Result<(), Error> {
     if value.events.len() > MLN_GESTURE_RESULT_EVENT_CAPACITY as usize {
-        return Err(
-            Error::failed(
-                format!(
-                    "mln_gesture_result.events holds {} items, more than its capacity, MLN_GESTURE_RESULT_EVENT_CAPACITY",
-                    value.events.len()
-                ),
-            ),
-        );
+        return Err(Error::failed(format!(
+            "mln_gesture_result.events holds {} items, more than its capacity, MLN_GESTURE_RESULT_EVENT_CAPACITY",
+            value.events.len()
+        )));
     }
     Ok(())
 }
@@ -1232,9 +887,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_create(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let out_recognizer = unsafe {
-            handles::out_handle(out_recognizer, "out_recognizer")
-        }?;
+        let out_recognizer = unsafe { handles::out_handle(out_recognizer, "out_recognizer") }?;
         let map = handles::resolve::<Map>(map)?;
         // SAFETY: the caller's contract.
         let options = unsafe { read_gesture_options(options) }?;
@@ -1323,8 +976,6 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_tick(
 
 /// Releases a `mln_gesture_recognizer`.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_gesture_recognizer_release(
-    recognizer: mln_gesture_recognizer,
-) {
+pub(crate) extern "C" fn mln_gesture_recognizer_release(recognizer: mln_gesture_recognizer) {
     catch_and_log(|| drop(handles::remove::<GestureRecognizer>(recognizer)));
 }

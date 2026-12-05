@@ -16,36 +16,19 @@ pub(crate) fn log_severity_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an integer of `LogSeverities`'s bits.
-pub(crate) fn decode_log_severities(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::logging::LogSeverities> {
+pub(crate) fn decode_log_severities(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::logging::LogSeverities> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::logging::LogSeverities::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::logging::LogSeverities::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::logging::LogSeverities::from_bits_truncate)
 }
 
 /// A `LogCallback` that queues each call as a `LogMessage` of its stream.
 pub(crate) struct LogCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::logging::LogCallback for LogCallbackStream {
-    fn log(
-        &self,
-        severity: api::logging::LogSeverity,
-        code: Option<i64>,
-        message: &str,
-    ) {
+    fn log(&self, severity: api::logging::LogSeverity, code: Option<i64>, message: &str) {
         if self.0.is_open() {
-            self.0
-                .send(
-                    api::logging::LogMessage {
-                        severity,
-                        code,
-                        message: message.to_owned(),
-                    },
-                    encode_log_message,
-                );
+            self.0.send(api::logging::LogMessage { severity, code, message: message.to_owned() }, encode_log_message);
         }
     }
 }
@@ -57,10 +40,7 @@ pub(crate) fn log_message_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value` as an instance of `LogMessage`.
-pub(crate) fn encode_log_message(
-    py: Python<'_>,
-    value: api::logging::LogMessage,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_log_message(py: Python<'_>, value: api::logging::LogMessage) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_enumeration(log_severity_class(py)?, value.severity)?,
         runtime::value::encode_optional(py, value.code, runtime::value::encode)?,
@@ -86,26 +66,11 @@ pub(crate) fn encode_log_message(
 ///     names unknown bits.
 #[pyfunction]
 #[pyo3(signature = (*, platform_severities))]
-fn messages<'py>(
-    py: Python<'py>,
-    platform_severities: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let platform_severities = decode_log_severities(
-        platform_severities,
-        Name::Arg("platform_severities"),
-    )?;
-    let (sender, stream) = runtime::stream::channel(
-        1024,
-        runtime::stream::Overflow::DropOldest,
-    );
-    let param_handler = api::logging::LogHandler {
-        callback: Box::new(LogCallbackStream(sender)),
-        platform_severities,
-    };
-    runtime::call(
-        py,
-        move || runtime::stream::register(|| api::logging::set_callback(param_handler)),
-    )?;
+fn messages<'py>(py: Python<'py>, platform_severities: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let platform_severities = decode_log_severities(platform_severities, Name::Arg("platform_severities"))?;
+    let (sender, stream) = runtime::stream::channel(1024, runtime::stream::Overflow::DropOldest);
+    let param_handler = api::logging::LogHandler { callback: Box::new(LogCallbackStream(sender)), platform_severities };
+    runtime::call(py, move || runtime::stream::register(|| api::logging::set_callback(param_handler)))?;
     let stream = stream.revoked_by(api::logging::reset);
     Ok(Bound::new(py, stream)?.into_any())
 }
@@ -114,13 +79,10 @@ fn messages<'py>(
 #[pyfunction]
 #[pyo3(signature = ())]
 fn reset(py: Python<'_>) -> PyResult<()> {
-    runtime::call(
-        py,
-        move || {
-            api::logging::reset();
-            Ok(())
-        },
-    )
+    runtime::call(py, move || {
+        api::logging::reset();
+        Ok(())
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

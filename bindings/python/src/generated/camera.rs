@@ -10,17 +10,13 @@ use pyo3::types::{PyTuple, PyType};
 use crate::runtime::{self, Name};
 
 /// The class `mln.camera.CameraTransitionOutcome`.
-pub(crate) fn camera_transition_outcome_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn camera_transition_outcome_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.camera", "CameraTransitionOutcome")
 }
 
 /// The class `mln.camera.CameraTransitionEnd`.
-pub(crate) fn camera_transition_end_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn camera_transition_end_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.camera", "CameraTransitionEnd")
 }
@@ -31,10 +27,7 @@ pub(crate) fn encode_camera_transition_end(
     value: api::camera::CameraTransitionEnd,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            camera_transition_outcome_class(py)?,
-            value.outcome,
-        )?,
+        runtime::value::encode_enumeration(camera_transition_outcome_class(py)?, value.outcome)?,
         runtime::value::encode(py, value.generation)?,
     ];
     camera_transition_end_class(py)?.call1(PyTuple::new(py, fields)?)
@@ -51,10 +44,8 @@ pub(crate) fn encode_camera_query_result(
     py: Python<'_>,
     value: api::camera::CameraQueryResult,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.generation)?,
-        crate::generated::map::encode_camera(py, value.camera)?,
-    ];
+    let fields =
+        [runtime::value::encode(py, value.generation)?, crate::generated::map::encode_camera(py, value.camera)?];
     camera_query_result_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -78,14 +69,8 @@ fn for_tile<'py>(
     tile: &Bound<'py, PyAny>,
     logical_size: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let tile = crate::generated::style::decode_canonical_tile_id(
-        tile,
-        Name::Arg("tile"),
-    )?;
-    let logical_size = crate::generated::map::decode_logical_size(
-        logical_size,
-        Name::Arg("logical_size"),
-    )?;
+    let tile = crate::generated::style::decode_canonical_tile_id(tile, Name::Arg("tile"))?;
+    let logical_size = crate::generated::map::decode_logical_size(logical_size, Name::Arg("logical_size"))?;
     let result = runtime::call(py, move || api::camera::for_tile(tile, logical_size))?;
     crate::generated::map::encode_camera_options(py, result)
 }

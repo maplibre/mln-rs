@@ -16,14 +16,10 @@ pub(crate) fn log_severity_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an integer of `LogSeverities`'s bits.
-pub(crate) fn decode_log_severities(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::logging::LogSeverities> {
+pub(crate) fn decode_log_severities(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::logging::LogSeverities> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::logging::LogSeverities::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::logging::LogSeverities::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::logging::LogSeverities::from_bits_truncate)
 }
 
 /// The class `mln.log.LogEvent`.
@@ -44,16 +40,10 @@ impl api::logging::LogCallback for LogCallbackStream {
         message: &str,
     ) {
         if self.0.is_open() {
-            self.0
-                .send(
-                    api::logging::LogMessage {
-                        severity,
-                        event,
-                        code,
-                        message: message.to_owned(),
-                    },
-                    encode_log_message,
-                );
+            self.0.send(
+                api::logging::LogMessage { severity, event, code, message: message.to_owned() },
+                encode_log_message,
+            );
         }
     }
 }
@@ -65,10 +55,7 @@ pub(crate) fn log_message_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value` as an instance of `LogMessage`.
-pub(crate) fn encode_log_message(
-    py: Python<'_>,
-    value: api::logging::LogMessage,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_log_message(py: Python<'_>, value: api::logging::LogMessage) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_enumeration(log_severity_class(py)?, value.severity)?,
         runtime::value::encode_enumeration(log_event_class(py)?, value.event)?,
@@ -96,29 +83,16 @@ pub(crate) fn encode_log_message(
 ///     handler never receives them. An empty set sends the handler's messages nowhere else.
 #[pyfunction]
 #[pyo3(signature = (*, platform_severities))]
-fn messages<'py>(
-    py: Python<'py>,
-    platform_severities: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let platform_severities = decode_log_severities(
-        platform_severities,
-        Name::Arg("platform_severities"),
-    )?;
-    let (sender, stream) = runtime::stream::channel(
-        1024,
-        runtime::stream::Overflow::DropOldest,
-    );
-    let param_handler = api::logging::LogHandler {
-        callback: Box::new(LogCallbackStream(sender)),
-        platform_severities,
-    };
-    runtime::call(
-        py,
-        move || runtime::stream::register(|| {
+fn messages<'py>(py: Python<'py>, platform_severities: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let platform_severities = decode_log_severities(platform_severities, Name::Arg("platform_severities"))?;
+    let (sender, stream) = runtime::stream::channel(1024, runtime::stream::Overflow::DropOldest);
+    let param_handler = api::logging::LogHandler { callback: Box::new(LogCallbackStream(sender)), platform_severities };
+    runtime::call(py, move || {
+        runtime::stream::register(|| {
             api::logging::set_callback(param_handler);
             Ok(())
-        }),
-    )?;
+        })
+    })?;
     let stream = stream.revoked_by(api::logging::clear_callback);
     Ok(Bound::new(py, stream)?.into_any())
 }
@@ -127,13 +101,10 @@ fn messages<'py>(
 #[pyfunction]
 #[pyo3(signature = ())]
 fn clear_callback(py: Python<'_>) -> PyResult<()> {
-    runtime::call(
-        py,
-        move || {
-            api::logging::clear_callback();
-            Ok(())
-        },
-    )
+    runtime::call(py, move || {
+        api::logging::clear_callback();
+        Ok(())
+    })
 }
 
 /// Selects the severities that the library logs on a background thread.
@@ -142,18 +113,12 @@ fn clear_callback(py: Python<'_>) -> PyResult<()> {
 /// runtime in the process.
 #[pyfunction]
 #[pyo3(signature = (mask))]
-fn set_async_severity_mask<'py>(
-    py: Python<'py>,
-    mask: &Bound<'py, PyAny>,
-) -> PyResult<()> {
+fn set_async_severity_mask<'py>(py: Python<'py>, mask: &Bound<'py, PyAny>) -> PyResult<()> {
     let mask = decode_log_severities(mask, Name::Arg("mask"))?;
-    runtime::call(
-        py,
-        move || {
-            api::logging::set_async_severity_mask(mask);
-            Ok(())
-        },
-    )
+    runtime::call(py, move || {
+        api::logging::set_async_severity_mask(mask);
+        Ok(())
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

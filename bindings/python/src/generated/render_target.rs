@@ -20,10 +20,7 @@ pub(crate) fn encode_physical_size(
     py: Python<'_>,
     value: api::render_target::PhysicalSize,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.width)?,
-        runtime::value::encode(py, value.height)?,
-    ];
+    let fields = [runtime::value::encode(py, value.width)?, runtime::value::encode(py, value.height)?];
     physical_size_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -46,9 +43,7 @@ pub(crate) fn render_driver_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, Py
 }
 
 /// The class `mln.render_target.RenderSessionCapabilityFlags`.
-pub(crate) fn render_session_capability_flags_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_session_capability_flags_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "RenderSessionCapabilityFlags")
 }
@@ -66,9 +61,7 @@ pub(crate) fn gpu_sync_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// The class `mln.render_target.RenderSessionCapabilities`.
-pub(crate) fn render_session_capabilities_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_session_capabilities_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "RenderSessionCapabilities")
 }
@@ -82,15 +75,9 @@ pub(crate) fn encode_render_session_capabilities(
         runtime::value::encode_enumeration(render_driver_kind_class(py)?, value.driver)?,
         runtime::value::encode(py, value.texture_ring_depth)?,
         render_session_capability_flags_class(py)?.call1((value.flags.bits(),))?,
-        runtime::value::encode_enumeration(
-            gpu_sync_kind_class(py)?,
-            value.producer_sync_kind,
-        )?,
+        runtime::value::encode_enumeration(gpu_sync_kind_class(py)?, value.producer_sync_kind)?,
         gpu_sync_kinds_class(py)?.call1((value.consumer_sync_kinds.bits(),))?,
-        runtime::value::encode_enumeration(
-            gpu_export_kind_class(py)?,
-            value.export_kind,
-        )?,
+        runtime::value::encode_enumeration(gpu_export_kind_class(py)?, value.export_kind)?,
     ];
     render_session_capabilities_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -102,10 +89,7 @@ pub(crate) fn gpu_sync_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `GpuSync`.
-pub(crate) fn encode_gpu_sync(
-    py: Python<'_>,
-    value: api::render_target::GpuSync,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_gpu_sync(py: Python<'_>, value: api::render_target::GpuSync) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_enumeration(gpu_sync_kind_class(py)?, value.kind)?,
         runtime::value::encode(py, value.handle)?,
@@ -115,9 +99,7 @@ pub(crate) fn encode_gpu_sync(
 }
 
 /// The class `mln.render_target.DepthStencilFormats`.
-pub(crate) fn depth_stencil_formats_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn depth_stencil_formats_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "DepthStencilFormats")
 }
@@ -129,17 +111,13 @@ pub(crate) fn render_target_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, P
 }
 
 /// The class `mln.render_target.OpenGlContextProviders`.
-pub(crate) fn open_gl_context_providers_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn open_gl_context_providers_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "OpenGlContextProviders")
 }
 
 /// The class `mln.render_target.WglContextDescriptor`.
-pub(crate) fn wgl_context_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn wgl_context_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "WglContextDescriptor")
 }
@@ -159,17 +137,14 @@ pub(crate) fn decode_wgl_context_descriptor(
             &runtime::value::field(value, "share_context")?,
             name.field("share_context"),
         )?,
-        get_proc_address: runtime::value::optional(
-            &runtime::value::field(value, "get_proc_address")?,
-            |value| runtime::value::native_pointer(value, name.field("get_proc_address")),
-        )?,
+        get_proc_address: runtime::value::optional(&runtime::value::field(value, "get_proc_address")?, |value| {
+            runtime::value::native_pointer(value, name.field("get_proc_address"))
+        })?,
     })
 }
 
 /// The class `mln.render_target.EglContextDescriptor`.
-pub(crate) fn egl_context_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn egl_context_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "EglContextDescriptor")
 }
@@ -181,29 +156,20 @@ pub(crate) fn decode_egl_context_descriptor(
 ) -> PyResult<api::render_target::EglContextDescriptor> {
     runtime::value::instance(value, egl_context_descriptor_class(value.py())?, name)?;
     Ok(api::render_target::EglContextDescriptor {
-        display: runtime::value::native_pointer(
-            &runtime::value::field(value, "display")?,
-            name.field("display"),
-        )?,
-        config: runtime::value::native_pointer(
-            &runtime::value::field(value, "config")?,
-            name.field("config"),
-        )?,
+        display: runtime::value::native_pointer(&runtime::value::field(value, "display")?, name.field("display"))?,
+        config: runtime::value::native_pointer(&runtime::value::field(value, "config")?, name.field("config"))?,
         share_context: runtime::value::native_pointer(
             &runtime::value::field(value, "share_context")?,
             name.field("share_context"),
         )?,
-        get_proc_address: runtime::value::optional(
-            &runtime::value::field(value, "get_proc_address")?,
-            |value| runtime::value::native_pointer(value, name.field("get_proc_address")),
-        )?,
+        get_proc_address: runtime::value::optional(&runtime::value::field(value, "get_proc_address")?, |value| {
+            runtime::value::native_pointer(value, name.field("get_proc_address"))
+        })?,
     })
 }
 
 /// The class `mln.render_target.WebGlContextDescriptor`.
-pub(crate) fn web_gl_context_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn web_gl_context_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "WebGlContextDescriptor")
 }
@@ -215,10 +181,7 @@ pub(crate) fn decode_web_gl_context_descriptor(
 ) -> PyResult<api::render_target::WebGlContextDescriptor> {
     runtime::value::instance(value, web_gl_context_descriptor_class(value.py())?, name)?;
     Ok(api::render_target::WebGlContextDescriptor {
-        context: runtime::value::web_object(
-            &runtime::value::field(value, "context")?,
-            name.field("context"),
-        )?,
+        context: runtime::value::web_object(&runtime::value::field(value, "context")?, name.field("context"))?,
     })
 }
 
@@ -229,27 +192,15 @@ pub(crate) fn decode_open_gl_context_descriptor(
 ) -> PyResult<api::render_target::OpenGlContextDescriptor> {
     let py = value.py();
     if value.is_instance(wgl_context_descriptor_class(py)?)? {
-        return Ok(
-            api::render_target::OpenGlContextDescriptor::Wgl(
-                decode_wgl_context_descriptor(value, name)?,
-            ),
-        );
+        return Ok(api::render_target::OpenGlContextDescriptor::Wgl(decode_wgl_context_descriptor(value, name)?));
     }
 
     if value.is_instance(egl_context_descriptor_class(py)?)? {
-        return Ok(
-            api::render_target::OpenGlContextDescriptor::Egl(
-                decode_egl_context_descriptor(value, name)?,
-            ),
-        );
+        return Ok(api::render_target::OpenGlContextDescriptor::Egl(decode_egl_context_descriptor(value, name)?));
     }
 
     if value.is_instance(web_gl_context_descriptor_class(py)?)? {
-        return Ok(
-            api::render_target::OpenGlContextDescriptor::WebGl(
-                decode_web_gl_context_descriptor(value, name)?,
-            ),
-        );
+        return Ok(api::render_target::OpenGlContextDescriptor::WebGl(decode_web_gl_context_descriptor(value, name)?));
     }
 
     Err(runtime::value::type_error(value, name, "a OpenGlContextDescriptor"))
@@ -277,14 +228,8 @@ pub(crate) fn gpu_export_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 ///     or when the scaled size doesn't fit in 32 bits.
 #[pyfunction]
 #[pyo3(signature = (extent))]
-fn physical_size<'py>(
-    py: Python<'py>,
-    extent: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let extent = crate::generated::map::decode_logical_extent(
-        extent,
-        Name::Arg("extent"),
-    )?;
+fn physical_size<'py>(py: Python<'py>, extent: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let extent = crate::generated::map::decode_logical_extent(extent, Name::Arg("extent"))?;
     let result = runtime::call(py, move || api::render_target::physical_size(extent))?;
     encode_physical_size(py, result)
 }
@@ -294,10 +239,7 @@ fn physical_size<'py>(
 #[pyfunction]
 #[pyo3(signature = ())]
 fn supported_render_backends(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    let result = runtime::call(
-        py,
-        move || Ok(api::render_target::supported_render_backends()),
-    )?;
+    let result = runtime::call(py, move || Ok(api::render_target::supported_render_backends()))?;
     render_backends_class(py)?.call1((result.bits(),))
 }
 
@@ -305,10 +247,7 @@ fn supported_render_backends(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 #[pyfunction]
 #[pyo3(signature = ())]
 fn open_gl_supported_context_providers(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    let result = runtime::call(
-        py,
-        move || Ok(api::render_target::open_gl_supported_context_providers()),
-    )?;
+    let result = runtime::call(py, move || Ok(api::render_target::open_gl_supported_context_providers()))?;
     open_gl_context_providers_class(py)?.call1((result.bits(),))
 }
 
@@ -317,7 +256,6 @@ pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.render_target")?;
     module.add_function(wrap_pyfunction!(physical_size, &module)?)?;
     module.add_function(wrap_pyfunction!(supported_render_backends, &module)?)?;
-    module
-        .add_function(wrap_pyfunction!(open_gl_supported_context_providers, &module)?)?;
+    module.add_function(wrap_pyfunction!(open_gl_supported_context_providers, &module)?)?;
     parent.add("render_target", module)
 }

@@ -22,14 +22,8 @@ pub(crate) fn decode_canonical_tile_id(
 ) -> PyResult<api::style::CanonicalTileId> {
     runtime::value::instance(value, canonical_tile_id_class(value.py())?, name)?;
     Ok(api::style::CanonicalTileId {
-        z: runtime::value::extract(
-            &runtime::value::field(value, "z")?,
-            name.field("z"),
-        )?,
-        x: runtime::value::extract(
-            &runtime::value::field(value, "x")?,
-            name.field("x"),
-        )?,
+        z: runtime::value::extract(&runtime::value::field(value, "z")?, name.field("z"))?,
+        x: runtime::value::extract(&runtime::value::field(value, "x")?, name.field("x"))?,
         y: runtime::value::extract(&runtime::value::field(value, "y")?, name.field("y"))?,
     })
 }
@@ -60,17 +54,13 @@ pub(crate) fn style_tile_scheme_class(py: Python<'_>) -> PyResult<&Bound<'_, PyT
 }
 
 /// The class `mln.style.StyleVectorTileEncoding`.
-pub(crate) fn style_vector_tile_encoding_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_vector_tile_encoding_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleVectorTileEncoding")
 }
 
 /// The class `mln.style.StyleRasterDemEncoding`.
-pub(crate) fn style_raster_dem_encoding_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_raster_dem_encoding_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleRasterDemEncoding")
 }
@@ -82,32 +72,17 @@ pub(crate) fn image_stretch_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `ImageStretch`.
-pub(crate) fn decode_image_stretch(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::style::ImageStretch> {
+pub(crate) fn decode_image_stretch(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::style::ImageStretch> {
     runtime::value::instance(value, image_stretch_class(value.py())?, name)?;
     Ok(api::style::ImageStretch {
-        from: runtime::value::extract(
-            &runtime::value::field(value, "from_")?,
-            name.field("from_"),
-        )?,
-        to: runtime::value::extract(
-            &runtime::value::field(value, "to")?,
-            name.field("to"),
-        )?,
+        from: runtime::value::extract(&runtime::value::field(value, "from_")?, name.field("from_"))?,
+        to: runtime::value::extract(&runtime::value::field(value, "to")?, name.field("to"))?,
     })
 }
 
 /// `value` as an instance of `ImageStretch`.
-pub(crate) fn encode_image_stretch(
-    py: Python<'_>,
-    value: api::style::ImageStretch,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.from)?,
-        runtime::value::encode(py, value.to)?,
-    ];
+pub(crate) fn encode_image_stretch(py: Python<'_>, value: api::style::ImageStretch) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.from)?, runtime::value::encode(py, value.to)?];
     image_stretch_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -118,36 +93,18 @@ pub(crate) fn image_content_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `ImageContent`.
-pub(crate) fn decode_image_content(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::style::ImageContent> {
+pub(crate) fn decode_image_content(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::style::ImageContent> {
     runtime::value::instance(value, image_content_class(value.py())?, name)?;
     Ok(api::style::ImageContent {
-        left: runtime::value::extract(
-            &runtime::value::field(value, "left")?,
-            name.field("left"),
-        )?,
-        top: runtime::value::extract(
-            &runtime::value::field(value, "top")?,
-            name.field("top"),
-        )?,
-        right: runtime::value::extract(
-            &runtime::value::field(value, "right")?,
-            name.field("right"),
-        )?,
-        bottom: runtime::value::extract(
-            &runtime::value::field(value, "bottom")?,
-            name.field("bottom"),
-        )?,
+        left: runtime::value::extract(&runtime::value::field(value, "left")?, name.field("left"))?,
+        top: runtime::value::extract(&runtime::value::field(value, "top")?, name.field("top"))?,
+        right: runtime::value::extract(&runtime::value::field(value, "right")?, name.field("right"))?,
+        bottom: runtime::value::extract(&runtime::value::field(value, "bottom")?, name.field("bottom"))?,
     })
 }
 
 /// `value` as an instance of `ImageContent`.
-pub(crate) fn encode_image_content(
-    py: Python<'_>,
-    value: api::style::ImageContent,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_image_content(py: Python<'_>, value: api::style::ImageContent) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.left)?,
         runtime::value::encode(py, value.top)?,
@@ -158,25 +115,19 @@ pub(crate) fn encode_image_content(
 }
 
 /// The class `mln.style.StyleImageTextFit`.
-pub(crate) fn style_image_text_fit_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_image_text_fit_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleImageTextFit")
 }
 
 /// The class `mln.style.StyleLayerVisibility`.
-pub(crate) fn style_layer_visibility_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_layer_visibility_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleLayerVisibility")
 }
 
 /// The class `mln.style.StyleSourceTileInfo`.
-pub(crate) fn style_source_tile_info_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_source_tile_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleSourceTileInfo")
 }
@@ -196,9 +147,7 @@ pub(crate) fn encode_style_source_tile_info(
 }
 
 /// The class `mln.style.GeoJsonSourceInfo`.
-pub(crate) fn geo_json_source_info_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn geo_json_source_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "GeoJsonSourceInfo")
 }
@@ -213,11 +162,9 @@ pub(crate) fn encode_geo_json_source_info(
         runtime::value::encode(py, value.max_zoom)?,
         runtime::value::encode(py, value.tolerance)?,
         runtime::value::encode(py, value.cluster_max_zoom)?,
-        runtime::value::encode_optional(
-            py,
-            value.cluster_properties,
-            |py, value| runtime::value::encode_json(py, &value),
-        )?,
+        runtime::value::encode_optional(py, value.cluster_properties, |py, value| {
+            runtime::value::encode_json(py, &value)
+        })?,
         runtime::value::encode(py, value.buffer)?,
         runtime::value::encode(py, value.cluster_radius)?,
         runtime::value::encode(py, value.cluster_min_points)?,
@@ -240,40 +187,19 @@ pub(crate) fn encode_style_source_info(
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.id)?,
-        runtime::value::encode_enumeration(
-            style_source_type_class(py)?,
-            value.source_type,
-        )?,
+        runtime::value::encode_enumeration(style_source_type_class(py)?, value.source_type)?,
         runtime::value::encode(py, value.is_volatile)?,
         runtime::value::encode_optional(py, value.attribution, runtime::value::encode)?,
         runtime::value::encode_optional(py, value.url, runtime::value::encode)?,
-        runtime::value::encode_optional(
-            py,
-            value.tile_json,
-            encode_style_source_tile_info,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.bounds,
-            crate::generated::map::encode_lat_lng_bounds,
-        )?,
+        runtime::value::encode_optional(py, value.tile_json, encode_style_source_tile_info)?,
+        runtime::value::encode_optional(py, value.bounds, crate::generated::map::encode_lat_lng_bounds)?,
         runtime::value::encode_optional(py, value.tile_size, runtime::value::encode)?,
-        runtime::value::encode_optional(
-            py,
-            value.vector_encoding,
-            |py, value| runtime::value::encode_enumeration(
-                style_vector_tile_encoding_class(py)?,
-                value,
-            ),
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.raster_encoding,
-            |py, value| runtime::value::encode_enumeration(
-                style_raster_dem_encoding_class(py)?,
-                value,
-            ),
-        )?,
+        runtime::value::encode_optional(py, value.vector_encoding, |py, value| {
+            runtime::value::encode_enumeration(style_vector_tile_encoding_class(py)?, value)
+        })?,
+        runtime::value::encode_optional(py, value.raster_encoding, |py, value| {
+            runtime::value::encode_enumeration(style_raster_dem_encoding_class(py)?, value)
+        })?,
         runtime::value::encode_optional(py, value.geo_json, encode_geo_json_source_info)?,
     ];
     style_source_info_class(py)?.call1(PyTuple::new(py, fields)?)
@@ -286,10 +212,7 @@ pub(crate) fn style_layer_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 }
 
 /// `value` as an instance of `StyleLayerInfo`.
-pub(crate) fn encode_style_layer_info(
-    py: Python<'_>,
-    value: api::style::StyleLayerInfo,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_style_layer_info(py: Python<'_>, value: api::style::StyleLayerInfo) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.id)?,
         runtime::value::encode(py, value.layer_type)?,
@@ -297,18 +220,13 @@ pub(crate) fn encode_style_layer_info(
         runtime::value::encode_optional(py, value.source_layer, runtime::value::encode)?,
         runtime::value::encode(py, value.min_zoom)?,
         runtime::value::encode(py, value.max_zoom)?,
-        runtime::value::encode_enumeration(
-            style_layer_visibility_class(py)?,
-            value.visibility,
-        )?,
+        runtime::value::encode_enumeration(style_layer_visibility_class(py)?, value.visibility)?,
     ];
     style_layer_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.style.PremultipliedRgba8Image`.
-pub(crate) fn premultiplied_rgba8_image_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn premultiplied_rgba8_image_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "PremultipliedRgba8Image")
 }
@@ -320,22 +238,10 @@ pub(crate) fn decode_premultiplied_rgba8_image(
 ) -> PyResult<api::style::PremultipliedRgba8Image> {
     runtime::value::instance(value, premultiplied_rgba8_image_class(value.py())?, name)?;
     Ok(api::style::PremultipliedRgba8Image {
-        width: runtime::value::extract(
-            &runtime::value::field(value, "width")?,
-            name.field("width"),
-        )?,
-        height: runtime::value::extract(
-            &runtime::value::field(value, "height")?,
-            name.field("height"),
-        )?,
-        stride: runtime::value::extract(
-            &runtime::value::field(value, "stride")?,
-            name.field("stride"),
-        )?,
-        pixels: runtime::value::bytes(
-            &runtime::value::field(value, "pixels")?,
-            name.field("pixels"),
-        )?,
+        width: runtime::value::extract(&runtime::value::field(value, "width")?, name.field("width"))?,
+        height: runtime::value::extract(&runtime::value::field(value, "height")?, name.field("height"))?,
+        stride: runtime::value::extract(&runtime::value::field(value, "stride")?, name.field("stride"))?,
+        pixels: runtime::value::bytes(&runtime::value::field(value, "pixels")?, name.field("pixels"))?,
     })
 }
 
@@ -360,10 +266,7 @@ pub(crate) fn style_image_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 }
 
 /// `value` as an instance of `StyleImageInfo`.
-pub(crate) fn encode_style_image_info(
-    py: Python<'_>,
-    value: api::style::StyleImageInfo,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_style_image_info(py: Python<'_>, value: api::style::StyleImageInfo) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.width)?,
         runtime::value::encode(py, value.height)?,
@@ -371,22 +274,12 @@ pub(crate) fn encode_style_image_info(
         runtime::value::encode_list(py, value.stretch_x, encode_image_stretch)?,
         runtime::value::encode_list(py, value.stretch_y, encode_image_stretch)?,
         runtime::value::encode_optional(py, value.content, encode_image_content)?,
-        runtime::value::encode_optional(
-            py,
-            value.text_fit_width,
-            |py, value| runtime::value::encode_enumeration(
-                style_image_text_fit_class(py)?,
-                value,
-            ),
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.text_fit_height,
-            |py, value| runtime::value::encode_enumeration(
-                style_image_text_fit_class(py)?,
-                value,
-            ),
-        )?,
+        runtime::value::encode_optional(py, value.text_fit_width, |py, value| {
+            runtime::value::encode_enumeration(style_image_text_fit_class(py)?, value)
+        })?,
+        runtime::value::encode_optional(py, value.text_fit_height, |py, value| {
+            runtime::value::encode_enumeration(style_image_text_fit_class(py)?, value)
+        })?,
         runtime::value::encode(py, value.pixel_ratio)?,
         runtime::value::encode(py, value.sdf)?,
         runtime::value::encode(py, value.keep_unused)?,
@@ -395,9 +288,7 @@ pub(crate) fn encode_style_image_info(
 }
 
 /// The class `mln.style.StyleTransitionOptions`.
-pub(crate) fn style_transition_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_transition_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style", "StyleTransitionOptions")
 }
@@ -408,37 +299,15 @@ pub(crate) fn encode_style_transition_options(
     value: api::style::StyleTransitionOptions,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = PyDict::new(py);
-    fields
-        .set_item(
-            "duration_ms",
-            runtime::value::encode_optional(
-                py,
-                value.duration_ms,
-                runtime::value::encode,
-            )?,
-        )?;
-    fields
-        .set_item(
-            "delay_ms",
-            runtime::value::encode_optional(py, value.delay_ms, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "enable_placement_transitions",
-            runtime::value::encode_optional(
-                py,
-                value.enable_placement_transitions,
-                runtime::value::encode,
-            )?,
-        )?;
-    fields
-        .set_item(
-            "easing",
-            runtime::value::encode_optional(
-                py,
-                value.easing,
-                crate::generated::map::encode_unit_bezier,
-            )?,
-        )?;
+    fields.set_item("duration_ms", runtime::value::encode_optional(py, value.duration_ms, runtime::value::encode)?)?;
+    fields.set_item("delay_ms", runtime::value::encode_optional(py, value.delay_ms, runtime::value::encode)?)?;
+    fields.set_item(
+        "enable_placement_transitions",
+        runtime::value::encode_optional(py, value.enable_placement_transitions, runtime::value::encode)?,
+    )?;
+    fields.set_item(
+        "easing",
+        runtime::value::encode_optional(py, value.easing, crate::generated::map::encode_unit_bezier)?,
+    )?;
     style_transition_options_class(py)?.call((), Some(&fields))
 }

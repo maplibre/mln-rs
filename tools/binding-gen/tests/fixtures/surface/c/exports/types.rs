@@ -128,13 +128,8 @@ const _: () = assert!(core::mem::offset_of!(mln_runtime_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_options {
     const NAME: &'static str = "mln_runtime_options";
 }
-pub type mln_request_filter = Option<
-    unsafe extern "C" fn(
-        user_data: *mut c_void,
-        url: mln_buffer_view,
-        out_result: *mut bool,
-    ) -> mln_status,
->;
+pub type mln_request_filter =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, url: mln_buffer_view, out_result: *mut bool) -> mln_status>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_request_handler {
@@ -149,13 +144,8 @@ const _: () = assert!(core::mem::offset_of!(mln_request_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_request_handler {
     const NAME: &'static str = "mln_request_handler";
 }
-pub type mln_priority_picker = Option<
-    unsafe extern "C" fn(
-        user_data: *mut c_void,
-        url: mln_buffer_view,
-        out_result: *mut u32,
-    ) -> mln_status,
->;
+pub type mln_priority_picker =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, url: mln_buffer_view, out_result: *mut u32) -> mln_status>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_priority_picking {
@@ -324,9 +314,8 @@ const _: () = assert!(core::mem::offset_of!(mln_runtime_event_list, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_list {
     const NAME: &'static str = "mln_runtime_event_list";
 }
-pub type mln_runtime_event_callback = Option<
-    unsafe extern "C" fn(user_data: *mut c_void, events: *const mln_runtime_event_list),
->;
+pub type mln_runtime_event_callback =
+    Option<unsafe extern "C" fn(user_data: *mut c_void, events: *const mln_runtime_event_list)>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_runtime_event_handler {

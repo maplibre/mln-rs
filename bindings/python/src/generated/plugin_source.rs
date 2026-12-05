@@ -10,17 +10,13 @@ use pyo3::types::{PyTuple, PyType};
 use crate::runtime::{self, Name};
 
 /// The class `mln.plugin_source.PluginTileNecessity`.
-pub(crate) fn plugin_tile_necessity_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn plugin_tile_necessity_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "PluginTileNecessity")
 }
 
 /// The class `mln.plugin_source.PluginGeometrySourceOptions`.
-pub(crate) fn plugin_geometry_source_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn plugin_geometry_source_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "PluginGeometrySourceOptions")
 }
@@ -30,35 +26,25 @@ pub(crate) fn decode_plugin_geometry_source_options(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
 ) -> PyResult<api::plugin_source::PluginGeometrySourceOptions> {
-    runtime::value::instance(
-        value,
-        plugin_geometry_source_options_class(value.py())?,
-        name,
-    )?;
+    runtime::value::instance(value, plugin_geometry_source_options_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginGeometrySourceOptions {
-        buffer: runtime::value::optional(
-            &runtime::value::field(value, "buffer")?,
-            |value| runtime::value::extract(value, name.field("buffer")),
-        )?,
-        tolerance: runtime::value::optional(
-            &runtime::value::field(value, "tolerance")?,
-            |value| runtime::value::extract(value, name.field("tolerance")),
-        )?,
-        clip: runtime::value::optional(
-            &runtime::value::field(value, "clip")?,
-            |value| runtime::value::extract(value, name.field("clip")),
-        )?,
-        wrap: runtime::value::optional(
-            &runtime::value::field(value, "wrap")?,
-            |value| runtime::value::extract(value, name.field("wrap")),
-        )?,
+        buffer: runtime::value::optional(&runtime::value::field(value, "buffer")?, |value| {
+            runtime::value::extract(value, name.field("buffer"))
+        })?,
+        tolerance: runtime::value::optional(&runtime::value::field(value, "tolerance")?, |value| {
+            runtime::value::extract(value, name.field("tolerance"))
+        })?,
+        clip: runtime::value::optional(&runtime::value::field(value, "clip")?, |value| {
+            runtime::value::extract(value, name.field("clip"))
+        })?,
+        wrap: runtime::value::optional(&runtime::value::field(value, "wrap")?, |value| {
+            runtime::value::extract(value, name.field("wrap"))
+        })?,
     })
 }
 
 /// The class `mln.plugin_source.PluginRasterDemSourceOptions`.
-pub(crate) fn plugin_raster_dem_source_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn plugin_raster_dem_source_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "PluginRasterDemSourceOptions")
 }
@@ -68,39 +54,28 @@ pub(crate) fn decode_plugin_raster_dem_source_options(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
 ) -> PyResult<api::plugin_source::PluginRasterDemSourceOptions> {
-    runtime::value::instance(
-        value,
-        plugin_raster_dem_source_options_class(value.py())?,
-        name,
-    )?;
+    runtime::value::instance(value, plugin_raster_dem_source_options_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginRasterDemSourceOptions {
-        encoding: runtime::value::optional(
-            &runtime::value::field(value, "encoding")?,
-            |value| runtime::value::enumeration(value, name.field("encoding")),
-        )?,
+        encoding: runtime::value::optional(&runtime::value::field(value, "encoding")?, |value| {
+            runtime::value::enumeration(value, name.field("encoding"))
+        })?,
     })
 }
 
 /// The class `mln.plugin_source.GeometryPluginSourceKindOptions`.
-pub(crate) fn geometry_plugin_source_kind_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn geometry_plugin_source_kind_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "GeometryPluginSourceKindOptions")
 }
 
 /// The class `mln.plugin_source.RasterPluginSourceKindOptions`.
-pub(crate) fn raster_plugin_source_kind_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn raster_plugin_source_kind_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "RasterPluginSourceKindOptions")
 }
 
 /// The class `mln.plugin_source.RasterDemPluginSourceKindOptions`.
-pub(crate) fn raster_dem_plugin_source_kind_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn raster_dem_plugin_source_kind_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "RasterDemPluginSourceKindOptions")
 }
@@ -112,14 +87,10 @@ pub(crate) fn decode_plugin_source_kind_options(
 ) -> PyResult<api::plugin_source::PluginSourceKindOptions> {
     let py = value.py();
     if value.is_instance(geometry_plugin_source_kind_options_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginSourceKindOptions::Geometry(
-                decode_plugin_geometry_source_options(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginSourceKindOptions::Geometry(decode_plugin_geometry_source_options(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(raster_plugin_source_kind_options_class(py)?)? {
@@ -127,23 +98,17 @@ pub(crate) fn decode_plugin_source_kind_options(
     }
 
     if value.is_instance(raster_dem_plugin_source_kind_options_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginSourceKindOptions::RasterDem(
-                decode_plugin_raster_dem_source_options(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginSourceKindOptions::RasterDem(decode_plugin_raster_dem_source_options(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     Err(runtime::value::type_error(value, name, "a PluginSourceKindOptions"))
 }
 
 /// The class `mln.plugin_source.PluginTileFetchInfo`.
-pub(crate) fn plugin_tile_fetch_info_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn plugin_tile_fetch_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "PluginTileFetchInfo")
 }
@@ -157,10 +122,7 @@ pub(crate) fn encode_plugin_tile_fetch_info(
         runtime::value::encode(py, value.source_id)?,
         runtime::value::encode_json(py, &value.options_json)?,
         crate::generated::style::encode_canonical_tile_id(py, value.tile_id)?,
-        runtime::value::encode_enumeration(
-            plugin_tile_necessity_class(py)?,
-            value.necessity,
-        )?,
+        runtime::value::encode_enumeration(plugin_tile_necessity_class(py)?, value.necessity)?,
         runtime::value::encode(py, value.projection_name)?,
         crate::generated::projection::encode_crs_bounds(py, value.tile_bounds)?,
     ];
@@ -180,14 +142,12 @@ pub(crate) fn decode_plugin_tile_times(
 ) -> PyResult<api::plugin_source::PluginTileTimes> {
     runtime::value::instance(value, plugin_tile_times_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginTileTimes {
-        modified_unix_ms: runtime::value::optional(
-            &runtime::value::field(value, "modified_unix_ms")?,
-            |value| runtime::value::extract(value, name.field("modified_unix_ms")),
-        )?,
-        expires_unix_ms: runtime::value::optional(
-            &runtime::value::field(value, "expires_unix_ms")?,
-            |value| runtime::value::extract(value, name.field("expires_unix_ms")),
-        )?,
+        modified_unix_ms: runtime::value::optional(&runtime::value::field(value, "modified_unix_ms")?, |value| {
+            runtime::value::extract(value, name.field("modified_unix_ms"))
+        })?,
+        expires_unix_ms: runtime::value::optional(&runtime::value::field(value, "expires_unix_ms")?, |value| {
+            runtime::value::extract(value, name.field("expires_unix_ms"))
+        })?,
     })
 }
 
@@ -204,14 +164,8 @@ pub(crate) fn decode_plugin_tile_json(
 ) -> PyResult<api::plugin_source::PluginTileJson> {
     runtime::value::instance(value, plugin_tile_json_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginTileJson {
-        json: runtime::value::json(
-            &runtime::value::field(value, "json")?,
-            name.field("json"),
-        )?,
-        times: decode_plugin_tile_times(
-            &runtime::value::field(value, "times")?,
-            name.field("times"),
-        )?,
+        json: runtime::value::json(&runtime::value::field(value, "json")?, name.field("json"))?,
+        times: decode_plugin_tile_times(&runtime::value::field(value, "times")?, name.field("times"))?,
     })
 }
 
@@ -228,14 +182,8 @@ pub(crate) fn decode_plugin_tile_bytes(
 ) -> PyResult<api::plugin_source::PluginTileBytes> {
     runtime::value::instance(value, plugin_tile_bytes_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginTileBytes {
-        bytes: runtime::value::bytes(
-            &runtime::value::field(value, "bytes")?,
-            name.field("bytes"),
-        )?,
-        times: decode_plugin_tile_times(
-            &runtime::value::field(value, "times")?,
-            name.field("times"),
-        )?,
+        bytes: runtime::value::bytes(&runtime::value::field(value, "bytes")?, name.field("bytes"))?,
+        times: decode_plugin_tile_times(&runtime::value::field(value, "times")?, name.field("times"))?,
     })
 }
 
@@ -252,45 +200,31 @@ pub(crate) fn decode_plugin_tile_error(
 ) -> PyResult<api::plugin_source::PluginTileError> {
     runtime::value::instance(value, plugin_tile_error_class(value.py())?, name)?;
     Ok(api::plugin_source::PluginTileError {
-        message: runtime::value::text(
-            &runtime::value::field(value, "message")?,
-            name.field("message"),
-        )?,
-        retrying: runtime::value::extract(
-            &runtime::value::field(value, "retrying")?,
-            name.field("retrying"),
-        )?,
+        message: runtime::value::text(&runtime::value::field(value, "message")?, name.field("message"))?,
+        retrying: runtime::value::extract(&runtime::value::field(value, "retrying")?, name.field("retrying"))?,
     })
 }
 
 /// The class `mln.plugin_source.MvtPluginTileResponse`.
-pub(crate) fn mvt_plugin_tile_response_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn mvt_plugin_tile_response_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "MvtPluginTileResponse")
 }
 
 /// The class `mln.plugin_source.MltPluginTileResponse`.
-pub(crate) fn mlt_plugin_tile_response_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn mlt_plugin_tile_response_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "MltPluginTileResponse")
 }
 
 /// The class `mln.plugin_source.EncodedImagePluginTileResponse`.
-pub(crate) fn encoded_image_plugin_tile_response_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn encoded_image_plugin_tile_response_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "EncodedImagePluginTileResponse")
 }
 
 /// The class `mln.plugin_source.MissingPluginTileResponse`.
-pub(crate) fn missing_plugin_tile_response_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn missing_plugin_tile_response_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.plugin_source", "MissingPluginTileResponse")
 }
@@ -302,52 +236,32 @@ pub(crate) fn decode_plugin_tile_response(
 ) -> PyResult<api::plugin_source::PluginTileResponse> {
     let py = value.py();
     if value.is_instance(plugin_tile_json_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::GeoJson(
-                decode_plugin_tile_json(value, name)?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::GeoJson(decode_plugin_tile_json(value, name)?));
     }
 
     if value.is_instance(mvt_plugin_tile_response_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::Mvt(
-                decode_plugin_tile_bytes(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::Mvt(decode_plugin_tile_bytes(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(mlt_plugin_tile_response_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::Mlt(
-                decode_plugin_tile_bytes(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::Mlt(decode_plugin_tile_bytes(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(encoded_image_plugin_tile_response_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::EncodedImage(
-                decode_plugin_tile_bytes(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::EncodedImage(decode_plugin_tile_bytes(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(plugin_tile_times_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::Empty(
-                decode_plugin_tile_times(value, name)?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::Empty(decode_plugin_tile_times(value, name)?));
     }
 
     if value.is_instance(missing_plugin_tile_response_class(py)?)? {
@@ -355,11 +269,7 @@ pub(crate) fn decode_plugin_tile_response(
     }
 
     if value.is_instance(plugin_tile_error_class(py)?)? {
-        return Ok(
-            api::plugin_source::PluginTileResponse::Error(
-                decode_plugin_tile_error(value, name)?,
-            ),
-        );
+        return Ok(api::plugin_source::PluginTileResponse::Error(decode_plugin_tile_error(value, name)?));
     }
 
     Err(runtime::value::type_error(value, name, "a PluginTileResponse"))
@@ -370,14 +280,11 @@ pub(crate) fn decode_plugin_tile_response(
 /// Answer it once with :meth:`deliver <mln.plugin_source.TileRequest.deliver>`, now or later.
 /// Dropping it without an answer fails the tile load.
 #[pyclass(frozen, weakref, module = "mln.plugin_source", name = "TileRequest")]
-pub(crate) struct PyTileRequest(
-    runtime::object::Handle<api::plugin_source::TileRequest>,
-);
+pub(crate) struct PyTileRequest(runtime::object::Handle<api::plugin_source::TileRequest>);
 
 /// The Python object of each tile request.
-static TILE_REQUEST_OBJECTS: runtime::object::Identity<
-    api::plugin_source::TileRequest,
-> = runtime::object::Identity::new();
+static TILE_REQUEST_OBJECTS: runtime::object::Identity<api::plugin_source::TileRequest> =
+    runtime::object::Identity::new();
 
 /// The Python object of `object`: the `TileRequest` that holds it, or a new one.
 pub(crate) fn encode_tile_request(
@@ -385,11 +292,7 @@ pub(crate) fn encode_tile_request(
     object: api::plugin_source::TileRequest,
 ) -> PyResult<Bound<'_, PyAny>> {
     let python = TILE_REQUEST_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyTileRequest(runtime::object::Handle::new(object, "tile request")),
-        )?;
+        .wrap(py, object, |object| PyTileRequest(runtime::object::Handle::new(object, "tile request")))?;
     Ok(python.into_any())
 }
 
@@ -408,11 +311,7 @@ impl PyTileRequest {
     ///     the GeoJSON fails to parse, or when an encoded image's bytes are empty.
     /// :raises ~mln.errors.StateError: when the request was answered.
     #[pyo3(signature = (response))]
-    fn deliver<'py>(
-        &self,
-        py: Python<'py>,
-        response: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn deliver<'py>(&self, py: Python<'py>, response: &Bound<'py, PyAny>) -> PyResult<()> {
         let response = decode_plugin_tile_response(response, Name::Arg("response"))?;
         let object = self.0.take(py)?;
         runtime::call(py, move || object.deliver(response))
@@ -441,26 +340,12 @@ impl PyTileRequest {
 }
 
 /// A `PluginSourceFetchTileCallback` that queues each call as a `TileRequested` of its stream.
-pub(crate) struct PluginSourceFetchTileCallbackStream(
-    pub(crate) runtime::stream::Sender,
-);
+pub(crate) struct PluginSourceFetchTileCallbackStream(pub(crate) runtime::stream::Sender);
 
-impl api::plugin_source::PluginSourceFetchTileCallback
-for PluginSourceFetchTileCallbackStream {
-    fn fetch(
-        &self,
-        info: api::plugin_source::PluginTileFetchInfo,
-        request: api::plugin_source::TileRequest,
-    ) {
+impl api::plugin_source::PluginSourceFetchTileCallback for PluginSourceFetchTileCallbackStream {
+    fn fetch(&self, info: api::plugin_source::PluginTileFetchInfo, request: api::plugin_source::TileRequest) {
         if self.0.is_open() {
-            self.0
-                .send(
-                    api::plugin_source::TileRequested {
-                        info,
-                        request,
-                    },
-                    encode_tile_requested,
-                );
+            self.0.send(api::plugin_source::TileRequested { info, request }, encode_tile_requested);
         }
     }
 }
@@ -476,10 +361,7 @@ pub(crate) fn encode_tile_requested(
     py: Python<'_>,
     value: api::plugin_source::TileRequested,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_plugin_tile_fetch_info(py, value.info)?,
-        encode_tile_request(py, value.request)?,
-    ];
+    let fields = [encode_plugin_tile_fetch_info(py, value.info)?, encode_tile_request(py, value.request)?];
     tile_requested_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 

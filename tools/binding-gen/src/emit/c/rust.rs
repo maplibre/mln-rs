@@ -62,10 +62,11 @@
 //! header's types as `super::types` declares them, and each item of the
 //! surface by its path, so rustc checks both.
 //!
-//! The code is formatted with prettyplease, which neither keeps comments nor
+//! The code is printed with prettyplease, which neither keeps comments nor
 //! formats a macro's arguments: until [`finish`] restores them, a comment is
 //! a `__comment!(n)` statement and `export!(out_diagnostic, { .. })` is a
-//! call of `__export`.
+//! call of `__export`. `crate::rustfmt` then formats the file as dprint
+//! formats handwritten Rust.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -94,13 +95,13 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
     let mut out = format!(
         "{BANNER}\n//! The exports of the binding surface's functions (ffi/runtime/src/api), a module for each header.\n"
     );
-    if !modules.is_empty() {
-        out.push('\n');
-    }
+    out.push('\n');
+    // In rustfmt's order.
+    let mut modules: Vec<&str> = modules.iter().copied().chain(["types"]).collect();
+    modules.sort_unstable();
     for module in modules {
         let _ = writeln!(out, "pub(crate) mod {module};");
     }
-    out.push_str("pub(crate) mod types;\n");
     out
 }
 
@@ -2263,7 +2264,8 @@ impl<'a> Generator<'a> {
                     if item.to_string() == "value" {
                         quote!(#value.unwrap_or_default())
                     } else {
-                        quote!(if let Some(value) = #value { #item } else { #none })
+                        let (item, none) = (block(&item), block(&none));
+                        quote!(if let Some(value) = #value #item else #none)
                     }
                 }
                 (ty, false) => self.encode_field(ty, &value, &what)?,
@@ -3315,6 +3317,15 @@ fn camel(name: &str) -> String {
             chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
         })
         .collect()
+}
+
+/// `expr` as a block: a block expression as it is, rather than inside
+/// another block, and any other expression in braces.
+fn block(expr: &TokenStream) -> TokenStream {
+    match syn::parse2::<syn::Expr>(expr.clone()) {
+        Ok(syn::Expr::Block(block)) if block.attrs.is_empty() && block.label.is_none() => expr.clone(),
+        _ => quote!({ #expr }),
+    }
 }
 
 /// `#[doc]` attributes of `text`, reflowed.

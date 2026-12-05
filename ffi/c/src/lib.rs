@@ -71,7 +71,6 @@ mod error;
 mod events;
 // As tools/binding-gen writes it, whose encoders take the values they
 // encode, a map's snapshot among them.
-#[rustfmt::skip]
 #[expect(clippy::large_types_passed_by_value, reason = "an encoder consumes the value it encodes")]
 mod exports;
 mod geo;

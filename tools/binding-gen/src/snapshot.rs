@@ -41,11 +41,27 @@ pub(crate) fn check_file(path: &Path, contents: &str) {
 }
 
 /// Checks that directory `dir` holds `outputs`, by their paths relative to
-/// it, and no other file.
+/// it, and no other file. Rust files are formatted as the generator formats
+/// them, or without the pinned rustfmt compared as
+/// [`rustfmt::normalized`](crate::rustfmt::normalized) prints them.
 pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let mut formatted: Vec<crate::Output> = outputs
+        .iter()
+        .map(|(path, contents)| crate::Output { path: path.clone(), contents: contents.clone() })
+        .collect();
+    let exact = match crate::rustfmt::format(&repo, &mut formatted) {
+        Ok(()) => true,
+        Err(crate::rustfmt::Error::Missing(error)) if !blessing() => {
+            eprintln!("comparing the snapshot's Rust without its formatting: {error}");
+            false
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let outputs: Vec<(PathBuf, String)> = formatted.into_iter().map(|output| (output.path, output.contents)).collect();
     if blessing() {
         let _ = std::fs::remove_dir_all(dir);
-        for (path, contents) in outputs {
+        for (path, contents) in &outputs {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, contents).unwrap();
@@ -61,8 +77,18 @@ pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
         "{}: the test writes other files than the snapshot has; rewrite it with BINDING_GEN_BLESS=1",
         dir.display()
     );
-    for (path, contents) in outputs {
-        check_file(&dir.join(path), contents);
+    for (path, contents) in &outputs {
+        if !exact && path.extension().is_some_and(|extension| extension == "rs") {
+            let snapshot = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+            let normalized = crate::rustfmt::normalized;
+            assert!(
+                normalized(&snapshot).is_some() && normalized(&snapshot) == normalized(contents),
+                "{} differs from what the test writes; rewrite it with BINDING_GEN_BLESS=1 and review the diff:\n{contents}",
+                dir.join(path).display()
+            );
+        } else {
+            check_file(&dir.join(path), contents);
+        }
     }
 }
 

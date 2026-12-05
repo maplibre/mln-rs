@@ -207,7 +207,8 @@ impl<T> HandleTable<T> {
     ) -> Result<(Arc<T>, Lease<'_, T>), Error> {
         let mut table = self.slots.lock();
         let slot = self.checked(&mut table, handle, access)?;
-        let object = slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))?;
+        let object =
+            slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))?;
         // The function's place among the slot's lent memory exists from here
         // on, so that the lease fills it without allocating.
         if !slot.lent.iter().any(|(known, _)| *known == function) {

@@ -11,9 +11,7 @@ use crate::runtime::{self, Name};
 
 /// A render session: what draws a map's frames into a target, on a GPU device.
 #[pyclass(frozen, weakref, module = "mln.render_session", name = "RenderSession")]
-pub(crate) struct PyRenderSession(
-    runtime::object::Handle<api::render_session::RenderSession>,
-);
+pub(crate) struct PyRenderSession(runtime::object::Handle<api::render_session::RenderSession>);
 
 #[pymethods]
 impl PyRenderSession {
@@ -150,11 +148,7 @@ impl PyRenderSession {
     /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session,
     ///     or discarded a frame from every texture of its ring.
     #[pyo3(signature = (demand))]
-    fn demand_frame<'py>(
-        &self,
-        py: Python<'py>,
-        demand: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn demand_frame<'py>(&self, py: Python<'py>, demand: &Bound<'py, PyAny>) -> PyResult<()> {
         let demand = decode_frame_demand(demand, Name::Arg("demand"))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.demand_frame(demand))
@@ -208,21 +202,12 @@ impl PyRenderSession {
         maximum_frames_per_second: Option<&Bound<'py, PyAny>>,
         view: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
-        let maximum_frames_per_second = runtime::value::optional_arg(
-            maximum_frames_per_second,
-            |value| runtime::value::extract(
-                value,
-                Name::Arg("maximum_frames_per_second"),
-            ),
-        )?;
-        let view = runtime::value::optional_arg(
-            view,
-            |value| runtime::value::native_pointer(value, Name::Arg("view")),
-        )?;
-        let param_options = api::render_session::FramePacingOptions {
-            maximum_frames_per_second,
-            view,
-        };
+        let maximum_frames_per_second = runtime::value::optional_arg(maximum_frames_per_second, |value| {
+            runtime::value::extract(value, Name::Arg("maximum_frames_per_second"))
+        })?;
+        let view =
+            runtime::value::optional_arg(view, |value| runtime::value::native_pointer(value, Name::Arg("view")))?;
+        let param_options = api::render_session::FramePacingOptions { maximum_frames_per_second, view };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_frame_pacing(param_options))
     }
@@ -268,15 +253,8 @@ impl PyRenderSession {
     /// :raises ~mln.errors.TargetLostError: when the session loses its target before the resize
     ///     applies.
     #[pyo3(signature = (extent))]
-    fn resize<'py>(
-        &self,
-        py: Python<'py>,
-        extent: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let extent = crate::generated::map::decode_logical_extent(
-            extent,
-            Name::Arg("extent"),
-        )?;
+    fn resize<'py>(&self, py: Python<'py>, extent: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let extent = crate::generated::map::decode_logical_extent(extent, Name::Arg("extent"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.resize(extent))?;
         runtime::completion::sent(py, started, crate::generated::map::encode_map_update)
@@ -319,14 +297,7 @@ impl PyRenderSession {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        crate::generated::render_target::encode_gpu_sync,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, crate::generated::render_target::encode_gpu_sync)?.unbind())
         })
     }
 
@@ -422,43 +393,21 @@ impl PyRenderSession {
             let geometry = geometry.bind(py);
             let layer_ids = layer_ids.as_ref().map(|value| value.bind(py));
             let filter = filter.as_ref().map(|value| value.bind(py));
-            let geometry = crate::generated::query::decode_rendered_query_geometry(
-                geometry,
-                Name::Arg("geometry"),
-            )?;
+            let geometry = crate::generated::query::decode_rendered_query_geometry(geometry, Name::Arg("geometry"))?;
             let layer_ids = layer_ids
-                .map(|value| runtime::value::list(
-                    value,
-                    Name::Arg("layer_ids"),
-                    runtime::value::text,
-                ))
+                .map(|value| runtime::value::list(value, Name::Arg("layer_ids"), runtime::value::text))
                 .transpose()
                 .map(Option::unwrap_or_default)?;
-            let filter = runtime::value::optional_arg(
-                filter,
-                |value| runtime::value::json(value, Name::Arg("filter")),
-            )?;
-            let param_options = api::query::RenderedFeatureQueryOptions {
-                layer_ids,
-                filter,
-            };
+            let filter =
+                runtime::value::optional_arg(filter, |value| runtime::value::json(value, Name::Arg("filter")))?;
+            let param_options = api::query::RenderedFeatureQueryOptions { layer_ids, filter };
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.query_rendered_features(geometry, param_options),
-            )
+            runtime::call(py, move || object.query_rendered_features(geometry, param_options))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::query::encode_rendered_feature,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::query::encode_rendered_feature)?.unbind())
         })
     }
 
@@ -486,43 +435,21 @@ impl PyRenderSession {
             let source_id = source_id.bind(py);
             let source_layer_ids = source_layer_ids.as_ref().map(|value| value.bind(py));
             let filter = filter.as_ref().map(|value| value.bind(py));
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
             let source_layer_ids = source_layer_ids
-                .map(|value| runtime::value::list(
-                    value,
-                    Name::Arg("source_layer_ids"),
-                    runtime::value::text,
-                ))
+                .map(|value| runtime::value::list(value, Name::Arg("source_layer_ids"), runtime::value::text))
                 .transpose()
                 .map(Option::unwrap_or_default)?;
-            let filter = runtime::value::optional_arg(
-                filter,
-                |value| runtime::value::json(value, Name::Arg("filter")),
-            )?;
-            let param_options = api::query::SourceFeatureQueryOptions {
-                source_layer_ids,
-                filter,
-            };
+            let filter =
+                runtime::value::optional_arg(filter, |value| runtime::value::json(value, Name::Arg("filter")))?;
+            let param_options = api::query::SourceFeatureQueryOptions { source_layer_ids, filter };
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.query_source_features(&source_id, param_options),
-            )
+            runtime::call(py, move || object.query_source_features(&source_id, param_options))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::query::encode_source_feature,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::query::encode_source_feature)?.unbind())
         })
     }
 
@@ -547,27 +474,14 @@ impl PyRenderSession {
     ///     turned on.
     /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
     #[pyo3(signature = (source_id, cluster_id))]
-    async fn get_cluster_children(
-        &self,
-        source_id: Py<PyAny>,
-        cluster_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_cluster_children(&self, source_id: Py<PyAny>, cluster_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let source_id = source_id.bind(py);
             let cluster_id = cluster_id.bind(py);
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
-            let cluster_id = runtime::value::extract(
-                cluster_id,
-                Name::Arg("cluster_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+            let cluster_id = runtime::value::extract(cluster_id, Name::Arg("cluster_id"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.get_cluster_children(&source_id, cluster_id),
-            )
+            runtime::call(py, move || object.get_cluster_children(&source_id, cluster_id))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -605,21 +519,12 @@ impl PyRenderSession {
             let cluster_id = cluster_id.bind(py);
             let limit = limit.bind(py);
             let offset = offset.bind(py);
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
-            let cluster_id = runtime::value::extract(
-                cluster_id,
-                Name::Arg("cluster_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+            let cluster_id = runtime::value::extract(cluster_id, Name::Arg("cluster_id"))?;
             let limit = runtime::value::extract(limit, Name::Arg("limit"))?;
             let offset = runtime::value::extract(offset, Name::Arg("offset"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.get_cluster_leaves(&source_id, cluster_id, limit, offset),
-            )
+            runtime::call(py, move || object.get_cluster_leaves(&source_id, cluster_id, limit, offset))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -644,27 +549,14 @@ impl PyRenderSession {
     ///     turned on.
     /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
     #[pyo3(signature = (source_id, cluster_id))]
-    async fn get_cluster_expansion_zoom(
-        &self,
-        source_id: Py<PyAny>,
-        cluster_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_cluster_expansion_zoom(&self, source_id: Py<PyAny>, cluster_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let source_id = source_id.bind(py);
             let cluster_id = cluster_id.bind(py);
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
-            let cluster_id = runtime::value::extract(
-                cluster_id,
-                Name::Arg("cluster_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+            let cluster_id = runtime::value::extract(cluster_id, Name::Arg("cluster_id"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.get_cluster_expansion_zoom(&source_id, cluster_id),
-            )
+            runtime::call(py, move || object.get_cluster_expansion_zoom(&source_id, cluster_id))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -689,19 +581,12 @@ impl PyRenderSession {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                crate::generated::style::encode_premultiplied_rgba8_image(py, value)?
-                    .unbind(),
-            )
+            Ok(crate::generated::style::encode_premultiplied_rgba8_image(py, value)?.unbind())
         })
     }
 
     /// Returns the render session.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Python awaits `__aenter__`"
-    )]
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
     async fn __aenter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -709,12 +594,7 @@ impl PyRenderSession {
     /// Releases the render session, as `release` does, unless it was released already. When the
     /// block raised, a release that fails disposes of the render session instead, so that the
     /// block's exception propagates.
-    async fn __aexit__(
-        &self,
-        _exc_type: Py<PyAny>,
-        exc: Py<PyAny>,
-        _traceback: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
@@ -732,17 +612,13 @@ impl PyRenderSession {
 }
 
 /// The class `mln.render_session.RenderAbandonDisposition`.
-pub(crate) fn render_abandon_disposition_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_abandon_disposition_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_session", "RenderAbandonDisposition")
 }
 
 /// The class `mln.render_session.RenderAbandonResult`.
-pub(crate) fn render_abandon_result_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_abandon_result_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_session", "RenderAbandonResult")
 }
@@ -753,19 +629,14 @@ pub(crate) fn encode_render_abandon_result(
     value: api::render_session::RenderAbandonResult,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            render_abandon_disposition_class(py)?,
-            value.disposition,
-        )?,
+        runtime::value::encode_enumeration(render_abandon_disposition_class(py)?, value.disposition)?,
         runtime::value::encode(py, value.quarantined_resource_count)?,
     ];
     render_abandon_result_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.render_session.RenderSessionState`.
-pub(crate) fn render_session_state_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_session_state_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_session", "RenderSessionState")
 }
@@ -776,10 +647,8 @@ pub(crate) fn decode_frame_demand_flags(
     name: Name<'_>,
 ) -> PyResult<api::render_session::FrameDemandFlags> {
     let bits = runtime::value::extract::<u32>(value, name)?;
-    let known = api::render_session::FrameDemandFlags::from_bits_truncate(u32::MAX)
-        .bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::render_session::FrameDemandFlags::from_bits_truncate)
+    let known = api::render_session::FrameDemandFlags::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name).map(api::render_session::FrameDemandFlags::from_bits_truncate)
 }
 
 /// The class `mln.render_session.FrameDemand`.
@@ -795,14 +664,8 @@ pub(crate) fn decode_frame_demand(
 ) -> PyResult<api::render_session::FrameDemand> {
     runtime::value::instance(value, frame_demand_class(value.py())?, name)?;
     Ok(api::render_session::FrameDemand {
-        flags: decode_frame_demand_flags(
-            &runtime::value::field(value, "flags")?,
-            name.field("flags"),
-        )?,
-        token: runtime::value::extract(
-            &runtime::value::field(value, "token")?,
-            name.field("token"),
-        )?,
+        flags: decode_frame_demand_flags(&runtime::value::field(value, "flags")?, name.field("flags"))?,
+        token: runtime::value::extract(&runtime::value::field(value, "token")?, name.field("token"))?,
     })
 }
 
@@ -830,28 +693,15 @@ pub(crate) fn encode_render_frame_result(
         runtime::value::encode(py, value.generation)?,
         runtime::value::encode(py, value.frame_generation)?,
         runtime::value::encode(py, value.needs_repaint)?,
-        runtime::value::encode_optional(
-            py,
-            value.view,
-            crate::generated::map::encode_map_view,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.frame_projection,
-            crate::generated::map::encode_frame_projection,
-        )?,
-        runtime::value::encode_enumeration(
-            crate::generated::runtime::render_mode_class(py)?,
-            value.mode,
-        )?,
+        runtime::value::encode_optional(py, value.view, crate::generated::map::encode_map_view)?,
+        runtime::value::encode_optional(py, value.frame_projection, crate::generated::map::encode_frame_projection)?,
+        runtime::value::encode_enumeration(crate::generated::runtime::render_mode_class(py)?, value.mode)?,
     ];
     render_frame_result_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.render_session.RenderSessionSnapshot`.
-pub(crate) fn render_session_snapshot_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn render_session_snapshot_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_session", "RenderSessionSnapshot")
 }
@@ -862,19 +712,12 @@ pub(crate) fn encode_render_session_snapshot(
     value: api::render_session::RenderSessionSnapshot,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            render_session_state_class(py)?,
-            value.state,
-        )?,
+        runtime::value::encode_enumeration(render_session_state_class(py)?, value.state)?,
         crate::generated::map::encode_logical_extent(py, value.extent)?,
         runtime::value::encode(py, value.generation)?,
         runtime::value::encode(py, value.frame_generation)?,
         runtime::value::encode(py, value.acquired_frame_count)?,
-        runtime::value::encode_optional(
-            py,
-            value.failure,
-            crate::generated::errors::encode_kind,
-        )?,
+        runtime::value::encode_optional(py, value.failure, crate::generated::errors::encode_kind)?,
         runtime::value::encode(py, value.has_target)?,
     ];
     render_session_snapshot_class(py)?.call1(PyTuple::new(py, fields)?)

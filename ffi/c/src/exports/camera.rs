@@ -5,104 +5,109 @@
 use core::mem::zeroed;
 
 use mln_ffi_runtime::api::camera::{
-    self, AnimationOptions, BoundOptions, CameraDelta, CameraFitOptions,
-    CameraQueryResult, CameraTransitionEnd, FreeCameraOptions, MapTileOptions,
-    MapViewportOptions, ProjectionModeOptions,
+    self, AnimationOptions, BoundOptions, CameraDelta, CameraFitOptions, CameraQueryResult, CameraTransitionEnd,
+    FreeCameraOptions, MapTileOptions, MapViewportOptions, ProjectionModeOptions,
 };
 use mln_ffi_runtime::api::map::{
-    Camera, CameraOptions, EdgeInsets, LatLng, LatLngBounds, LogicalSize, Map, MapUpdate,
-    Quaternion, ScreenPoint, UnitBezier, Vec3,
+    Camera, CameraOptions, EdgeInsets, LatLng, LatLngBounds, LogicalSize, Map, MapUpdate, Quaternion, ScreenPoint,
+    UnitBezier, Vec3,
 };
 use mln_ffi_runtime::api::style::CanonicalTileId;
 use mln_ffi_runtime::vocab::{Enumeration, Json};
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_ANIMATION_OPTION_DURATION_MS, MLN_ANIMATION_OPTION_EASING,
-    MLN_ANIMATION_OPTION_MAX_DURATION_MS, MLN_ANIMATION_OPTION_MIN_ZOOM,
-    MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
-    MLN_BOUND_OPTION_BOUNDS, MLN_BOUND_OPTION_MAX_PITCH, MLN_BOUND_OPTION_MAX_ZOOM,
-    MLN_BOUND_OPTION_MIN_PITCH, MLN_BOUND_OPTION_MIN_ZOOM, MLN_BOUND_OPTION_UNBOUNDED,
-    MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING, MLN_CAMERA_DELTA_OFFSET,
-    MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
-    MLN_CAMERA_FIT_OPTION_MARGIN, MLN_CAMERA_FIT_OPTION_MAX_ZOOM,
-    MLN_CAMERA_FIT_OPTION_PADDING, MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR,
-    MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
-    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FIELD_OF_VIEW,
-    MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL,
-    MLN_CAMERA_OPTION_ZOOM, MLN_FREE_CAMERA_OPTION_ORIENTATION,
-    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS,
-    MLN_MAP_TILE_OPTION_LOD_MODE, MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD,
-    MLN_MAP_TILE_OPTION_LOD_SCALE, MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT,
-    MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
-    MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
+    MLN_ANIMATION_OPTION_DURATION_MS, MLN_ANIMATION_OPTION_EASING, MLN_ANIMATION_OPTION_MAX_DURATION_MS,
+    MLN_ANIMATION_OPTION_MIN_ZOOM, MLN_ANIMATION_OPTION_TRANSITION_ID, MLN_ANIMATION_OPTION_VELOCITY,
+    MLN_BOUND_OPTION_BOUNDS, MLN_BOUND_OPTION_MAX_PITCH, MLN_BOUND_OPTION_MAX_ZOOM, MLN_BOUND_OPTION_MIN_PITCH,
+    MLN_BOUND_OPTION_MIN_ZOOM, MLN_BOUND_OPTION_UNBOUNDED, MLN_CAMERA_DELTA_ANCHOR, MLN_CAMERA_DELTA_BEARING,
+    MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
+    MLN_CAMERA_FIT_OPTION_MARGIN, MLN_CAMERA_FIT_OPTION_MAX_ZOOM, MLN_CAMERA_FIT_OPTION_PADDING,
+    MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
+    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FIELD_OF_VIEW, MLN_CAMERA_OPTION_PADDING,
+    MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_FREE_CAMERA_OPTION_ORIENTATION,
+    MLN_FREE_CAMERA_OPTION_POSITION, MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS, MLN_MAP_TILE_OPTION_LOD_MODE,
+    MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD, MLN_MAP_TILE_OPTION_LOD_SCALE, MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT,
+    MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA, MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
     MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE, MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET,
-    MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-    MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, MLN_PROJECTION_MODE_OPTION_AXONOMETRIC,
-    MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW,
-    mln_animation_option_fields, mln_animation_options, mln_bound_option_fields,
-    mln_bound_options, mln_buffer_view, mln_camera, mln_camera_delta,
-    mln_camera_delta_fields, mln_camera_fit_option_fields, mln_camera_fit_options,
-    mln_camera_option_fields, mln_camera_options, mln_camera_query_result,
-    mln_camera_transition_end, mln_camera_update_mode, mln_canonical_tile_id,
-    mln_completion, mln_diagnostic, mln_edge_insets, mln_free_camera_option_fields,
-    mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size, mln_map,
-    mln_map_tile_option_fields, mln_map_tile_options, mln_map_update,
-    mln_map_viewport_option_fields, mln_map_viewport_options,
-    mln_projection_mode_option_fields, mln_projection_mode_options, mln_quaternion,
+    MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING, MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
+    MLN_PROJECTION_MODE_OPTION_AXONOMETRIC, MLN_PROJECTION_MODE_OPTION_X_SKEW, MLN_PROJECTION_MODE_OPTION_Y_SKEW,
+    mln_animation_option_fields, mln_animation_options, mln_bound_option_fields, mln_bound_options, mln_buffer_view,
+    mln_camera, mln_camera_delta, mln_camera_delta_fields, mln_camera_fit_option_fields, mln_camera_fit_options,
+    mln_camera_option_fields, mln_camera_options, mln_camera_query_result, mln_camera_transition_end,
+    mln_camera_update_mode, mln_canonical_tile_id, mln_completion, mln_diagnostic, mln_edge_insets,
+    mln_free_camera_option_fields, mln_free_camera_options, mln_lat_lng, mln_lat_lng_bounds, mln_logical_size, mln_map,
+    mln_map_tile_option_fields, mln_map_tile_options, mln_map_update, mln_map_viewport_option_fields,
+    mln_map_viewport_options, mln_projection_mode_option_fields, mln_projection_mode_options, mln_quaternion,
     mln_screen_point, mln_status, mln_unit_bezier, mln_vec3,
 };
-use crate::handles;
+use crate::{buffer, handles};
 
 /// The bits of `mln_animation_option_fields` that name a field.
 const KNOWN_ANIMATION_OPTION_FIELDS: mln_animation_option_fields = MLN_ANIMATION_OPTION_DURATION_MS
-    | MLN_ANIMATION_OPTION_VELOCITY | MLN_ANIMATION_OPTION_MIN_ZOOM
-    | MLN_ANIMATION_OPTION_MAX_DURATION_MS | MLN_ANIMATION_OPTION_EASING
+    | MLN_ANIMATION_OPTION_VELOCITY
+    | MLN_ANIMATION_OPTION_MIN_ZOOM
+    | MLN_ANIMATION_OPTION_MAX_DURATION_MS
+    | MLN_ANIMATION_OPTION_EASING
     | MLN_ANIMATION_OPTION_TRANSITION_ID;
 
 /// The bits of `mln_bound_option_fields` that name a field.
 const KNOWN_BOUND_OPTION_FIELDS: mln_bound_option_fields = MLN_BOUND_OPTION_BOUNDS
-    | MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM | MLN_BOUND_OPTION_MIN_PITCH
-    | MLN_BOUND_OPTION_MAX_PITCH | MLN_BOUND_OPTION_UNBOUNDED;
+    | MLN_BOUND_OPTION_MIN_ZOOM
+    | MLN_BOUND_OPTION_MAX_ZOOM
+    | MLN_BOUND_OPTION_MIN_PITCH
+    | MLN_BOUND_OPTION_MAX_PITCH
+    | MLN_BOUND_OPTION_UNBOUNDED;
 
 /// The bits of `mln_camera_delta_fields` that name a field.
 const KNOWN_CAMERA_DELTA_FIELDS: mln_camera_delta_fields = MLN_CAMERA_DELTA_OFFSET
-    | MLN_CAMERA_DELTA_SCALE | MLN_CAMERA_DELTA_BEARING | MLN_CAMERA_DELTA_PITCH
+    | MLN_CAMERA_DELTA_SCALE
+    | MLN_CAMERA_DELTA_BEARING
+    | MLN_CAMERA_DELTA_PITCH
     | MLN_CAMERA_DELTA_ANCHOR;
 
 /// The bits of `mln_camera_fit_option_fields` that name a field.
 const KNOWN_CAMERA_FIT_OPTION_FIELDS: mln_camera_fit_option_fields = MLN_CAMERA_FIT_OPTION_MARGIN
-    | MLN_CAMERA_FIT_OPTION_PADDING | MLN_CAMERA_FIT_OPTION_BEARING
-    | MLN_CAMERA_FIT_OPTION_PITCH | MLN_CAMERA_FIT_OPTION_MAX_ZOOM;
+    | MLN_CAMERA_FIT_OPTION_PADDING
+    | MLN_CAMERA_FIT_OPTION_BEARING
+    | MLN_CAMERA_FIT_OPTION_PITCH
+    | MLN_CAMERA_FIT_OPTION_MAX_ZOOM;
 
 /// The bits of `mln_camera_option_fields` that name a field.
 const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER
-    | MLN_CAMERA_OPTION_CENTER_ALTITUDE | MLN_CAMERA_OPTION_PADDING
-    | MLN_CAMERA_OPTION_ANCHOR | MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_BEARING
-    | MLN_CAMERA_OPTION_PITCH | MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FIELD_OF_VIEW;
+    | MLN_CAMERA_OPTION_CENTER_ALTITUDE
+    | MLN_CAMERA_OPTION_PADDING
+    | MLN_CAMERA_OPTION_ANCHOR
+    | MLN_CAMERA_OPTION_ZOOM
+    | MLN_CAMERA_OPTION_BEARING
+    | MLN_CAMERA_OPTION_PITCH
+    | MLN_CAMERA_OPTION_ROLL
+    | MLN_CAMERA_OPTION_FIELD_OF_VIEW;
 
 /// The bits of `mln_free_camera_option_fields` that name a field.
-const KNOWN_FREE_CAMERA_OPTION_FIELDS: mln_free_camera_option_fields = MLN_FREE_CAMERA_OPTION_POSITION
-    | MLN_FREE_CAMERA_OPTION_ORIENTATION;
+const KNOWN_FREE_CAMERA_OPTION_FIELDS: mln_free_camera_option_fields =
+    MLN_FREE_CAMERA_OPTION_POSITION | MLN_FREE_CAMERA_OPTION_ORIENTATION;
 
 /// The bits of `mln_map_tile_option_fields` that name a field.
 const KNOWN_MAP_TILE_OPTION_FIELDS: mln_map_tile_option_fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA
-    | MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS | MLN_MAP_TILE_OPTION_LOD_SCALE
-    | MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD | MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT
+    | MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS
+    | MLN_MAP_TILE_OPTION_LOD_SCALE
+    | MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD
+    | MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT
     | MLN_MAP_TILE_OPTION_LOD_MODE;
 
 /// The bits of `mln_map_viewport_option_fields` that name a field.
 const KNOWN_MAP_VIEWPORT_OPTION_FIELDS: mln_map_viewport_option_fields = MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION
-    | MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE | MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET
+    | MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE
+    | MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET
     | MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND
     | MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING;
 
 /// The bits of `mln_projection_mode_option_fields` that name a field.
-const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields = MLN_PROJECTION_MODE_OPTION_AXONOMETRIC
-    | MLN_PROJECTION_MODE_OPTION_X_SKEW | MLN_PROJECTION_MODE_OPTION_Y_SKEW;
+const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields =
+    MLN_PROJECTION_MODE_OPTION_AXONOMETRIC | MLN_PROJECTION_MODE_OPTION_X_SKEW | MLN_PROJECTION_MODE_OPTION_Y_SKEW;
 
 /// Reads a caller's `mln_map_viewport_options`, where null means the defaults.
 ///
@@ -110,9 +115,7 @@ const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields = M
 ///
 /// `options` is null or points to a readable `mln_map_viewport_options` of the size it declares,
 /// whose members are valid for the header's use of them.
-unsafe fn read_map_viewport_options(
-    options: *const mln_map_viewport_options,
-) -> Result<MapViewportOptions, Error> {
+unsafe fn read_map_viewport_options(options: *const mln_map_viewport_options) -> Result<MapViewportOptions, Error> {
     if options.is_null() {
         return Ok(MapViewportOptions::default());
     }
@@ -120,63 +123,30 @@ unsafe fn read_map_viewport_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_MAP_VIEWPORT_OPTION_FIELDS,
-        "mln_map_viewport_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_MAP_VIEWPORT_OPTION_FIELDS, "mln_map_viewport_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let north_orientation = unsafe {
-        fields
-            .read(
-                MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION,
-                &raw const (*options).north_orientation,
-            )
-    };
+    let north_orientation =
+        unsafe { fields.read(MLN_MAP_VIEWPORT_OPTION_NORTH_ORIENTATION, &raw const (*options).north_orientation) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let constrain_mode = unsafe {
-        fields
-            .read(
-                MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE,
-                &raw const (*options).constrain_mode,
-            )
-    };
+    let constrain_mode =
+        unsafe { fields.read(MLN_MAP_VIEWPORT_OPTION_CONSTRAIN_MODE, &raw const (*options).constrain_mode) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let frustum_offset = unsafe {
-        fields
-            .read(
-                MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET,
-                &raw const (*options).frustum_offset,
-            )
-    };
+    let frustum_offset =
+        unsafe { fields.read(MLN_MAP_VIEWPORT_OPTION_FRUSTUM_OFFSET, &raw const (*options).frustum_offset) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let center_clamped_to_ground = unsafe {
-        fields
-            .read(
-                MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND,
-                &raw const (*options).center_clamped_to_ground,
-            )
+        fields.read(MLN_MAP_VIEWPORT_OPTION_CENTER_CLAMPED_TO_GROUND, &raw const (*options).center_clamped_to_ground)
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let globe_free_bearing = unsafe {
-        fields
-            .read(
-                MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING,
-                &raw const (*options).globe_free_bearing,
-            )
-    };
+    let globe_free_bearing =
+        unsafe { fields.read(MLN_MAP_VIEWPORT_OPTION_GLOBE_FREE_BEARING, &raw const (*options).globe_free_bearing) };
     Ok(MapViewportOptions {
         north_orientation: north_orientation
-            .map(|value| abi::enumeration(
-                value,
-                "mln_map_viewport_options.north_orientation",
-            ))
+            .map(|value| abi::enumeration(value, "mln_map_viewport_options.north_orientation"))
             .transpose()?,
         constrain_mode: constrain_mode
-            .map(|value| abi::enumeration(
-                value,
-                "mln_map_viewport_options.constrain_mode",
-            ))
+            .map(|value| abi::enumeration(value, "mln_map_viewport_options.constrain_mode"))
             .transpose()?,
         frustum_offset: frustum_offset.map(decode_edge_insets),
         center_clamped_to_ground,
@@ -190,9 +160,7 @@ unsafe fn read_map_viewport_options(
 ///
 /// `options` is null or points to a readable `mln_map_tile_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_map_tile_options(
-    options: *const mln_map_tile_options,
-) -> Result<MapTileOptions, Error> {
+unsafe fn read_map_tile_options(options: *const mln_map_tile_options) -> Result<MapTileOptions, Error> {
     if options.is_null() {
         return Ok(MapTileOptions::default());
     }
@@ -200,60 +168,31 @@ unsafe fn read_map_tile_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_MAP_TILE_OPTION_FIELDS,
-        "mln_map_tile_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_MAP_TILE_OPTION_FIELDS, "mln_map_tile_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let prefetch_zoom_delta = unsafe {
-        fields
-            .read(
-                MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
-                &raw const (*options).prefetch_zoom_delta,
-            )
-    };
+    let prefetch_zoom_delta =
+        unsafe { fields.read(MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA, &raw const (*options).prefetch_zoom_delta) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let lod_min_radius = unsafe {
-        fields
-            .read(
-                MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS,
-                &raw const (*options).lod_min_radius,
-            )
-    };
+    let lod_min_radius =
+        unsafe { fields.read(MLN_MAP_TILE_OPTION_LOD_MIN_RADIUS, &raw const (*options).lod_min_radius) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let lod_scale = unsafe {
-        fields.read(MLN_MAP_TILE_OPTION_LOD_SCALE, &raw const (*options).lod_scale)
-    };
+    let lod_scale = unsafe { fields.read(MLN_MAP_TILE_OPTION_LOD_SCALE, &raw const (*options).lod_scale) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let lod_pitch_threshold = unsafe {
-        fields
-            .read(
-                MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD,
-                &raw const (*options).lod_pitch_threshold,
-            )
-    };
+    let lod_pitch_threshold =
+        unsafe { fields.read(MLN_MAP_TILE_OPTION_LOD_PITCH_THRESHOLD, &raw const (*options).lod_pitch_threshold) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let lod_zoom_shift = unsafe {
-        fields
-            .read(
-                MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT,
-                &raw const (*options).lod_zoom_shift,
-            )
-    };
+    let lod_zoom_shift =
+        unsafe { fields.read(MLN_MAP_TILE_OPTION_LOD_ZOOM_SHIFT, &raw const (*options).lod_zoom_shift) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let lod_mode = unsafe {
-        fields.read(MLN_MAP_TILE_OPTION_LOD_MODE, &raw const (*options).lod_mode)
-    };
+    let lod_mode = unsafe { fields.read(MLN_MAP_TILE_OPTION_LOD_MODE, &raw const (*options).lod_mode) };
     Ok(MapTileOptions {
         prefetch_zoom_delta,
         lod_min_radius,
         lod_scale,
         lod_pitch_threshold,
         lod_zoom_shift,
-        lod_mode: lod_mode
-            .map(|value| abi::enumeration(value, "mln_map_tile_options.lod_mode"))
-            .transpose()?,
+        lod_mode: lod_mode.map(|value| abi::enumeration(value, "mln_map_tile_options.lod_mode")).transpose()?,
     })
 }
 
@@ -263,9 +202,7 @@ unsafe fn read_map_tile_options(
 ///
 /// `options` is null or points to a readable `mln_camera_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_camera_options(
-    options: *const mln_camera_options,
-) -> Result<CameraOptions, Error> {
+unsafe fn read_camera_options(options: *const mln_camera_options) -> Result<CameraOptions, Error> {
     if options.is_null() {
         return Ok(CameraOptions::default());
     }
@@ -273,51 +210,26 @@ unsafe fn read_camera_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_CAMERA_OPTION_FIELDS,
-        "mln_camera_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_CAMERA_OPTION_FIELDS, "mln_camera_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let center = unsafe {
-        fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center)
-    };
+    let center = unsafe { fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let center_altitude = unsafe {
-        fields
-            .read(
-                MLN_CAMERA_OPTION_CENTER_ALTITUDE,
-                &raw const (*options).center_altitude,
-            )
-    };
+    let center_altitude =
+        unsafe { fields.read(MLN_CAMERA_OPTION_CENTER_ALTITUDE, &raw const (*options).center_altitude) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let padding = unsafe {
-        fields.read(MLN_CAMERA_OPTION_PADDING, &raw const (*options).padding)
-    };
+    let padding = unsafe { fields.read(MLN_CAMERA_OPTION_PADDING, &raw const (*options).padding) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let anchor = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ANCHOR, &raw const (*options).anchor)
-    };
+    let anchor = unsafe { fields.read(MLN_CAMERA_OPTION_ANCHOR, &raw const (*options).anchor) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ZOOM, &raw const (*options).zoom)
-    };
+    let zoom = unsafe { fields.read(MLN_CAMERA_OPTION_ZOOM, &raw const (*options).zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bearing = unsafe {
-        fields.read(MLN_CAMERA_OPTION_BEARING, &raw const (*options).bearing)
-    };
+    let bearing = unsafe { fields.read(MLN_CAMERA_OPTION_BEARING, &raw const (*options).bearing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch = unsafe {
-        fields.read(MLN_CAMERA_OPTION_PITCH, &raw const (*options).pitch)
-    };
+    let pitch = unsafe { fields.read(MLN_CAMERA_OPTION_PITCH, &raw const (*options).pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let roll = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ROLL, &raw const (*options).roll)
-    };
+    let roll = unsafe { fields.read(MLN_CAMERA_OPTION_ROLL, &raw const (*options).roll) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let field_of_view = unsafe {
-        fields.read(MLN_CAMERA_OPTION_FIELD_OF_VIEW, &raw const (*options).field_of_view)
-    };
+    let field_of_view = unsafe { fields.read(MLN_CAMERA_OPTION_FIELD_OF_VIEW, &raw const (*options).field_of_view) };
     Ok(CameraOptions {
         center: center.map(decode_lat_lng),
         center_altitude,
@@ -337,9 +249,7 @@ unsafe fn read_camera_options(
 ///
 /// `options` is null or points to a readable `mln_animation_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_animation_options(
-    options: *const mln_animation_options,
-) -> Result<AnimationOptions, Error> {
+unsafe fn read_animation_options(options: *const mln_animation_options) -> Result<AnimationOptions, Error> {
     if options.is_null() {
         return Ok(AnimationOptions::default());
     }
@@ -347,43 +257,21 @@ unsafe fn read_animation_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_ANIMATION_OPTION_FIELDS,
-        "mln_animation_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_ANIMATION_OPTION_FIELDS, "mln_animation_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let duration_ms = unsafe {
-        fields.read(MLN_ANIMATION_OPTION_DURATION_MS, &raw const (*options).duration_ms)
-    };
+    let duration_ms = unsafe { fields.read(MLN_ANIMATION_OPTION_DURATION_MS, &raw const (*options).duration_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let velocity = unsafe {
-        fields.read(MLN_ANIMATION_OPTION_VELOCITY, &raw const (*options).velocity)
-    };
+    let velocity = unsafe { fields.read(MLN_ANIMATION_OPTION_VELOCITY, &raw const (*options).velocity) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_zoom = unsafe {
-        fields.read(MLN_ANIMATION_OPTION_MIN_ZOOM, &raw const (*options).min_zoom)
-    };
+    let min_zoom = unsafe { fields.read(MLN_ANIMATION_OPTION_MIN_ZOOM, &raw const (*options).min_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_duration_ms = unsafe {
-        fields
-            .read(
-                MLN_ANIMATION_OPTION_MAX_DURATION_MS,
-                &raw const (*options).max_duration_ms,
-            )
-    };
+    let max_duration_ms =
+        unsafe { fields.read(MLN_ANIMATION_OPTION_MAX_DURATION_MS, &raw const (*options).max_duration_ms) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let easing = unsafe {
-        fields.read(MLN_ANIMATION_OPTION_EASING, &raw const (*options).easing)
-    };
+    let easing = unsafe { fields.read(MLN_ANIMATION_OPTION_EASING, &raw const (*options).easing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let transition_id = unsafe {
-        fields
-            .read(
-                MLN_ANIMATION_OPTION_TRANSITION_ID,
-                &raw const (*options).transition_id,
-            )
-    };
+    let transition_id = unsafe { fields.read(MLN_ANIMATION_OPTION_TRANSITION_ID, &raw const (*options).transition_id) };
     Ok(AnimationOptions {
         duration_ms,
         velocity,
@@ -400,9 +288,7 @@ unsafe fn read_animation_options(
 ///
 /// `delta` is null or points to a readable `mln_camera_delta` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_camera_delta(
-    delta: *const mln_camera_delta,
-) -> Result<CameraDelta, Error> {
+unsafe fn read_camera_delta(delta: *const mln_camera_delta) -> Result<CameraDelta, Error> {
     if delta.is_null() {
         return Ok(CameraDelta::default());
     }
@@ -410,31 +296,17 @@ unsafe fn read_camera_delta(
     let copy = unsafe { abi::read_sized_uninit(delta) }?;
     let delta = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*delta).fields },
-        KNOWN_CAMERA_DELTA_FIELDS,
-        "mln_camera_delta.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*delta).fields }, KNOWN_CAMERA_DELTA_FIELDS, "mln_camera_delta.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let offset = unsafe {
-        fields.read(MLN_CAMERA_DELTA_OFFSET, &raw const (*delta).offset)
-    };
+    let offset = unsafe { fields.read(MLN_CAMERA_DELTA_OFFSET, &raw const (*delta).offset) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let scale = unsafe {
-        fields.read(MLN_CAMERA_DELTA_SCALE, &raw const (*delta).scale)
-    };
+    let scale = unsafe { fields.read(MLN_CAMERA_DELTA_SCALE, &raw const (*delta).scale) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bearing = unsafe {
-        fields.read(MLN_CAMERA_DELTA_BEARING, &raw const (*delta).bearing)
-    };
+    let bearing = unsafe { fields.read(MLN_CAMERA_DELTA_BEARING, &raw const (*delta).bearing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch = unsafe {
-        fields.read(MLN_CAMERA_DELTA_PITCH, &raw const (*delta).pitch)
-    };
+    let pitch = unsafe { fields.read(MLN_CAMERA_DELTA_PITCH, &raw const (*delta).pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let anchor = unsafe {
-        fields.read(MLN_CAMERA_DELTA_ANCHOR, &raw const (*delta).anchor)
-    };
+    let anchor = unsafe { fields.read(MLN_CAMERA_DELTA_ANCHOR, &raw const (*delta).anchor) };
     Ok(CameraDelta {
         offset: offset.map(decode_screen_point),
         scale,
@@ -450,9 +322,7 @@ unsafe fn read_camera_delta(
 ///
 /// `options` is null or points to a readable `mln_camera_fit_options` of the size it declares,
 /// whose members are valid for the header's use of them.
-unsafe fn read_camera_fit_options(
-    options: *const mln_camera_fit_options,
-) -> Result<CameraFitOptions, Error> {
+unsafe fn read_camera_fit_options(options: *const mln_camera_fit_options) -> Result<CameraFitOptions, Error> {
     if options.is_null() {
         return Ok(CameraFitOptions::default());
     }
@@ -460,31 +330,18 @@ unsafe fn read_camera_fit_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_CAMERA_FIT_OPTION_FIELDS,
-        "mln_camera_fit_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_CAMERA_FIT_OPTION_FIELDS, "mln_camera_fit_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let margin = unsafe {
-        fields.read(MLN_CAMERA_FIT_OPTION_MARGIN, &raw const (*options).margin)
-    };
+    let margin = unsafe { fields.read(MLN_CAMERA_FIT_OPTION_MARGIN, &raw const (*options).margin) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let padding = unsafe {
-        fields.read(MLN_CAMERA_FIT_OPTION_PADDING, &raw const (*options).padding)
-    };
+    let padding = unsafe { fields.read(MLN_CAMERA_FIT_OPTION_PADDING, &raw const (*options).padding) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bearing = unsafe {
-        fields.read(MLN_CAMERA_FIT_OPTION_BEARING, &raw const (*options).bearing)
-    };
+    let bearing = unsafe { fields.read(MLN_CAMERA_FIT_OPTION_BEARING, &raw const (*options).bearing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch = unsafe {
-        fields.read(MLN_CAMERA_FIT_OPTION_PITCH, &raw const (*options).pitch)
-    };
+    let pitch = unsafe { fields.read(MLN_CAMERA_FIT_OPTION_PITCH, &raw const (*options).pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_zoom = unsafe {
-        fields.read(MLN_CAMERA_FIT_OPTION_MAX_ZOOM, &raw const (*options).max_zoom)
-    };
+    let max_zoom = unsafe { fields.read(MLN_CAMERA_FIT_OPTION_MAX_ZOOM, &raw const (*options).max_zoom) };
     Ok(CameraFitOptions {
         margin: margin.map(decode_edge_insets),
         padding: padding.map(decode_edge_insets),
@@ -500,9 +357,7 @@ unsafe fn read_camera_fit_options(
 ///
 /// `options` is null or points to a readable `mln_bound_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_bound_options(
-    options: *const mln_bound_options,
-) -> Result<BoundOptions, Error> {
+unsafe fn read_bound_options(options: *const mln_bound_options) -> Result<BoundOptions, Error> {
     if options.is_null() {
         return Ok(BoundOptions::default());
     }
@@ -510,43 +365,20 @@ unsafe fn read_bound_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_BOUND_OPTION_FIELDS,
-        "mln_bound_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_BOUND_OPTION_FIELDS, "mln_bound_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bounds = unsafe {
-        fields.read(MLN_BOUND_OPTION_BOUNDS, &raw const (*options).bounds)
-    };
+    let bounds = unsafe { fields.read(MLN_BOUND_OPTION_BOUNDS, &raw const (*options).bounds) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_zoom = unsafe {
-        fields.read(MLN_BOUND_OPTION_MIN_ZOOM, &raw const (*options).min_zoom)
-    };
+    let min_zoom = unsafe { fields.read(MLN_BOUND_OPTION_MIN_ZOOM, &raw const (*options).min_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_zoom = unsafe {
-        fields.read(MLN_BOUND_OPTION_MAX_ZOOM, &raw const (*options).max_zoom)
-    };
+    let max_zoom = unsafe { fields.read(MLN_BOUND_OPTION_MAX_ZOOM, &raw const (*options).max_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_pitch = unsafe {
-        fields.read(MLN_BOUND_OPTION_MIN_PITCH, &raw const (*options).min_pitch)
-    };
+    let min_pitch = unsafe { fields.read(MLN_BOUND_OPTION_MIN_PITCH, &raw const (*options).min_pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_pitch = unsafe {
-        fields.read(MLN_BOUND_OPTION_MAX_PITCH, &raw const (*options).max_pitch)
-    };
+    let max_pitch = unsafe { fields.read(MLN_BOUND_OPTION_MAX_PITCH, &raw const (*options).max_pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let unbounded = unsafe {
-        fields.read(MLN_BOUND_OPTION_UNBOUNDED, &raw const (*options).unbounded)
-    };
-    Ok(BoundOptions {
-        bounds: bounds.map(decode_lat_lng_bounds),
-        min_zoom,
-        max_zoom,
-        min_pitch,
-        max_pitch,
-        unbounded,
-    })
+    let unbounded = unsafe { fields.read(MLN_BOUND_OPTION_UNBOUNDED, &raw const (*options).unbounded) };
+    Ok(BoundOptions { bounds: bounds.map(decode_lat_lng_bounds), min_zoom, max_zoom, min_pitch, max_pitch, unbounded })
 }
 
 /// Reads a caller's `mln_free_camera_options`, where null means the defaults.
@@ -555,9 +387,7 @@ unsafe fn read_bound_options(
 ///
 /// `options` is null or points to a readable `mln_free_camera_options` of the size it declares,
 /// whose members are valid for the header's use of them.
-unsafe fn read_free_camera_options(
-    options: *const mln_free_camera_options,
-) -> Result<FreeCameraOptions, Error> {
+unsafe fn read_free_camera_options(options: *const mln_free_camera_options) -> Result<FreeCameraOptions, Error> {
     if options.is_null() {
         return Ok(FreeCameraOptions::default());
     }
@@ -565,24 +395,13 @@ unsafe fn read_free_camera_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_FREE_CAMERA_OPTION_FIELDS,
-        "mln_free_camera_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_FREE_CAMERA_OPTION_FIELDS, "mln_free_camera_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let position = unsafe {
-        fields.read(MLN_FREE_CAMERA_OPTION_POSITION, &raw const (*options).position)
-    };
+    let position = unsafe { fields.read(MLN_FREE_CAMERA_OPTION_POSITION, &raw const (*options).position) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let orientation = unsafe {
-        fields
-            .read(MLN_FREE_CAMERA_OPTION_ORIENTATION, &raw const (*options).orientation)
-    };
-    Ok(FreeCameraOptions {
-        position: position.map(decode_vec3),
-        orientation: orientation.map(decode_quaternion),
-    })
+    let orientation = unsafe { fields.read(MLN_FREE_CAMERA_OPTION_ORIENTATION, &raw const (*options).orientation) };
+    Ok(FreeCameraOptions { position: position.map(decode_vec3), orientation: orientation.map(decode_quaternion) })
 }
 
 /// Reads a caller's `mln_projection_mode_options`, where null means the defaults.
@@ -607,134 +426,73 @@ unsafe fn read_projection_mode_options(
         "mln_projection_mode_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let axonometric = unsafe {
-        fields
-            .read(
-                MLN_PROJECTION_MODE_OPTION_AXONOMETRIC,
-                &raw const (*options).axonometric,
-            )
-    };
+    let axonometric = unsafe { fields.read(MLN_PROJECTION_MODE_OPTION_AXONOMETRIC, &raw const (*options).axonometric) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let x_skew = unsafe {
-        fields.read(MLN_PROJECTION_MODE_OPTION_X_SKEW, &raw const (*options).x_skew)
-    };
+    let x_skew = unsafe { fields.read(MLN_PROJECTION_MODE_OPTION_X_SKEW, &raw const (*options).x_skew) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let y_skew = unsafe {
-        fields.read(MLN_PROJECTION_MODE_OPTION_Y_SKEW, &raw const (*options).y_skew)
-    };
-    Ok(ProjectionModeOptions {
-        axonometric,
-        x_skew,
-        y_skew,
-    })
+    let y_skew = unsafe { fields.read(MLN_PROJECTION_MODE_OPTION_Y_SKEW, &raw const (*options).y_skew) };
+    Ok(ProjectionModeOptions { axonometric, x_skew, y_skew })
 }
 
 /// Decodes a caller's `mln_lat_lng_bounds`.
 fn decode_lat_lng_bounds(value: mln_lat_lng_bounds) -> LatLngBounds {
-    LatLngBounds {
-        southwest: decode_lat_lng(value.southwest),
-        northeast: decode_lat_lng(value.northeast),
-    }
+    LatLngBounds { southwest: decode_lat_lng(value.southwest), northeast: decode_lat_lng(value.northeast) }
 }
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Decodes a caller's `mln_canonical_tile_id`.
 fn decode_canonical_tile_id(value: mln_canonical_tile_id) -> CanonicalTileId {
-    CanonicalTileId {
-        z: value.z,
-        x: value.x,
-        y: value.y,
-    }
+    CanonicalTileId { z: value.z, x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_logical_size`.
 fn decode_logical_size(value: mln_logical_size) -> LogicalSize {
-    LogicalSize {
-        width: value.width,
-        height: value.height,
-    }
+    LogicalSize { width: value.width, height: value.height }
 }
 
 /// Decodes a caller's `mln_edge_insets`.
 fn decode_edge_insets(value: mln_edge_insets) -> EdgeInsets {
-    EdgeInsets {
-        top: value.top,
-        left: value.left,
-        bottom: value.bottom,
-        right: value.right,
-    }
+    EdgeInsets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Decodes a caller's `mln_screen_point`.
 fn decode_screen_point(value: mln_screen_point) -> ScreenPoint {
-    ScreenPoint {
-        x: value.x,
-        y: value.y,
-    }
+    ScreenPoint { x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_unit_bezier`.
 fn decode_unit_bezier(value: mln_unit_bezier) -> UnitBezier {
-    UnitBezier {
-        x1: value.x1,
-        y1: value.y1,
-        x2: value.x2,
-        y2: value.y2,
-    }
+    UnitBezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
 }
 
 /// Decodes a caller's `mln_vec3`.
 fn decode_vec3(value: mln_vec3) -> Vec3 {
-    Vec3 {
-        x: value.x,
-        y: value.y,
-        z: value.z,
-    }
+    Vec3 { x: value.x, y: value.y, z: value.z }
 }
 
 /// Decodes a caller's `mln_quaternion`.
 fn decode_quaternion(value: mln_quaternion) -> Quaternion {
-    Quaternion {
-        x: value.x,
-        y: value.y,
-        z: value.z,
-        w: value.w,
-    }
+    Quaternion { x: value.x, y: value.y, z: value.z, w: value.w }
 }
 
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
-    mln_map_update {
-        generation: value.generation,
-        render_update_generation: value.render_update_generation,
-    }
+    mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_camera_transition_end` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_camera_transition_end(
-    value: CameraTransitionEnd,
-) -> mln_camera_transition_end {
-    mln_camera_transition_end {
-        size: 0,
-        outcome: value.outcome.value(),
-        generation: value.generation,
-    }
+fn encode_camera_transition_end(value: CameraTransitionEnd) -> mln_camera_transition_end {
+    mln_camera_transition_end { size: 0, outcome: value.outcome.value(), generation: value.generation }
 }
 
 /// Encodes a `mln_camera_query_result` for the caller.
 fn encode_camera_query_result(value: CameraQueryResult) -> mln_camera_query_result {
-    mln_camera_query_result {
-        generation: value.generation,
-        camera: encode_camera(value.camera),
-    }
+    mln_camera_query_result { generation: value.generation, camera: encode_camera(value.camera) }
 }
 
 /// Encodes a `mln_camera_options` for the caller. Its `size` stays the caller's, as
@@ -743,45 +501,32 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
     mln_camera_options {
         size: 0,
         fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 }
-            | if value.center_altitude.is_some() {
-                MLN_CAMERA_OPTION_CENTER_ALTITUDE
-            } else {
-                0
-            } | if value.padding.is_some() { MLN_CAMERA_OPTION_PADDING } else { 0 }
+            | if value.center_altitude.is_some() { MLN_CAMERA_OPTION_CENTER_ALTITUDE } else { 0 }
+            | if value.padding.is_some() { MLN_CAMERA_OPTION_PADDING } else { 0 }
             | if value.anchor.is_some() { MLN_CAMERA_OPTION_ANCHOR } else { 0 }
             | if value.zoom.is_some() { MLN_CAMERA_OPTION_ZOOM } else { 0 }
             | if value.bearing.is_some() { MLN_CAMERA_OPTION_BEARING } else { 0 }
             | if value.pitch.is_some() { MLN_CAMERA_OPTION_PITCH } else { 0 }
             | if value.roll.is_some() { MLN_CAMERA_OPTION_ROLL } else { 0 }
-            | if value.field_of_view.is_some() {
-                MLN_CAMERA_OPTION_FIELD_OF_VIEW
-            } else {
-                0
-            },
+            | if value.field_of_view.is_some() { MLN_CAMERA_OPTION_FIELD_OF_VIEW } else { 0 },
         center: if let Some(value) = value.center {
             encode_lat_lng(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         center_altitude: value.center_altitude.unwrap_or_default(),
         padding: if let Some(value) = value.padding {
             encode_edge_insets(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         anchor: if let Some(value) = value.anchor {
             encode_screen_point(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         zoom: value.zoom.unwrap_or_default(),
         bearing: value.bearing.unwrap_or_default(),
@@ -793,10 +538,7 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
 
 /// Encodes a `mln_lat_lng_bounds` for the caller.
 fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
-    mln_lat_lng_bounds {
-        southwest: encode_lat_lng(value.southwest),
-        northeast: encode_lat_lng(value.northeast),
-    }
+    mln_lat_lng_bounds { southwest: encode_lat_lng(value.southwest), northeast: encode_lat_lng(value.northeast) }
 }
 
 /// Encodes a `mln_camera` for the caller.
@@ -815,28 +557,17 @@ fn encode_camera(value: Camera) -> mln_camera {
 
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
-    mln_lat_lng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
 fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
-    mln_edge_insets {
-        top: value.top,
-        left: value.left,
-        bottom: value.bottom,
-        right: value.right,
-    }
+    mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Encodes a `mln_screen_point` for the caller.
 fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
-    mln_screen_point {
-        x: value.x,
-        y: value.y,
-    }
+    mln_screen_point { x: value.x, y: value.y }
 }
 
 /// Logs debugging information about the map's style and sources.
@@ -855,18 +586,9 @@ pub(crate) unsafe extern "C" fn mln_map_dump_debug_logs(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.dump_debug_logs()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -892,18 +614,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_viewport_options(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_viewport_options(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -929,18 +642,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_tile_options(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_tile_options(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -973,22 +677,15 @@ pub(crate) unsafe extern "C" fn mln_map_update_camera(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.update_camera(mode, options, animation)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_transition_end(value);
-                            encoded.size = size_of::<mln_camera_transition_end>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_transition_end(value);
+                    encoded.size = size_of::<mln_camera_transition_end>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1024,22 +721,15 @@ pub(crate) unsafe extern "C" fn mln_map_apply_camera_delta(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.apply_camera_delta(delta, animation)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_transition_end(value);
-                            encoded.size = size_of::<mln_camera_transition_end>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_transition_end(value);
+                    encoded.size = size_of::<mln_camera_transition_end>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1062,18 +752,9 @@ pub(crate) unsafe extern "C" fn mln_map_cancel_camera_transitions(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.cancel_camera_transitions()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1097,18 +778,9 @@ pub(crate) unsafe extern "C" fn mln_map_cancel_camera_transitions_with_id(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.cancel_camera_transitions_with_id(transition_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1129,18 +801,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_camera(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.get_camera()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_camera_query_result(value),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_camera_query_result(value)))
+        });
         Ok(())
     })
 }
@@ -1169,22 +832,15 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lng_bounds(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.camera_for_lat_lng_bounds(bounds, fit_options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_options(value);
-                            encoded.size = size_of::<mln_camera_options>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_options(value);
+                    encoded.size = size_of::<mln_camera_options>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1209,13 +865,7 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lngs(
         let map = handles::resolve::<Map>(map)?;
         let coordinates = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    coordinates,
-                    coordinate_count,
-                    ("coordinates", "coordinate_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(coordinates, coordinate_count, ("coordinates", "coordinate_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_lat_lng(*item);
@@ -1228,22 +878,15 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_lat_lngs(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.camera_for_lat_lngs(&coordinates, fit_options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_options(value);
-                            encoded.size = size_of::<mln_camera_options>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_options(value);
+                    encoded.size = size_of::<mln_camera_options>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1274,22 +917,15 @@ pub(crate) unsafe extern "C" fn mln_map_camera_for_geometry(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.camera_for_geometry(geometry, fit_options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_options(value);
-                            encoded.size = size_of::<mln_camera_options>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_options(value);
+                    encoded.size = size_of::<mln_camera_options>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1326,24 +962,16 @@ pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_lat_lng_bounds(
         let animation = unsafe { read_animation_options(animation) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map
-            .fit_camera_to_lat_lng_bounds(bounds, mode, fit_options, animation)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_transition_end(value);
-                            encoded.size = size_of::<mln_camera_transition_end>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        let started = map.fit_camera_to_lat_lng_bounds(bounds, mode, fit_options, animation)?;
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_transition_end(value);
+                    encoded.size = size_of::<mln_camera_transition_end>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1370,13 +998,7 @@ pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_lat_lngs(
         let map = handles::resolve::<Map>(map)?;
         let coordinates = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    coordinates,
-                    coordinate_count,
-                    ("coordinates", "coordinate_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(coordinates, coordinate_count, ("coordinates", "coordinate_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_lat_lng(*item);
@@ -1391,24 +1013,16 @@ pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_lat_lngs(
         let animation = unsafe { read_animation_options(animation) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map
-            .fit_camera_to_lat_lngs(&coordinates, mode, fit_options, animation)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_transition_end(value);
-                            encoded.size = size_of::<mln_camera_transition_end>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        let started = map.fit_camera_to_lat_lngs(&coordinates, mode, fit_options, animation)?;
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_transition_end(value);
+                    encoded.size = size_of::<mln_camera_transition_end>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1443,24 +1057,16 @@ pub(crate) unsafe extern "C" fn mln_map_fit_camera_to_geometry(
         let animation = unsafe { read_animation_options(animation) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map
-            .fit_camera_to_geometry(geometry, mode, fit_options, animation)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_transition_end(value);
-                            encoded.size = size_of::<mln_camera_transition_end>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        let started = map.fit_camera_to_geometry(geometry, mode, fit_options, animation)?;
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_transition_end(value);
+                    encoded.size = size_of::<mln_camera_transition_end>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1487,18 +1093,9 @@ pub(crate) unsafe extern "C" fn mln_map_lat_lng_bounds_for_camera(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.lat_lng_bounds_for_camera(options)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_lat_lng_bounds(value),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_lat_lng_bounds(value)))
+        });
         Ok(())
     })
 }
@@ -1525,18 +1122,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_bounds(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_bounds(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1563,18 +1151,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_free_camera_options(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_free_camera_options(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -1601,18 +1180,9 @@ pub(crate) unsafe extern "C" fn mln_map_set_projection_mode(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.set_projection_mode(options)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }

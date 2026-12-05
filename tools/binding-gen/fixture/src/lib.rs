@@ -82,7 +82,6 @@ mod handles;
 mod lend;
 
 /// The fixture's generated C exports.
-#[rustfmt::skip]
 #[path = "../../tests/fixtures/surface/c/exports/mod.rs"]
 mod exports;
 

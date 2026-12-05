@@ -10,9 +10,7 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 use crate::runtime::{self, Name};
 
 /// The class `mln.style_expression.StyleExpressionType`.
-pub(crate) fn style_expression_type_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_expression_type_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style_expression", "StyleExpressionType")
 }
@@ -24,25 +22,14 @@ pub(crate) fn decode_style_expression_type(
 ) -> PyResult<api::style_expression::StyleExpressionType> {
     runtime::value::instance(value, style_expression_type_class(value.py())?, name)?;
     Ok(api::style_expression::StyleExpressionType {
-        kind: runtime::value::enumeration(
-            &runtime::value::field(value, "kind")?,
-            name.field("kind"),
-        )?,
-        item_kind: runtime::value::enumeration(
-            &runtime::value::field(value, "item_kind")?,
-            name.field("item_kind"),
-        )?,
-        item_count: runtime::value::extract(
-            &runtime::value::field(value, "item_count")?,
-            name.field("item_count"),
-        )?,
+        kind: runtime::value::enumeration(&runtime::value::field(value, "kind")?, name.field("kind"))?,
+        item_kind: runtime::value::enumeration(&runtime::value::field(value, "item_kind")?, name.field("item_kind"))?,
+        item_count: runtime::value::extract(&runtime::value::field(value, "item_count")?, name.field("item_count"))?,
     })
 }
 
 /// The class `mln.style_expression.StyleExpressionCamera`.
-pub(crate) fn style_expression_camera_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_expression_camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style_expression", "StyleExpressionCamera")
 }
@@ -54,30 +41,15 @@ pub(crate) fn decode_style_expression_camera(
 ) -> PyResult<api::style_expression::StyleExpressionCamera> {
     runtime::value::instance(value, style_expression_camera_class(value.py())?, name)?;
     Ok(api::style_expression::StyleExpressionCamera {
-        zoom: runtime::value::extract(
-            &runtime::value::field(value, "zoom")?,
-            name.field("zoom"),
-        )?,
-        bearing: runtime::value::extract(
-            &runtime::value::field(value, "bearing")?,
-            name.field("bearing"),
-        )?,
-        pitch: runtime::value::extract(
-            &runtime::value::field(value, "pitch")?,
-            name.field("pitch"),
-        )?,
-        roll: runtime::value::extract(
-            &runtime::value::field(value, "roll")?,
-            name.field("roll"),
-        )?,
+        zoom: runtime::value::extract(&runtime::value::field(value, "zoom")?, name.field("zoom"))?,
+        bearing: runtime::value::extract(&runtime::value::field(value, "bearing")?, name.field("bearing"))?,
+        pitch: runtime::value::extract(&runtime::value::field(value, "pitch")?, name.field("pitch"))?,
+        roll: runtime::value::extract(&runtime::value::field(value, "roll")?, name.field("roll"))?,
         field_of_view: runtime::value::extract(
             &runtime::value::field(value, "field_of_view")?,
             name.field("field_of_view"),
         )?,
-        center: crate::generated::map::decode_lat_lng(
-            &runtime::value::field(value, "center")?,
-            name.field("center"),
-        )?,
+        center: crate::generated::map::decode_lat_lng(&runtime::value::field(value, "center")?, name.field("center"))?,
         center_altitude: runtime::value::extract(
             &runtime::value::field(value, "center_altitude")?,
             name.field("center_altitude"),
@@ -94,17 +66,12 @@ pub(crate) fn decode_style_expression_camera(
             &runtime::value::field(value, "meters_per_pixel")?,
             name.field("meters_per_pixel"),
         )?,
-        is_globe: runtime::value::extract(
-            &runtime::value::field(value, "is_globe")?,
-            name.field("is_globe"),
-        )?,
+        is_globe: runtime::value::extract(&runtime::value::field(value, "is_globe")?, name.field("is_globe"))?,
     })
 }
 
 /// The class `mln.style_expression.StyleExpressionInfo`.
-pub(crate) fn style_expression_info_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn style_expression_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.style_expression", "StyleExpressionInfo")
 }
@@ -114,10 +81,8 @@ pub(crate) fn encode_style_expression_info(
     py: Python<'_>,
     value: api::style_expression::StyleExpressionInfo,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.is_feature_constant)?,
-        runtime::value::encode(py, value.is_zoom_constant)?,
-    ];
+    let fields =
+        [runtime::value::encode(py, value.is_feature_constant)?, runtime::value::encode(py, value.is_zoom_constant)?];
     style_expression_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -132,14 +97,11 @@ pub(crate) fn encode_style_expression_info(
 /// :raises ~mln.errors.InvalidArgumentError: when ``expression`` isn't a valid expression, or its
 ///     result can't have the expected type.
 #[pyclass(frozen, weakref, module = "mln.style_expression", name = "StyleExpression")]
-pub(crate) struct PyStyleExpression(
-    runtime::object::Handle<api::style_expression::StyleExpression>,
-);
+pub(crate) struct PyStyleExpression(runtime::object::Handle<api::style_expression::StyleExpression>);
 
 /// The Python object of each style expression.
-static STYLE_EXPRESSION_OBJECTS: runtime::object::Identity<
-    api::style_expression::StyleExpression,
-> = runtime::object::Identity::new();
+static STYLE_EXPRESSION_OBJECTS: runtime::object::Identity<api::style_expression::StyleExpression> =
+    runtime::object::Identity::new();
 
 #[pymethods]
 impl PyStyleExpression {
@@ -152,28 +114,15 @@ impl PyStyleExpression {
         registry: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
         let expression = runtime::value::json(expression, Name::Arg("expression"))?;
-        let expected_type = runtime::value::optional_arg(
-            expected_type,
-            |value| decode_style_expression_type(value, Name::Arg("expected_type")),
-        )?;
-        let registry = runtime::value::optional_arg(
-            registry,
-            |value| crate::generated::registry::decode_registry(
-                value,
-                Name::Arg("registry"),
-            ),
-        )?;
-        let param_options = api::style_expression::StyleExpressionOptions {
-            expected_type,
-            registry,
-        };
-        let created = runtime::call(
-            py,
-            move || api::style_expression::StyleExpression::create(
-                expression,
-                param_options,
-            ),
-        )?;
+        let expected_type = runtime::value::optional_arg(expected_type, |value| {
+            decode_style_expression_type(value, Name::Arg("expected_type"))
+        })?;
+        let registry = runtime::value::optional_arg(registry, |value| {
+            crate::generated::registry::decode_registry(value, Name::Arg("registry"))
+        })?;
+        let param_options = api::style_expression::StyleExpressionOptions { expected_type, registry };
+        let created =
+            runtime::call(py, move || api::style_expression::StyleExpression::create(expression, param_options))?;
         Ok(Self(runtime::object::Handle::new(created, "style expression")))
     }
 
@@ -228,10 +177,7 @@ impl PyStyleExpression {
             camera = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
@@ -244,45 +190,25 @@ impl PyStyleExpression {
         available_images: Option<&Bound<'py, PyAny>>,
         camera: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let zoom = runtime::value::optional_arg(
-            zoom,
-            |value| runtime::value::extract(value, Name::Arg("zoom")),
-        )?;
-        let color_ramp_parameter = runtime::value::optional_arg(
-            color_ramp_parameter,
-            |value| runtime::value::extract(value, Name::Arg("color_ramp_parameter")),
-        )?;
-        let feature = runtime::value::optional_arg(
-            feature,
-            |value| runtime::value::json(value, Name::Arg("feature")),
-        )?;
-        let feature_state = runtime::value::optional_arg(
-            feature_state,
-            |value| runtime::value::json(value, Name::Arg("feature_state")),
-        )?;
-        let global_state = runtime::value::optional_arg(
-            global_state,
-            |value| runtime::value::json(value, Name::Arg("global_state")),
-        )?;
-        let canonical_tile_id = runtime::value::optional_arg(
-            canonical_tile_id,
-            |value| crate::generated::style::decode_canonical_tile_id(
-                value,
-                Name::Arg("canonical_tile_id"),
-            ),
-        )?;
+        let zoom = runtime::value::optional_arg(zoom, |value| runtime::value::extract(value, Name::Arg("zoom")))?;
+        let color_ramp_parameter = runtime::value::optional_arg(color_ramp_parameter, |value| {
+            runtime::value::extract(value, Name::Arg("color_ramp_parameter"))
+        })?;
+        let feature = runtime::value::optional_arg(feature, |value| runtime::value::json(value, Name::Arg("feature")))?;
+        let feature_state = runtime::value::optional_arg(feature_state, |value| {
+            runtime::value::json(value, Name::Arg("feature_state"))
+        })?;
+        let global_state =
+            runtime::value::optional_arg(global_state, |value| runtime::value::json(value, Name::Arg("global_state")))?;
+        let canonical_tile_id = runtime::value::optional_arg(canonical_tile_id, |value| {
+            crate::generated::style::decode_canonical_tile_id(value, Name::Arg("canonical_tile_id"))
+        })?;
         let available_images = available_images
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("available_images"),
-                runtime::value::text,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("available_images"), runtime::value::text))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let camera = runtime::value::optional_arg(
-            camera,
-            |value| decode_style_expression_camera(value, Name::Arg("camera")),
-        )?;
+        let camera =
+            runtime::value::optional_arg(camera, |value| decode_style_expression_camera(value, Name::Arg("camera")))?;
         let param_inputs = api::style_expression::StyleExpressionInputs {
             zoom,
             color_ramp_parameter,

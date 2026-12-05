@@ -7,12 +7,11 @@ use core::ptr::from_ref;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::runtime::{
-    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, HostWork,
-    PrefetchOptions, PriorityPicker, PriorityPicking, QueryParameter, Region,
-    RegionBatch, Registry, RequestCallback, RequestFilter, RequestHandler, RequestHeader,
-    RequestInfo, RequestQuestion, RequestQuestioner, RequestRules, RewriteRule,
-    RewriteRules, Runtime, RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler,
-    RuntimeInfo, RuntimeOptions, UrlRewriter, UrlRewriting, WatchOptions, ZoomLevels,
+    self, CacheView, HeaderRules, HeaderSource, HeaderSourcing, HostWork, PrefetchOptions, PriorityPicker,
+    PriorityPicking, QueryParameter, Region, RegionBatch, Registry, RequestCallback, RequestFilter, RequestHandler,
+    RequestHeader, RequestInfo, RequestQuestion, RequestQuestioner, RequestRules, RewriteRule, RewriteRules, Runtime,
+    RuntimeEvent, RuntimeEventCallback, RuntimeEventHandler, RuntimeInfo, RuntimeOptions, UrlRewriter, UrlRewriting,
+    WatchOptions, ZoomLevels,
 };
 use mln_ffi_runtime::api::values::Map;
 
@@ -24,18 +23,15 @@ use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::exports::values::read_surface;
 use crate::generated::types::{
-    MLN_MAX_ZOOM_LEVELS, MLN_PREFETCH_OPTION_LIMIT,
-    MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK, MLN_WATCH_OPTION_INTERVAL,
-    mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
-    mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_host_work,
-    mln_map, mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
-    mln_query_parameter, mln_region, mln_region_batch, mln_region_list, mln_registry,
-    mln_request_handler, mln_request_header, mln_request_info, mln_request_question,
-    mln_request_questioner, mln_rewrite_rule, mln_runtime, mln_runtime_event,
-    mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_info,
-    mln_runtime_option_fields, mln_runtime_options, mln_status, mln_surface,
-    mln_url_rewriter_response, mln_url_rewriting, mln_watch_option_fields,
-    mln_watch_options, mln_zoom_levels,
+    MLN_MAX_ZOOM_LEVELS, MLN_PREFETCH_OPTION_LIMIT, MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK,
+    MLN_WATCH_OPTION_INTERVAL, mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
+    mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_host_work, mln_map,
+    mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking, mln_query_parameter, mln_region,
+    mln_region_batch, mln_region_list, mln_registry, mln_request_handler, mln_request_header, mln_request_info,
+    mln_request_question, mln_request_questioner, mln_rewrite_rule, mln_runtime, mln_runtime_event,
+    mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_info, mln_runtime_option_fields,
+    mln_runtime_options, mln_status, mln_surface, mln_url_rewriter_response, mln_url_rewriting,
+    mln_watch_option_fields, mln_watch_options, mln_zoom_levels,
 };
 use crate::handles;
 use crate::lend::{self, LentList, Memory};
@@ -51,11 +47,7 @@ const KNOWN_WATCH_OPTION_FIELDS: mln_watch_option_fields = MLN_WATCH_OPTION_INTE
 
 /// A host's `mln_request_filter`, with its user data.
 struct CRequestFilter {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        mln_buffer_view,
-        *mut bool,
-    ) -> mln_status,
+    callback: unsafe extern "C" fn(*mut c_void, mln_buffer_view, *mut bool) -> mln_status,
     registration: Arc<Registration>,
 }
 
@@ -65,12 +57,11 @@ impl RequestFilter for CRequestFilter {
         let callback = self.callback;
         let url = LentText::new(url);
         let mut result = false;
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), url.view(), &raw mut result) }
-            });
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), url.view(), &raw mut result) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -91,21 +82,12 @@ unsafe fn read_request_handler(
 ) -> Result<(RequestHandler, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let handler = unsafe { abi::read_sized(handler) }?;
-    let registration = Arc::new(
-        Registration::new(handler.user_data, handler.release_user_data, handles::NULL)?,
-    );
+    let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handles::NULL)?);
     let callback: Box<dyn RequestFilter> = if let Some(callback) = handler.callback {
-        Box::new(CRequestFilter {
-            callback,
-            registration: Arc::clone(&registration),
-        })
+        Box::new(CRequestFilter { callback, registration: Arc::clone(&registration) })
     } else {
         if !handler.user_data.is_null() || handler.release_user_data.is_some() {
-            return Err(
-                Error::invalid_argument(
-                    "request handler without a callback carries no user data",
-                ),
-            );
+            return Err(Error::invalid_argument("request handler without a callback carries no user data"));
         }
         let allowed_hosts = {
             // SAFETY: the caller's array.
@@ -113,19 +95,13 @@ unsafe fn read_request_handler(
                 buffer::items(
                     handler.allowed_hosts,
                     handler.allowed_host_count,
-                    (
-                        "mln_request_handler.allowed_hosts",
-                        "mln_request_handler.allowed_host_count",
-                    ),
+                    ("mln_request_handler.allowed_hosts", "mln_request_handler.allowed_host_count"),
                 )
             }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 // SAFETY: the caller's view.
-                let item = unsafe {
-                    buffer::text(*item, "mln_request_handler.allowed_hosts")
-                }?
-                    .to_owned();
+                let item = unsafe { buffer::text(*item, "mln_request_handler.allowed_hosts") }?.to_owned();
                 list.push(item);
             }
             list
@@ -138,11 +114,7 @@ unsafe fn read_request_handler(
 
 /// A host's `mln_header_source`, with its user data.
 struct CHeaderSource {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        mln_buffer_view,
-        *mut mln_header_source_response,
-    ) -> mln_status,
+    callback: unsafe extern "C" fn(*mut c_void, mln_buffer_view, *mut mln_header_source_response) -> mln_status,
     registration: Arc<Registration>,
 }
 
@@ -154,12 +126,11 @@ impl HeaderSource for CHeaderSource {
         let answer = Answer::<RequestHeader>::start();
         // The response is the answer's id, which no host reads through.
         let response = answer.context().cast::<mln_header_source_response>();
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), url.view(), response) }
-            });
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), url.view(), response) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -206,21 +177,12 @@ unsafe fn read_header_sourcing(
 ) -> Result<(HeaderSourcing, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let sourcing = unsafe { abi::read_sized(sourcing) }?;
-    let registration = Arc::new(
-        Registration::new(sourcing.user_data, sourcing.release_user_data, handles::NULL)?,
-    );
+    let registration = Arc::new(Registration::new(sourcing.user_data, sourcing.release_user_data, handles::NULL)?);
     let callback: Box<dyn HeaderSource> = if let Some(callback) = sourcing.callback {
-        Box::new(CHeaderSource {
-            callback,
-            registration: Arc::clone(&registration),
-        })
+        Box::new(CHeaderSource { callback, registration: Arc::clone(&registration) })
     } else {
         if !sourcing.user_data.is_null() || sourcing.release_user_data.is_some() {
-            return Err(
-                Error::invalid_argument(
-                    "header sourcing without a callback carries no user data",
-                ),
-            );
+            return Err(Error::invalid_argument("header sourcing without a callback carries no user data"));
         }
         let headers = {
             // SAFETY: the caller's array.
@@ -247,11 +209,7 @@ unsafe fn read_header_sourcing(
 
 /// A host's `mln_url_rewriter`, with its user data.
 struct CUrlRewriter {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        mln_buffer_view,
-        *mut mln_url_rewriter_response,
-    ) -> mln_status,
+    callback: unsafe extern "C" fn(*mut c_void, mln_buffer_view, *mut mln_url_rewriter_response) -> mln_status,
     registration: Arc<Registration>,
 }
 
@@ -263,12 +221,11 @@ impl UrlRewriter for CUrlRewriter {
         let answer = Answer::<Option<String>>::start();
         // The response is the answer's id, which no host reads through.
         let response = answer.context().cast::<mln_url_rewriter_response>();
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), url.view(), response) }
-            });
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), url.view(), response) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -306,30 +263,15 @@ pub(crate) unsafe extern "C" fn mln_url_rewriter_response_set(
 /// # Safety
 ///
 /// `rewriting` is null or points to a readable `mln_url_rewriting` of the size it declares.
-unsafe fn read_url_rewriting(
-    rewriting: *const mln_url_rewriting,
-) -> Result<(UrlRewriting, Arc<Registration>), Error> {
+unsafe fn read_url_rewriting(rewriting: *const mln_url_rewriting) -> Result<(UrlRewriting, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let rewriting = unsafe { abi::read_sized(rewriting) }?;
-    let registration = Arc::new(
-        Registration::new(
-            rewriting.user_data,
-            rewriting.release_user_data,
-            handles::NULL,
-        )?,
-    );
+    let registration = Arc::new(Registration::new(rewriting.user_data, rewriting.release_user_data, handles::NULL)?);
     let callback: Box<dyn UrlRewriter> = if let Some(callback) = rewriting.callback {
-        Box::new(CUrlRewriter {
-            callback,
-            registration: Arc::clone(&registration),
-        })
+        Box::new(CUrlRewriter { callback, registration: Arc::clone(&registration) })
     } else {
         if !rewriting.user_data.is_null() || rewriting.release_user_data.is_some() {
-            return Err(
-                Error::invalid_argument(
-                    "url rewriting without a callback carries no user data",
-                ),
-            );
+            return Err(Error::invalid_argument("url rewriting without a callback carries no user data"));
         }
         let rules = {
             // SAFETY: the caller's array.
@@ -338,11 +280,7 @@ unsafe fn read_url_rewriting(
                     rewriting.rules,
                     rewriting.rule_count,
                     rewriting.rule_size,
-                    (
-                        "mln_url_rewriting.rules",
-                        "mln_url_rewriting.rule_count",
-                        "mln_url_rewriting.rule_size",
-                    ),
+                    ("mln_url_rewriting.rules", "mln_url_rewriting.rule_count", "mln_url_rewriting.rule_size"),
                 )
             }?;
             let mut list = Vec::with_capacity(items.len());
@@ -361,12 +299,7 @@ unsafe fn read_url_rewriting(
 
 /// A host's `mln_request_callback`, with its user data and queue.
 struct CRequestCallback {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        *const mln_request_info,
-        mln_request_question,
-        mln_runtime,
-    ),
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_request_info, mln_request_question, mln_runtime),
     registration: Arc<Registration>,
 }
 
@@ -381,32 +314,23 @@ impl RequestCallback for CRequestCallback {
         if !callback::fits(checked) {
             return;
         }
-        let info = LentList::new(
-            vec![info],
-            |value, memory| {
-                let mut encoded = encode_request_info(value, memory);
-                encoded.size = size_of::<mln_request_info>() as u32;
-                encoded
-            },
-        );
+        let info = LentList::new(vec![info], |value, memory| {
+            let mut encoded = encode_request_info(value, memory);
+            encoded.size = size_of::<mln_request_info>() as u32;
+            encoded
+        });
         // A call without a handle for the host drops the object.
         let Ok(question) = handles::Given::new(question) else { return };
         let source = handles::lend(source);
         // A call that the registration's released queue refuses, or that a released queue drops,
         // never runs, and drops the objects it would give.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(
-                        user_data.get(),
-                        info.items(),
-                        question.give(),
-                        source.get(),
-                    );
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(user_data.get(), info.items(), question.give(), source.get());
+            }
+        });
     }
 }
 
@@ -421,31 +345,16 @@ unsafe fn read_request_questioner(
 ) -> Result<(RequestQuestioner, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let questioner = unsafe { abi::read_sized(questioner) }?;
-    let registration = Arc::new(
-        Registration::new(
-            questioner.user_data,
-            questioner.release_user_data,
-            questioner.queue,
-        )?,
-    );
-    let callback: Option<Box<dyn RequestCallback>> = if let Some(callback) = questioner
-        .callback
-    {
-        Some(
-            Box::new(CRequestCallback {
-                callback,
-                registration: Arc::clone(&registration),
-            }),
-        )
+    let registration =
+        Arc::new(Registration::new(questioner.user_data, questioner.release_user_data, questioner.queue)?);
+    let callback: Option<Box<dyn RequestCallback>> = if let Some(callback) = questioner.callback {
+        Some(Box::new(CRequestCallback { callback, registration: Arc::clone(&registration) }))
     } else {
-        if !questioner.user_data.is_null() || questioner.release_user_data.is_some()
+        if !questioner.user_data.is_null()
+            || questioner.release_user_data.is_some()
             || questioner.queue != handles::NULL
         {
-            return Err(
-                Error::invalid_argument(
-                    "request questioner without a callback carries no user data or queue",
-                ),
-            );
+            return Err(Error::invalid_argument("request questioner without a callback carries no user data or queue"));
         }
         None
     };
@@ -474,24 +383,21 @@ impl RuntimeEventCallback for CRuntimeEventCallback {
         }
         let events = LentList::new(events.to_vec(), encode_runtime_event);
         // A call that the registration's released queue refuses is dropped.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(
-                        user_data.get(),
-                        from_ref(
-                            &mln_runtime_event_list {
-                                size: size_of::<mln_runtime_event_list>() as u32,
-                                item_size: size_of::<mln_runtime_event>() as u32,
-                                items: events.items(),
-                                count: events.count(),
-                            },
-                        ),
-                    );
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(
+                    user_data.get(),
+                    from_ref(&mln_runtime_event_list {
+                        size: size_of::<mln_runtime_event_list>() as u32,
+                        item_size: size_of::<mln_runtime_event>() as u32,
+                        items: events.items(),
+                        count: events.count(),
+                    }),
+                );
+            }
+        });
     }
 }
 
@@ -509,13 +415,8 @@ unsafe fn read_runtime_event_handler(
     let Some(callback) = handler.callback else {
         return Err(Error::invalid_argument("runtime event handler requires a callback"));
     };
-    let registration = Arc::new(
-        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
-    );
-    let callback = Box::new(CRuntimeEventCallback {
-        callback,
-        registration: Arc::clone(&registration),
-    });
+    let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
+    let callback = Box::new(CRuntimeEventCallback { callback, registration: Arc::clone(&registration) });
     let handler = RuntimeEventHandler { callback };
     Ok((handler, registration))
 }
@@ -532,12 +433,11 @@ impl PriorityPicker for CPriorityPicker {
         let callback = self.callback;
         let url = LentText::new(url);
         let mut result = 0;
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), url.view(), &raw mut result) }
-            });
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), url.view(), &raw mut result) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -561,13 +461,8 @@ unsafe fn read_priority_picking(
     let Some(callback) = picking.callback else {
         return Err(Error::invalid_argument("priority picking requires a callback"));
     };
-    let registration = Arc::new(
-        Registration::new(picking.user_data, picking.release_user_data, handles::NULL)?,
-    );
-    let callback = Box::new(CPriorityPicker {
-        callback,
-        registration: Arc::clone(&registration),
-    });
+    let registration = Arc::new(Registration::new(picking.user_data, picking.release_user_data, handles::NULL)?);
+    let callback = Box::new(CPriorityPicker { callback, registration: Arc::clone(&registration) });
     let picking = PriorityPicking { callback };
     Ok((picking, registration))
 }
@@ -578,9 +473,7 @@ unsafe fn read_priority_picking(
 ///
 /// `options` is null or points to a readable `mln_runtime_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_runtime_options(
-    options: *const mln_runtime_options,
-) -> Result<RuntimeOptions, Error> {
+unsafe fn read_runtime_options(options: *const mln_runtime_options) -> Result<RuntimeOptions, Error> {
     if options.is_null() {
         return Ok(RuntimeOptions::default());
     }
@@ -588,26 +481,15 @@ unsafe fn read_runtime_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_RUNTIME_OPTION_FIELDS,
-        "mln_runtime_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_RUNTIME_OPTION_FIELDS, "mln_runtime_options.fields")?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let cache_path = unsafe {
-        buffer::text((*options).cache_path, "mln_runtime_options.cache_path")
-    }?;
+    let cache_path = unsafe { buffer::text((*options).cache_path, "mln_runtime_options.cache_path") }?;
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let registry = unsafe { (*options).registry };
     let registry = handles::resolve_nullable::<Registry>(registry)?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let maximum_cache_size = unsafe {
-        fields
-            .read(
-                MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE,
-                &raw const (*options).maximum_cache_size,
-            )
-    };
+    let maximum_cache_size =
+        unsafe { fields.read(MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, &raw const (*options).maximum_cache_size) };
     let tags = {
         // SAFETY: the caller's contract: a member without a bit is initialized, and its array
         // valid.
@@ -621,8 +503,7 @@ unsafe fn read_runtime_options(
         let mut list = Vec::with_capacity(items.len());
         for item in items {
             // SAFETY: the caller's view.
-            let item = unsafe { buffer::text(*item, "mln_runtime_options.tags") }?
-                .to_owned();
+            let item = unsafe { buffer::text(*item, "mln_runtime_options.tags") }?.to_owned();
             list.push(item);
         }
         list
@@ -635,7 +516,7 @@ unsafe fn read_runtime_options(
             ("mln_runtime_options.statuses", "mln_runtime_options.status_count"),
         )
     }?
-        .to_vec();
+    .to_vec();
     // SAFETY: the caller's contract: a member without a bit is initialized, and its array valid.
     let stretch_x = unsafe {
         buffer::items(
@@ -644,7 +525,7 @@ unsafe fn read_runtime_options(
             ("mln_runtime_options.stretch_x", "mln_runtime_options.stretch_x_count"),
         )
     }?
-        .to_vec();
+    .to_vec();
     Ok(RuntimeOptions {
         cache_path: (!cache_path.is_empty()).then(|| cache_path.to_owned()),
         registry,
@@ -663,9 +544,7 @@ unsafe fn read_runtime_options(
 ///
 /// `options` is null or points to a readable `mln_prefetch_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_prefetch_options(
-    options: *const mln_prefetch_options,
-) -> Result<(PrefetchOptions, Held), Error> {
+unsafe fn read_prefetch_options(options: *const mln_prefetch_options) -> Result<(PrefetchOptions, Held), Error> {
     let mut held = Held::default();
     if options.is_null() {
         return Ok((PrefetchOptions::default(), held));
@@ -674,11 +553,8 @@ unsafe fn read_prefetch_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_PREFETCH_OPTION_FIELDS,
-        "mln_prefetch_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_PREFETCH_OPTION_FIELDS, "mln_prefetch_options.fields")?;
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let picker = unsafe { (*options).picker };
     let picker = if picker.is_null() {
@@ -690,9 +566,7 @@ unsafe fn read_prefetch_options(
         Some(picker)
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let limit = unsafe {
-        fields.read(MLN_PREFETCH_OPTION_LIMIT, &raw const (*options).limit)
-    };
+    let limit = unsafe { fields.read(MLN_PREFETCH_OPTION_LIMIT, &raw const (*options).limit) };
     Ok((PrefetchOptions { picker, limit }, held))
 }
 
@@ -704,9 +578,7 @@ unsafe fn read_prefetch_options(
 ///
 /// `options` is null or points to a readable `mln_watch_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_watch_options(
-    options: *const mln_watch_options,
-) -> Result<(WatchOptions, Held), Error> {
+unsafe fn read_watch_options(options: *const mln_watch_options) -> Result<(WatchOptions, Held), Error> {
     let mut held = Held::default();
     if options.is_null() {
         return Ok((WatchOptions::default(), held));
@@ -715,18 +587,12 @@ unsafe fn read_watch_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_WATCH_OPTION_FIELDS,
-        "mln_watch_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_WATCH_OPTION_FIELDS, "mln_watch_options.fields")?;
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let wake = unsafe { (*options).wake };
     let wake = held.wake(wake)?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let interval = unsafe {
-        fields.read(MLN_WATCH_OPTION_INTERVAL, &raw const (*options).interval)
-    };
+    let interval = unsafe { fields.read(MLN_WATCH_OPTION_INTERVAL, &raw const (*options).interval) };
     Ok((WatchOptions { wake, interval }, held))
 }
 
@@ -737,14 +603,10 @@ unsafe fn read_watch_options(
 /// The views and arrays of `value` are valid for the header's use of them.
 unsafe fn decode_zoom_levels(value: mln_zoom_levels) -> Result<ZoomLevels, Error> {
     if value.level_count > MLN_MAX_ZOOM_LEVELS as usize {
-        return Err(
-            Error::invalid_argument(
-                format!(
-                    "mln_zoom_levels.level_count is {}, more than mln_zoom_levels.levels's capacity, MLN_MAX_ZOOM_LEVELS",
-                    value.level_count
-                ),
-            ),
-        );
+        return Err(Error::invalid_argument(format!(
+            "mln_zoom_levels.level_count is {}, more than mln_zoom_levels.levels's capacity, MLN_MAX_ZOOM_LEVELS",
+            value.level_count
+        )));
     }
     // SAFETY: the caller's array.
     let levels = unsafe {
@@ -754,7 +616,7 @@ unsafe fn decode_zoom_levels(value: mln_zoom_levels) -> Result<ZoomLevels, Error
             ("mln_zoom_levels.levels", "mln_zoom_levels.level_count"),
         )
     }?
-        .to_vec();
+    .to_vec();
     Ok(ZoomLevels { levels })
 }
 
@@ -763,15 +625,11 @@ unsafe fn decode_zoom_levels(value: mln_zoom_levels) -> Result<ZoomLevels, Error
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_request_header(
-    value: mln_request_header,
-) -> Result<RequestHeader, Error> {
+unsafe fn decode_request_header(value: mln_request_header) -> Result<RequestHeader, Error> {
     // SAFETY: the caller's view.
-    let name = unsafe { buffer::text(value.name, "mln_request_header.name") }?
-        .to_owned();
+    let name = unsafe { buffer::text(value.name, "mln_request_header.name") }?.to_owned();
     // SAFETY: the caller's view.
-    let value = unsafe { buffer::text(value.value, "mln_request_header.value") }?
-        .to_owned();
+    let value = unsafe { buffer::text(value.value, "mln_request_header.value") }?.to_owned();
     Ok(RequestHeader { name, value })
 }
 
@@ -782,8 +640,7 @@ unsafe fn decode_request_header(
 /// The views and arrays of `value` are valid for the header's use of them.
 unsafe fn decode_rewrite_rule(value: mln_rewrite_rule) -> Result<RewriteRule, Error> {
     // SAFETY: the caller's view.
-    let prefix = unsafe { buffer::text(value.prefix, "mln_rewrite_rule.prefix") }?
-        .to_owned();
+    let prefix = unsafe { buffer::text(value.prefix, "mln_rewrite_rule.prefix") }?.to_owned();
     let parameters = {
         // SAFETY: the caller's array.
         let items = unsafe {
@@ -809,15 +666,11 @@ unsafe fn decode_rewrite_rule(value: mln_rewrite_rule) -> Result<RewriteRule, Er
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_query_parameter(
-    value: mln_query_parameter,
-) -> Result<QueryParameter, Error> {
+unsafe fn decode_query_parameter(value: mln_query_parameter) -> Result<QueryParameter, Error> {
     // SAFETY: the caller's view.
-    let name = unsafe { buffer::text(value.name, "mln_query_parameter.name") }?
-        .to_owned();
+    let name = unsafe { buffer::text(value.name, "mln_query_parameter.name") }?.to_owned();
     // SAFETY: the caller's view.
-    let value = unsafe { buffer::text(value.value, "mln_query_parameter.value") }?
-        .to_owned();
+    let value = unsafe { buffer::text(value.value, "mln_query_parameter.value") }?.to_owned();
     Ok(QueryParameter { name, value })
 }
 
@@ -839,30 +692,18 @@ fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_i
 /// the caller's, as `abi::write_sized` writes it.
 fn encode_region(value: Region, memory: &mut Memory) -> mln_region {
     let Region { id, name } = value;
-    mln_region {
-        size: 0,
-        id,
-        name: memory.text(&name),
-    }
+    mln_region { size: 0, id, name: memory.text(&name) }
 }
 
 /// Encodes a `mln_region_batch` for the caller, copying what it points to into `memory`.
 fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_batch {
     let RegionBatch { regions } = value;
-    let (regions, region_count) = memory
-        .list(
-            regions,
-            |value, memory| {
-                let mut encoded = encode_region(value, memory);
-                encoded.size = size_of::<mln_region>() as u32;
-                encoded
-            },
-        );
-    mln_region_batch {
-        regions,
-        region_count,
-        region_size: size_of::<mln_region>() as u32,
-    }
+    let (regions, region_count) = memory.list(regions, |value, memory| {
+        let mut encoded = encode_region(value, memory);
+        encoded.size = size_of::<mln_region>() as u32;
+        encoded
+    });
+    mln_region_batch { regions, region_count, region_size: size_of::<mln_region>() as u32 }
 }
 
 /// Encodes a `mln_zoom_levels` for the caller.
@@ -876,45 +717,30 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
         }
         (items, count)
     };
-    mln_zoom_levels {
-        levels,
-        level_count,
-    }
+    mln_zoom_levels { levels, level_count }
 }
 
 /// Encodes a `mln_request_info` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
 fn encode_request_info(value: RequestInfo, memory: &mut Memory) -> mln_request_info {
     let RequestInfo { url, levels } = value;
-    mln_request_info {
-        size: 0,
-        url: memory.text(&url),
-        levels: encode_zoom_levels(levels),
-    }
+    mln_request_info { size: 0, url: memory.text(&url), levels: encode_zoom_levels(levels) }
 }
 
 /// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
 fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
     let RuntimeEvent { region, message, levels } = value;
-    mln_runtime_event {
-        region,
-        message: memory.text(&message),
-        levels: encode_zoom_levels(levels),
-    }
+    mln_runtime_event { region, message: memory.text(&message), levels: encode_zoom_levels(levels) }
 }
 
 /// Fails when a list of a `mln_zoom_levels` that C holds inline is longer than its capacity, which
 /// the surface keeps it within.
 fn check_zoom_levels(value: &ZoomLevels) -> Result<(), Error> {
     if value.levels.len() > MLN_MAX_ZOOM_LEVELS as usize {
-        return Err(
-            Error::failed(
-                format!(
-                    "mln_zoom_levels.levels holds {} items, more than its capacity, MLN_MAX_ZOOM_LEVELS",
-                    value.levels.len()
-                ),
-            ),
-        );
+        return Err(Error::failed(format!(
+            "mln_zoom_levels.levels holds {} items, more than its capacity, MLN_MAX_ZOOM_LEVELS",
+            value.levels.len()
+        )));
     }
     Ok(())
 }
@@ -974,15 +800,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
         let released = object.release()?;
         // A dispose on another thread may have retired the handle since.
         let entry = handles::remove::<Runtime>(runtime).ok();
-        completion::forward(
-            released,
-            Some(pending.accept()),
-            move |result| {
-                // The entry lives until the completion runs.
-                drop(entry);
-                result.map_err(Error::from)
-            },
-        );
+        completion::forward(released, Some(pending.accept()), move |result| {
+            // The entry lives until the completion runs.
+            drop(entry);
+            result.map_err(Error::from)
+        });
         Ok(())
     })
 }
@@ -1024,11 +846,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.run_cache_database_operation(operation)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1049,11 +867,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_cache_size(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.get_cache_size()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from).map(Plain),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from).map(Plain));
         Ok(())
     })
 }
@@ -1072,9 +886,8 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_info(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_info) }?;
-        let (object, lease) = handles::resolve_lending::<
-            Runtime,
-        >(runtime, handles::Access::default(), "mln_runtime_get_info")?;
+        let (object, lease) =
+            handles::resolve_lending::<Runtime>(runtime, handles::Access::default(), "mln_runtime_get_info")?;
         let info = object.get_info();
         let (encoded, memory) = lend::encode(|memory| encode_runtime_info(info, memory));
         lease.lend(memory);
@@ -1100,22 +913,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_read_info(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.read_info()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| {
-                            let mut encoded = encode_runtime_info(value, memory);
-                            encoded.size = size_of::<mln_runtime_info>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, memory| {
+                    let mut encoded = encode_runtime_info(value, memory);
+                    encoded.size = size_of::<mln_runtime_info>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1135,9 +941,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_restore(
     export!(out_diagnostic, {
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's array.
-        let snapshot = unsafe {
-            buffer::items(snapshot, snapshot_size, ("snapshot", "snapshot_size"))
-        }?;
+        let snapshot = unsafe { buffer::items(snapshot, snapshot_size, ("snapshot", "snapshot_size")) }?;
         runtime.restore(snapshot)?;
         Ok(())
     })
@@ -1224,9 +1028,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_take(
     export!(out_diagnostic, {
         // The call takes these handles: each is retired before anything can fail, whatever the call
         // returns.
-        let registry = (registry != handles::NULL)
-            .then(|| handles::take::<Registry>(registry))
-            .transpose();
+        let registry = (registry != handles::NULL).then(|| handles::take::<Registry>(registry)).transpose();
         let runtime = handles::resolve::<Runtime>(runtime)?;
         let registry = registry?;
         runtime.take(registry)?;
@@ -1265,9 +1067,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
 ///
 /// `out_diagnostic` is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_reset(
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
+pub(crate) unsafe extern "C" fn mln_runtime_reset(out_diagnostic: *mut mln_diagnostic) -> mln_status {
     export!(out_diagnostic, {
         runtime::reset();
         Ok(())
@@ -1520,11 +1320,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
             registration.revoke();
         }
         let started = result?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1545,11 +1341,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_event_handler(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_event_handler()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1571,11 +1363,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_cache_limit(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.set_cache_limit(bytes)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1599,22 +1387,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_find_region(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.find_region(name)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(
-                        value,
-                        |value, memory| {
-                            let mut encoded = encode_region(value, memory);
-                            encoded.size = size_of::<mln_region>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::optional(value, |value, memory| {
+                    let mut encoded = encode_region(value, memory);
+                    encoded.size = size_of::<mln_region>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1635,22 +1416,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_list_regions(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.list_regions()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::list(
-                        value,
-                        |value, memory| {
-                            let mut encoded = encode_region(value, memory);
-                            encoded.size = size_of::<mln_region>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::list(value, |value, memory| {
+                    let mut encoded = encode_region(value, memory);
+                    encoded.size = size_of::<mln_region>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -1671,18 +1445,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_read_settings(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.read_settings()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| memory.text(&value.0),
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, memory| memory.text(&value.0)))
+        });
         Ok(())
     })
 }
@@ -1701,26 +1466,16 @@ pub(crate) unsafe extern "C" fn mln_runtime_regions(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_regions) }?;
-        let (object, lease) = handles::resolve_lending::<
-            Runtime,
-        >(runtime, handles::Access::default(), "mln_runtime_regions")?;
+        let (object, lease) =
+            handles::resolve_lending::<Runtime>(runtime, handles::Access::default(), "mln_runtime_regions")?;
         let regions = object.regions();
         let (encoded, memory) = lend::encode(|memory| {
-            let (items, count) = memory
-                .list(
-                    regions,
-                    |value, memory| {
-                        let mut encoded = encode_region(value, memory);
-                        encoded.size = size_of::<mln_region>() as u32;
-                        encoded
-                    },
-                );
-            mln_region_list {
-                size: 0,
-                item_size: size_of::<mln_region>() as u32,
-                items,
-                count,
-            }
+            let (items, count) = memory.list(regions, |value, memory| {
+                let mut encoded = encode_region(value, memory);
+                encoded.size = size_of::<mln_region>() as u32;
+                encoded
+            });
+            mln_region_list { size: 0, item_size: size_of::<mln_region>() as u32, items, count }
         });
         lease.lend(memory);
         // SAFETY: the caller's contract.
@@ -1744,14 +1499,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_last_batch(
         if out_batch.is_null() {
             return Err(Error::invalid_argument("out_batch must not be null"));
         }
-        let (object, lease) = handles::resolve_lending::<
-            Runtime,
-        >(runtime, handles::Access::default(), "mln_runtime_get_last_batch")?;
+        let (object, lease) =
+            handles::resolve_lending::<Runtime>(runtime, handles::Access::default(), "mln_runtime_get_last_batch")?;
         let batch = object.get_last_batch();
-        let (encoded, memory) = lend::encode(|memory| encode_region_batch(
-            batch,
-            memory,
-        ));
+        let (encoded, memory) = lend::encode(|memory| encode_region_batch(batch, memory));
         lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { out_batch.write(encoded) };
@@ -1818,25 +1569,18 @@ pub(crate) unsafe extern "C" fn mln_runtime_measure_regions(
 ) -> mln_status {
     export!(out_diagnostic, {
         if out_sizes.is_null() && id_count != 0 {
-            return Err(
-                Error::invalid_argument(
-                    "out_sizes must not be null when id_count is nonzero",
-                ),
-            );
+            return Err(Error::invalid_argument("out_sizes must not be null when id_count is nonzero"));
         }
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's array.
         let ids = unsafe { buffer::items(ids, id_count, ("ids", "id_count")) }?;
         let sizes = runtime.measure_regions(ids)?;
         if sizes.len() != id_count {
-            return Err(
-                Error::failed(
-                    format!(
-                        "mln_runtime_measure_regions returned {} values for {} ids",
-                        sizes.len(), id_count
-                    ),
-                ),
-            );
+            return Err(Error::failed(format!(
+                "mln_runtime_measure_regions returned {} values for {} ids",
+                sizes.len(),
+                id_count
+            )));
         }
         for (index, value) in sizes.into_iter().enumerate() {
             // SAFETY: the caller's contract: `out_sizes` holds `id_count` items.
@@ -1892,11 +1636,7 @@ pub(crate) unsafe extern "C" fn mln_registry_load(
         let started = Registry::load(path)?;
         // The completion may run before this call returns, and read the handle there.
         *out_plugins = reservation.fill(started.object);
-        completion::forward(
-            started.ready,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started.ready, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1947,15 +1687,11 @@ pub(crate) unsafe extern "C" fn mln_host_work_release(
         // The handle names the object for the methods that take it after a release until the
         // release completes.
         handles::begin_release::<HostWork>(work)?;
-        completion::forward(
-            released,
-            Some(pending.accept()),
-            move |result| {
-                // A dispose on another thread may have retired the handle since.
-                drop(handles::remove::<HostWork>(work));
-                result.map_err(Error::from)
-            },
-        );
+        completion::forward(released, Some(pending.accept()), move |result| {
+            // A dispose on another thread may have retired the handle since.
+            drop(handles::remove::<HostWork>(work));
+            result.map_err(Error::from)
+        });
         Ok(())
     })
 }
@@ -1994,10 +1730,7 @@ pub(crate) unsafe extern "C" fn mln_host_work_service(
         if out_count.is_null() {
             return Err(Error::invalid_argument("out_count must not be null"));
         }
-        let access = handles::Access {
-            thread_bound: true,
-            after_release: true,
-        };
+        let access = handles::Access { thread_bound: true, after_release: true };
         let work = handles::resolve_as::<HostWork>(work, access)?;
         let count = work.service()?;
         // SAFETY: the caller's contract.
@@ -2021,10 +1754,7 @@ pub(crate) unsafe extern "C" fn mln_host_work_get_service_count(
         if out_count.is_null() {
             return Err(Error::invalid_argument("out_count must not be null"));
         }
-        let access = handles::Access {
-            thread_bound: true,
-            after_release: false,
-        };
+        let access = handles::Access { thread_bound: true, after_release: false };
         let work = handles::resolve_as::<HostWork>(work, access)?;
         let count = work.get_service_count()?;
         // SAFETY: the caller's contract.

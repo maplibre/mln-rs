@@ -10,16 +10,13 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::api::registry::Registry;
 use mln_ffi_runtime::api::runtime::{
-    self, HttpHeader, HttpHeaderRule, HttpHeaderRules, HttpHeaderTransform,
-    HttpHeaderTransformCallback, OfflineRegionStatus, RenderingStats, ResourceKind,
-    ResourceKinds, ResourceProvider, ResourceProviderCallback, ResourceRange,
-    ResourceRequest, ResourceRequestInfo, ResourceResponse, ResourceRoute,
-    ResourceTransform, ResourceTransformCallback, ResourceTransformRule,
-    ResourceTransformRules, Runtime, RuntimeEvent, RuntimeEventCallback,
-    RuntimeEventCameraChange, RuntimeEventGlyphs, RuntimeEventHandler,
-    RuntimeEventLoadingFailed, RuntimeEventOfflineRegionResponseError,
-    RuntimeEventOfflineRegionStatus, RuntimeEventPayload, RuntimeEventRenderFrame,
-    RuntimeEventSourceChanged, RuntimeEventSprite, RuntimeEventStyleImage,
+    self, HttpHeader, HttpHeaderRule, HttpHeaderRules, HttpHeaderTransform, HttpHeaderTransformCallback,
+    OfflineRegionStatus, RenderingStats, ResourceKind, ResourceKinds, ResourceProvider, ResourceProviderCallback,
+    ResourceRange, ResourceRequest, ResourceRequestInfo, ResourceResponse, ResourceRoute, ResourceTransform,
+    ResourceTransformCallback, ResourceTransformRule, ResourceTransformRules, Runtime, RuntimeEvent,
+    RuntimeEventCallback, RuntimeEventCameraChange, RuntimeEventGlyphs, RuntimeEventHandler, RuntimeEventLoadingFailed,
+    RuntimeEventOfflineRegionResponseError, RuntimeEventOfflineRegionStatus, RuntimeEventPayload,
+    RuntimeEventRenderFrame, RuntimeEventSourceChanged, RuntimeEventSprite, RuntimeEventStyleImage,
     RuntimeEventTileAction, RuntimeOptions, TileId, UrlMatchFlags, UrlQueryParameter,
 };
 use mln_ffi_runtime::vocab::Enumeration;
@@ -31,41 +28,33 @@ use crate::completion::{self, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS,
-    MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_RANGE,
-    MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
-    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE, MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED, MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS,
+    MLN_RESOURCE_REQUEST_INFO_RANGE, MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS, MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE, MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS, MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
     MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED, MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE,
-    MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION, MLN_STATUS_OK, mln_buffer_view,
-    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_http_header,
-    mln_http_header_rule, mln_http_header_transform,
-    mln_http_header_transform_callback_response, mln_network_status,
-    mln_offline_region_status, mln_rendering_stats, mln_resource_kind,
-    mln_resource_provider, mln_resource_range, mln_resource_request,
-    mln_resource_request_info, mln_resource_response, mln_resource_response_fields,
-    mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response,
-    mln_resource_transform_rule, mln_runtime, mln_runtime_event,
-    mln_runtime_event_camera_change, mln_runtime_event_glyphs, mln_runtime_event_handler,
-    mln_runtime_event_list, mln_runtime_event_loading_failed,
-    mln_runtime_event_offline_region_response_error,
-    mln_runtime_event_offline_region_status, mln_runtime_event_payload,
-    mln_runtime_event_payload_data, mln_runtime_event_render_frame,
-    mln_runtime_event_source_changed, mln_runtime_event_sprite,
-    mln_runtime_event_style_image, mln_runtime_event_tile_action, mln_runtime_options,
-    mln_status, mln_tile_id, mln_url_query_parameter,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE, MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION, MLN_STATUS_OK,
+    mln_buffer_view, mln_cache_database_operation, mln_completion, mln_diagnostic, mln_http_header,
+    mln_http_header_rule, mln_http_header_transform, mln_http_header_transform_callback_response, mln_network_status,
+    mln_offline_region_status, mln_rendering_stats, mln_resource_kind, mln_resource_provider, mln_resource_range,
+    mln_resource_request, mln_resource_request_info, mln_resource_response, mln_resource_response_fields,
+    mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response, mln_resource_transform_rule,
+    mln_runtime, mln_runtime_event, mln_runtime_event_camera_change, mln_runtime_event_glyphs,
+    mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_event_loading_failed,
+    mln_runtime_event_offline_region_response_error, mln_runtime_event_offline_region_status,
+    mln_runtime_event_payload, mln_runtime_event_payload_data, mln_runtime_event_render_frame,
+    mln_runtime_event_source_changed, mln_runtime_event_sprite, mln_runtime_event_style_image,
+    mln_runtime_event_tile_action, mln_runtime_options, mln_status, mln_tile_id, mln_url_query_parameter,
 };
 use crate::handles;
 use crate::lend::{LentList, Memory};
 
 /// The bits of `mln_resource_response_fields` that name a field.
 const KNOWN_RESOURCE_RESPONSE_FIELDS: mln_resource_response_fields = MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS
-    | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS | MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS;
+    | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS
+    | MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS;
 
 /// A host's `mln_runtime_event_callback`, with its user data and queue.
 struct CRuntimeEventCallback {
@@ -79,24 +68,21 @@ impl RuntimeEventCallback for CRuntimeEventCallback {
         let callback = self.callback;
         let events = LentList::new(events.to_vec(), encode_runtime_event);
         // A call that the registration's released queue refuses is dropped.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(
-                        user_data.get(),
-                        from_ref(
-                            &mln_runtime_event_list {
-                                size: size_of::<mln_runtime_event_list>() as u32,
-                                item_size: size_of::<mln_runtime_event>() as u32,
-                                items: events.items(),
-                                count: events.count(),
-                            },
-                        ),
-                    );
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(
+                    user_data.get(),
+                    from_ref(&mln_runtime_event_list {
+                        size: size_of::<mln_runtime_event_list>() as u32,
+                        item_size: size_of::<mln_runtime_event>() as u32,
+                        items: events.items(),
+                        count: events.count(),
+                    }),
+                );
+            }
+        });
     }
 }
 
@@ -114,24 +100,15 @@ unsafe fn read_runtime_event_handler(
     let Some(callback) = handler.callback else {
         return Err(Error::invalid_argument("runtime event handler requires a callback"));
     };
-    let registration = Arc::new(
-        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
-    );
-    let callback = Box::new(CRuntimeEventCallback {
-        callback,
-        registration: Arc::clone(&registration),
-    });
+    let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
+    let callback = Box::new(CRuntimeEventCallback { callback, registration: Arc::clone(&registration) });
     let handler = RuntimeEventHandler { callback };
     Ok((handler, registration))
 }
 
 /// A host's `mln_resource_provider_callback`, with its user data and queue.
 struct CResourceProviderCallback {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        *const mln_resource_request_info,
-        mln_resource_request,
-    ),
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_resource_request_info, mln_resource_request),
     registration: Arc<Registration>,
 }
 
@@ -139,26 +116,22 @@ impl ResourceProviderCallback for CResourceProviderCallback {
     fn request(&self, info: ResourceRequestInfo, request: ResourceRequest) {
         let registration = &self.registration;
         let callback = self.callback;
-        let info = LentList::new(
-            vec![info],
-            |value, memory| {
-                let mut encoded = encode_resource_request_info(value, memory);
-                encoded.size = size_of::<mln_resource_request_info>() as u32;
-                encoded
-            },
-        );
+        let info = LentList::new(vec![info], |value, memory| {
+            let mut encoded = encode_resource_request_info(value, memory);
+            encoded.size = size_of::<mln_resource_request_info>() as u32;
+            encoded
+        });
         // A call without a handle for the host drops the object.
         let Ok(request) = handles::Given::new(request) else { return };
         // A call that the registration's released queue refuses, or that a released queue drops,
         // never runs, and drops the objects it would give.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(user_data.get(), info.items(), request.give());
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(user_data.get(), info.items(), request.give());
+            }
+        });
     }
 }
 
@@ -198,21 +171,9 @@ unsafe fn read_resource_provider(
         }
         list
     };
-    let registration = Arc::new(
-        Registration::new(
-            provider.user_data,
-            provider.release_user_data,
-            provider.queue,
-        )?,
-    );
-    let callback = Box::new(CResourceProviderCallback {
-        callback,
-        registration: Arc::clone(&registration),
-    });
-    let provider = ResourceProvider {
-        callback,
-        routes,
-    };
+    let registration = Arc::new(Registration::new(provider.user_data, provider.release_user_data, provider.queue)?);
+    let callback = Box::new(CResourceProviderCallback { callback, registration: Arc::clone(&registration) });
+    let provider = ResourceProvider { callback, routes };
     Ok((provider, registration))
 }
 
@@ -235,15 +196,12 @@ impl ResourceTransformCallback for CResourceTransformCallback {
         let url = LentText::new(url);
         let answer = Answer::<Option<String>>::start();
         // The response is the answer's id, which no host reads through.
-        let response = answer
-            .context()
-            .cast::<mln_resource_transform_callback_response>();
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), kind, url.view(), response) }
-            });
+        let response = answer.context().cast::<mln_resource_transform_callback_response>();
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), kind, url.view(), response) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -287,27 +245,12 @@ unsafe fn read_resource_transform(
 ) -> Result<(ResourceTransform, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let transform = unsafe { abi::read_sized(transform) }?;
-    let registration = Arc::new(
-        Registration::new(
-            transform.user_data,
-            transform.release_user_data,
-            handles::NULL,
-        )?,
-    );
-    let callback: Box<dyn ResourceTransformCallback> = if let Some(callback) = transform
-        .callback
-    {
-        Box::new(CResourceTransformCallback {
-            callback,
-            registration: Arc::clone(&registration),
-        })
+    let registration = Arc::new(Registration::new(transform.user_data, transform.release_user_data, handles::NULL)?);
+    let callback: Box<dyn ResourceTransformCallback> = if let Some(callback) = transform.callback {
+        Box::new(CResourceTransformCallback { callback, registration: Arc::clone(&registration) })
     } else {
         if !transform.user_data.is_null() || transform.release_user_data.is_some() {
-            return Err(
-                Error::invalid_argument(
-                    "resource transform without a callback carries no user data",
-                ),
-            );
+            return Err(Error::invalid_argument("resource transform without a callback carries no user data"));
         }
         let rules = {
             // SAFETY: the caller's array.
@@ -356,15 +299,12 @@ impl HttpHeaderTransformCallback for CHttpHeaderTransformCallback {
         let url = LentText::new(url);
         let answer = Answer::<HttpHeader>::start();
         // The response is the answer's id, which no host reads through.
-        let response = answer
-            .context()
-            .cast::<mln_http_header_transform_callback_response>();
-        let status = registration
-            .call(|user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe { callback(user_data.get(), kind, url.view(), response) }
-            });
+        let response = answer.context().cast::<mln_http_header_transform_callback_response>();
+        let status = registration.call(|user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe { callback(user_data.get(), kind, url.view(), response) }
+        });
         // A call that fails, or that doesn't run once the process is exiting, has the default
         // answer.
         if status != Some(MLN_STATUS_OK) {
@@ -412,27 +352,12 @@ unsafe fn read_http_header_transform(
 ) -> Result<(HttpHeaderTransform, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let transform = unsafe { abi::read_sized(transform) }?;
-    let registration = Arc::new(
-        Registration::new(
-            transform.user_data,
-            transform.release_user_data,
-            handles::NULL,
-        )?,
-    );
-    let callback: Box<dyn HttpHeaderTransformCallback> = if let Some(callback) = transform
-        .callback
-    {
-        Box::new(CHttpHeaderTransformCallback {
-            callback,
-            registration: Arc::clone(&registration),
-        })
+    let registration = Arc::new(Registration::new(transform.user_data, transform.release_user_data, handles::NULL)?);
+    let callback: Box<dyn HttpHeaderTransformCallback> = if let Some(callback) = transform.callback {
+        Box::new(CHttpHeaderTransformCallback { callback, registration: Arc::clone(&registration) })
     } else {
         if !transform.user_data.is_null() || transform.release_user_data.is_some() {
-            return Err(
-                Error::invalid_argument(
-                    "http header transform without a callback carries no user data",
-                ),
-            );
+            return Err(Error::invalid_argument("http header transform without a callback carries no user data"));
         }
         let rules = {
             // SAFETY: the caller's array.
@@ -468,9 +393,7 @@ unsafe fn read_http_header_transform(
 ///
 /// `options` is null or points to a readable `mln_runtime_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_runtime_options(
-    options: *const mln_runtime_options,
-) -> Result<RuntimeOptions, Error> {
+unsafe fn read_runtime_options(options: *const mln_runtime_options) -> Result<RuntimeOptions, Error> {
     if options.is_null() {
         return Ok(RuntimeOptions::default());
     }
@@ -478,20 +401,14 @@ unsafe fn read_runtime_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let asset_path = unsafe {
-        buffer::text((*options).asset_path, "mln_runtime_options.asset_path")
-    }?;
+    let asset_path = unsafe { buffer::text((*options).asset_path, "mln_runtime_options.asset_path") }?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let cache_path = unsafe {
-        buffer::text((*options).cache_path, "mln_runtime_options.cache_path")
-    }?;
+    let cache_path = unsafe { buffer::text((*options).cache_path, "mln_runtime_options.cache_path") }?;
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let registry = unsafe { (*options).registry };
     let registry = handles::resolve_nullable::<Registry>(registry)?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let user_agent = unsafe {
-        buffer::text((*options).user_agent, "mln_runtime_options.user_agent")
-    }?;
+    let user_agent = unsafe { buffer::text((*options).user_agent, "mln_runtime_options.user_agent") }?;
     Ok(RuntimeOptions {
         asset_path: (!asset_path.is_empty()).then(|| asset_path.to_owned()),
         cache_path: (!cache_path.is_empty()).then(|| cache_path.to_owned()),
@@ -505,19 +422,10 @@ unsafe fn read_runtime_options(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_resource_response(
-    value: mln_resource_response,
-) -> Result<ResourceResponse, Error> {
-    let fields = Fields::new(
-        value.fields,
-        KNOWN_RESOURCE_RESPONSE_FIELDS,
-        "mln_resource_response.fields",
-    )?;
+unsafe fn decode_resource_response(value: mln_resource_response) -> Result<ResourceResponse, Error> {
+    let fields = Fields::new(value.fields, KNOWN_RESOURCE_RESPONSE_FIELDS, "mln_resource_response.fields")?;
     let status = abi::enumeration(value.status, "mln_resource_response.status")?;
-    let error_reason = abi::enumeration(
-        value.error_reason,
-        "mln_resource_response.error_reason",
-    )?;
+    let error_reason = abi::enumeration(value.error_reason, "mln_resource_response.error_reason")?;
     // SAFETY: the caller's array.
     let bytes = unsafe {
         buffer::items(
@@ -526,19 +434,14 @@ unsafe fn decode_resource_response(
             ("mln_resource_response.bytes", "mln_resource_response.byte_count"),
         )
     }?
-        .to_vec();
+    .to_vec();
     // SAFETY: the caller's view.
-    let error_message = unsafe {
-        buffer::text(value.error_message, "mln_resource_response.error_message")
-    }?;
-    let modified_unix_ms = fields
-        .get(MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS, value.modified_unix_ms);
-    let expires_unix_ms = fields
-        .get(MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, value.expires_unix_ms);
+    let error_message = unsafe { buffer::text(value.error_message, "mln_resource_response.error_message") }?;
+    let modified_unix_ms = fields.get(MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS, value.modified_unix_ms);
+    let expires_unix_ms = fields.get(MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, value.expires_unix_ms);
     // SAFETY: the caller's view.
     let etag = unsafe { buffer::text(value.etag, "mln_resource_response.etag") }?;
-    let retry_after_unix_ms = fields
-        .get(MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, value.retry_after_unix_ms);
+    let retry_after_unix_ms = fields.get(MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, value.retry_after_unix_ms);
     Ok(ResourceResponse {
         status,
         error_reason,
@@ -558,9 +461,7 @@ unsafe fn decode_resource_response(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_resource_route(
-    value: mln_resource_route,
-) -> Result<ResourceRoute, Error> {
+unsafe fn decode_resource_route(value: mln_resource_route) -> Result<ResourceRoute, Error> {
     let kinds = ResourceKinds::from_bits(value.kinds, "mln_resource_route.kinds")?;
     let flags = UrlMatchFlags::from_bits(value.flags, "mln_resource_route.flags")?;
     // SAFETY: the caller's view.
@@ -573,30 +474,18 @@ unsafe fn decode_resource_route(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_resource_transform_rule(
-    value: mln_resource_transform_rule,
-) -> Result<ResourceTransformRule, Error> {
-    let kinds = ResourceKinds::from_bits(
-        value.kinds,
-        "mln_resource_transform_rule.kinds",
-    )?;
-    let flags = UrlMatchFlags::from_bits(
-        value.flags,
-        "mln_resource_transform_rule.flags",
-    )?;
+unsafe fn decode_resource_transform_rule(value: mln_resource_transform_rule) -> Result<ResourceTransformRule, Error> {
+    let kinds = ResourceKinds::from_bits(value.kinds, "mln_resource_transform_rule.kinds")?;
+    let flags = UrlMatchFlags::from_bits(value.flags, "mln_resource_transform_rule.flags")?;
     // SAFETY: the caller's view.
-    let url = unsafe { buffer::text(value.url, "mln_resource_transform_rule.url") }?
-        .to_owned();
+    let url = unsafe { buffer::text(value.url, "mln_resource_transform_rule.url") }?.to_owned();
     let parameters = {
         // SAFETY: the caller's array.
         let items = unsafe {
             buffer::items(
                 value.parameters,
                 value.parameter_count,
-                (
-                    "mln_resource_transform_rule.parameters",
-                    "mln_resource_transform_rule.parameter_count",
-                ),
+                ("mln_resource_transform_rule.parameters", "mln_resource_transform_rule.parameter_count"),
             )
         }?;
         let mut list = Vec::with_capacity(items.len());
@@ -607,12 +496,7 @@ unsafe fn decode_resource_transform_rule(
         }
         list
     };
-    Ok(ResourceTransformRule {
-        kinds,
-        flags,
-        url,
-        parameters,
-    })
+    Ok(ResourceTransformRule { kinds, flags, url, parameters })
 }
 
 /// Decodes a caller's `mln_http_header`.
@@ -624,8 +508,7 @@ unsafe fn decode_http_header(value: mln_http_header) -> Result<HttpHeader, Error
     // SAFETY: the caller's view.
     let name = unsafe { buffer::text(value.name, "mln_http_header.name") }?.to_owned();
     // SAFETY: the caller's view.
-    let value = unsafe { buffer::text(value.value, "mln_http_header.value") }?
-        .to_owned();
+    let value = unsafe { buffer::text(value.value, "mln_http_header.value") }?.to_owned();
     Ok(HttpHeader { name, value })
 }
 
@@ -634,9 +517,7 @@ unsafe fn decode_http_header(value: mln_http_header) -> Result<HttpHeader, Error
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_http_header_rule(
-    value: mln_http_header_rule,
-) -> Result<HttpHeaderRule, Error> {
+unsafe fn decode_http_header_rule(value: mln_http_header_rule) -> Result<HttpHeaderRule, Error> {
     let kinds = ResourceKinds::from_bits(value.kinds, "mln_http_header_rule.kinds")?;
     let flags = UrlMatchFlags::from_bits(value.flags, "mln_http_header_rule.flags")?;
     // SAFETY: the caller's view.
@@ -658,12 +539,7 @@ unsafe fn decode_http_header_rule(
         }
         list
     };
-    Ok(HttpHeaderRule {
-        kinds,
-        flags,
-        url,
-        headers,
-    })
+    Ok(HttpHeaderRule { kinds, flags, url, headers })
 }
 
 /// Decodes a caller's `mln_url_query_parameter`.
@@ -671,15 +547,11 @@ unsafe fn decode_http_header_rule(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_url_query_parameter(
-    value: mln_url_query_parameter,
-) -> Result<UrlQueryParameter, Error> {
+unsafe fn decode_url_query_parameter(value: mln_url_query_parameter) -> Result<UrlQueryParameter, Error> {
     // SAFETY: the caller's view.
-    let name = unsafe { buffer::text(value.name, "mln_url_query_parameter.name") }?
-        .to_owned();
+    let name = unsafe { buffer::text(value.name, "mln_url_query_parameter.name") }?.to_owned();
     // SAFETY: the caller's view.
-    let value = unsafe { buffer::text(value.value, "mln_url_query_parameter.value") }?
-        .to_owned();
+    let value = unsafe { buffer::text(value.value, "mln_url_query_parameter.value") }?.to_owned();
     Ok(UrlQueryParameter { name, value })
 }
 
@@ -688,11 +560,7 @@ fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime
     let RuntimeEvent { event_type, source, generation, message, payload } = value;
     mln_runtime_event {
         event_type: event_type.value(),
-        source: if let Some(value) = source {
-            memory.handle(&value)
-        } else {
-            handles::NULL
-        },
+        source: if let Some(value) = source { memory.handle(&value) } else { handles::NULL },
         generation,
         message: memory.optional_text(message.as_deref()),
         payload: encode_runtime_event_payload(payload, memory),
@@ -701,10 +569,7 @@ fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime
 
 /// Encodes a `mln_resource_request_info` for the caller, copying what it points to into `memory`.
 /// Its `size` stays the caller's, as `abi::write_sized` writes it.
-fn encode_resource_request_info(
-    value: ResourceRequestInfo,
-    memory: &mut Memory,
-) -> mln_resource_request_info {
+fn encode_resource_request_info(value: ResourceRequestInfo, memory: &mut Memory) -> mln_resource_request_info {
     let ResourceRequestInfo {
         requested_url,
         resolved_url,
@@ -723,16 +588,8 @@ fn encode_resource_request_info(
     mln_resource_request_info {
         size: 0,
         fields: if range.is_some() { MLN_RESOURCE_REQUEST_INFO_RANGE } else { 0 }
-            | if prior_modified_unix_ms.is_some() {
-                MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS
-            } else {
-                0
-            }
-            | if prior_expires_unix_ms.is_some() {
-                MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS
-            } else {
-                0
-            },
+            | if prior_modified_unix_ms.is_some() { MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS } else { 0 }
+            | if prior_expires_unix_ms.is_some() { MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS } else { 0 },
         requested_url: memory.text(&requested_url),
         resolved_url: memory.text(&resolved_url),
         kind: kind.value(),
@@ -743,10 +600,8 @@ fn encode_resource_request_info(
         range: if let Some(value) = range {
             encode_resource_range(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         prior_modified_unix_ms: prior_modified_unix_ms.unwrap_or_default(),
         prior_expires_unix_ms: prior_expires_unix_ms.unwrap_or_default(),
@@ -757,10 +612,7 @@ fn encode_resource_request_info(
 }
 
 /// Encodes a `mln_runtime_event_payload` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_payload(
-    value: RuntimeEventPayload,
-    memory: &mut Memory,
-) -> mln_runtime_event_payload {
+fn encode_runtime_event_payload(value: RuntimeEventPayload, memory: &mut Memory) -> mln_runtime_event_payload {
     match value {
         RuntimeEventPayload::None => {
             mln_runtime_event_payload {
@@ -832,10 +684,7 @@ fn encode_runtime_event_payload(
                 data: {
                     // SAFETY: zero is a valid value of a header union.
                     let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
-                    data.source_changed = encode_runtime_event_source_changed(
-                        payload,
-                        memory,
-                    );
+                    data.source_changed = encode_runtime_event_source_changed(payload, memory);
                     data
                 },
             }
@@ -846,9 +695,7 @@ fn encode_runtime_event_payload(
                 data: {
                     // SAFETY: zero is a valid value of a header union.
                     let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
-                    data.offline_region_status = encode_runtime_event_offline_region_status(
-                        payload,
-                    );
+                    data.offline_region_status = encode_runtime_event_offline_region_status(payload);
                     data
                 },
             }
@@ -859,9 +706,7 @@ fn encode_runtime_event_payload(
                 data: {
                     // SAFETY: zero is a valid value of a header union.
                     let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
-                    data.offline_region_response_error = encode_runtime_event_offline_region_response_error(
-                        payload,
-                    );
+                    data.offline_region_response_error = encode_runtime_event_offline_region_response_error(payload);
                     data
                 },
             }
@@ -893,16 +738,11 @@ fn encode_runtime_event_payload(
 
 /// Encodes a `mln_resource_range` for the caller.
 fn encode_resource_range(value: ResourceRange) -> mln_resource_range {
-    mln_resource_range {
-        start: value.start,
-        end: value.end,
-    }
+    mln_resource_range { start: value.start, end: value.end }
 }
 
 /// Encodes a `mln_runtime_event_camera_change` for the caller.
-fn encode_runtime_event_camera_change(
-    value: RuntimeEventCameraChange,
-) -> mln_runtime_event_camera_change {
+fn encode_runtime_event_camera_change(value: RuntimeEventCameraChange) -> mln_runtime_event_camera_change {
     mln_runtime_event_camera_change {
         mode: value.mode.value(),
         source: value.source.value(),
@@ -911,18 +751,12 @@ fn encode_runtime_event_camera_change(
 }
 
 /// Encodes a `mln_runtime_event_loading_failed` for the caller.
-fn encode_runtime_event_loading_failed(
-    value: RuntimeEventLoadingFailed,
-) -> mln_runtime_event_loading_failed {
-    mln_runtime_event_loading_failed {
-        error: value.error.value(),
-    }
+fn encode_runtime_event_loading_failed(value: RuntimeEventLoadingFailed) -> mln_runtime_event_loading_failed {
+    mln_runtime_event_loading_failed { error: value.error.value() }
 }
 
 /// Encodes a `mln_runtime_event_render_frame` for the caller.
-fn encode_runtime_event_render_frame(
-    value: RuntimeEventRenderFrame,
-) -> mln_runtime_event_render_frame {
+fn encode_runtime_event_render_frame(value: RuntimeEventRenderFrame) -> mln_runtime_event_render_frame {
     mln_runtime_event_render_frame {
         mode: value.mode.value(),
         needs_repaint: value.needs_repaint,
@@ -938,9 +772,7 @@ fn encode_runtime_event_style_image(
     memory: &mut Memory,
 ) -> mln_runtime_event_style_image {
     let RuntimeEventStyleImage { image_id } = value;
-    mln_runtime_event_style_image {
-        image_id: memory.text(&image_id),
-    }
+    mln_runtime_event_style_image { image_id: memory.text(&image_id) }
 }
 
 /// Encodes a `mln_runtime_event_tile_action` for the caller, copying what it points to into
@@ -964,9 +796,7 @@ fn encode_runtime_event_source_changed(
     memory: &mut Memory,
 ) -> mln_runtime_event_source_changed {
     let RuntimeEventSourceChanged { source_id } = value;
-    mln_runtime_event_source_changed {
-        source_id: memory.text(&source_id),
-    }
+    mln_runtime_event_source_changed { source_id: memory.text(&source_id) }
 }
 
 /// Encodes a `mln_runtime_event_offline_region_status` for the caller.
@@ -983,39 +813,20 @@ fn encode_runtime_event_offline_region_status(
 fn encode_runtime_event_offline_region_response_error(
     value: RuntimeEventOfflineRegionResponseError,
 ) -> mln_runtime_event_offline_region_response_error {
-    mln_runtime_event_offline_region_response_error {
-        region_id: value.region_id.0,
-        reason: value.reason.value(),
-    }
+    mln_runtime_event_offline_region_response_error { region_id: value.region_id.0, reason: value.reason.value() }
 }
 
 /// Encodes a `mln_runtime_event_glyphs` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_glyphs(
-    value: RuntimeEventGlyphs,
-    memory: &mut Memory,
-) -> mln_runtime_event_glyphs {
+fn encode_runtime_event_glyphs(value: RuntimeEventGlyphs, memory: &mut Memory) -> mln_runtime_event_glyphs {
     let RuntimeEventGlyphs { font_stack, first, last, font_face } = value;
-    let (font_stack, font_count) = memory
-        .list(font_stack, |value, memory| memory.text(&value));
-    mln_runtime_event_glyphs {
-        font_stack,
-        font_count,
-        first,
-        last,
-        font_face,
-    }
+    let (font_stack, font_count) = memory.list(font_stack, |value, memory| memory.text(&value));
+    mln_runtime_event_glyphs { font_stack, font_count, first, last, font_face }
 }
 
 /// Encodes a `mln_runtime_event_sprite` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_sprite(
-    value: RuntimeEventSprite,
-    memory: &mut Memory,
-) -> mln_runtime_event_sprite {
+fn encode_runtime_event_sprite(value: RuntimeEventSprite, memory: &mut Memory) -> mln_runtime_event_sprite {
     let RuntimeEventSprite { id, url } = value;
-    mln_runtime_event_sprite {
-        id: memory.text(&id),
-        url: memory.text(&url),
-    }
+    mln_runtime_event_sprite { id: memory.text(&id), url: memory.text(&url) }
 }
 
 /// Encodes a `mln_rendering_stats` for the caller.
@@ -1041,9 +852,7 @@ fn encode_tile_id(value: TileId) -> mln_tile_id {
 }
 
 /// Encodes a `mln_offline_region_status` for the caller.
-fn encode_offline_region_status(
-    value: OfflineRegionStatus,
-) -> mln_offline_region_status {
+fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_region_status {
     mln_offline_region_status {
         download_state: value.download_state.value(),
         completed_resource_count: value.completed_resource_count,
@@ -1086,11 +895,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
             registration.revoke();
         }
         let started = result?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1221,11 +1026,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_cancellation(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = request.cancellation()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from).map(Plain),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from).map(Plain));
         Ok(())
     })
 }
@@ -1261,11 +1062,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
             registration.revoke();
         }
         let started = result?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1286,11 +1083,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_resource_provider()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1324,11 +1117,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_resource_transform(
             registration.revoke();
         }
         let started = result?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1349,11 +1138,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_transform(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_resource_transform()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1375,9 +1160,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
     export!(out_diagnostic, {
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's contract.
-        let (transform, registration) = unsafe {
-            read_http_header_transform(transform)
-        }?;
+        let (transform, registration) = unsafe { read_http_header_transform(transform) }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         // The library owns the user data from before the call, which may drop the registration
@@ -1389,11 +1172,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_http_header_transform(
             registration.revoke();
         }
         let started = result?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1414,11 +1193,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_http_header_transform(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_http_header_transform()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1466,11 +1241,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.run_cache_database_operation(operation)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1495,11 +1266,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_maximum_ambient_cache_size(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.set_maximum_ambient_cache_size(size)?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1520,11 +1287,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_clear_event_handler(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = runtime.clear_event_handler()?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -1549,15 +1312,11 @@ pub(crate) unsafe extern "C" fn mln_runtime_release(
         let released = object.release()?;
         // A dispose on another thread may have retired the handle since.
         let entry = handles::remove::<Runtime>(runtime).ok();
-        completion::forward(
-            released,
-            Some(pending.accept()),
-            move |result| {
-                // The entry lives until the completion runs.
-                drop(entry);
-                result.map_err(Error::from)
-            },
-        );
+        completion::forward(released, Some(pending.accept()), move |result| {
+            // The entry lives until the completion runs.
+            drop(entry);
+            result.map_err(Error::from)
+        });
         Ok(())
     })
 }

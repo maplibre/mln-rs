@@ -22,14 +22,8 @@ pub(crate) fn decode_projected_meters(
 ) -> PyResult<api::projection::ProjectedMeters> {
     runtime::value::instance(value, projected_meters_class(value.py())?, name)?;
     Ok(api::projection::ProjectedMeters {
-        northing: runtime::value::extract(
-            &runtime::value::field(value, "northing")?,
-            name.field("northing"),
-        )?,
-        easting: runtime::value::extract(
-            &runtime::value::field(value, "easting")?,
-            name.field("easting"),
-        )?,
+        northing: runtime::value::extract(&runtime::value::field(value, "northing")?, name.field("northing"))?,
+        easting: runtime::value::extract(&runtime::value::field(value, "easting")?, name.field("easting"))?,
     })
 }
 
@@ -38,10 +32,7 @@ pub(crate) fn encode_projected_meters(
     py: Python<'_>,
     value: api::projection::ProjectedMeters,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.northing)?,
-        runtime::value::encode(py, value.easting)?,
-    ];
+    let fields = [runtime::value::encode(py, value.northing)?, runtime::value::encode(py, value.easting)?];
     projected_meters_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -52,14 +43,8 @@ pub(crate) fn crs_point_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `CrsPoint`.
-pub(crate) fn encode_crs_point(
-    py: Python<'_>,
-    value: api::projection::CrsPoint,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.x)?,
-        runtime::value::encode(py, value.y)?,
-    ];
+pub(crate) fn encode_crs_point(py: Python<'_>, value: api::projection::CrsPoint) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.x)?, runtime::value::encode(py, value.y)?];
     crs_point_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -70,10 +55,7 @@ pub(crate) fn crs_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `CrsBounds`.
-pub(crate) fn encode_crs_bounds(
-    py: Python<'_>,
-    value: api::projection::CrsBounds,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_crs_bounds(py: Python<'_>, value: api::projection::CrsBounds) -> PyResult<Bound<'_, PyAny>> {
     let fields = [encode_crs_point(py, value.min)?, encode_crs_point(py, value.max)?];
     crs_bounds_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -93,33 +75,22 @@ pub(crate) fn encode_crs_bounds(
 /// :raises ~mln.errors.InvalidArgumentError: when a part of the view is out of range.
 /// :raises ~mln.errors.StateError: until the map is ready, or when it was released.
 #[pyclass(frozen, weakref, module = "mln.projection", name = "MapProjection")]
-pub(crate) struct PyMapProjection(
-    runtime::object::Handle<api::projection::MapProjection>,
-);
+pub(crate) struct PyMapProjection(runtime::object::Handle<api::projection::MapProjection>);
 
 /// The Python object of each map projection.
-static MAP_PROJECTION_OBJECTS: runtime::object::Identity<
-    api::projection::MapProjection,
-> = runtime::object::Identity::new();
+static MAP_PROJECTION_OBJECTS: runtime::object::Identity<api::projection::MapProjection> =
+    runtime::object::Identity::new();
 
 #[pymethods]
 impl PyMapProjection {
     #[new]
     #[pyo3(signature = (for_map, *, view = None))]
-    fn new<'py>(
-        py: Python<'py>,
-        for_map: &Bound<'py, PyAny>,
-        view: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<Self> {
+    fn new<'py>(py: Python<'py>, for_map: &Bound<'py, PyAny>, view: Option<&Bound<'py, PyAny>>) -> PyResult<Self> {
         let for_map = crate::generated::map::decode_map(for_map, Name::Arg("for_map"))?;
-        let view = runtime::value::optional_arg(
-            view,
-            |value| crate::generated::map::decode_map_view(value, Name::Arg("view")),
-        )?;
-        let created = runtime::call(
-            py,
-            move || api::projection::MapProjection::create(&for_map, view),
-        )?;
+        let view = runtime::value::optional_arg(view, |value| {
+            crate::generated::map::decode_map_view(value, Name::Arg("view"))
+        })?;
+        let created = runtime::call(py, move || api::projection::MapProjection::create(&for_map, view))?;
         Ok(Self(runtime::object::Handle::new(created, "map projection")))
     }
 
@@ -170,10 +141,7 @@ impl PyMapProjection {
             field_of_view = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn set_camera<'py>(
         &self,
         py: Python<'py>,
@@ -187,48 +155,26 @@ impl PyMapProjection {
         roll: Option<&Bound<'py, PyAny>>,
         field_of_view: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
-        let center = runtime::value::optional_arg(
-            center,
-            |value| crate::generated::map::decode_lat_lng(value, Name::Arg("center")),
-        )?;
-        let center_altitude = runtime::value::optional_arg(
-            center_altitude,
-            |value| runtime::value::extract(value, Name::Arg("center_altitude")),
-        )?;
-        let padding = runtime::value::optional_arg(
-            padding,
-            |value| crate::generated::map::decode_edge_insets(
-                value,
-                Name::Arg("padding"),
-            ),
-        )?;
-        let anchor = runtime::value::optional_arg(
-            anchor,
-            |value| crate::generated::map::decode_screen_point(
-                value,
-                Name::Arg("anchor"),
-            ),
-        )?;
-        let zoom = runtime::value::optional_arg(
-            zoom,
-            |value| runtime::value::extract(value, Name::Arg("zoom")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let roll = runtime::value::optional_arg(
-            roll,
-            |value| runtime::value::extract(value, Name::Arg("roll")),
-        )?;
-        let field_of_view = runtime::value::optional_arg(
-            field_of_view,
-            |value| runtime::value::extract(value, Name::Arg("field_of_view")),
-        )?;
+        let center = runtime::value::optional_arg(center, |value| {
+            crate::generated::map::decode_lat_lng(value, Name::Arg("center"))
+        })?;
+        let center_altitude = runtime::value::optional_arg(center_altitude, |value| {
+            runtime::value::extract(value, Name::Arg("center_altitude"))
+        })?;
+        let padding = runtime::value::optional_arg(padding, |value| {
+            crate::generated::map::decode_edge_insets(value, Name::Arg("padding"))
+        })?;
+        let anchor = runtime::value::optional_arg(anchor, |value| {
+            crate::generated::map::decode_screen_point(value, Name::Arg("anchor"))
+        })?;
+        let zoom = runtime::value::optional_arg(zoom, |value| runtime::value::extract(value, Name::Arg("zoom")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let roll = runtime::value::optional_arg(roll, |value| runtime::value::extract(value, Name::Arg("roll")))?;
+        let field_of_view = runtime::value::optional_arg(field_of_view, |value| {
+            runtime::value::extract(value, Name::Arg("field_of_view"))
+        })?;
         let param_options = api::map::CameraOptions {
             center,
             center_altitude,
@@ -252,15 +198,8 @@ impl PyMapProjection {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the globe.
     #[pyo3(signature = (coordinate))]
-    fn pixel_for_lat_lng<'py>(
-        &self,
-        py: Python<'py>,
-        coordinate: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let coordinate = crate::generated::map::decode_lat_lng(
-            coordinate,
-            Name::Arg("coordinate"),
-        )?;
+    fn pixel_for_lat_lng<'py>(&self, py: Python<'py>, coordinate: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let coordinate = crate::generated::map::decode_lat_lng(coordinate, Name::Arg("coordinate"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.pixel_for_lat_lng(coordinate))?;
         crate::generated::map::encode_screen_point(py, result)
@@ -277,10 +216,7 @@ impl PyMapProjection {
         py: Python<'py>,
         coordinate: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let coordinate = crate::generated::map::decode_lat_lng(
-            coordinate,
-            Name::Arg("coordinate"),
-        )?;
+        let coordinate = crate::generated::map::decode_lat_lng(coordinate, Name::Arg("coordinate"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.is_location_occluded(coordinate))?;
         runtime::value::encode(py, result)
@@ -292,15 +228,8 @@ impl PyMapProjection {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the point isn't finite.
     #[pyo3(signature = (point))]
-    fn lat_lng_for_pixel<'py>(
-        &self,
-        py: Python<'py>,
-        point: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let point = crate::generated::map::decode_screen_point(
-            point,
-            Name::Arg("point"),
-        )?;
+    fn lat_lng_for_pixel<'py>(&self, py: Python<'py>, point: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let point = crate::generated::map::decode_screen_point(point, Name::Arg("point"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.lat_lng_for_pixel(point))?;
         crate::generated::map::encode_lat_lng(py, result)
@@ -317,15 +246,9 @@ impl PyMapProjection {
         py: Python<'py>,
         point: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let point = crate::generated::map::decode_screen_point(
-            point,
-            Name::Arg("point"),
-        )?;
+        let point = crate::generated::map::decode_screen_point(point, Name::Arg("point"))?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.lat_lng_for_pixel_unwrapped(point),
-        )?;
+        let result = runtime::call(py, move || object.lat_lng_for_pixel_unwrapped(point))?;
         crate::generated::map::encode_lat_lng(py, result)
     }
 
@@ -339,21 +262,11 @@ impl PyMapProjection {
         py: Python<'py>,
         coordinates: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let coordinates = runtime::value::list(
-            coordinates,
-            Name::Arg("coordinates"),
-            crate::generated::map::decode_lat_lng,
-        )?;
+        let coordinates =
+            runtime::value::list(coordinates, Name::Arg("coordinates"), crate::generated::map::decode_lat_lng)?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.pixels_for_lat_lngs(&coordinates),
-        )?;
-        runtime::value::encode_list(
-            py,
-            result,
-            crate::generated::map::encode_screen_point,
-        )
+        let result = runtime::call(py, move || object.pixels_for_lat_lngs(&coordinates))?;
+        runtime::value::encode_list(py, result, crate::generated::map::encode_screen_point)
     }
 
     /// Finds the coordinates at several screen points, as
@@ -361,16 +274,8 @@ impl PyMapProjection {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when a point isn't finite.
     #[pyo3(signature = (points))]
-    fn lat_lngs_for_pixels<'py>(
-        &self,
-        py: Python<'py>,
-        points: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let points = runtime::value::list(
-            points,
-            Name::Arg("points"),
-            crate::generated::map::decode_screen_point,
-        )?;
+    fn lat_lngs_for_pixels<'py>(&self, py: Python<'py>, points: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let points = runtime::value::list(points, Name::Arg("points"), crate::generated::map::decode_screen_point)?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.lat_lngs_for_pixels(&points))?;
         runtime::value::encode_list(py, result, crate::generated::map::encode_lat_lng)
@@ -386,16 +291,9 @@ impl PyMapProjection {
         py: Python<'py>,
         points: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let points = runtime::value::list(
-            points,
-            Name::Arg("points"),
-            crate::generated::map::decode_screen_point,
-        )?;
+        let points = runtime::value::list(points, Name::Arg("points"), crate::generated::map::decode_screen_point)?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.lat_lngs_for_pixels_unwrapped(&points),
-        )?;
+        let result = runtime::call(py, move || object.lat_lngs_for_pixels_unwrapped(&points))?;
         runtime::value::encode_list(py, result, crate::generated::map::encode_lat_lng)
     }
 
@@ -409,15 +307,9 @@ impl PyMapProjection {
         py: Python<'py>,
         coordinate: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let coordinate = crate::generated::map::decode_lat_lng(
-            coordinate,
-            Name::Arg("coordinate"),
-        )?;
+        let coordinate = crate::generated::map::decode_lat_lng(coordinate, Name::Arg("coordinate"))?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.get_terrain_elevation(coordinate),
-        )?;
+        let result = runtime::call(py, move || object.get_terrain_elevation(coordinate))?;
         runtime::value::encode_optional(py, result, runtime::value::encode)
     }
 
@@ -439,10 +331,7 @@ impl PyMapProjection {
     ) -> PyResult<Bound<'py, PyAny>> {
         let latitude = runtime::value::extract(latitude, Name::Arg("latitude"))?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.meters_per_pixel_at_latitude(latitude),
-        )?;
+        let result = runtime::call(py, move || object.meters_per_pixel_at_latitude(latitude))?;
         runtime::value::encode(py, result)
     }
 }
@@ -452,18 +341,9 @@ impl PyMapProjection {
 /// :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the globe.
 #[pyfunction]
 #[pyo3(signature = (coordinate))]
-fn projected_meters_for_lat_lng<'py>(
-    py: Python<'py>,
-    coordinate: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let coordinate = crate::generated::map::decode_lat_lng(
-        coordinate,
-        Name::Arg("coordinate"),
-    )?;
-    let result = runtime::call(
-        py,
-        move || api::projection::projected_meters_for_lat_lng(coordinate),
-    )?;
+fn projected_meters_for_lat_lng<'py>(py: Python<'py>, coordinate: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let coordinate = crate::generated::map::decode_lat_lng(coordinate, Name::Arg("coordinate"))?;
+    let result = runtime::call(py, move || api::projection::projected_meters_for_lat_lng(coordinate))?;
     encode_projected_meters(py, result)
 }
 
@@ -472,15 +352,9 @@ fn projected_meters_for_lat_lng<'py>(
 /// :raises ~mln.errors.InvalidArgumentError: when the meters aren't finite.
 #[pyfunction]
 #[pyo3(signature = (meters))]
-fn lat_lng_for_projected_meters<'py>(
-    py: Python<'py>,
-    meters: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyAny>> {
+fn lat_lng_for_projected_meters<'py>(py: Python<'py>, meters: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let meters = decode_projected_meters(meters, Name::Arg("meters"))?;
-    let result = runtime::call(
-        py,
-        move || api::projection::lat_lng_for_projected_meters(meters),
-    )?;
+    let result = runtime::call(py, move || api::projection::lat_lng_for_projected_meters(meters))?;
     crate::generated::map::encode_lat_lng(py, result)
 }
 

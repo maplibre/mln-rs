@@ -26,8 +26,9 @@
 //!   [`Plan::decoded`] and [`Plan::encoded`] list. A record, item or variant
 //!   class is imported from its Python module once, by `<id>_class`.
 //!
-//! The code is formatted with prettyplease, with the crate's own `use`s
-//! apart, as rustfmt groups them.
+//! The code is printed with prettyplease, with the crate's own `use`s
+//! apart, as rustfmt groups them, and `crate::rustfmt` then formats the file
+//! as dprint formats handwritten Rust.
 
 use mln_ffi_model::naming::upper;
 use mln_ffi_model::schema::{
@@ -51,7 +52,10 @@ const DOC_WIDTH: usize = 96;
 /// `mod.rs`: the modules, and the function that registers their classes and
 /// functions.
 pub(crate) fn mod_rs(modules: &[(String, bool)]) -> String {
-    let declarations = modules.iter().map(|(module, _)| {
+    // In rustfmt's order.
+    let mut names: Vec<&str> = modules.iter().map(|(module, _)| module.as_str()).chain(["errors"]).collect();
+    names.sort_unstable();
+    let declarations = names.into_iter().map(|module| {
         let module = ident(module);
         quote!(pub(crate) mod #module;)
     });
@@ -62,7 +66,6 @@ pub(crate) fn mod_rs(modules: &[(String, bool)]) -> String {
     let file = quote! {
         #![doc = " The binding surface's modules in Python's terms, from ffi/runtime/api.json."]
 
-        pub(crate) mod errors;
         #(#declarations)*
 
         use pyo3::prelude::*;

@@ -41,18 +41,17 @@
   // Relative to this file, in .config/.
   "excludes": [
     // Generated code stays as its generator writes it, and the changelog as
-    // release-plz writes it (release-plz.toml).
+    // release-plz writes it (release-plz.toml). tools/binding-gen formats the
+    // Rust it generates with the rustfmt below, so that is checked here.
     "../CHANGELOG.md",
     // The fixtures' manifest, whose hash names the directory they install in.
     "../tools/bench/fixtures.json",
     "../ffi/c/src/generated/**",
     "../tools/binding-gen/fixture/src/generated/**",
-    "../ffi/c/src/exports/**",
     "../ffi/runtime/api.json",
     "../tools/binding-gen/tests/fixtures/*/expected.json",
-    "../tools/binding-gen/tests/fixtures/*/python/**",
-    "../tools/binding-gen/tests/fixtures/*/c/**",
-    "../bindings/python/src/generated/**",
+    "../tools/binding-gen/tests/fixtures/*/python/package/**",
+    "../tools/binding-gen/tests/fixtures/*/c/include/**",
     "../ffi/plugin-c/src/sys/generated.rs",
     "../crates/core/style/src/layers/*_layer_properties.rs",
     "../crates/core/style/src/light_properties.rs",

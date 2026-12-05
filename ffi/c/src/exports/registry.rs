@@ -6,9 +6,7 @@
 use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
 
 use crate::export::catch_and_log;
-use crate::generated::types::{
-    mln_diagnostic, mln_registry, mln_registry_builder, mln_status,
-};
+use crate::generated::types::{mln_diagnostic, mln_registry, mln_registry_builder, mln_status};
 use crate::handles;
 
 /// Creates an empty registry builder.

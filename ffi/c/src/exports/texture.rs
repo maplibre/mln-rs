@@ -8,8 +8,7 @@ use mln_ffi_runtime::api::style::PremultipliedRgba8Image;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    mln_completion, mln_diagnostic, mln_premultiplied_rgba8_image, mln_render_session,
-    mln_status,
+    mln_completion, mln_diagnostic, mln_premultiplied_rgba8_image, mln_render_session, mln_status,
 };
 use crate::handles;
 use crate::lend::Memory;
@@ -22,14 +21,7 @@ fn encode_premultiplied_rgba8_image(
 ) -> mln_premultiplied_rgba8_image {
     let PremultipliedRgba8Image { width, height, stride, pixels } = value;
     let (pixels, byte_length) = memory.items(pixels);
-    mln_premultiplied_rgba8_image {
-        size: 0,
-        width,
-        height,
-        stride,
-        pixels,
-        byte_length,
-    }
+    mln_premultiplied_rgba8_image { size: 0, width, height, stride, pixels, byte_length }
 }
 
 /// Reads the pixels of the last frame that the session rendered, with their rows packed.
@@ -48,26 +40,15 @@ pub(crate) unsafe extern "C" fn mln_render_session_read_texture(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.read_texture()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, memory| {
-                            let mut encoded = encode_premultiplied_rgba8_image(
-                                value,
-                                memory,
-                            );
-                            encoded.size = size_of::<mln_premultiplied_rgba8_image>()
-                                as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, memory| {
+                    let mut encoded = encode_premultiplied_rgba8_image(value, memory);
+                    encoded.size = size_of::<mln_premultiplied_rgba8_image>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }

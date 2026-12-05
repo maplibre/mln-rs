@@ -22,16 +22,9 @@ pub(crate) struct PyGpuDevice(runtime::object::Handle<api::gpu_device::GpuDevice
 static GPU_DEVICE_OBJECTS: runtime::object::Identity<api::gpu_device::GpuDevice> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `GpuDevice` that holds it, or a new one.
-pub(crate) fn encode_gpu_device(
-    py: Python<'_>,
-    object: api::gpu_device::GpuDevice,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_gpu_device(py: Python<'_>, object: api::gpu_device::GpuDevice) -> PyResult<Bound<'_, PyAny>> {
     let python = GPU_DEVICE_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyGpuDevice(runtime::object::Handle::new(object, "gpu device")),
-        )?;
+        .wrap(py, object, |object| PyGpuDevice(runtime::object::Handle::new(object, "gpu device")))?;
     Ok(python.into_any())
 }
 
@@ -96,14 +89,11 @@ impl PyGpuDevice {
         open_gl_client_api: Option<&Bound<'py, PyAny>>,
         open_gl_single_context: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let backend = runtime::value::optional_arg(
-            backend,
-            |value| runtime::value::enumeration(value, Name::Arg("backend")),
-        )?;
-        let adapter_index = runtime::value::optional_arg(
-            adapter_index,
-            |value| runtime::value::extract(value, Name::Arg("adapter_index")),
-        )?;
+        let backend =
+            runtime::value::optional_arg(backend, |value| runtime::value::enumeration(value, Name::Arg("backend")))?;
+        let adapter_index = runtime::value::optional_arg(adapter_index, |value| {
+            runtime::value::extract(value, Name::Arg("adapter_index"))
+        })?;
         let adapter_uuid = adapter_uuid
             .map(|value| runtime::value::bytes(value, Name::Arg("adapter_uuid")))
             .transpose()
@@ -112,14 +102,12 @@ impl PyGpuDevice {
             .map(|value| runtime::value::bytes(value, Name::Arg("adapter_luid")))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let open_gl_client_api = runtime::value::optional_arg(
-            open_gl_client_api,
-            |value| runtime::value::enumeration(value, Name::Arg("open_gl_client_api")),
-        )?;
-        let open_gl_single_context = runtime::value::optional_arg(
-            open_gl_single_context,
-            |value| runtime::value::extract(value, Name::Arg("open_gl_single_context")),
-        )?;
+        let open_gl_client_api = runtime::value::optional_arg(open_gl_client_api, |value| {
+            runtime::value::enumeration(value, Name::Arg("open_gl_client_api"))
+        })?;
+        let open_gl_single_context = runtime::value::optional_arg(open_gl_single_context, |value| {
+            runtime::value::extract(value, Name::Arg("open_gl_single_context"))
+        })?;
         let param_options = api::gpu_device::GpuDeviceOptions {
             backend,
             adapter_index,
@@ -129,10 +117,7 @@ impl PyGpuDevice {
             open_gl_single_context,
             queue_lock: None,
         };
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::create(param_options),
-        )?;
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::create(param_options))?;
         encode_gpu_device(py, result)
     }
 
@@ -175,26 +160,13 @@ impl PyGpuDevice {
         descriptor: &Bound<'py, PyAny>,
         enabled_extensions: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_vulkan_device_descriptor(
-            descriptor,
-            Name::Arg("descriptor"),
-        )?;
+        let descriptor = decode_vulkan_device_descriptor(descriptor, Name::Arg("descriptor"))?;
         let enabled_extensions = enabled_extensions
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("enabled_extensions"),
-                runtime::value::text,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("enabled_extensions"), runtime::value::text))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let param_options = api::gpu_device::VulkanDeviceOptions {
-            enabled_extensions,
-            queue_lock: None,
-        };
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::wrap_vulkan(descriptor, param_options),
-        )?;
+        let param_options = api::gpu_device::VulkanDeviceOptions { enabled_extensions, queue_lock: None };
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_vulkan(descriptor, param_options))?;
         encode_gpu_device(py, result)
     }
 
@@ -210,18 +182,9 @@ impl PyGpuDevice {
     ///     lacks :attr:`~mln.render_target.RenderBackend.METAL`.
     #[staticmethod]
     #[pyo3(signature = (descriptor))]
-    fn wrap_metal<'py>(
-        py: Python<'py>,
-        descriptor: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_metal_device_descriptor(
-            descriptor,
-            Name::Arg("descriptor"),
-        )?;
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::wrap_metal(descriptor),
-        )?;
+    fn wrap_metal<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let descriptor = decode_metal_device_descriptor(descriptor, Name::Arg("descriptor"))?;
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_metal(descriptor))?;
         encode_gpu_device(py, result)
     }
 
@@ -240,18 +203,9 @@ impl PyGpuDevice {
     ///     interface.
     #[staticmethod]
     #[pyo3(signature = (descriptor))]
-    fn wrap_d3d12<'py>(
-        py: Python<'py>,
-        descriptor: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_d3d12_device_descriptor(
-            descriptor,
-            Name::Arg("descriptor"),
-        )?;
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::wrap_d3d12(descriptor),
-        )?;
+    fn wrap_d3d12<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let descriptor = decode_d3d12_device_descriptor(descriptor, Name::Arg("descriptor"))?;
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_d3d12(descriptor))?;
         encode_gpu_device(py, result)
     }
 
@@ -276,18 +230,10 @@ impl PyGpuDevice {
     /// :raises ~mln.errors.FailedError: when the platform rejects the context.
     #[staticmethod]
     #[pyo3(signature = (descriptor))]
-    fn wrap_open_gl<'py>(
-        py: Python<'py>,
-        descriptor: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = crate::generated::render_target::decode_open_gl_context_descriptor(
-            descriptor,
-            Name::Arg("descriptor"),
-        )?;
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::wrap_open_gl(descriptor),
-        )?;
+    fn wrap_open_gl<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let descriptor =
+            crate::generated::render_target::decode_open_gl_context_descriptor(descriptor, Name::Arg("descriptor"))?;
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_open_gl(descriptor))?;
         encode_gpu_device(py, result)
     }
 
@@ -300,18 +246,9 @@ impl PyGpuDevice {
     ///     target without a device, and the session asks the browser for one.
     #[staticmethod]
     #[pyo3(signature = (descriptor))]
-    fn wrap_web_gpu<'py>(
-        py: Python<'py>,
-        descriptor: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = decode_web_gpu_device_descriptor(
-            descriptor,
-            Name::Arg("descriptor"),
-        )?;
-        let result = runtime::call(
-            py,
-            move || api::gpu_device::GpuDevice::wrap_web_gpu(descriptor),
-        )?;
+    fn wrap_web_gpu<'py>(py: Python<'py>, descriptor: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let descriptor = decode_web_gpu_device_descriptor(descriptor, Name::Arg("descriptor"))?;
+        let result = runtime::call(py, move || api::gpu_device::GpuDevice::wrap_web_gpu(descriptor))?;
         encode_gpu_device(py, result)
     }
 
@@ -362,9 +299,7 @@ impl PyGpuDevice {
 }
 
 /// The class `mln.gpu_device.VulkanDeviceDescriptor`.
-pub(crate) fn vulkan_device_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn vulkan_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gpu_device", "VulkanDeviceDescriptor")
 }
@@ -376,18 +311,12 @@ pub(crate) fn decode_vulkan_device_descriptor(
 ) -> PyResult<api::gpu_device::VulkanDeviceDescriptor> {
     runtime::value::instance(value, vulkan_device_descriptor_class(value.py())?, name)?;
     Ok(api::gpu_device::VulkanDeviceDescriptor {
-        instance: runtime::value::native_pointer(
-            &runtime::value::field(value, "instance")?,
-            name.field("instance"),
-        )?,
+        instance: runtime::value::native_pointer(&runtime::value::field(value, "instance")?, name.field("instance"))?,
         physical_device: runtime::value::native_pointer(
             &runtime::value::field(value, "physical_device")?,
             name.field("physical_device"),
         )?,
-        device: runtime::value::native_pointer(
-            &runtime::value::field(value, "device")?,
-            name.field("device"),
-        )?,
+        device: runtime::value::native_pointer(&runtime::value::field(value, "device")?, name.field("device"))?,
         graphics_queue: runtime::value::native_pointer(
             &runtime::value::field(value, "graphics_queue")?,
             name.field("graphics_queue"),
@@ -398,17 +327,11 @@ pub(crate) fn decode_vulkan_device_descriptor(
         )?,
         get_instance_proc_addr: runtime::value::optional(
             &runtime::value::field(value, "get_instance_proc_addr")?,
-            |value| runtime::value::native_pointer(
-                value,
-                name.field("get_instance_proc_addr"),
-            ),
+            |value| runtime::value::native_pointer(value, name.field("get_instance_proc_addr")),
         )?,
         get_device_proc_addr: runtime::value::optional(
             &runtime::value::field(value, "get_device_proc_addr")?,
-            |value| runtime::value::native_pointer(
-                value,
-                name.field("get_device_proc_addr"),
-            ),
+            |value| runtime::value::native_pointer(value, name.field("get_device_proc_addr")),
         )?,
     })
 }
@@ -424,24 +347,14 @@ pub(crate) fn encode_vulkan_device_descriptor(
         runtime::value::encode_native_pointer(py, value.device)?,
         runtime::value::encode_native_pointer(py, value.graphics_queue)?,
         runtime::value::encode(py, value.graphics_queue_family_index)?,
-        runtime::value::encode_optional(
-            py,
-            value.get_instance_proc_addr,
-            runtime::value::encode_native_pointer,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.get_device_proc_addr,
-            runtime::value::encode_native_pointer,
-        )?,
+        runtime::value::encode_optional(py, value.get_instance_proc_addr, runtime::value::encode_native_pointer)?,
+        runtime::value::encode_optional(py, value.get_device_proc_addr, runtime::value::encode_native_pointer)?,
     ];
     vulkan_device_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.gpu_device.WebGpuDeviceDescriptor`.
-pub(crate) fn web_gpu_device_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn web_gpu_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gpu_device", "WebGpuDeviceDescriptor")
 }
@@ -453,17 +366,12 @@ pub(crate) fn decode_web_gpu_device_descriptor(
 ) -> PyResult<api::gpu_device::WebGpuDeviceDescriptor> {
     runtime::value::instance(value, web_gpu_device_descriptor_class(value.py())?, name)?;
     Ok(api::gpu_device::WebGpuDeviceDescriptor {
-        device: runtime::value::web_object(
-            &runtime::value::field(value, "device")?,
-            name.field("device"),
-        )?,
+        device: runtime::value::web_object(&runtime::value::field(value, "device")?, name.field("device"))?,
     })
 }
 
 /// The class `mln.gpu_device.MetalDeviceDescriptor`.
-pub(crate) fn metal_device_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn metal_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gpu_device", "MetalDeviceDescriptor")
 }
@@ -475,21 +383,15 @@ pub(crate) fn decode_metal_device_descriptor(
 ) -> PyResult<api::gpu_device::MetalDeviceDescriptor> {
     runtime::value::instance(value, metal_device_descriptor_class(value.py())?, name)?;
     Ok(api::gpu_device::MetalDeviceDescriptor {
-        device: runtime::value::native_pointer(
-            &runtime::value::field(value, "device")?,
-            name.field("device"),
-        )?,
-        command_queue: runtime::value::optional(
-            &runtime::value::field(value, "command_queue")?,
-            |value| runtime::value::native_pointer(value, name.field("command_queue")),
-        )?,
+        device: runtime::value::native_pointer(&runtime::value::field(value, "device")?, name.field("device"))?,
+        command_queue: runtime::value::optional(&runtime::value::field(value, "command_queue")?, |value| {
+            runtime::value::native_pointer(value, name.field("command_queue"))
+        })?,
     })
 }
 
 /// The class `mln.gpu_device.D3d12DeviceDescriptor`.
-pub(crate) fn d3d12_device_descriptor_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn d3d12_device_descriptor_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gpu_device", "D3d12DeviceDescriptor")
 }
@@ -501,10 +403,7 @@ pub(crate) fn decode_d3d12_device_descriptor(
 ) -> PyResult<api::gpu_device::D3d12DeviceDescriptor> {
     runtime::value::instance(value, d3d12_device_descriptor_class(value.py())?, name)?;
     Ok(api::gpu_device::D3d12DeviceDescriptor {
-        device: runtime::value::native_pointer(
-            &runtime::value::field(value, "device")?,
-            name.field("device"),
-        )?,
+        device: runtime::value::native_pointer(&runtime::value::field(value, "device")?, name.field("device"))?,
         command_queue: runtime::value::native_pointer(
             &runtime::value::field(value, "command_queue")?,
             name.field("command_queue"),
@@ -525,9 +424,7 @@ pub(crate) fn encode_d3d12_device_descriptor(
 }
 
 /// The class `mln.gpu_device.GpuDeviceCapabilities`.
-pub(crate) fn gpu_device_capabilities_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gpu_device_capabilities_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gpu_device", "GpuDeviceCapabilities")
 }
@@ -538,20 +435,13 @@ pub(crate) fn encode_gpu_device_capabilities(
     value: api::gpu_device::GpuDeviceCapabilities,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            crate::generated::render_target::render_backend_class(py)?,
-            value.backend,
-        )?,
-        crate::generated::render_target::render_target_kinds_class(py)?
-            .call1((value.target_kinds.bits(),))?,
-        crate::generated::render_target::gpu_export_kinds_class(py)?
-            .call1((value.export_kinds.bits(),))?,
-        crate::generated::render_target::gpu_sync_kinds_class(py)?
-            .call1((value.sync_kinds.bits(),))?,
+        runtime::value::encode_enumeration(crate::generated::render_target::render_backend_class(py)?, value.backend)?,
+        crate::generated::render_target::render_target_kinds_class(py)?.call1((value.target_kinds.bits(),))?,
+        crate::generated::render_target::gpu_export_kinds_class(py)?.call1((value.export_kinds.bits(),))?,
+        crate::generated::render_target::gpu_sync_kinds_class(py)?.call1((value.sync_kinds.bits(),))?,
         crate::generated::render_target::depth_stencil_formats_class(py)?
             .call1((value.depth_stencil_formats.bits(),))?,
-        crate::generated::render_target::gpu_export_kinds_class(py)?
-            .call1((value.depth_export_kinds.bits(),))?,
+        crate::generated::render_target::gpu_export_kinds_class(py)?.call1((value.depth_export_kinds.bits(),))?,
     ];
     gpu_device_capabilities_class(py)?.call1(PyTuple::new(py, fields)?)
 }

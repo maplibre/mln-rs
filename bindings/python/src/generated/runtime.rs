@@ -16,9 +16,7 @@ pub(crate) fn camera_change_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, Py
 }
 
 /// The class `mln.runtime.CameraChangeSource`.
-pub(crate) fn camera_change_source_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn camera_change_source_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "CameraChangeSource")
 }
@@ -63,9 +61,7 @@ pub(crate) fn encode_rendering_stats(
 }
 
 /// The class `mln.runtime.RuntimeEventRenderFrame`.
-pub(crate) fn runtime_event_render_frame_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_render_frame_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventRenderFrame")
 }
@@ -85,9 +81,7 @@ pub(crate) fn encode_runtime_event_render_frame(
 }
 
 /// The class `mln.runtime.RuntimeEventCameraChange`.
-pub(crate) fn runtime_event_camera_change_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_camera_change_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventCameraChange")
 }
@@ -99,19 +93,14 @@ pub(crate) fn encode_runtime_event_camera_change(
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode_enumeration(camera_change_mode_class(py)?, value.mode)?,
-        runtime::value::encode_enumeration(
-            camera_change_source_class(py)?,
-            value.source,
-        )?,
+        runtime::value::encode_enumeration(camera_change_source_class(py)?, value.source)?,
         camera_change_parts_class(py)?.call1((value.parts.bits(),))?,
     ];
     runtime_event_camera_change_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.RuntimeEventLoadingFailed`.
-pub(crate) fn runtime_event_loading_failed_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_loading_failed_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventLoadingFailed")
 }
@@ -121,16 +110,12 @@ pub(crate) fn encode_runtime_event_loading_failed(
     py: Python<'_>,
     value: api::runtime::RuntimeEventLoadingFailed,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode_enumeration(map_load_error_class(py)?, value.error)?,
-    ];
+    let fields = [runtime::value::encode_enumeration(map_load_error_class(py)?, value.error)?];
     runtime_event_loading_failed_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.RuntimeEventStyleImage`.
-pub(crate) fn runtime_event_style_image_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_style_image_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventStyleImage")
 }
@@ -145,9 +130,7 @@ pub(crate) fn encode_runtime_event_style_image(
 }
 
 /// The class `mln.runtime.RuntimeEventSourceChanged`.
-pub(crate) fn runtime_event_source_changed_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_source_changed_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventSourceChanged")
 }
@@ -168,10 +151,7 @@ pub(crate) fn tile_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `TileId`.
-pub(crate) fn encode_tile_id(
-    py: Python<'_>,
-    value: api::runtime::TileId,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_tile_id(py: Python<'_>, value: api::runtime::TileId) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.overscaled_z)?,
         runtime::value::encode(py, value.wrap)?,
@@ -183,9 +163,7 @@ pub(crate) fn encode_tile_id(
 }
 
 /// The class `mln.runtime.RuntimeEventTileAction`.
-pub(crate) fn runtime_event_tile_action_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_tile_action_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventTileAction")
 }
@@ -204,9 +182,7 @@ pub(crate) fn encode_runtime_event_tile_action(
 }
 
 /// The class `mln.runtime.RuntimeEventGlyphs`.
-pub(crate) fn runtime_event_glyphs_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_glyphs_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventGlyphs")
 }
@@ -226,9 +202,7 @@ pub(crate) fn encode_runtime_event_glyphs(
 }
 
 /// The class `mln.runtime.RuntimeEventSprite`.
-pub(crate) fn runtime_event_sprite_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_sprite_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventSprite")
 }
@@ -238,17 +212,12 @@ pub(crate) fn encode_runtime_event_sprite(
     py: Python<'_>,
     value: api::runtime::RuntimeEventSprite,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.id)?,
-        runtime::value::encode(py, value.url)?,
-    ];
+    let fields = [runtime::value::encode(py, value.id)?, runtime::value::encode(py, value.url)?];
     runtime_event_sprite_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.RuntimeEventOfflineRegionStatus`.
-pub(crate) fn runtime_event_offline_region_status_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_offline_region_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventOfflineRegionStatus")
 }
@@ -258,17 +227,12 @@ pub(crate) fn encode_runtime_event_offline_region_status(
     py: Python<'_>,
     value: api::runtime::RuntimeEventOfflineRegionStatus,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_offline_region_id(py, value.region_id)?,
-        encode_offline_region_status(py, value.status)?,
-    ];
+    let fields = [encode_offline_region_id(py, value.region_id)?, encode_offline_region_status(py, value.status)?];
     runtime_event_offline_region_status_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.RuntimeEventOfflineRegionResponseError`.
-pub(crate) fn runtime_event_offline_region_response_error_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn runtime_event_offline_region_response_error_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "RuntimeEventOfflineRegionResponseError")
 }
@@ -280,19 +244,13 @@ pub(crate) fn encode_runtime_event_offline_region_response_error(
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_offline_region_id(py, value.region_id)?,
-        runtime::value::encode_enumeration(
-            resource_error_reason_class(py)?,
-            value.reason,
-        )?,
+        runtime::value::encode_enumeration(resource_error_reason_class(py)?, value.reason)?,
     ];
-    runtime_event_offline_region_response_error_class(py)?
-        .call1(PyTuple::new(py, fields)?)
+    runtime_event_offline_region_response_error_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.None_RuntimeEventPayload`.
-pub(crate) fn none_runtime_event_payload_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn none_runtime_event_payload_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "None_RuntimeEventPayload")
 }
@@ -303,33 +261,19 @@ pub(crate) fn encode_runtime_event_payload(
     value: api::runtime::RuntimeEventPayload,
 ) -> PyResult<Bound<'_, PyAny>> {
     match value {
-        api::runtime::RuntimeEventPayload::None => {
-            none_runtime_event_payload_class(py)?.call0()
-        }
+        api::runtime::RuntimeEventPayload::None => none_runtime_event_payload_class(py)?.call0(),
 
-        api::runtime::RuntimeEventPayload::CameraChange(payload) => {
-            encode_runtime_event_camera_change(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::CameraChange(payload) => encode_runtime_event_camera_change(py, payload),
 
-        api::runtime::RuntimeEventPayload::LoadingFailed(payload) => {
-            encode_runtime_event_loading_failed(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::LoadingFailed(payload) => encode_runtime_event_loading_failed(py, payload),
 
-        api::runtime::RuntimeEventPayload::RenderFrame(payload) => {
-            encode_runtime_event_render_frame(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::RenderFrame(payload) => encode_runtime_event_render_frame(py, payload),
 
-        api::runtime::RuntimeEventPayload::StyleImage(payload) => {
-            encode_runtime_event_style_image(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::StyleImage(payload) => encode_runtime_event_style_image(py, payload),
 
-        api::runtime::RuntimeEventPayload::TileAction(payload) => {
-            encode_runtime_event_tile_action(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::TileAction(payload) => encode_runtime_event_tile_action(py, payload),
 
-        api::runtime::RuntimeEventPayload::SourceChanged(payload) => {
-            encode_runtime_event_source_changed(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::SourceChanged(payload) => encode_runtime_event_source_changed(py, payload),
 
         api::runtime::RuntimeEventPayload::OfflineRegionStatus(payload) => {
             encode_runtime_event_offline_region_status(py, payload)
@@ -339,13 +283,9 @@ pub(crate) fn encode_runtime_event_payload(
             encode_runtime_event_offline_region_response_error(py, payload)
         }
 
-        api::runtime::RuntimeEventPayload::Glyphs(payload) => {
-            encode_runtime_event_glyphs(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::Glyphs(payload) => encode_runtime_event_glyphs(py, payload),
 
-        api::runtime::RuntimeEventPayload::Sprite(payload) => {
-            encode_runtime_event_sprite(py, payload)
-        }
+        api::runtime::RuntimeEventPayload::Sprite(payload) => encode_runtime_event_sprite(py, payload),
     }
 }
 
@@ -356,20 +296,10 @@ pub(crate) fn runtime_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value` as an instance of `RuntimeEvent`.
-pub(crate) fn encode_runtime_event(
-    py: Python<'_>,
-    value: api::runtime::RuntimeEvent,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_runtime_event(py: Python<'_>, value: api::runtime::RuntimeEvent) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            runtime_event_type_class(py)?,
-            value.event_type,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.source,
-            crate::generated::map::encode_map,
-        )?,
+        runtime::value::encode_enumeration(runtime_event_type_class(py)?, value.event_type)?,
+        runtime::value::encode_optional(py, value.source, crate::generated::map::encode_map)?,
         runtime::value::encode(py, value.generation)?,
         runtime::value::encode_optional(py, value.message, runtime::value::encode)?,
         encode_runtime_event_payload(py, value.payload)?,
@@ -413,17 +343,13 @@ pub(crate) fn encode_offline_region_id(
 }
 
 /// The class `mln.runtime.OfflineRegionDownloadState`.
-pub(crate) fn offline_region_download_state_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn offline_region_download_state_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "OfflineRegionDownloadState")
 }
 
 /// The class `mln.runtime.OfflineRegionStatus`.
-pub(crate) fn offline_region_status_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn offline_region_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "OfflineRegionStatus")
 }
@@ -434,10 +360,7 @@ pub(crate) fn encode_offline_region_status(
     value: api::runtime::OfflineRegionStatus,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            offline_region_download_state_class(py)?,
-            value.download_state,
-        )?,
+        runtime::value::encode_enumeration(offline_region_download_state_class(py)?, value.download_state)?,
         runtime::value::encode(py, value.completed_resource_count)?,
         runtime::value::encode(py, value.completed_resource_size)?,
         runtime::value::encode(py, value.completed_tile_count)?,
@@ -457,14 +380,10 @@ pub(crate) fn resource_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an integer of `ResourceKinds`'s bits.
-pub(crate) fn decode_resource_kinds(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::ResourceKinds> {
+pub(crate) fn decode_resource_kinds(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::ResourceKinds> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::runtime::ResourceKinds::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::runtime::ResourceKinds::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::runtime::ResourceKinds::from_bits_truncate)
 }
 
 /// `value`, an integer of `UrlMatchFlags`'s bits.
@@ -474,14 +393,11 @@ pub(crate) fn decode_url_match_flags(
 ) -> PyResult<api::runtime::UrlMatchFlags> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::runtime::UrlMatchFlags::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::runtime::UrlMatchFlags::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::runtime::UrlMatchFlags::from_bits_truncate)
 }
 
 /// The class `mln.runtime.ResourceLoadingMethod`.
-pub(crate) fn resource_loading_method_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_loading_method_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceLoadingMethod")
 }
@@ -499,17 +415,13 @@ pub(crate) fn resource_usage_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// The class `mln.runtime.ResourceStoragePolicy`.
-pub(crate) fn resource_storage_policy_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_storage_policy_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceStoragePolicy")
 }
 
 /// The class `mln.runtime.ResourceErrorReason`.
-pub(crate) fn resource_error_reason_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_error_reason_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceErrorReason")
 }
@@ -521,21 +433,13 @@ pub(crate) fn resource_range_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value` as an instance of `ResourceRange`.
-pub(crate) fn encode_resource_range(
-    py: Python<'_>,
-    value: api::runtime::ResourceRange,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.start)?,
-        runtime::value::encode(py, value.end)?,
-    ];
+pub(crate) fn encode_resource_range(py: Python<'_>, value: api::runtime::ResourceRange) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.start)?, runtime::value::encode(py, value.end)?];
     resource_range_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.runtime.ResourceRequestInfo`.
-pub(crate) fn resource_request_info_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_request_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceRequestInfo")
 }
@@ -549,30 +453,13 @@ pub(crate) fn encode_resource_request_info(
         runtime::value::encode(py, value.requested_url)?,
         runtime::value::encode(py, value.resolved_url)?,
         runtime::value::encode_enumeration(resource_kind_class(py)?, value.kind)?,
-        runtime::value::encode_enumeration(
-            resource_loading_method_class(py)?,
-            value.loading_method,
-        )?,
-        runtime::value::encode_enumeration(
-            resource_priority_class(py)?,
-            value.priority,
-        )?,
+        runtime::value::encode_enumeration(resource_loading_method_class(py)?, value.loading_method)?,
+        runtime::value::encode_enumeration(resource_priority_class(py)?, value.priority)?,
         runtime::value::encode_enumeration(resource_usage_class(py)?, value.usage)?,
-        runtime::value::encode_enumeration(
-            resource_storage_policy_class(py)?,
-            value.storage_policy,
-        )?,
+        runtime::value::encode_enumeration(resource_storage_policy_class(py)?, value.storage_policy)?,
         runtime::value::encode_optional(py, value.range, encode_resource_range)?,
-        runtime::value::encode_optional(
-            py,
-            value.prior_modified_unix_ms,
-            runtime::value::encode,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.prior_expires_unix_ms,
-            runtime::value::encode,
-        )?,
+        runtime::value::encode_optional(py, value.prior_modified_unix_ms, runtime::value::encode)?,
+        runtime::value::encode_optional(py, value.prior_expires_unix_ms, runtime::value::encode)?,
         runtime::value::encode_optional(py, value.prior_etag, runtime::value::encode)?,
         runtime::value::encode_bytes(py, value.prior_data)?,
     ];
@@ -592,46 +479,33 @@ pub(crate) fn decode_resource_response(
 ) -> PyResult<api::runtime::ResourceResponse> {
     runtime::value::instance(value, resource_response_class(value.py())?, name)?;
     Ok(api::runtime::ResourceResponse {
-        status: runtime::value::enumeration(
-            &runtime::value::field(value, "status")?,
-            name.field("status"),
-        )?,
+        status: runtime::value::enumeration(&runtime::value::field(value, "status")?, name.field("status"))?,
         error_reason: runtime::value::enumeration(
             &runtime::value::field(value, "error_reason")?,
             name.field("error_reason"),
         )?,
-        bytes: runtime::value::bytes(
-            &runtime::value::field(value, "bytes")?,
-            name.field("bytes"),
-        )?,
-        error_message: runtime::value::optional(
-            &runtime::value::field(value, "error_message")?,
-            |value| runtime::value::text(value, name.field("error_message")),
-        )?,
+        bytes: runtime::value::bytes(&runtime::value::field(value, "bytes")?, name.field("bytes"))?,
+        error_message: runtime::value::optional(&runtime::value::field(value, "error_message")?, |value| {
+            runtime::value::text(value, name.field("error_message"))
+        })?,
         must_revalidate: runtime::value::extract(
             &runtime::value::field(value, "must_revalidate")?,
             name.field("must_revalidate"),
         )?,
-        modified_unix_ms: runtime::value::optional(
-            &runtime::value::field(value, "modified_unix_ms")?,
-            |value| runtime::value::extract(value, name.field("modified_unix_ms")),
-        )?,
-        expires_unix_ms: runtime::value::optional(
-            &runtime::value::field(value, "expires_unix_ms")?,
-            |value| runtime::value::extract(value, name.field("expires_unix_ms")),
-        )?,
-        etag: runtime::value::optional(
-            &runtime::value::field(value, "etag")?,
-            |value| runtime::value::text(value, name.field("etag")),
-        )?,
+        modified_unix_ms: runtime::value::optional(&runtime::value::field(value, "modified_unix_ms")?, |value| {
+            runtime::value::extract(value, name.field("modified_unix_ms"))
+        })?,
+        expires_unix_ms: runtime::value::optional(&runtime::value::field(value, "expires_unix_ms")?, |value| {
+            runtime::value::extract(value, name.field("expires_unix_ms"))
+        })?,
+        etag: runtime::value::optional(&runtime::value::field(value, "etag")?, |value| {
+            runtime::value::text(value, name.field("etag"))
+        })?,
         retry_after_unix_ms: runtime::value::optional(
             &runtime::value::field(value, "retry_after_unix_ms")?,
             |value| runtime::value::extract(value, name.field("retry_after_unix_ms")),
         )?,
-        no_store: runtime::value::extract(
-            &runtime::value::field(value, "no_store")?,
-            name.field("no_store"),
-        )?,
+        no_store: runtime::value::extract(&runtime::value::field(value, "no_store")?, name.field("no_store"))?,
     })
 }
 
@@ -641,14 +515,11 @@ pub(crate) fn decode_resource_response(
 /// :meth:`~mln.runtime.ResourceRequest.pass_through`, now or later. Dropping it without an answer
 /// fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "ResourceRequest")]
-pub(crate) struct PyResourceRequest(
-    runtime::object::Handle<api::runtime::ResourceRequest>,
-);
+pub(crate) struct PyResourceRequest(runtime::object::Handle<api::runtime::ResourceRequest>);
 
 /// The Python object of each resource request.
-static RESOURCE_REQUEST_OBJECTS: runtime::object::Identity<
-    api::runtime::ResourceRequest,
-> = runtime::object::Identity::new();
+static RESOURCE_REQUEST_OBJECTS: runtime::object::Identity<api::runtime::ResourceRequest> =
+    runtime::object::Identity::new();
 
 /// The Python object of `object`: the `ResourceRequest` that holds it, or a new one.
 pub(crate) fn encode_resource_request(
@@ -656,13 +527,7 @@ pub(crate) fn encode_resource_request(
     object: api::runtime::ResourceRequest,
 ) -> PyResult<Bound<'_, PyAny>> {
     let python = RESOURCE_REQUEST_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyResourceRequest(
-                runtime::object::Handle::new(object, "resource request"),
-            ),
-        )?;
+        .wrap(py, object, |object| PyResourceRequest(runtime::object::Handle::new(object, "resource request")))?;
     Ok(python.into_any())
 }
 
@@ -678,11 +543,7 @@ impl PyResourceRequest {
     ///
     /// :raises ~mln.errors.StateError: when the library cancelled the request, or it was answered.
     #[pyo3(signature = (response))]
-    fn complete<'py>(
-        &self,
-        py: Python<'py>,
-        response: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn complete<'py>(&self, py: Python<'py>, response: &Bound<'py, PyAny>) -> PyResult<()> {
         let response = decode_resource_response(response, Name::Arg("response"))?;
         let object = self.0.take(py)?;
         runtime::call(py, move || object.complete(response))
@@ -740,24 +601,12 @@ pub(crate) fn resource_route_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an instance of `ResourceRoute`.
-pub(crate) fn decode_resource_route(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::ResourceRoute> {
+pub(crate) fn decode_resource_route(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::ResourceRoute> {
     runtime::value::instance(value, resource_route_class(value.py())?, name)?;
     Ok(api::runtime::ResourceRoute {
-        kinds: decode_resource_kinds(
-            &runtime::value::field(value, "kinds")?,
-            name.field("kinds"),
-        )?,
-        flags: decode_url_match_flags(
-            &runtime::value::field(value, "flags")?,
-            name.field("flags"),
-        )?,
-        url: runtime::value::text(
-            &runtime::value::field(value, "url")?,
-            name.field("url"),
-        )?,
+        kinds: decode_resource_kinds(&runtime::value::field(value, "kinds")?, name.field("kinds"))?,
+        flags: decode_url_match_flags(&runtime::value::field(value, "flags")?, name.field("flags"))?,
+        url: runtime::value::text(&runtime::value::field(value, "url")?, name.field("url"))?,
     })
 }
 
@@ -765,20 +614,9 @@ pub(crate) fn decode_resource_route(
 pub(crate) struct ResourceProviderCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::runtime::ResourceProviderCallback for ResourceProviderCallbackStream {
-    fn request(
-        &self,
-        info: api::runtime::ResourceRequestInfo,
-        request: api::runtime::ResourceRequest,
-    ) {
+    fn request(&self, info: api::runtime::ResourceRequestInfo, request: api::runtime::ResourceRequest) {
         if self.0.is_open() {
-            self.0
-                .send(
-                    api::runtime::ResourceRequested {
-                        info,
-                        request,
-                    },
-                    encode_resource_requested,
-                );
+            self.0.send(api::runtime::ResourceRequested { info, request }, encode_resource_requested);
         }
     }
 }
@@ -794,10 +632,7 @@ pub(crate) fn encode_resource_requested(
     py: Python<'_>,
     value: api::runtime::ResourceRequested,
 ) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_resource_request_info(py, value.info)?,
-        encode_resource_request(py, value.request)?,
-    ];
+    let fields = [encode_resource_request_info(py, value.info)?, encode_resource_request(py, value.request)?];
     resource_requested_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -814,21 +649,13 @@ pub(crate) fn decode_url_query_parameter(
 ) -> PyResult<api::runtime::UrlQueryParameter> {
     runtime::value::instance(value, url_query_parameter_class(value.py())?, name)?;
     Ok(api::runtime::UrlQueryParameter {
-        name: runtime::value::text(
-            &runtime::value::field(value, "name")?,
-            name.field("name"),
-        )?,
-        value: runtime::value::text(
-            &runtime::value::field(value, "value")?,
-            name.field("value"),
-        )?,
+        name: runtime::value::text(&runtime::value::field(value, "name")?, name.field("name"))?,
+        value: runtime::value::text(&runtime::value::field(value, "value")?, name.field("value"))?,
     })
 }
 
 /// The class `mln.runtime.ResourceTransformRule`.
-pub(crate) fn resource_transform_rule_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_transform_rule_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceTransformRule")
 }
@@ -840,18 +667,9 @@ pub(crate) fn decode_resource_transform_rule(
 ) -> PyResult<api::runtime::ResourceTransformRule> {
     runtime::value::instance(value, resource_transform_rule_class(value.py())?, name)?;
     Ok(api::runtime::ResourceTransformRule {
-        kinds: decode_resource_kinds(
-            &runtime::value::field(value, "kinds")?,
-            name.field("kinds"),
-        )?,
-        flags: decode_url_match_flags(
-            &runtime::value::field(value, "flags")?,
-            name.field("flags"),
-        )?,
-        url: runtime::value::text(
-            &runtime::value::field(value, "url")?,
-            name.field("url"),
-        )?,
+        kinds: decode_resource_kinds(&runtime::value::field(value, "kinds")?, name.field("kinds"))?,
+        flags: decode_url_match_flags(&runtime::value::field(value, "flags")?, name.field("flags"))?,
+        url: runtime::value::text(&runtime::value::field(value, "url")?, name.field("url"))?,
         parameters: runtime::value::list(
             &runtime::value::field(value, "parameters")?,
             name.field("parameters"),
@@ -861,9 +679,7 @@ pub(crate) fn decode_resource_transform_rule(
 }
 
 /// The class `mln.runtime.ResourceTransformRules`.
-pub(crate) fn resource_transform_rules_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn resource_transform_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceTransformRules")
 }
@@ -890,20 +706,11 @@ pub(crate) fn http_header_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value`, an instance of `HttpHeader`.
-pub(crate) fn decode_http_header(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::HttpHeader> {
+pub(crate) fn decode_http_header(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::HttpHeader> {
     runtime::value::instance(value, http_header_class(value.py())?, name)?;
     Ok(api::runtime::HttpHeader {
-        name: runtime::value::text(
-            &runtime::value::field(value, "name")?,
-            name.field("name"),
-        )?,
-        value: runtime::value::text(
-            &runtime::value::field(value, "value")?,
-            name.field("value"),
-        )?,
+        name: runtime::value::text(&runtime::value::field(value, "name")?, name.field("name"))?,
+        value: runtime::value::text(&runtime::value::field(value, "value")?, name.field("value"))?,
     })
 }
 
@@ -920,18 +727,9 @@ pub(crate) fn decode_http_header_rule(
 ) -> PyResult<api::runtime::HttpHeaderRule> {
     runtime::value::instance(value, http_header_rule_class(value.py())?, name)?;
     Ok(api::runtime::HttpHeaderRule {
-        kinds: decode_resource_kinds(
-            &runtime::value::field(value, "kinds")?,
-            name.field("kinds"),
-        )?,
-        flags: decode_url_match_flags(
-            &runtime::value::field(value, "flags")?,
-            name.field("flags"),
-        )?,
-        url: runtime::value::text(
-            &runtime::value::field(value, "url")?,
-            name.field("url"),
-        )?,
+        kinds: decode_resource_kinds(&runtime::value::field(value, "kinds")?, name.field("kinds"))?,
+        flags: decode_url_match_flags(&runtime::value::field(value, "flags")?, name.field("flags"))?,
+        url: runtime::value::text(&runtime::value::field(value, "url")?, name.field("url"))?,
         headers: runtime::value::list(
             &runtime::value::field(value, "headers")?,
             name.field("headers"),
@@ -974,14 +772,10 @@ pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an integer of `RuntimeEvents`'s bits.
-pub(crate) fn decode_runtime_events(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::RuntimeEvents> {
+pub(crate) fn decode_runtime_events(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::RuntimeEvents> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::runtime::RuntimeEvents::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::runtime::RuntimeEvents::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::runtime::RuntimeEvents::from_bits_truncate)
 }
 
 /// The class `mln.runtime.RenderMode`.
@@ -1035,19 +829,12 @@ impl PyRuntime {
     /// :class:`~mln.errors.StreamOverflowError` once you have the items that wait, which ends it.
     #[pyo3(signature = ())]
     fn events<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let (sender, stream) = runtime::stream::channel(
-            1024,
-            runtime::stream::Overflow::Fail,
-        );
-        let param_handler = api::runtime::RuntimeEventHandler {
-            callback: Box::new(RuntimeEventCallbackStream(sender)),
-        };
+        let (sender, stream) = runtime::stream::channel(1024, runtime::stream::Overflow::Fail);
+        let param_handler =
+            api::runtime::RuntimeEventHandler { callback: Box::new(RuntimeEventCallbackStream(sender)) };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        let sent = runtime::call(
-            py,
-            move || runtime::stream::register(|| object.set_event_handler(param_handler)),
-        )?;
+        let sent = runtime::call(py, move || runtime::stream::register(|| object.set_event_handler(param_handler)))?;
         let stream = stream.registered_by(sent);
         let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
         Ok(Bound::new(py, stream)?.into_any())
@@ -1082,29 +869,16 @@ impl PyRuntime {
         routes: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let routes = routes
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("routes"),
-                decode_resource_route,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("routes"), decode_resource_route))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let (sender, stream) = runtime::stream::channel(
-            256,
-            runtime::stream::Overflow::DropNewest,
-        );
-        let param_provider = api::runtime::ResourceProvider {
-            callback: Box::new(ResourceProviderCallbackStream(sender)),
-            routes,
-        };
+        let (sender, stream) = runtime::stream::channel(256, runtime::stream::Overflow::DropNewest);
+        let param_provider =
+            api::runtime::ResourceProvider { callback: Box::new(ResourceProviderCallbackStream(sender)), routes };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        let sent = runtime::call(
-            py,
-            move || runtime::stream::register(|| {
-                object.set_resource_provider(param_provider)
-            }),
-        )?;
+        let sent =
+            runtime::call(py, move || runtime::stream::register(|| object.set_resource_provider(param_provider)))?;
         let stream = stream.registered_by(sent);
         let stream = stream.revoked_by(move || drop(revoked.clear_resource_provider()));
         Ok(Bound::new(py, stream)?.into_any())
@@ -1115,10 +889,7 @@ impl PyRuntime {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = ())]
-    fn clear_resource_provider<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn clear_resource_provider<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.clear_resource_provider())?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
@@ -1137,20 +908,11 @@ impl PyRuntime {
     ///     other. A request that no rule matches keeps its URL. A rule whose URL holds a NUL, or is a
     ///     glob of more than 4096 tokens, matches no request.
     #[pyo3(signature = (rules))]
-    fn set_resource_transform<'py>(
-        &self,
-        py: Python<'py>,
-        rules: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn set_resource_transform<'py>(&self, py: Python<'py>, rules: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let rules = decode_resource_transform_rules(rules, Name::Arg("rules"))?;
-        let param_transform = api::runtime::ResourceTransform {
-            callback: Box::new(rules),
-        };
+        let param_transform = api::runtime::ResourceTransform { callback: Box::new(rules) };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_resource_transform(param_transform),
-        )?;
+        let started = runtime::call(py, move || object.set_resource_transform(param_transform))?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
     }
 
@@ -1159,10 +921,7 @@ impl PyRuntime {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = ())]
-    fn clear_resource_transform<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn clear_resource_transform<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.clear_resource_transform())?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
@@ -1186,14 +945,9 @@ impl PyRuntime {
         rules: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let rules = decode_http_header_rules(rules, Name::Arg("rules"))?;
-        let param_transform = api::runtime::HttpHeaderTransform {
-            callback: Box::new(rules),
-        };
+        let param_transform = api::runtime::HttpHeaderTransform { callback: Box::new(rules) };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_http_header_transform(param_transform),
-        )?;
+        let started = runtime::call(py, move || object.set_http_header_transform(param_transform))?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
     }
 
@@ -1202,10 +956,7 @@ impl PyRuntime {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = ())]
-    fn clear_http_header_transform<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn clear_http_header_transform<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.clear_http_header_transform())?;
         runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
@@ -1228,35 +979,17 @@ impl PyRuntime {
         registry: Option<&Bound<'py, PyAny>>,
         user_agent: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
-        let asset_path = runtime::value::optional_arg(
-            asset_path,
-            |value| runtime::value::text(value, Name::Arg("asset_path")),
-        )?;
-        let cache_path = runtime::value::optional_arg(
-            cache_path,
-            |value| runtime::value::text(value, Name::Arg("cache_path")),
-        )?;
-        let registry = runtime::value::optional_arg(
-            registry,
-            |value| crate::generated::registry::decode_registry(
-                value,
-                Name::Arg("registry"),
-            ),
-        )?;
-        let user_agent = runtime::value::optional_arg(
-            user_agent,
-            |value| runtime::value::text(value, Name::Arg("user_agent")),
-        )?;
-        let param_options = api::runtime::RuntimeOptions {
-            asset_path,
-            cache_path,
-            registry,
-            user_agent,
-        };
-        let created = runtime::call(
-            py,
-            move || api::runtime::Runtime::create(param_options),
-        )?;
+        let asset_path =
+            runtime::value::optional_arg(asset_path, |value| runtime::value::text(value, Name::Arg("asset_path")))?;
+        let cache_path =
+            runtime::value::optional_arg(cache_path, |value| runtime::value::text(value, Name::Arg("cache_path")))?;
+        let registry = runtime::value::optional_arg(registry, |value| {
+            crate::generated::registry::decode_registry(value, Name::Arg("registry"))
+        })?;
+        let user_agent =
+            runtime::value::optional_arg(user_agent, |value| runtime::value::text(value, Name::Arg("user_agent")))?;
+        let param_options = api::runtime::RuntimeOptions { asset_path, cache_path, registry, user_agent };
+        let created = runtime::call(py, move || api::runtime::Runtime::create(param_options))?;
         Ok(Self(runtime::object::Handle::new(created, "runtime")))
     }
 
@@ -1276,16 +1009,10 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database: in a browser, or in a build
     ///     without SQLite.
     #[pyo3(signature = (operation))]
-    async fn run_cache_database_operation(
-        &self,
-        operation: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn run_cache_database_operation(&self, operation: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let operation = operation.bind(py);
-            let operation = runtime::value::enumeration(
-                operation,
-                Name::Arg("operation"),
-            )?;
+            let operation = runtime::value::enumeration(operation, Name::Arg("operation"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.run_cache_database_operation(operation))
         })?;
@@ -1304,10 +1031,7 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without an ambient cache: in a browser, or in a build
     ///     without one.
     #[pyo3(signature = (size))]
-    async fn set_maximum_ambient_cache_size(
-        &self,
-        size: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn set_maximum_ambient_cache_size(&self, size: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let size = size.bind(py);
             let size = runtime::value::extract(size, Name::Arg("size"))?;
@@ -1375,24 +1099,15 @@ impl PyRuntime {
     ///     coordinate, a negative or reversed zoom range, or a negative or infinite pixel ratio.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = (definition, metadata))]
-    async fn create_offline_region(
-        &self,
-        definition: Py<PyAny>,
-        metadata: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn create_offline_region(&self, definition: Py<PyAny>, metadata: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let definition = definition.bind(py);
             let metadata = metadata.bind(py);
-            let definition = crate::generated::map::decode_offline_region_definition(
-                definition,
-                Name::Arg("definition"),
-            )?;
+            let definition =
+                crate::generated::map::decode_offline_region_definition(definition, Name::Arg("definition"))?;
             let metadata = runtime::value::lent_bytes(metadata, Name::Arg("metadata"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.create_offline_region(definition, &metadata),
-            )
+            runtime::call(py, move || object.create_offline_region(definition, &metadata))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -1416,14 +1131,7 @@ impl PyRuntime {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        crate::generated::map::encode_offline_region_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, crate::generated::map::encode_offline_region_info)?.unbind())
         })
     }
 
@@ -1439,14 +1147,7 @@ impl PyRuntime {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::map::encode_offline_region_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::map::encode_offline_region_info)?.unbind())
         })
     }
 
@@ -1459,30 +1160,17 @@ impl PyRuntime {
     ///     file.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = (side_database_path))]
-    async fn merge_offline_regions(
-        &self,
-        side_database_path: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn merge_offline_regions(&self, side_database_path: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let side_database_path = side_database_path.bind(py);
-            let side_database_path = runtime::value::lent_text(
-                side_database_path,
-                Name::Arg("side_database_path"),
-            )?;
+            let side_database_path = runtime::value::lent_text(side_database_path, Name::Arg("side_database_path"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.merge_offline_regions(&side_database_path))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::map::encode_offline_region_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::map::encode_offline_region_info)?.unbind())
         })
     }
 
@@ -1491,21 +1179,14 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, metadata))]
-    async fn update_offline_region_metadata(
-        &self,
-        region_id: Py<PyAny>,
-        metadata: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn update_offline_region_metadata(&self, region_id: Py<PyAny>, metadata: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let metadata = metadata.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
             let metadata = runtime::value::lent_bytes(metadata, Name::Arg("metadata"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.update_offline_region_metadata(region_id, &metadata),
-            )
+            runtime::call(py, move || object.update_offline_region_metadata(region_id, &metadata))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -1523,10 +1204,7 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
-    async fn get_offline_region_status(
-        &self,
-        region_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_offline_region_status(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
@@ -1545,10 +1223,7 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
-    async fn get_offline_region_expiry(
-        &self,
-        region_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_offline_region_expiry(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
@@ -1572,21 +1247,14 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, events))]
-    async fn set_offline_region_observed(
-        &self,
-        region_id: Py<PyAny>,
-        events: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn set_offline_region_observed(&self, region_id: Py<PyAny>, events: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let events = events.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
             let events = decode_runtime_events(events, Name::Arg("events"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.set_offline_region_observed(region_id, events),
-            )
+            runtime::call(py, move || object.set_offline_region_observed(region_id, events))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -1604,21 +1272,14 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, state))]
-    async fn set_offline_region_download_state(
-        &self,
-        region_id: Py<PyAny>,
-        state: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn set_offline_region_download_state(&self, region_id: Py<PyAny>, state: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let state = state.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
             let state = runtime::value::enumeration(state, Name::Arg("state"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.set_offline_region_download_state(region_id, state),
-            )
+            runtime::call(py, move || object.set_offline_region_download_state(region_id, state))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -1639,10 +1300,7 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
-    async fn invalidate_offline_region(
-        &self,
-        region_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn invalidate_offline_region(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let region_id = region_id.bind(py);
             let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
@@ -1728,10 +1386,7 @@ impl PyRuntime {
             terrain_drape_memory_limit = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     async fn create_map(
         &self,
         initial_extent: Py<PyAny>,
@@ -1748,66 +1403,36 @@ impl PyRuntime {
             let initial_extent = initial_extent.bind(py);
             let map_mode = map_mode.bind(py);
             let event_mask = event_mask.as_ref().map(|value| value.bind(py));
-            let tile_cache_enabled = tile_cache_enabled
-                .as_ref()
-                .map(|value| value.bind(py));
-            let fallback_font_faces = fallback_font_faces
-                .as_ref()
-                .map(|value| value.bind(py));
-            let system_fonts_enabled = system_fonts_enabled
-                .as_ref()
-                .map(|value| value.bind(py));
-            let local_ideographs_enabled = local_ideographs_enabled
-                .as_ref()
-                .map(|value| value.bind(py));
-            let terrain_skirt_length = terrain_skirt_length
-                .as_ref()
-                .map(|value| value.bind(py));
-            let terrain_drape_memory_limit = terrain_drape_memory_limit
-                .as_ref()
-                .map(|value| value.bind(py));
-            let initial_extent = crate::generated::map::decode_logical_extent(
-                initial_extent,
-                Name::Arg("initial_extent"),
-            )?;
+            let tile_cache_enabled = tile_cache_enabled.as_ref().map(|value| value.bind(py));
+            let fallback_font_faces = fallback_font_faces.as_ref().map(|value| value.bind(py));
+            let system_fonts_enabled = system_fonts_enabled.as_ref().map(|value| value.bind(py));
+            let local_ideographs_enabled = local_ideographs_enabled.as_ref().map(|value| value.bind(py));
+            let terrain_skirt_length = terrain_skirt_length.as_ref().map(|value| value.bind(py));
+            let terrain_drape_memory_limit = terrain_drape_memory_limit.as_ref().map(|value| value.bind(py));
+            let initial_extent =
+                crate::generated::map::decode_logical_extent(initial_extent, Name::Arg("initial_extent"))?;
             let map_mode = runtime::value::enumeration(map_mode, Name::Arg("map_mode"))?;
-            let event_mask = runtime::value::optional_arg(
-                event_mask,
-                |value| decode_runtime_events(value, Name::Arg("event_mask")),
-            )?;
-            let tile_cache_enabled = runtime::value::optional_arg(
-                tile_cache_enabled,
-                |value| runtime::value::extract(value, Name::Arg("tile_cache_enabled")),
-            )?;
-            let fallback_font_faces = runtime::value::optional_arg(
-                fallback_font_faces,
-                |value| runtime::value::json(value, Name::Arg("fallback_font_faces")),
-            )?;
-            let system_fonts_enabled = runtime::value::optional_arg(
-                system_fonts_enabled,
-                |value| runtime::value::extract(value, Name::Arg("system_fonts_enabled")),
-            )?;
-            let local_ideographs_enabled = runtime::value::optional_arg(
-                local_ideographs_enabled,
-                |value| runtime::value::extract(
-                    value,
-                    Name::Arg("local_ideographs_enabled"),
-                ),
-            )?;
-            let terrain_skirt_length = runtime::value::optional_arg(
-                terrain_skirt_length,
-                |value| runtime::value::enumeration(
-                    value,
-                    Name::Arg("terrain_skirt_length"),
-                ),
-            )?;
-            let terrain_drape_memory_limit = runtime::value::optional_arg(
-                terrain_drape_memory_limit,
-                |value| runtime::value::extract(
-                    value,
-                    Name::Arg("terrain_drape_memory_limit"),
-                ),
-            )?;
+            let event_mask = runtime::value::optional_arg(event_mask, |value| {
+                decode_runtime_events(value, Name::Arg("event_mask"))
+            })?;
+            let tile_cache_enabled = runtime::value::optional_arg(tile_cache_enabled, |value| {
+                runtime::value::extract(value, Name::Arg("tile_cache_enabled"))
+            })?;
+            let fallback_font_faces = runtime::value::optional_arg(fallback_font_faces, |value| {
+                runtime::value::json(value, Name::Arg("fallback_font_faces"))
+            })?;
+            let system_fonts_enabled = runtime::value::optional_arg(system_fonts_enabled, |value| {
+                runtime::value::extract(value, Name::Arg("system_fonts_enabled"))
+            })?;
+            let local_ideographs_enabled = runtime::value::optional_arg(local_ideographs_enabled, |value| {
+                runtime::value::extract(value, Name::Arg("local_ideographs_enabled"))
+            })?;
+            let terrain_skirt_length = runtime::value::optional_arg(terrain_skirt_length, |value| {
+                runtime::value::enumeration(value, Name::Arg("terrain_skirt_length"))
+            })?;
+            let terrain_drape_memory_limit = runtime::value::optional_arg(terrain_drape_memory_limit, |value| {
+                runtime::value::extract(value, Name::Arg("terrain_drape_memory_limit"))
+            })?;
             let param_options = api::map::MapOptions {
                 initial_extent,
                 map_mode,
@@ -1831,11 +1456,7 @@ impl PyRuntime {
     }
 
     /// Returns the runtime.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Python awaits `__aenter__`"
-    )]
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
     async fn __aenter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -1843,12 +1464,7 @@ impl PyRuntime {
     /// Releases the runtime, as `release` does, unless it was released already. When the
     /// block raised, a release that fails disposes of the runtime instead, so that the
     /// block's exception propagates.
-    async fn __aexit__(
-        &self,
-        _exc_type: Py<PyAny>,
-        exc: Py<PyAny>,
-        _traceback: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
@@ -1883,13 +1499,10 @@ fn get_network_status(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 #[pyo3(signature = (status))]
 fn set_network_status<'py>(py: Python<'py>, status: &Bound<'py, PyAny>) -> PyResult<()> {
     let status = runtime::value::enumeration(status, Name::Arg("status"))?;
-    runtime::call(
-        py,
-        move || {
-            api::runtime::set_network_status(status);
-            Ok(())
-        },
-    )
+    runtime::call(py, move || {
+        api::runtime::set_network_status(status);
+        Ok(())
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

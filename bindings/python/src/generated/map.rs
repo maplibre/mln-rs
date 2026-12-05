@@ -10,9 +10,7 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 use crate::runtime::{self, Name};
 
 /// The class `mln.maps.OfflineTilePyramidRegionDefinition`.
-pub(crate) fn offline_tile_pyramid_region_definition_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn offline_tile_pyramid_region_definition_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "OfflineTilePyramidRegionDefinition")
 }
@@ -22,32 +20,13 @@ pub(crate) fn decode_offline_tile_pyramid_region_definition(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
 ) -> PyResult<api::map::OfflineTilePyramidRegionDefinition> {
-    runtime::value::instance(
-        value,
-        offline_tile_pyramid_region_definition_class(value.py())?,
-        name,
-    )?;
+    runtime::value::instance(value, offline_tile_pyramid_region_definition_class(value.py())?, name)?;
     Ok(api::map::OfflineTilePyramidRegionDefinition {
-        style_url: runtime::value::text(
-            &runtime::value::field(value, "style_url")?,
-            name.field("style_url"),
-        )?,
-        bounds: decode_lat_lng_bounds(
-            &runtime::value::field(value, "bounds")?,
-            name.field("bounds"),
-        )?,
-        min_zoom: runtime::value::extract(
-            &runtime::value::field(value, "min_zoom")?,
-            name.field("min_zoom"),
-        )?,
-        max_zoom: runtime::value::extract(
-            &runtime::value::field(value, "max_zoom")?,
-            name.field("max_zoom"),
-        )?,
-        pixel_ratio: runtime::value::extract(
-            &runtime::value::field(value, "pixel_ratio")?,
-            name.field("pixel_ratio"),
-        )?,
+        style_url: runtime::value::text(&runtime::value::field(value, "style_url")?, name.field("style_url"))?,
+        bounds: decode_lat_lng_bounds(&runtime::value::field(value, "bounds")?, name.field("bounds"))?,
+        min_zoom: runtime::value::extract(&runtime::value::field(value, "min_zoom")?, name.field("min_zoom"))?,
+        max_zoom: runtime::value::extract(&runtime::value::field(value, "max_zoom")?, name.field("max_zoom"))?,
+        pixel_ratio: runtime::value::extract(&runtime::value::field(value, "pixel_ratio")?, name.field("pixel_ratio"))?,
         include_ideographs: runtime::value::extract(
             &runtime::value::field(value, "include_ideographs")?,
             name.field("include_ideographs"),
@@ -72,9 +51,7 @@ pub(crate) fn encode_offline_tile_pyramid_region_definition(
 }
 
 /// The class `mln.maps.OfflineGeometryRegionDefinition`.
-pub(crate) fn offline_geometry_region_definition_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn offline_geometry_region_definition_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "OfflineGeometryRegionDefinition")
 }
@@ -84,32 +61,13 @@ pub(crate) fn decode_offline_geometry_region_definition(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
 ) -> PyResult<api::map::OfflineGeometryRegionDefinition> {
-    runtime::value::instance(
-        value,
-        offline_geometry_region_definition_class(value.py())?,
-        name,
-    )?;
+    runtime::value::instance(value, offline_geometry_region_definition_class(value.py())?, name)?;
     Ok(api::map::OfflineGeometryRegionDefinition {
-        style_url: runtime::value::text(
-            &runtime::value::field(value, "style_url")?,
-            name.field("style_url"),
-        )?,
-        geometry: runtime::value::json(
-            &runtime::value::field(value, "geometry")?,
-            name.field("geometry"),
-        )?,
-        min_zoom: runtime::value::extract(
-            &runtime::value::field(value, "min_zoom")?,
-            name.field("min_zoom"),
-        )?,
-        max_zoom: runtime::value::extract(
-            &runtime::value::field(value, "max_zoom")?,
-            name.field("max_zoom"),
-        )?,
-        pixel_ratio: runtime::value::extract(
-            &runtime::value::field(value, "pixel_ratio")?,
-            name.field("pixel_ratio"),
-        )?,
+        style_url: runtime::value::text(&runtime::value::field(value, "style_url")?, name.field("style_url"))?,
+        geometry: runtime::value::json(&runtime::value::field(value, "geometry")?, name.field("geometry"))?,
+        min_zoom: runtime::value::extract(&runtime::value::field(value, "min_zoom")?, name.field("min_zoom"))?,
+        max_zoom: runtime::value::extract(&runtime::value::field(value, "max_zoom")?, name.field("max_zoom"))?,
+        pixel_ratio: runtime::value::extract(&runtime::value::field(value, "pixel_ratio")?, name.field("pixel_ratio"))?,
         include_ideographs: runtime::value::extract(
             &runtime::value::field(value, "include_ideographs")?,
             name.field("include_ideographs"),
@@ -140,19 +98,15 @@ pub(crate) fn decode_offline_region_definition(
 ) -> PyResult<api::map::OfflineRegionDefinition> {
     let py = value.py();
     if value.is_instance(offline_tile_pyramid_region_definition_class(py)?)? {
-        return Ok(
-            api::map::OfflineRegionDefinition::TilePyramid(
-                decode_offline_tile_pyramid_region_definition(value, name)?,
-            ),
-        );
+        return Ok(api::map::OfflineRegionDefinition::TilePyramid(decode_offline_tile_pyramid_region_definition(
+            value, name,
+        )?));
     }
 
     if value.is_instance(offline_geometry_region_definition_class(py)?)? {
-        return Ok(
-            api::map::OfflineRegionDefinition::Geometry(
-                decode_offline_geometry_region_definition(value, name)?,
-            ),
-        );
+        return Ok(api::map::OfflineRegionDefinition::Geometry(decode_offline_geometry_region_definition(
+            value, name,
+        )?));
     }
 
     Err(runtime::value::type_error(value, name, "a OfflineRegionDefinition"))
@@ -168,9 +122,7 @@ pub(crate) fn encode_offline_region_definition(
             encode_offline_tile_pyramid_region_definition(py, payload)
         }
 
-        api::map::OfflineRegionDefinition::Geometry(payload) => {
-            encode_offline_geometry_region_definition(py, payload)
-        }
+        api::map::OfflineRegionDefinition::Geometry(payload) => encode_offline_geometry_region_definition(py, payload),
     }
 }
 
@@ -194,9 +146,7 @@ pub(crate) fn encode_offline_region_info(
 }
 
 /// The class `mln.maps.OfflineRegionExpiry`.
-pub(crate) fn offline_region_expiry_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn offline_region_expiry_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "OfflineRegionExpiry")
 }
@@ -207,16 +157,8 @@ pub(crate) fn encode_offline_region_expiry(
     value: api::map::OfflineRegionExpiry,
 ) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_optional(
-            py,
-            value.stale_after_unix_ms,
-            runtime::value::encode,
-        )?,
-        runtime::value::encode_optional(
-            py,
-            value.usable_offline_until_unix_ms,
-            runtime::value::encode,
-        )?,
+        runtime::value::encode_optional(py, value.stale_after_unix_ms, runtime::value::encode)?,
+        runtime::value::encode_optional(py, value.usable_offline_until_unix_ms, runtime::value::encode)?,
         runtime::value::encode(py, value.stale_resource_count)?,
         runtime::value::encode(py, value.unusable_resource_count)?,
     ];
@@ -230,20 +172,11 @@ pub(crate) fn logical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `LogicalSize`.
-pub(crate) fn decode_logical_size(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::LogicalSize> {
+pub(crate) fn decode_logical_size(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::LogicalSize> {
     runtime::value::instance(value, logical_size_class(value.py())?, name)?;
     Ok(api::map::LogicalSize {
-        width: runtime::value::extract(
-            &runtime::value::field(value, "width")?,
-            name.field("width"),
-        )?,
-        height: runtime::value::extract(
-            &runtime::value::field(value, "height")?,
-            name.field("height"),
-        )?,
+        width: runtime::value::extract(&runtime::value::field(value, "width")?, name.field("width"))?,
+        height: runtime::value::extract(&runtime::value::field(value, "height")?, name.field("height"))?,
     })
 }
 
@@ -254,32 +187,17 @@ pub(crate) fn lat_lng_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `LatLng`.
-pub(crate) fn decode_lat_lng(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::LatLng> {
+pub(crate) fn decode_lat_lng(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::LatLng> {
     runtime::value::instance(value, lat_lng_class(value.py())?, name)?;
     Ok(api::map::LatLng {
-        latitude: runtime::value::extract(
-            &runtime::value::field(value, "latitude")?,
-            name.field("latitude"),
-        )?,
-        longitude: runtime::value::extract(
-            &runtime::value::field(value, "longitude")?,
-            name.field("longitude"),
-        )?,
+        latitude: runtime::value::extract(&runtime::value::field(value, "latitude")?, name.field("latitude"))?,
+        longitude: runtime::value::extract(&runtime::value::field(value, "longitude")?, name.field("longitude"))?,
     })
 }
 
 /// `value` as an instance of `LatLng`.
-pub(crate) fn encode_lat_lng(
-    py: Python<'_>,
-    value: api::map::LatLng,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.latitude)?,
-        runtime::value::encode(py, value.longitude)?,
-    ];
+pub(crate) fn encode_lat_lng(py: Python<'_>, value: api::map::LatLng) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.latitude)?, runtime::value::encode(py, value.longitude)?];
     lat_lng_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -290,20 +208,11 @@ pub(crate) fn logical_extent_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an instance of `LogicalExtent`.
-pub(crate) fn decode_logical_extent(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::LogicalExtent> {
+pub(crate) fn decode_logical_extent(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::LogicalExtent> {
     runtime::value::instance(value, logical_extent_class(value.py())?, name)?;
     Ok(api::map::LogicalExtent {
-        width: runtime::value::extract(
-            &runtime::value::field(value, "width")?,
-            name.field("width"),
-        )?,
-        height: runtime::value::extract(
-            &runtime::value::field(value, "height")?,
-            name.field("height"),
-        )?,
+        width: runtime::value::extract(&runtime::value::field(value, "width")?, name.field("width"))?,
+        height: runtime::value::extract(&runtime::value::field(value, "height")?, name.field("height"))?,
         scale_factor: runtime::value::extract(
             &runtime::value::field(value, "scale_factor")?,
             name.field("scale_factor"),
@@ -312,10 +221,7 @@ pub(crate) fn decode_logical_extent(
 }
 
 /// `value` as an instance of `LogicalExtent`.
-pub(crate) fn encode_logical_extent(
-    py: Python<'_>,
-    value: api::map::LogicalExtent,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_logical_extent(py: Python<'_>, value: api::map::LogicalExtent) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.width)?,
         runtime::value::encode(py, value.height)?,
@@ -331,29 +237,17 @@ pub(crate) fn screen_point_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `ScreenPoint`.
-pub(crate) fn decode_screen_point(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::ScreenPoint> {
+pub(crate) fn decode_screen_point(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::ScreenPoint> {
     runtime::value::instance(value, screen_point_class(value.py())?, name)?;
     Ok(api::map::ScreenPoint {
-        x: runtime::value::extract(
-            &runtime::value::field(value, "x")?,
-            name.field("x"),
-        )?,
+        x: runtime::value::extract(&runtime::value::field(value, "x")?, name.field("x"))?,
         y: runtime::value::extract(&runtime::value::field(value, "y")?, name.field("y"))?,
     })
 }
 
 /// `value` as an instance of `ScreenPoint`.
-pub(crate) fn encode_screen_point(
-    py: Python<'_>,
-    value: api::map::ScreenPoint,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.x)?,
-        runtime::value::encode(py, value.y)?,
-    ];
+pub(crate) fn encode_screen_point(py: Python<'_>, value: api::map::ScreenPoint) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.x)?, runtime::value::encode(py, value.y)?];
     screen_point_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -364,32 +258,17 @@ pub(crate) fn screen_box_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `ScreenBox`.
-pub(crate) fn decode_screen_box(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::ScreenBox> {
+pub(crate) fn decode_screen_box(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::ScreenBox> {
     runtime::value::instance(value, screen_box_class(value.py())?, name)?;
     Ok(api::map::ScreenBox {
-        min: decode_screen_point(
-            &runtime::value::field(value, "min")?,
-            name.field("min"),
-        )?,
-        max: decode_screen_point(
-            &runtime::value::field(value, "max")?,
-            name.field("max"),
-        )?,
+        min: decode_screen_point(&runtime::value::field(value, "min")?, name.field("min"))?,
+        max: decode_screen_point(&runtime::value::field(value, "max")?, name.field("max"))?,
     })
 }
 
 /// `value` as an instance of `ScreenBox`.
-pub(crate) fn encode_screen_box(
-    py: Python<'_>,
-    value: api::map::ScreenBox,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_screen_point(py, value.min)?,
-        encode_screen_point(py, value.max)?,
-    ];
+pub(crate) fn encode_screen_box(py: Python<'_>, value: api::map::ScreenBox) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_screen_point(py, value.min)?, encode_screen_point(py, value.max)?];
     screen_box_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -400,36 +279,18 @@ pub(crate) fn edge_insets_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value`, an instance of `EdgeInsets`.
-pub(crate) fn decode_edge_insets(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::EdgeInsets> {
+pub(crate) fn decode_edge_insets(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::EdgeInsets> {
     runtime::value::instance(value, edge_insets_class(value.py())?, name)?;
     Ok(api::map::EdgeInsets {
-        top: runtime::value::extract(
-            &runtime::value::field(value, "top")?,
-            name.field("top"),
-        )?,
-        left: runtime::value::extract(
-            &runtime::value::field(value, "left")?,
-            name.field("left"),
-        )?,
-        bottom: runtime::value::extract(
-            &runtime::value::field(value, "bottom")?,
-            name.field("bottom"),
-        )?,
-        right: runtime::value::extract(
-            &runtime::value::field(value, "right")?,
-            name.field("right"),
-        )?,
+        top: runtime::value::extract(&runtime::value::field(value, "top")?, name.field("top"))?,
+        left: runtime::value::extract(&runtime::value::field(value, "left")?, name.field("left"))?,
+        bottom: runtime::value::extract(&runtime::value::field(value, "bottom")?, name.field("bottom"))?,
+        right: runtime::value::extract(&runtime::value::field(value, "right")?, name.field("right"))?,
     })
 }
 
 /// `value` as an instance of `EdgeInsets`.
-pub(crate) fn encode_edge_insets(
-    py: Python<'_>,
-    value: api::map::EdgeInsets,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_edge_insets(py: Python<'_>, value: api::map::EdgeInsets) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.top)?,
         runtime::value::encode(py, value.left)?,
@@ -446,32 +307,17 @@ pub(crate) fn lat_lng_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an instance of `LatLngBounds`.
-pub(crate) fn decode_lat_lng_bounds(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::LatLngBounds> {
+pub(crate) fn decode_lat_lng_bounds(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::LatLngBounds> {
     runtime::value::instance(value, lat_lng_bounds_class(value.py())?, name)?;
     Ok(api::map::LatLngBounds {
-        southwest: decode_lat_lng(
-            &runtime::value::field(value, "southwest")?,
-            name.field("southwest"),
-        )?,
-        northeast: decode_lat_lng(
-            &runtime::value::field(value, "northeast")?,
-            name.field("northeast"),
-        )?,
+        southwest: decode_lat_lng(&runtime::value::field(value, "southwest")?, name.field("southwest"))?,
+        northeast: decode_lat_lng(&runtime::value::field(value, "northeast")?, name.field("northeast"))?,
     })
 }
 
 /// `value` as an instance of `LatLngBounds`.
-pub(crate) fn encode_lat_lng_bounds(
-    py: Python<'_>,
-    value: api::map::LatLngBounds,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_lat_lng(py, value.southwest)?,
-        encode_lat_lng(py, value.northeast)?,
-    ];
+pub(crate) fn encode_lat_lng_bounds(py: Python<'_>, value: api::map::LatLngBounds) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_lat_lng(py, value.southwest)?, encode_lat_lng(py, value.northeast)?];
     lat_lng_bounds_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -482,29 +328,17 @@ pub(crate) fn vec3_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `Vec3`.
-pub(crate) fn decode_vec3(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::Vec3> {
+pub(crate) fn decode_vec3(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::Vec3> {
     runtime::value::instance(value, vec3_class(value.py())?, name)?;
     Ok(api::map::Vec3 {
-        x: runtime::value::extract(
-            &runtime::value::field(value, "x")?,
-            name.field("x"),
-        )?,
-        y: runtime::value::extract(
-            &runtime::value::field(value, "y")?,
-            name.field("y"),
-        )?,
+        x: runtime::value::extract(&runtime::value::field(value, "x")?, name.field("x"))?,
+        y: runtime::value::extract(&runtime::value::field(value, "y")?, name.field("y"))?,
         z: runtime::value::extract(&runtime::value::field(value, "z")?, name.field("z"))?,
     })
 }
 
 /// `value` as an instance of `Vec3`.
-pub(crate) fn encode_vec3(
-    py: Python<'_>,
-    value: api::map::Vec3,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_vec3(py: Python<'_>, value: api::map::Vec3) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.x)?,
         runtime::value::encode(py, value.y)?,
@@ -520,10 +354,7 @@ pub(crate) fn vec4_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `Vec4`.
-pub(crate) fn encode_vec4(
-    py: Python<'_>,
-    value: api::map::Vec4,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_vec4(py: Python<'_>, value: api::map::Vec4) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.x)?,
         runtime::value::encode(py, value.y)?,
@@ -540,16 +371,9 @@ pub(crate) fn mat4_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `Mat4`.
-pub(crate) fn encode_mat4(
-    py: Python<'_>,
-    value: api::map::Mat4,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_vec4(py, value.x)?,
-        encode_vec4(py, value.y)?,
-        encode_vec4(py, value.z)?,
-        encode_vec4(py, value.w)?,
-    ];
+pub(crate) fn encode_mat4(py: Python<'_>, value: api::map::Mat4) -> PyResult<Bound<'_, PyAny>> {
+    let fields =
+        [encode_vec4(py, value.x)?, encode_vec4(py, value.y)?, encode_vec4(py, value.z)?, encode_vec4(py, value.w)?];
     mat4_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -560,33 +384,18 @@ pub(crate) fn quaternion_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `Quaternion`.
-pub(crate) fn decode_quaternion(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::Quaternion> {
+pub(crate) fn decode_quaternion(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::Quaternion> {
     runtime::value::instance(value, quaternion_class(value.py())?, name)?;
     Ok(api::map::Quaternion {
-        x: runtime::value::extract(
-            &runtime::value::field(value, "x")?,
-            name.field("x"),
-        )?,
-        y: runtime::value::extract(
-            &runtime::value::field(value, "y")?,
-            name.field("y"),
-        )?,
-        z: runtime::value::extract(
-            &runtime::value::field(value, "z")?,
-            name.field("z"),
-        )?,
+        x: runtime::value::extract(&runtime::value::field(value, "x")?, name.field("x"))?,
+        y: runtime::value::extract(&runtime::value::field(value, "y")?, name.field("y"))?,
+        z: runtime::value::extract(&runtime::value::field(value, "z")?, name.field("z"))?,
         w: runtime::value::extract(&runtime::value::field(value, "w")?, name.field("w"))?,
     })
 }
 
 /// `value` as an instance of `Quaternion`.
-pub(crate) fn encode_quaternion(
-    py: Python<'_>,
-    value: api::map::Quaternion,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_quaternion(py: Python<'_>, value: api::map::Quaternion) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.x)?,
         runtime::value::encode(py, value.y)?,
@@ -603,36 +412,18 @@ pub(crate) fn unit_bezier_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value`, an instance of `UnitBezier`.
-pub(crate) fn decode_unit_bezier(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::UnitBezier> {
+pub(crate) fn decode_unit_bezier(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::UnitBezier> {
     runtime::value::instance(value, unit_bezier_class(value.py())?, name)?;
     Ok(api::map::UnitBezier {
-        x1: runtime::value::extract(
-            &runtime::value::field(value, "x1")?,
-            name.field("x1"),
-        )?,
-        y1: runtime::value::extract(
-            &runtime::value::field(value, "y1")?,
-            name.field("y1"),
-        )?,
-        x2: runtime::value::extract(
-            &runtime::value::field(value, "x2")?,
-            name.field("x2"),
-        )?,
-        y2: runtime::value::extract(
-            &runtime::value::field(value, "y2")?,
-            name.field("y2"),
-        )?,
+        x1: runtime::value::extract(&runtime::value::field(value, "x1")?, name.field("x1"))?,
+        y1: runtime::value::extract(&runtime::value::field(value, "y1")?, name.field("y1"))?,
+        x2: runtime::value::extract(&runtime::value::field(value, "x2")?, name.field("x2"))?,
+        y2: runtime::value::extract(&runtime::value::field(value, "y2")?, name.field("y2"))?,
     })
 }
 
 /// `value` as an instance of `UnitBezier`.
-pub(crate) fn encode_unit_bezier(
-    py: Python<'_>,
-    value: api::map::UnitBezier,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_unit_bezier(py: Python<'_>, value: api::map::UnitBezier) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.x1)?,
         runtime::value::encode(py, value.y1)?,
@@ -649,40 +440,19 @@ pub(crate) fn camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `Camera`.
-pub(crate) fn decode_camera(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::Camera> {
+pub(crate) fn decode_camera(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::Camera> {
     runtime::value::instance(value, camera_class(value.py())?, name)?;
     Ok(api::map::Camera {
-        center: decode_lat_lng(
-            &runtime::value::field(value, "center")?,
-            name.field("center"),
-        )?,
+        center: decode_lat_lng(&runtime::value::field(value, "center")?, name.field("center"))?,
         center_altitude: runtime::value::extract(
             &runtime::value::field(value, "center_altitude")?,
             name.field("center_altitude"),
         )?,
-        padding: decode_edge_insets(
-            &runtime::value::field(value, "padding")?,
-            name.field("padding"),
-        )?,
-        zoom: runtime::value::extract(
-            &runtime::value::field(value, "zoom")?,
-            name.field("zoom"),
-        )?,
-        bearing: runtime::value::extract(
-            &runtime::value::field(value, "bearing")?,
-            name.field("bearing"),
-        )?,
-        pitch: runtime::value::extract(
-            &runtime::value::field(value, "pitch")?,
-            name.field("pitch"),
-        )?,
-        roll: runtime::value::extract(
-            &runtime::value::field(value, "roll")?,
-            name.field("roll"),
-        )?,
+        padding: decode_edge_insets(&runtime::value::field(value, "padding")?, name.field("padding"))?,
+        zoom: runtime::value::extract(&runtime::value::field(value, "zoom")?, name.field("zoom"))?,
+        bearing: runtime::value::extract(&runtime::value::field(value, "bearing")?, name.field("bearing"))?,
+        pitch: runtime::value::extract(&runtime::value::field(value, "pitch")?, name.field("pitch"))?,
+        roll: runtime::value::extract(&runtime::value::field(value, "roll")?, name.field("roll"))?,
         field_of_view: runtime::value::extract(
             &runtime::value::field(value, "field_of_view")?,
             name.field("field_of_view"),
@@ -691,10 +461,7 @@ pub(crate) fn decode_camera(
 }
 
 /// `value` as an instance of `Camera`.
-pub(crate) fn encode_camera(
-    py: Python<'_>,
-    value: api::map::Camera,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_camera(py: Python<'_>, value: api::map::Camera) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_lat_lng(py, value.center)?,
         runtime::value::encode(py, value.center_altitude)?,
@@ -715,64 +482,21 @@ pub(crate) fn camera_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value` as an instance of `CameraOptions`.
-pub(crate) fn encode_camera_options(
-    py: Python<'_>,
-    value: api::map::CameraOptions,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_camera_options(py: Python<'_>, value: api::map::CameraOptions) -> PyResult<Bound<'_, PyAny>> {
     let fields = PyDict::new(py);
+    fields.set_item("center", runtime::value::encode_optional(py, value.center, encode_lat_lng)?)?;
+    fields.set_item(
+        "center_altitude",
+        runtime::value::encode_optional(py, value.center_altitude, runtime::value::encode)?,
+    )?;
+    fields.set_item("padding", runtime::value::encode_optional(py, value.padding, encode_edge_insets)?)?;
+    fields.set_item("anchor", runtime::value::encode_optional(py, value.anchor, encode_screen_point)?)?;
+    fields.set_item("zoom", runtime::value::encode_optional(py, value.zoom, runtime::value::encode)?)?;
+    fields.set_item("bearing", runtime::value::encode_optional(py, value.bearing, runtime::value::encode)?)?;
+    fields.set_item("pitch", runtime::value::encode_optional(py, value.pitch, runtime::value::encode)?)?;
+    fields.set_item("roll", runtime::value::encode_optional(py, value.roll, runtime::value::encode)?)?;
     fields
-        .set_item(
-            "center",
-            runtime::value::encode_optional(py, value.center, encode_lat_lng)?,
-        )?;
-    fields
-        .set_item(
-            "center_altitude",
-            runtime::value::encode_optional(
-                py,
-                value.center_altitude,
-                runtime::value::encode,
-            )?,
-        )?;
-    fields
-        .set_item(
-            "padding",
-            runtime::value::encode_optional(py, value.padding, encode_edge_insets)?,
-        )?;
-    fields
-        .set_item(
-            "anchor",
-            runtime::value::encode_optional(py, value.anchor, encode_screen_point)?,
-        )?;
-    fields
-        .set_item(
-            "zoom",
-            runtime::value::encode_optional(py, value.zoom, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "bearing",
-            runtime::value::encode_optional(py, value.bearing, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "pitch",
-            runtime::value::encode_optional(py, value.pitch, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "roll",
-            runtime::value::encode_optional(py, value.roll, runtime::value::encode)?,
-        )?;
-    fields
-        .set_item(
-            "field_of_view",
-            runtime::value::encode_optional(
-                py,
-                value.field_of_view,
-                runtime::value::encode,
-            )?,
-        )?;
+        .set_item("field_of_view", runtime::value::encode_optional(py, value.field_of_view, runtime::value::encode)?)?;
     camera_options_class(py)?.call((), Some(&fields))
 }
 
@@ -795,10 +519,7 @@ pub(crate) fn map_viewport_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `MapViewport`.
-pub(crate) fn decode_map_viewport(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::MapViewport> {
+pub(crate) fn decode_map_viewport(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::MapViewport> {
     runtime::value::instance(value, map_viewport_class(value.py())?, name)?;
     Ok(api::map::MapViewport {
         north_orientation: runtime::value::enumeration(
@@ -825,19 +546,10 @@ pub(crate) fn decode_map_viewport(
 }
 
 /// `value` as an instance of `MapViewport`.
-pub(crate) fn encode_map_viewport(
-    py: Python<'_>,
-    value: api::map::MapViewport,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_map_viewport(py: Python<'_>, value: api::map::MapViewport) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
-        runtime::value::encode_enumeration(
-            north_orientation_class(py)?,
-            value.north_orientation,
-        )?,
-        runtime::value::encode_enumeration(
-            constrain_mode_class(py)?,
-            value.constrain_mode,
-        )?,
+        runtime::value::encode_enumeration(north_orientation_class(py)?, value.north_orientation)?,
+        runtime::value::encode_enumeration(constrain_mode_class(py)?, value.constrain_mode)?,
         encode_edge_insets(py, value.frustum_offset)?,
         runtime::value::encode(py, value.center_clamped_to_ground)?,
         runtime::value::encode(py, value.globe_free_bearing)?,
@@ -852,32 +564,17 @@ pub(crate) fn projection_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
 }
 
 /// `value`, an instance of `ProjectionMode`.
-pub(crate) fn decode_projection_mode(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::ProjectionMode> {
+pub(crate) fn decode_projection_mode(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::ProjectionMode> {
     runtime::value::instance(value, projection_mode_class(value.py())?, name)?;
     Ok(api::map::ProjectionMode {
-        axonometric: runtime::value::extract(
-            &runtime::value::field(value, "axonometric")?,
-            name.field("axonometric"),
-        )?,
-        x_skew: runtime::value::extract(
-            &runtime::value::field(value, "x_skew")?,
-            name.field("x_skew"),
-        )?,
-        y_skew: runtime::value::extract(
-            &runtime::value::field(value, "y_skew")?,
-            name.field("y_skew"),
-        )?,
+        axonometric: runtime::value::extract(&runtime::value::field(value, "axonometric")?, name.field("axonometric"))?,
+        x_skew: runtime::value::extract(&runtime::value::field(value, "x_skew")?, name.field("x_skew"))?,
+        y_skew: runtime::value::extract(&runtime::value::field(value, "y_skew")?, name.field("y_skew"))?,
     })
 }
 
 /// `value` as an instance of `ProjectionMode`.
-pub(crate) fn encode_projection_mode(
-    py: Python<'_>,
-    value: api::map::ProjectionMode,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_projection_mode(py: Python<'_>, value: api::map::ProjectionMode) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.axonometric)?,
         runtime::value::encode(py, value.x_skew)?,
@@ -893,9 +590,7 @@ pub(crate) fn projection_type_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
 }
 
 /// The class `mln.maps.ProjectionDefinition`.
-pub(crate) fn projection_definition_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn projection_definition_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "ProjectionDefinition")
 }
@@ -907,18 +602,9 @@ pub(crate) fn decode_projection_definition(
 ) -> PyResult<api::map::ProjectionDefinition> {
     runtime::value::instance(value, projection_definition_class(value.py())?, name)?;
     Ok(api::map::ProjectionDefinition {
-        from: runtime::value::enumeration(
-            &runtime::value::field(value, "from_")?,
-            name.field("from_"),
-        )?,
-        to: runtime::value::enumeration(
-            &runtime::value::field(value, "to")?,
-            name.field("to"),
-        )?,
-        transition: runtime::value::extract(
-            &runtime::value::field(value, "transition")?,
-            name.field("transition"),
-        )?,
+        from: runtime::value::enumeration(&runtime::value::field(value, "from_")?, name.field("from_"))?,
+        to: runtime::value::enumeration(&runtime::value::field(value, "to")?, name.field("to"))?,
+        transition: runtime::value::extract(&runtime::value::field(value, "transition")?, name.field("transition"))?,
     })
 }
 
@@ -942,28 +628,16 @@ pub(crate) fn map_view_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value`, an instance of `MapView`.
-pub(crate) fn decode_map_view(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::MapView> {
+pub(crate) fn decode_map_view(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::MapView> {
     runtime::value::instance(value, map_view_class(value.py())?, name)?;
     Ok(api::map::MapView {
-        camera: decode_camera(
-            &runtime::value::field(value, "camera")?,
-            name.field("camera"),
-        )?,
-        extent: decode_logical_extent(
-            &runtime::value::field(value, "extent")?,
-            name.field("extent"),
-        )?,
+        camera: decode_camera(&runtime::value::field(value, "camera")?, name.field("camera"))?,
+        extent: decode_logical_extent(&runtime::value::field(value, "extent")?, name.field("extent"))?,
         projection_mode: decode_projection_mode(
             &runtime::value::field(value, "projection_mode")?,
             name.field("projection_mode"),
         )?,
-        viewport: decode_map_viewport(
-            &runtime::value::field(value, "viewport")?,
-            name.field("viewport"),
-        )?,
+        viewport: decode_map_viewport(&runtime::value::field(value, "viewport")?, name.field("viewport"))?,
         projection: decode_projection_definition(
             &runtime::value::field(value, "projection")?,
             name.field("projection"),
@@ -972,10 +646,7 @@ pub(crate) fn decode_map_view(
 }
 
 /// `value` as an instance of `MapView`.
-pub(crate) fn encode_map_view(
-    py: Python<'_>,
-    value: api::map::MapView,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_map_view(py: Python<'_>, value: api::map::MapView) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_camera(py, value.camera)?,
         encode_logical_extent(py, value.extent)?,
@@ -999,16 +670,10 @@ pub(crate) fn frame_projection_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 }
 
 /// `value` as an instance of `FrameProjection`.
-pub(crate) fn encode_frame_projection(
-    py: Python<'_>,
-    value: api::map::FrameProjection,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_frame_projection(py: Python<'_>, value: api::map::FrameProjection) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_mat4(py, value.matrix)?,
-        runtime::value::encode_enumeration(
-            clip_depth_range_class(py)?,
-            value.clip_depth_range,
-        )?,
+        runtime::value::encode_enumeration(clip_depth_range_class(py)?, value.clip_depth_range)?,
         runtime::value::encode(py, value.near_distance)?,
         runtime::value::encode(py, value.far_distance)?,
         runtime::value::encode(py, value.far_depth)?,
@@ -1024,14 +689,9 @@ pub(crate) fn map_update_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `MapUpdate`.
-pub(crate) fn encode_map_update(
-    py: Python<'_>,
-    value: api::map::MapUpdate,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.generation)?,
-        runtime::value::encode(py, value.render_update_generation)?,
-    ];
+pub(crate) fn encode_map_update(py: Python<'_>, value: api::map::MapUpdate) -> PyResult<Bound<'_, PyAny>> {
+    let fields =
+        [runtime::value::encode(py, value.generation)?, runtime::value::encode(py, value.render_update_generation)?];
     map_update_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -1043,23 +703,14 @@ pub(crate) struct PyMap(runtime::object::Handle<api::map::Map>);
 static MAP_OBJECTS: runtime::object::Identity<api::map::Map> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `Map` that holds it, or a new one.
-pub(crate) fn encode_map(
-    py: Python<'_>,
-    object: api::map::Map,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = MAP_OBJECTS
-        .wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
+pub(crate) fn encode_map(py: Python<'_>, object: api::map::Map) -> PyResult<Bound<'_, PyAny>> {
+    let python = MAP_OBJECTS.wrap(py, object, |object| PyMap(runtime::object::Handle::new(object, "map")))?;
     Ok(python.into_any())
 }
 
 /// The map that `value`, a `Map`, holds.
-pub(crate) fn decode_map(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::Map> {
-    let python = value
-        .cast::<PyMap>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Map"))?;
+pub(crate) fn decode_map(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::Map> {
+    let python = value.cast::<PyMap>().map_err(|_| runtime::value::type_error(value, name, "a Map"))?;
     python.get().0.get(value.py())
 }
 
@@ -1125,11 +776,7 @@ impl PyMap {
     /// :raises ~mln.errors.StateError: when a render session attached to the map before the resize
     ///     applied.
     #[pyo3(signature = (extent))]
-    fn resize<'py>(
-        &self,
-        py: Python<'py>,
-        extent: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn resize<'py>(&self, py: Python<'py>, extent: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let extent = decode_logical_extent(extent, Name::Arg("extent"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.resize(extent))?;
@@ -1198,10 +845,7 @@ impl PyMap {
         let selector = decode_feature_state_selector(selector, Name::Arg("selector"))?;
         let state = runtime::value::json(state, Name::Arg("state"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_feature_state(selector, state),
-        )?;
+        let started = runtime::call(py, move || object.set_feature_state(selector, state))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -1215,10 +859,7 @@ impl PyMap {
     async fn get_feature_state(&self, selector: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let selector = selector.bind(py);
-            let selector = decode_feature_state_selector(
-                selector,
-                Name::Arg("selector"),
-            )?;
+            let selector = decode_feature_state_selector(selector, Name::Arg("selector"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.get_feature_state(selector))
         })?;
@@ -1237,11 +878,7 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID, or a :attr:`state
     ///     key <mln.maps.FeatureStateSelector.state_key>` without a feature ID.
     #[pyo3(signature = (selector))]
-    fn remove_feature_state<'py>(
-        &self,
-        py: Python<'py>,
-        selector: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn remove_feature_state<'py>(&self, py: Python<'py>, selector: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let selector = decode_feature_state_selector(selector, Name::Arg("selector"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.remove_feature_state(selector))?;
@@ -1302,11 +939,7 @@ impl PyMap {
     /// :raises ~mln.errors.OperationCancelledError: when the map is released, or another style load
     ///     begins, before the style document parses.
     #[pyo3(signature = (url))]
-    fn set_style_url<'py>(
-        &self,
-        py: Python<'py>,
-        url: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn set_style_url<'py>(&self, py: Python<'py>, url: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let url = runtime::value::lent_text(url, Name::Arg("url"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.set_style_url(&url))?;
@@ -1325,11 +958,7 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when the JSON isn't a valid style. The map keeps its
     ///     current style.
     #[pyo3(signature = (json))]
-    fn set_style_json<'py>(
-        &self,
-        py: Python<'py>,
-        json: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn set_style_json<'py>(&self, py: Python<'py>, json: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let json = runtime::value::json(json, Name::Arg("json"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.set_style_json(json))?;
@@ -1372,15 +1001,8 @@ impl PyMap {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = (mask))]
-    fn set_event_mask<'py>(
-        &self,
-        py: Python<'py>,
-        mask: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let mask = crate::generated::runtime::decode_runtime_events(
-            mask,
-            Name::Arg("mask"),
-        )?;
+    fn set_event_mask<'py>(&self, py: Python<'py>, mask: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let mask = crate::generated::runtime::decode_runtime_events(mask, Name::Arg("mask"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.set_event_mask(mask))?;
         runtime::completion::sent(py, started, encode_map_update)
@@ -1429,26 +1051,21 @@ impl PyMap {
         center_clamped_to_ground: Option<&Bound<'py, PyAny>>,
         globe_free_bearing: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let north_orientation = runtime::value::optional_arg(
-            north_orientation,
-            |value| runtime::value::enumeration(value, Name::Arg("north_orientation")),
-        )?;
-        let constrain_mode = runtime::value::optional_arg(
-            constrain_mode,
-            |value| runtime::value::enumeration(value, Name::Arg("constrain_mode")),
-        )?;
-        let frustum_offset = runtime::value::optional_arg(
-            frustum_offset,
-            |value| decode_edge_insets(value, Name::Arg("frustum_offset")),
-        )?;
-        let center_clamped_to_ground = runtime::value::optional_arg(
-            center_clamped_to_ground,
-            |value| runtime::value::extract(value, Name::Arg("center_clamped_to_ground")),
-        )?;
-        let globe_free_bearing = runtime::value::optional_arg(
-            globe_free_bearing,
-            |value| runtime::value::extract(value, Name::Arg("globe_free_bearing")),
-        )?;
+        let north_orientation = runtime::value::optional_arg(north_orientation, |value| {
+            runtime::value::enumeration(value, Name::Arg("north_orientation"))
+        })?;
+        let constrain_mode = runtime::value::optional_arg(constrain_mode, |value| {
+            runtime::value::enumeration(value, Name::Arg("constrain_mode"))
+        })?;
+        let frustum_offset = runtime::value::optional_arg(frustum_offset, |value| {
+            decode_edge_insets(value, Name::Arg("frustum_offset"))
+        })?;
+        let center_clamped_to_ground = runtime::value::optional_arg(center_clamped_to_ground, |value| {
+            runtime::value::extract(value, Name::Arg("center_clamped_to_ground"))
+        })?;
+        let globe_free_bearing = runtime::value::optional_arg(globe_free_bearing, |value| {
+            runtime::value::extract(value, Name::Arg("globe_free_bearing"))
+        })?;
         let param_options = api::camera::MapViewportOptions {
             north_orientation,
             constrain_mode,
@@ -1457,10 +1074,7 @@ impl PyMap {
             globe_free_bearing,
         };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_viewport_options(param_options),
-        )?;
+        let started = runtime::call(py, move || object.set_viewport_options(param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -1492,10 +1106,7 @@ impl PyMap {
             lod_mode = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn set_tile_options<'py>(
         &self,
         py: Python<'py>,
@@ -1506,30 +1117,22 @@ impl PyMap {
         lod_zoom_shift: Option<&Bound<'py, PyAny>>,
         lod_mode: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let prefetch_zoom_delta = runtime::value::optional_arg(
-            prefetch_zoom_delta,
-            |value| runtime::value::extract(value, Name::Arg("prefetch_zoom_delta")),
-        )?;
-        let lod_min_radius = runtime::value::optional_arg(
-            lod_min_radius,
-            |value| runtime::value::extract(value, Name::Arg("lod_min_radius")),
-        )?;
-        let lod_scale = runtime::value::optional_arg(
-            lod_scale,
-            |value| runtime::value::extract(value, Name::Arg("lod_scale")),
-        )?;
-        let lod_pitch_threshold = runtime::value::optional_arg(
-            lod_pitch_threshold,
-            |value| runtime::value::extract(value, Name::Arg("lod_pitch_threshold")),
-        )?;
-        let lod_zoom_shift = runtime::value::optional_arg(
-            lod_zoom_shift,
-            |value| runtime::value::extract(value, Name::Arg("lod_zoom_shift")),
-        )?;
-        let lod_mode = runtime::value::optional_arg(
-            lod_mode,
-            |value| runtime::value::enumeration(value, Name::Arg("lod_mode")),
-        )?;
+        let prefetch_zoom_delta = runtime::value::optional_arg(prefetch_zoom_delta, |value| {
+            runtime::value::extract(value, Name::Arg("prefetch_zoom_delta"))
+        })?;
+        let lod_min_radius = runtime::value::optional_arg(lod_min_radius, |value| {
+            runtime::value::extract(value, Name::Arg("lod_min_radius"))
+        })?;
+        let lod_scale =
+            runtime::value::optional_arg(lod_scale, |value| runtime::value::extract(value, Name::Arg("lod_scale")))?;
+        let lod_pitch_threshold = runtime::value::optional_arg(lod_pitch_threshold, |value| {
+            runtime::value::extract(value, Name::Arg("lod_pitch_threshold"))
+        })?;
+        let lod_zoom_shift = runtime::value::optional_arg(lod_zoom_shift, |value| {
+            runtime::value::extract(value, Name::Arg("lod_zoom_shift"))
+        })?;
+        let lod_mode =
+            runtime::value::optional_arg(lod_mode, |value| runtime::value::enumeration(value, Name::Arg("lod_mode")))?;
         let param_options = api::camera::MapTileOptions {
             prefetch_zoom_delta,
             lod_min_radius,
@@ -1594,10 +1197,7 @@ impl PyMap {
             transition_id = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn update_camera<'py>(
         &self,
         py: Python<'py>,
@@ -1619,42 +1219,20 @@ impl PyMap {
         transition_id: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
-        let center = runtime::value::optional_arg(
-            center,
-            |value| decode_lat_lng(value, Name::Arg("center")),
-        )?;
-        let center_altitude = runtime::value::optional_arg(
-            center_altitude,
-            |value| runtime::value::extract(value, Name::Arg("center_altitude")),
-        )?;
-        let padding = runtime::value::optional_arg(
-            padding,
-            |value| decode_edge_insets(value, Name::Arg("padding")),
-        )?;
-        let anchor = runtime::value::optional_arg(
-            anchor,
-            |value| decode_screen_point(value, Name::Arg("anchor")),
-        )?;
-        let zoom = runtime::value::optional_arg(
-            zoom,
-            |value| runtime::value::extract(value, Name::Arg("zoom")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let roll = runtime::value::optional_arg(
-            roll,
-            |value| runtime::value::extract(value, Name::Arg("roll")),
-        )?;
-        let field_of_view = runtime::value::optional_arg(
-            field_of_view,
-            |value| runtime::value::extract(value, Name::Arg("field_of_view")),
-        )?;
+        let center = runtime::value::optional_arg(center, |value| decode_lat_lng(value, Name::Arg("center")))?;
+        let center_altitude = runtime::value::optional_arg(center_altitude, |value| {
+            runtime::value::extract(value, Name::Arg("center_altitude"))
+        })?;
+        let padding = runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+        let anchor = runtime::value::optional_arg(anchor, |value| decode_screen_point(value, Name::Arg("anchor")))?;
+        let zoom = runtime::value::optional_arg(zoom, |value| runtime::value::extract(value, Name::Arg("zoom")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let roll = runtime::value::optional_arg(roll, |value| runtime::value::extract(value, Name::Arg("roll")))?;
+        let field_of_view = runtime::value::optional_arg(field_of_view, |value| {
+            runtime::value::extract(value, Name::Arg("field_of_view"))
+        })?;
         let param_options = api::map::CameraOptions {
             center,
             center_altitude,
@@ -1666,48 +1244,25 @@ impl PyMap {
             roll,
             field_of_view,
         };
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let velocity = runtime::value::optional_arg(
-            velocity,
-            |value| runtime::value::extract(value, Name::Arg("velocity")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_duration_ms = runtime::value::optional_arg(
-            max_duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let transition_id = runtime::value::optional_arg(
-            transition_id,
-            |value| runtime::value::extract(value, Name::Arg("transition_id")),
-        )?;
-        let param_animation = api::camera::AnimationOptions {
-            duration_ms,
-            velocity,
-            min_zoom,
-            max_duration_ms,
-            easing,
-            transition_id,
-        };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let velocity =
+            runtime::value::optional_arg(velocity, |value| runtime::value::extract(value, Name::Arg("velocity")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_duration_ms = runtime::value::optional_arg(max_duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("max_duration_ms"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let transition_id = runtime::value::optional_arg(transition_id, |value| {
+            runtime::value::extract(value, Name::Arg("transition_id"))
+        })?;
+        let param_animation =
+            api::camera::AnimationOptions { duration_ms, velocity, min_zoom, max_duration_ms, easing, transition_id };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.update_camera(mode, param_options, param_animation),
-        )?;
-        runtime::completion::sent(
-            py,
-            started,
-            crate::generated::camera::encode_camera_transition_end,
-        )
+        let started = runtime::call(py, move || object.update_camera(mode, param_options, param_animation))?;
+        runtime::completion::sent(py, started, crate::generated::camera::encode_camera_transition_end)
     }
 
     /// Moves the camera relative to where it is, and completes once the change ends.
@@ -1762,10 +1317,7 @@ impl PyMap {
             transition_id = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn apply_camera_delta<'py>(
         &self,
         py: Python<'py>,
@@ -1781,75 +1333,32 @@ impl PyMap {
         easing: Option<&Bound<'py, PyAny>>,
         transition_id: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let offset = runtime::value::optional_arg(
-            offset,
-            |value| decode_screen_point(value, Name::Arg("offset")),
-        )?;
-        let scale = runtime::value::optional_arg(
-            scale,
-            |value| runtime::value::extract(value, Name::Arg("scale")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let anchor = runtime::value::optional_arg(
-            anchor,
-            |value| decode_screen_point(value, Name::Arg("anchor")),
-        )?;
-        let param_delta = api::camera::CameraDelta {
-            offset,
-            scale,
-            bearing,
-            pitch,
-            anchor,
-        };
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let velocity = runtime::value::optional_arg(
-            velocity,
-            |value| runtime::value::extract(value, Name::Arg("velocity")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_duration_ms = runtime::value::optional_arg(
-            max_duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let transition_id = runtime::value::optional_arg(
-            transition_id,
-            |value| runtime::value::extract(value, Name::Arg("transition_id")),
-        )?;
-        let param_animation = api::camera::AnimationOptions {
-            duration_ms,
-            velocity,
-            min_zoom,
-            max_duration_ms,
-            easing,
-            transition_id,
-        };
+        let offset = runtime::value::optional_arg(offset, |value| decode_screen_point(value, Name::Arg("offset")))?;
+        let scale = runtime::value::optional_arg(scale, |value| runtime::value::extract(value, Name::Arg("scale")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let anchor = runtime::value::optional_arg(anchor, |value| decode_screen_point(value, Name::Arg("anchor")))?;
+        let param_delta = api::camera::CameraDelta { offset, scale, bearing, pitch, anchor };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let velocity =
+            runtime::value::optional_arg(velocity, |value| runtime::value::extract(value, Name::Arg("velocity")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_duration_ms = runtime::value::optional_arg(max_duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("max_duration_ms"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let transition_id = runtime::value::optional_arg(transition_id, |value| {
+            runtime::value::extract(value, Name::Arg("transition_id"))
+        })?;
+        let param_animation =
+            api::camera::AnimationOptions { duration_ms, velocity, min_zoom, max_duration_ms, easing, transition_id };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.apply_camera_delta(param_delta, param_animation),
-        )?;
-        runtime::completion::sent(
-            py,
-            started,
-            crate::generated::camera::encode_camera_transition_end,
-        )
+        let started = runtime::call(py, move || object.apply_camera_delta(param_delta, param_animation))?;
+        runtime::completion::sent(py, started, crate::generated::camera::encode_camera_transition_end)
     }
 
     /// Stops every running camera animation where it is.
@@ -1859,10 +1368,7 @@ impl PyMap {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = ())]
-    fn cancel_camera_transitions<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn cancel_camera_transitions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.cancel_camera_transitions())?;
         runtime::completion::sent(py, started, encode_map_update)
@@ -1881,15 +1387,9 @@ impl PyMap {
         py: Python<'py>,
         transition_id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let transition_id = runtime::value::extract(
-            transition_id,
-            Name::Arg("transition_id"),
-        )?;
+        let transition_id = runtime::value::extract(transition_id, Name::Arg("transition_id"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.cancel_camera_transitions_with_id(transition_id),
-        )?;
+        let started = runtime::call(py, move || object.cancel_camera_transitions_with_id(transition_id))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -1952,38 +1452,18 @@ impl PyMap {
             let pitch = pitch.as_ref().map(|value| value.bind(py));
             let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
             let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
-            let margin = runtime::value::optional_arg(
-                margin,
-                |value| decode_edge_insets(value, Name::Arg("margin")),
-            )?;
-            let padding = runtime::value::optional_arg(
-                padding,
-                |value| decode_edge_insets(value, Name::Arg("padding")),
-            )?;
-            let bearing = runtime::value::optional_arg(
-                bearing,
-                |value| runtime::value::extract(value, Name::Arg("bearing")),
-            )?;
-            let pitch = runtime::value::optional_arg(
-                pitch,
-                |value| runtime::value::extract(value, Name::Arg("pitch")),
-            )?;
-            let max_zoom = runtime::value::optional_arg(
-                max_zoom,
-                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-            )?;
-            let param_fit_options = api::camera::CameraFitOptions {
-                margin,
-                padding,
-                bearing,
-                pitch,
-                max_zoom,
-            };
+            let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+            let padding =
+                runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+            let bearing =
+                runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+            let pitch =
+                runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+            let max_zoom =
+                runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+            let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.camera_for_lat_lng_bounds(bounds, param_fit_options),
-            )
+            runtime::call(py, move || object.camera_for_lat_lng_bounds(bounds, param_fit_options))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -2034,43 +1514,19 @@ impl PyMap {
             let bearing = bearing.as_ref().map(|value| value.bind(py));
             let pitch = pitch.as_ref().map(|value| value.bind(py));
             let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
-            let coordinates = runtime::value::list(
-                coordinates,
-                Name::Arg("coordinates"),
-                decode_lat_lng,
-            )?;
-            let margin = runtime::value::optional_arg(
-                margin,
-                |value| decode_edge_insets(value, Name::Arg("margin")),
-            )?;
-            let padding = runtime::value::optional_arg(
-                padding,
-                |value| decode_edge_insets(value, Name::Arg("padding")),
-            )?;
-            let bearing = runtime::value::optional_arg(
-                bearing,
-                |value| runtime::value::extract(value, Name::Arg("bearing")),
-            )?;
-            let pitch = runtime::value::optional_arg(
-                pitch,
-                |value| runtime::value::extract(value, Name::Arg("pitch")),
-            )?;
-            let max_zoom = runtime::value::optional_arg(
-                max_zoom,
-                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-            )?;
-            let param_fit_options = api::camera::CameraFitOptions {
-                margin,
-                padding,
-                bearing,
-                pitch,
-                max_zoom,
-            };
+            let coordinates = runtime::value::list(coordinates, Name::Arg("coordinates"), decode_lat_lng)?;
+            let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+            let padding =
+                runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+            let bearing =
+                runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+            let pitch =
+                runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+            let max_zoom =
+                runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+            let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.camera_for_lat_lngs(&coordinates, param_fit_options),
-            )
+            runtime::call(py, move || object.camera_for_lat_lngs(&coordinates, param_fit_options))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -2124,38 +1580,18 @@ impl PyMap {
             let pitch = pitch.as_ref().map(|value| value.bind(py));
             let max_zoom = max_zoom.as_ref().map(|value| value.bind(py));
             let geometry = runtime::value::json(geometry, Name::Arg("geometry"))?;
-            let margin = runtime::value::optional_arg(
-                margin,
-                |value| decode_edge_insets(value, Name::Arg("margin")),
-            )?;
-            let padding = runtime::value::optional_arg(
-                padding,
-                |value| decode_edge_insets(value, Name::Arg("padding")),
-            )?;
-            let bearing = runtime::value::optional_arg(
-                bearing,
-                |value| runtime::value::extract(value, Name::Arg("bearing")),
-            )?;
-            let pitch = runtime::value::optional_arg(
-                pitch,
-                |value| runtime::value::extract(value, Name::Arg("pitch")),
-            )?;
-            let max_zoom = runtime::value::optional_arg(
-                max_zoom,
-                |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-            )?;
-            let param_fit_options = api::camera::CameraFitOptions {
-                margin,
-                padding,
-                bearing,
-                pitch,
-                max_zoom,
-            };
+            let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+            let padding =
+                runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+            let bearing =
+                runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+            let pitch =
+                runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+            let max_zoom =
+                runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+            let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.camera_for_geometry(geometry, param_fit_options),
-            )
+            runtime::call(py, move || object.camera_for_geometry(geometry, param_fit_options))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -2217,10 +1653,7 @@ impl PyMap {
             transition_id = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn fit_camera_to_lat_lng_bounds<'py>(
         &self,
         py: Python<'py>,
@@ -2240,83 +1673,35 @@ impl PyMap {
     ) -> PyResult<Bound<'py, PyAny>> {
         let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
         let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
-        let margin = runtime::value::optional_arg(
-            margin,
-            |value| decode_edge_insets(value, Name::Arg("margin")),
-        )?;
-        let padding = runtime::value::optional_arg(
-            padding,
-            |value| decode_edge_insets(value, Name::Arg("padding")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let param_fit_options = api::camera::CameraFitOptions {
-            margin,
-            padding,
-            bearing,
-            pitch,
-            max_zoom,
-        };
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let velocity = runtime::value::optional_arg(
-            velocity,
-            |value| runtime::value::extract(value, Name::Arg("velocity")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_duration_ms = runtime::value::optional_arg(
-            max_duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let transition_id = runtime::value::optional_arg(
-            transition_id,
-            |value| runtime::value::extract(value, Name::Arg("transition_id")),
-        )?;
-        let param_animation = api::camera::AnimationOptions {
-            duration_ms,
-            velocity,
-            min_zoom,
-            max_duration_ms,
-            easing,
-            transition_id,
-        };
+        let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+        let padding = runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let velocity =
+            runtime::value::optional_arg(velocity, |value| runtime::value::extract(value, Name::Arg("velocity")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_duration_ms = runtime::value::optional_arg(max_duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("max_duration_ms"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let transition_id = runtime::value::optional_arg(transition_id, |value| {
+            runtime::value::extract(value, Name::Arg("transition_id"))
+        })?;
+        let param_animation =
+            api::camera::AnimationOptions { duration_ms, velocity, min_zoom, max_duration_ms, easing, transition_id };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || {
-                object
-                    .fit_camera_to_lat_lng_bounds(
-                        bounds,
-                        mode,
-                        param_fit_options,
-                        param_animation,
-                    )
-            },
-        )?;
-        runtime::completion::sent(
-            py,
-            started,
-            crate::generated::camera::encode_camera_transition_end,
-        )
+        let started = runtime::call(py, move || {
+            object.fit_camera_to_lat_lng_bounds(bounds, mode, param_fit_options, param_animation)
+        })?;
+        runtime::completion::sent(py, started, crate::generated::camera::encode_camera_transition_end)
     }
 
     /// Moves the camera to fit ``coordinates`` in the map's view, as
@@ -2366,10 +1751,7 @@ impl PyMap {
             transition_id = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn fit_camera_to_lat_lngs<'py>(
         &self,
         py: Python<'py>,
@@ -2387,89 +1769,37 @@ impl PyMap {
         easing: Option<&Bound<'py, PyAny>>,
         transition_id: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let coordinates = runtime::value::list(
-            coordinates,
-            Name::Arg("coordinates"),
-            decode_lat_lng,
-        )?;
+        let coordinates = runtime::value::list(coordinates, Name::Arg("coordinates"), decode_lat_lng)?;
         let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
-        let margin = runtime::value::optional_arg(
-            margin,
-            |value| decode_edge_insets(value, Name::Arg("margin")),
-        )?;
-        let padding = runtime::value::optional_arg(
-            padding,
-            |value| decode_edge_insets(value, Name::Arg("padding")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let param_fit_options = api::camera::CameraFitOptions {
-            margin,
-            padding,
-            bearing,
-            pitch,
-            max_zoom,
-        };
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let velocity = runtime::value::optional_arg(
-            velocity,
-            |value| runtime::value::extract(value, Name::Arg("velocity")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_duration_ms = runtime::value::optional_arg(
-            max_duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let transition_id = runtime::value::optional_arg(
-            transition_id,
-            |value| runtime::value::extract(value, Name::Arg("transition_id")),
-        )?;
-        let param_animation = api::camera::AnimationOptions {
-            duration_ms,
-            velocity,
-            min_zoom,
-            max_duration_ms,
-            easing,
-            transition_id,
-        };
+        let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+        let padding = runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let velocity =
+            runtime::value::optional_arg(velocity, |value| runtime::value::extract(value, Name::Arg("velocity")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_duration_ms = runtime::value::optional_arg(max_duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("max_duration_ms"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let transition_id = runtime::value::optional_arg(transition_id, |value| {
+            runtime::value::extract(value, Name::Arg("transition_id"))
+        })?;
+        let param_animation =
+            api::camera::AnimationOptions { duration_ms, velocity, min_zoom, max_duration_ms, easing, transition_id };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || {
-                object
-                    .fit_camera_to_lat_lngs(
-                        &coordinates,
-                        mode,
-                        param_fit_options,
-                        param_animation,
-                    )
-            },
-        )?;
-        runtime::completion::sent(
-            py,
-            started,
-            crate::generated::camera::encode_camera_transition_end,
-        )
+        let started = runtime::call(py, move || {
+            object.fit_camera_to_lat_lngs(&coordinates, mode, param_fit_options, param_animation)
+        })?;
+        runtime::completion::sent(py, started, crate::generated::camera::encode_camera_transition_end)
     }
 
     /// Moves the camera to fit a GeoJSON geometry in the map's view, as
@@ -2521,10 +1851,7 @@ impl PyMap {
             transition_id = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn fit_camera_to_geometry<'py>(
         &self,
         py: Python<'py>,
@@ -2544,83 +1871,35 @@ impl PyMap {
     ) -> PyResult<Bound<'py, PyAny>> {
         let geometry = runtime::value::json(geometry, Name::Arg("geometry"))?;
         let mode = runtime::value::enumeration(mode, Name::Arg("mode"))?;
-        let margin = runtime::value::optional_arg(
-            margin,
-            |value| decode_edge_insets(value, Name::Arg("margin")),
-        )?;
-        let padding = runtime::value::optional_arg(
-            padding,
-            |value| decode_edge_insets(value, Name::Arg("padding")),
-        )?;
-        let bearing = runtime::value::optional_arg(
-            bearing,
-            |value| runtime::value::extract(value, Name::Arg("bearing")),
-        )?;
-        let pitch = runtime::value::optional_arg(
-            pitch,
-            |value| runtime::value::extract(value, Name::Arg("pitch")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let param_fit_options = api::camera::CameraFitOptions {
-            margin,
-            padding,
-            bearing,
-            pitch,
-            max_zoom,
-        };
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let velocity = runtime::value::optional_arg(
-            velocity,
-            |value| runtime::value::extract(value, Name::Arg("velocity")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_duration_ms = runtime::value::optional_arg(
-            max_duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("max_duration_ms")),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let transition_id = runtime::value::optional_arg(
-            transition_id,
-            |value| runtime::value::extract(value, Name::Arg("transition_id")),
-        )?;
-        let param_animation = api::camera::AnimationOptions {
-            duration_ms,
-            velocity,
-            min_zoom,
-            max_duration_ms,
-            easing,
-            transition_id,
-        };
+        let margin = runtime::value::optional_arg(margin, |value| decode_edge_insets(value, Name::Arg("margin")))?;
+        let padding = runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+        let bearing =
+            runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+        let pitch = runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let param_fit_options = api::camera::CameraFitOptions { margin, padding, bearing, pitch, max_zoom };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let velocity =
+            runtime::value::optional_arg(velocity, |value| runtime::value::extract(value, Name::Arg("velocity")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_duration_ms = runtime::value::optional_arg(max_duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("max_duration_ms"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let transition_id = runtime::value::optional_arg(transition_id, |value| {
+            runtime::value::extract(value, Name::Arg("transition_id"))
+        })?;
+        let param_animation =
+            api::camera::AnimationOptions { duration_ms, velocity, min_zoom, max_duration_ms, easing, transition_id };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || {
-                object
-                    .fit_camera_to_geometry(
-                        geometry,
-                        mode,
-                        param_fit_options,
-                        param_animation,
-                    )
-            },
-        )?;
-        runtime::completion::sent(
-            py,
-            started,
-            crate::generated::camera::encode_camera_transition_end,
-        )
+        let started = runtime::call(py, move || {
+            object.fit_camera_to_geometry(geometry, mode, param_fit_options, param_animation)
+        })?;
+        runtime::completion::sent(py, started, crate::generated::camera::encode_camera_transition_end)
     }
 
     /// Computes the area that the map would show with a camera.
@@ -2651,10 +1930,7 @@ impl PyMap {
             field_of_view = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     async fn lat_lng_bounds_for_camera(
         &self,
         center: Option<Py<PyAny>>,
@@ -2677,42 +1953,22 @@ impl PyMap {
             let pitch = pitch.as_ref().map(|value| value.bind(py));
             let roll = roll.as_ref().map(|value| value.bind(py));
             let field_of_view = field_of_view.as_ref().map(|value| value.bind(py));
-            let center = runtime::value::optional_arg(
-                center,
-                |value| decode_lat_lng(value, Name::Arg("center")),
-            )?;
-            let center_altitude = runtime::value::optional_arg(
-                center_altitude,
-                |value| runtime::value::extract(value, Name::Arg("center_altitude")),
-            )?;
-            let padding = runtime::value::optional_arg(
-                padding,
-                |value| decode_edge_insets(value, Name::Arg("padding")),
-            )?;
-            let anchor = runtime::value::optional_arg(
-                anchor,
-                |value| decode_screen_point(value, Name::Arg("anchor")),
-            )?;
-            let zoom = runtime::value::optional_arg(
-                zoom,
-                |value| runtime::value::extract(value, Name::Arg("zoom")),
-            )?;
-            let bearing = runtime::value::optional_arg(
-                bearing,
-                |value| runtime::value::extract(value, Name::Arg("bearing")),
-            )?;
-            let pitch = runtime::value::optional_arg(
-                pitch,
-                |value| runtime::value::extract(value, Name::Arg("pitch")),
-            )?;
-            let roll = runtime::value::optional_arg(
-                roll,
-                |value| runtime::value::extract(value, Name::Arg("roll")),
-            )?;
-            let field_of_view = runtime::value::optional_arg(
-                field_of_view,
-                |value| runtime::value::extract(value, Name::Arg("field_of_view")),
-            )?;
+            let center = runtime::value::optional_arg(center, |value| decode_lat_lng(value, Name::Arg("center")))?;
+            let center_altitude = runtime::value::optional_arg(center_altitude, |value| {
+                runtime::value::extract(value, Name::Arg("center_altitude"))
+            })?;
+            let padding =
+                runtime::value::optional_arg(padding, |value| decode_edge_insets(value, Name::Arg("padding")))?;
+            let anchor = runtime::value::optional_arg(anchor, |value| decode_screen_point(value, Name::Arg("anchor")))?;
+            let zoom = runtime::value::optional_arg(zoom, |value| runtime::value::extract(value, Name::Arg("zoom")))?;
+            let bearing =
+                runtime::value::optional_arg(bearing, |value| runtime::value::extract(value, Name::Arg("bearing")))?;
+            let pitch =
+                runtime::value::optional_arg(pitch, |value| runtime::value::extract(value, Name::Arg("pitch")))?;
+            let roll = runtime::value::optional_arg(roll, |value| runtime::value::extract(value, Name::Arg("roll")))?;
+            let field_of_view = runtime::value::optional_arg(field_of_view, |value| {
+                runtime::value::extract(value, Name::Arg("field_of_view"))
+            })?;
             let param_options = api::map::CameraOptions {
                 center,
                 center_altitude,
@@ -2763,10 +2019,7 @@ impl PyMap {
             unbounded = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn set_bounds<'py>(
         &self,
         py: Python<'py>,
@@ -2777,38 +2030,18 @@ impl PyMap {
         max_pitch: Option<&Bound<'py, PyAny>>,
         unbounded: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let bounds = runtime::value::optional_arg(
-            bounds,
-            |value| decode_lat_lng_bounds(value, Name::Arg("bounds")),
-        )?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let min_pitch = runtime::value::optional_arg(
-            min_pitch,
-            |value| runtime::value::extract(value, Name::Arg("min_pitch")),
-        )?;
-        let max_pitch = runtime::value::optional_arg(
-            max_pitch,
-            |value| runtime::value::extract(value, Name::Arg("max_pitch")),
-        )?;
-        let unbounded = runtime::value::optional_arg(
-            unbounded,
-            |value| runtime::value::extract(value, Name::Arg("unbounded")),
-        )?;
-        let param_options = api::camera::BoundOptions {
-            bounds,
-            min_zoom,
-            max_zoom,
-            min_pitch,
-            max_pitch,
-            unbounded,
-        };
+        let bounds = runtime::value::optional_arg(bounds, |value| decode_lat_lng_bounds(value, Name::Arg("bounds")))?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let min_pitch =
+            runtime::value::optional_arg(min_pitch, |value| runtime::value::extract(value, Name::Arg("min_pitch")))?;
+        let max_pitch =
+            runtime::value::optional_arg(max_pitch, |value| runtime::value::extract(value, Name::Arg("max_pitch")))?;
+        let unbounded =
+            runtime::value::optional_arg(unbounded, |value| runtime::value::extract(value, Name::Arg("unbounded")))?;
+        let param_options = api::camera::BoundOptions { bounds, min_zoom, max_zoom, min_pitch, max_pitch, unbounded };
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.set_bounds(param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
@@ -2839,23 +2072,12 @@ impl PyMap {
         position: Option<&Bound<'py, PyAny>>,
         orientation: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let position = runtime::value::optional_arg(
-            position,
-            |value| decode_vec3(value, Name::Arg("position")),
-        )?;
-        let orientation = runtime::value::optional_arg(
-            orientation,
-            |value| decode_quaternion(value, Name::Arg("orientation")),
-        )?;
-        let param_options = api::camera::FreeCameraOptions {
-            position,
-            orientation,
-        };
+        let position = runtime::value::optional_arg(position, |value| decode_vec3(value, Name::Arg("position")))?;
+        let orientation =
+            runtime::value::optional_arg(orientation, |value| decode_quaternion(value, Name::Arg("orientation")))?;
+        let param_options = api::camera::FreeCameraOptions { position, orientation };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_free_camera_options(param_options),
-        )?;
+        let started = runtime::call(py, move || object.set_free_camera_options(param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -2877,28 +2099,14 @@ impl PyMap {
         x_skew: Option<&Bound<'py, PyAny>>,
         y_skew: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let axonometric = runtime::value::optional_arg(
-            axonometric,
-            |value| runtime::value::extract(value, Name::Arg("axonometric")),
-        )?;
-        let x_skew = runtime::value::optional_arg(
-            x_skew,
-            |value| runtime::value::extract(value, Name::Arg("x_skew")),
-        )?;
-        let y_skew = runtime::value::optional_arg(
-            y_skew,
-            |value| runtime::value::extract(value, Name::Arg("y_skew")),
-        )?;
-        let param_options = api::camera::ProjectionModeOptions {
-            axonometric,
-            x_skew,
-            y_skew,
-        };
+        let axonometric = runtime::value::optional_arg(axonometric, |value| {
+            runtime::value::extract(value, Name::Arg("axonometric"))
+        })?;
+        let x_skew = runtime::value::optional_arg(x_skew, |value| runtime::value::extract(value, Name::Arg("x_skew")))?;
+        let y_skew = runtime::value::optional_arg(y_skew, |value| runtime::value::extract(value, Name::Arg("y_skew")))?;
+        let param_options = api::camera::ProjectionModeOptions { axonometric, x_skew, y_skew };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_projection_mode(param_options),
-        )?;
+        let started = runtime::call(py, move || object.set_projection_mode(param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -2914,36 +2122,20 @@ impl PyMap {
         metrics: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let axes = axes
-            .map(|value| crate::generated::gesture::decode_gesture_axes(
-                value,
-                Name::Arg("axes"),
-            ))
+            .map(|value| crate::generated::gesture::decode_gesture_axes(value, Name::Arg("axes")))
             .transpose()
             .map(Option::unwrap_or_default)?;
         let gestures = gestures
-            .map(|value| crate::generated::gesture::decode_gesture_behavior_options(
-                value,
-                Name::Arg("gestures"),
-            ))
+            .map(|value| crate::generated::gesture::decode_gesture_behavior_options(value, Name::Arg("gestures")))
             .transpose()
             .map(Option::unwrap_or_default)?;
         let metrics = metrics
-            .map(|value| crate::generated::gesture::decode_gesture_metrics(
-                value,
-                Name::Arg("metrics"),
-            ))
+            .map(|value| crate::generated::gesture::decode_gesture_metrics(value, Name::Arg("metrics")))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let param_options = api::gesture::GestureOptions {
-            axes,
-            gestures,
-            metrics,
-        };
+        let param_options = api::gesture::GestureOptions { axes, gestures, metrics };
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.create_gesture_recognizer(param_options),
-        )?;
+        let result = runtime::call(py, move || object.create_gesture_recognizer(param_options))?;
         crate::generated::gesture::encode_gesture_recognizer(py, result)
     }
 
@@ -2966,15 +2158,9 @@ impl PyMap {
         tile_id: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let tile_id = crate::generated::style::decode_canonical_tile_id(
-            tile_id,
-            Name::Arg("tile_id"),
-        )?;
+        let tile_id = crate::generated::style::decode_canonical_tile_id(tile_id, Name::Arg("tile_id"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.invalidate_source_tile(&source_id, tile_id),
-        )?;
+        let started = runtime::call(py, move || object.invalidate_source_tile(&source_id, tile_id))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -2997,10 +2183,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.invalidate_source_region(&source_id, bounds),
-        )?;
+        let started = runtime::call(py, move || object.invalidate_source_region(&source_id, bounds))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3014,11 +2197,7 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a plugin
     ///     source.
     #[pyo3(signature = (source_id))]
-    fn clear_source_tiles<'py>(
-        &self,
-        py: Python<'py>,
-        source_id: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn clear_source_tiles<'py>(&self, py: Python<'py>, source_id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.clear_source_tiles(&source_id))?;
@@ -3039,19 +2218,10 @@ impl PyMap {
         property_name: &Bound<'py, PyAny>,
         property_value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let property_name = runtime::value::lent_text(
-            property_name,
-            Name::Arg("property_name"),
-        )?;
-        let property_value = runtime::value::json(
-            property_value,
-            Name::Arg("property_value"),
-        )?;
+        let property_name = runtime::value::lent_text(property_name, Name::Arg("property_name"))?;
+        let property_value = runtime::value::json(property_value, Name::Arg("property_value"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_global_state_property(&property_name, property_value),
-        )?;
+        let started = runtime::call(py, move || object.set_global_state_property(&property_name, property_value))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3090,10 +2260,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let source_json = runtime::value::json(source_json, Name::Arg("source_json"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.add_style_source_json(&source_id, source_json),
-        )?;
+        let started = runtime::call(py, move || object.add_style_source_json(&source_id, source_json))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3107,11 +2274,7 @@ impl PyMap {
     /// :raises ~mln.errors.StateError: when a layer still uses the source, or while the map's style
     ///     isn't loaded.
     #[pyo3(signature = (source_id))]
-    fn remove_style_source<'py>(
-        &self,
-        py: Python<'py>,
-        source_id: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn remove_style_source<'py>(&self, py: Python<'py>, source_id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.remove_style_source(&source_id))?;
@@ -3128,24 +2291,14 @@ impl PyMap {
     async fn get_style_source(&self, source_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let source_id = source_id.bind(py);
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.get_style_source(&source_id))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        crate::generated::style::encode_style_source_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, crate::generated::style::encode_style_source_info)?.unbind())
         })
     }
 
@@ -3167,15 +2320,9 @@ impl PyMap {
         is_volatile: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let is_volatile = runtime::value::extract(
-            is_volatile,
-            Name::Arg("is_volatile"),
-        )?;
+        let is_volatile = runtime::value::extract(is_volatile, Name::Arg("is_volatile"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_style_source_volatile(&source_id, is_volatile),
-        )?;
+        let started = runtime::call(py, move || object.set_style_source_volatile(&source_id, is_volatile))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3189,14 +2336,7 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::style::encode_style_source_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::style::encode_style_source_info)?.unbind())
         })
     }
 
@@ -3244,10 +2384,7 @@ impl PyMap {
             attribution = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn add_geo_json_source<'py>(
         &self,
         py: Python<'py>,
@@ -3265,46 +2402,30 @@ impl PyMap {
         attribution: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let min_zoom = runtime::value::optional_arg(
-            min_zoom,
-            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
-        )?;
-        let max_zoom = runtime::value::optional_arg(
-            max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
-        )?;
-        let tolerance = runtime::value::optional_arg(
-            tolerance,
-            |value| runtime::value::extract(value, Name::Arg("tolerance")),
-        )?;
-        let cluster_max_zoom = runtime::value::optional_arg(
-            cluster_max_zoom,
-            |value| runtime::value::extract(value, Name::Arg("cluster_max_zoom")),
-        )?;
-        let cluster_properties = runtime::value::optional_arg(
-            cluster_properties,
-            |value| runtime::value::json(value, Name::Arg("cluster_properties")),
-        )?;
-        let buffer = runtime::value::optional_arg(
-            buffer,
-            |value| runtime::value::extract(value, Name::Arg("buffer")),
-        )?;
-        let cluster_radius = runtime::value::optional_arg(
-            cluster_radius,
-            |value| runtime::value::extract(value, Name::Arg("cluster_radius")),
-        )?;
-        let cluster_min_points = runtime::value::optional_arg(
-            cluster_min_points,
-            |value| runtime::value::extract(value, Name::Arg("cluster_min_points")),
-        )?;
-        let line_metrics = runtime::value::optional_arg(
-            line_metrics,
-            |value| runtime::value::extract(value, Name::Arg("line_metrics")),
-        )?;
-        let cluster = runtime::value::optional_arg(
-            cluster,
-            |value| runtime::value::extract(value, Name::Arg("cluster")),
-        )?;
+        let min_zoom =
+            runtime::value::optional_arg(min_zoom, |value| runtime::value::extract(value, Name::Arg("min_zoom")))?;
+        let max_zoom =
+            runtime::value::optional_arg(max_zoom, |value| runtime::value::extract(value, Name::Arg("max_zoom")))?;
+        let tolerance =
+            runtime::value::optional_arg(tolerance, |value| runtime::value::extract(value, Name::Arg("tolerance")))?;
+        let cluster_max_zoom = runtime::value::optional_arg(cluster_max_zoom, |value| {
+            runtime::value::extract(value, Name::Arg("cluster_max_zoom"))
+        })?;
+        let cluster_properties = runtime::value::optional_arg(cluster_properties, |value| {
+            runtime::value::json(value, Name::Arg("cluster_properties"))
+        })?;
+        let buffer = runtime::value::optional_arg(buffer, |value| runtime::value::extract(value, Name::Arg("buffer")))?;
+        let cluster_radius = runtime::value::optional_arg(cluster_radius, |value| {
+            runtime::value::extract(value, Name::Arg("cluster_radius"))
+        })?;
+        let cluster_min_points = runtime::value::optional_arg(cluster_min_points, |value| {
+            runtime::value::extract(value, Name::Arg("cluster_min_points"))
+        })?;
+        let line_metrics = runtime::value::optional_arg(line_metrics, |value| {
+            runtime::value::extract(value, Name::Arg("line_metrics"))
+        })?;
+        let cluster =
+            runtime::value::optional_arg(cluster, |value| runtime::value::extract(value, Name::Arg("cluster")))?;
         let param_options = api::style::GeoJsonSourceOptions {
             min_zoom,
             max_zoom,
@@ -3317,22 +2438,12 @@ impl PyMap {
             line_metrics,
             cluster,
         };
-        let attribution = runtime::value::optional_arg(
-            attribution,
-            |value| runtime::value::lent_text(value, Name::Arg("attribution")),
-        )?;
+        let attribution = runtime::value::optional_arg(attribution, |value| {
+            runtime::value::lent_text(value, Name::Arg("attribution"))
+        })?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || {
-                object
-                    .add_geo_json_source(
-                        &source_id,
-                        param_options,
-                        attribution.as_deref(),
-                    )
-            },
-        )?;
+        let started =
+            runtime::call(py, move || object.add_geo_json_source(&source_id, param_options, attribution.as_deref()))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3356,10 +2467,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let url = runtime::value::lent_text(url, Name::Arg("url"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_geo_json_source_url(&source_id, &url),
-        )?;
+        let started = runtime::call(py, move || object.set_geo_json_source_url(&source_id, &url))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3395,10 +2503,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let data = runtime::value::json(data, Name::Arg("data"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_geo_json_source_data(&source_id, data),
-        )?;
+        let started = runtime::call(py, move || object.set_geo_json_source_data(&source_id, data))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3426,10 +2531,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let enabled = runtime::value::extract(enabled, Name::Arg("enabled"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_geo_json_source_synchronous_tiling(&source_id, enabled),
-        )?;
+        let started = runtime::call(py, move || object.set_geo_json_source_synchronous_tiling(&source_id, enabled))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3465,10 +2567,7 @@ impl PyMap {
             keep_unused = None
         )
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "each is an argument of the Python function"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "each is an argument of the Python function")]
     fn set_style_image<'py>(
         &self,
         py: Python<'py>,
@@ -3484,53 +2583,35 @@ impl PyMap {
         keep_unused: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let image_id = runtime::value::lent_text(image_id, Name::Arg("image_id"))?;
-        let image = crate::generated::style::decode_premultiplied_rgba8_image(
-            image,
-            Name::Arg("image"),
-        )?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(image, Name::Arg("image"))?;
         let stretch_x = stretch_x
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("stretch_x"),
-                crate::generated::style::decode_image_stretch,
-            ))
+            .map(|value| {
+                runtime::value::list(value, Name::Arg("stretch_x"), crate::generated::style::decode_image_stretch)
+            })
             .transpose()
             .map(Option::unwrap_or_default)?;
         let stretch_y = stretch_y
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("stretch_y"),
-                crate::generated::style::decode_image_stretch,
-            ))
+            .map(|value| {
+                runtime::value::list(value, Name::Arg("stretch_y"), crate::generated::style::decode_image_stretch)
+            })
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let content = runtime::value::optional_arg(
-            content,
-            |value| crate::generated::style::decode_image_content(
-                value,
-                Name::Arg("content"),
-            ),
-        )?;
-        let text_fit_width = runtime::value::optional_arg(
-            text_fit_width,
-            |value| runtime::value::enumeration(value, Name::Arg("text_fit_width")),
-        )?;
-        let text_fit_height = runtime::value::optional_arg(
-            text_fit_height,
-            |value| runtime::value::enumeration(value, Name::Arg("text_fit_height")),
-        )?;
-        let pixel_ratio = runtime::value::optional_arg(
-            pixel_ratio,
-            |value| runtime::value::extract(value, Name::Arg("pixel_ratio")),
-        )?;
-        let sdf = runtime::value::optional_arg(
-            sdf,
-            |value| runtime::value::extract(value, Name::Arg("sdf")),
-        )?;
-        let keep_unused = runtime::value::optional_arg(
-            keep_unused,
-            |value| runtime::value::extract(value, Name::Arg("keep_unused")),
-        )?;
+        let content = runtime::value::optional_arg(content, |value| {
+            crate::generated::style::decode_image_content(value, Name::Arg("content"))
+        })?;
+        let text_fit_width = runtime::value::optional_arg(text_fit_width, |value| {
+            runtime::value::enumeration(value, Name::Arg("text_fit_width"))
+        })?;
+        let text_fit_height = runtime::value::optional_arg(text_fit_height, |value| {
+            runtime::value::enumeration(value, Name::Arg("text_fit_height"))
+        })?;
+        let pixel_ratio = runtime::value::optional_arg(pixel_ratio, |value| {
+            runtime::value::extract(value, Name::Arg("pixel_ratio"))
+        })?;
+        let sdf = runtime::value::optional_arg(sdf, |value| runtime::value::extract(value, Name::Arg("sdf")))?;
+        let keep_unused = runtime::value::optional_arg(keep_unused, |value| {
+            runtime::value::extract(value, Name::Arg("keep_unused"))
+        })?;
         let param_options = api::style::StyleImageOptions {
             stretch_x,
             stretch_y,
@@ -3542,10 +2623,7 @@ impl PyMap {
             keep_unused,
         };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_style_image(&image_id, image, param_options),
-        )?;
+        let started = runtime::call(py, move || object.set_style_image(&image_id, image, param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3558,11 +2636,7 @@ impl PyMap {
     /// :raises ~mln.errors.NotFoundError: when the style has no image named ``image_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (image_id))]
-    fn remove_style_image<'py>(
-        &self,
-        py: Python<'py>,
-        image_id: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn remove_style_image<'py>(&self, py: Python<'py>, image_id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let image_id = runtime::value::lent_text(image_id, Name::Arg("image_id"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.remove_style_image(&image_id))?;
@@ -3583,14 +2657,7 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        crate::generated::style::encode_style_image_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, crate::generated::style::encode_style_image_info)?.unbind())
         })
     }
 
@@ -3615,20 +2682,10 @@ impl PyMap {
         image: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let coordinates = runtime::value::list(
-            coordinates,
-            Name::Arg("coordinates"),
-            decode_lat_lng,
-        )?;
-        let image = crate::generated::style::decode_premultiplied_rgba8_image(
-            image,
-            Name::Arg("image"),
-        )?;
+        let coordinates = runtime::value::list(coordinates, Name::Arg("coordinates"), decode_lat_lng)?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(image, Name::Arg("image"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.add_image_source_image(&source_id, &coordinates, image),
-        )?;
+        let started = runtime::call(py, move || object.add_image_source_image(&source_id, &coordinates, image))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3652,10 +2709,7 @@ impl PyMap {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
         let url = runtime::value::lent_text(url, Name::Arg("url"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_image_source_url(&source_id, &url),
-        )?;
+        let started = runtime::call(py, move || object.set_image_source_url(&source_id, &url))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3678,15 +2732,9 @@ impl PyMap {
         image: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let image = crate::generated::style::decode_premultiplied_rgba8_image(
-            image,
-            Name::Arg("image"),
-        )?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(image, Name::Arg("image"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_image_source_image(&source_id, image),
-        )?;
+        let started = runtime::call(py, move || object.set_image_source_image(&source_id, image))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3711,16 +2759,9 @@ impl PyMap {
         coordinates: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
-        let coordinates = runtime::value::list(
-            coordinates,
-            Name::Arg("coordinates"),
-            decode_lat_lng,
-        )?;
+        let coordinates = runtime::value::list(coordinates, Name::Arg("coordinates"), decode_lat_lng)?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_image_source_coordinates(&source_id, &coordinates),
-        )?;
+        let started = runtime::call(py, move || object.set_image_source_coordinates(&source_id, &coordinates))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3731,16 +2772,10 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
     ///     source.
     #[pyo3(signature = (source_id))]
-    async fn get_image_source_coordinates(
-        &self,
-        source_id: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_image_source_coordinates(&self, source_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let source_id = source_id.bind(py);
-            let source_id = runtime::value::lent_text(
-                source_id,
-                Name::Arg("source_id"),
-            )?;
+            let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.get_image_source_coordinates(&source_id))
         })?;
@@ -3773,15 +2808,11 @@ impl PyMap {
         before_layer_id: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let layer_json = runtime::value::json(layer_json, Name::Arg("layer_json"))?;
-        let before_layer_id = runtime::value::optional_arg(
-            before_layer_id,
-            |value| runtime::value::lent_text(value, Name::Arg("before_layer_id")),
-        )?;
+        let before_layer_id = runtime::value::optional_arg(before_layer_id, |value| {
+            runtime::value::lent_text(value, Name::Arg("before_layer_id"))
+        })?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.add_style_layer_json(layer_json, before_layer_id.as_deref()),
-        )?;
+        let started = runtime::call(py, move || object.add_style_layer_json(layer_json, before_layer_id.as_deref()))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3794,11 +2825,7 @@ impl PyMap {
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (layer_id))]
-    fn remove_style_layer<'py>(
-        &self,
-        py: Python<'py>,
-        layer_id: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn remove_style_layer<'py>(&self, py: Python<'py>, layer_id: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.remove_style_layer(&layer_id))?;
@@ -3819,14 +2846,7 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        crate::generated::style::encode_style_layer_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, crate::generated::style::encode_style_layer_info)?.unbind())
         })
     }
 
@@ -3840,14 +2860,7 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_list(
-                        py,
-                        value,
-                        crate::generated::style::encode_style_layer_info,
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_list(py, value, crate::generated::style::encode_style_layer_info)?.unbind())
         })
     }
 
@@ -3869,15 +2882,11 @@ impl PyMap {
         before_layer_id: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
-        let before_layer_id = runtime::value::optional_arg(
-            before_layer_id,
-            |value| runtime::value::lent_text(value, Name::Arg("before_layer_id")),
-        )?;
+        let before_layer_id = runtime::value::optional_arg(before_layer_id, |value| {
+            runtime::value::lent_text(value, Name::Arg("before_layer_id"))
+        })?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.move_style_layer(&layer_id, before_layer_id.as_deref()),
-        )?;
+        let started = runtime::call(py, move || object.move_style_layer(&layer_id, before_layer_id.as_deref()))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3897,14 +2906,8 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        |py, value| runtime::value::encode_json(py, &value),
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, |py, value| runtime::value::encode_json(py, &value))?
+                .unbind())
         })
     }
 
@@ -3931,19 +2934,10 @@ impl PyMap {
         property_name: &Bound<'py, PyAny>,
         property_value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let property_name = runtime::value::lent_text(
-            property_name,
-            Name::Arg("property_name"),
-        )?;
-        let property_value = runtime::value::json(
-            property_value,
-            Name::Arg("property_value"),
-        )?;
+        let property_name = runtime::value::lent_text(property_name, Name::Arg("property_name"))?;
+        let property_value = runtime::value::json(property_value, Name::Arg("property_value"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_style_root_property(&property_name, property_value),
-        )?;
+        let started = runtime::call(py, move || object.set_style_root_property(&property_name, property_value))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -3958,30 +2952,18 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a root property, or is
     ///     ``sources`` or ``layers``.
     #[pyo3(signature = (property_name))]
-    async fn get_style_root_property(
-        &self,
-        property_name: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_style_root_property(&self, property_name: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let property_name = property_name.bind(py);
-            let property_name = runtime::value::lent_text(
-                property_name,
-                Name::Arg("property_name"),
-            )?;
+            let property_name = runtime::value::lent_text(property_name, Name::Arg("property_name"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.get_style_root_property(&property_name))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        |py, value| runtime::value::encode_json(py, &value),
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, |py, value| runtime::value::encode_json(py, &value))?
+                .unbind())
         })
     }
 
@@ -4018,36 +3000,19 @@ impl PyMap {
         enable_placement_transitions: Option<&Bound<'py, PyAny>>,
         easing: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let duration_ms = runtime::value::optional_arg(
-            duration_ms,
-            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
-        )?;
-        let delay_ms = runtime::value::optional_arg(
-            delay_ms,
-            |value| runtime::value::extract(value, Name::Arg("delay_ms")),
-        )?;
-        let enable_placement_transitions = runtime::value::optional_arg(
-            enable_placement_transitions,
-            |value| runtime::value::extract(
-                value,
-                Name::Arg("enable_placement_transitions"),
-            ),
-        )?;
-        let easing = runtime::value::optional_arg(
-            easing,
-            |value| decode_unit_bezier(value, Name::Arg("easing")),
-        )?;
-        let param_options = api::style::StyleTransitionOptions {
-            duration_ms,
-            delay_ms,
-            enable_placement_transitions,
-            easing,
-        };
+        let duration_ms = runtime::value::optional_arg(duration_ms, |value| {
+            runtime::value::extract(value, Name::Arg("duration_ms"))
+        })?;
+        let delay_ms =
+            runtime::value::optional_arg(delay_ms, |value| runtime::value::extract(value, Name::Arg("delay_ms")))?;
+        let enable_placement_transitions = runtime::value::optional_arg(enable_placement_transitions, |value| {
+            runtime::value::extract(value, Name::Arg("enable_placement_transitions"))
+        })?;
+        let easing = runtime::value::optional_arg(easing, |value| decode_unit_bezier(value, Name::Arg("easing")))?;
+        let param_options =
+            api::style::StyleTransitionOptions { duration_ms, delay_ms, enable_placement_transitions, easing };
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.set_style_transition_options(param_options),
-        )?;
+        let started = runtime::call(py, move || object.set_style_transition_options(param_options))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -4061,10 +3026,7 @@ impl PyMap {
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                crate::generated::style::encode_style_transition_options(py, value)?
-                    .unbind(),
-            )
+            Ok(crate::generated::style::encode_style_transition_options(py, value)?.unbind())
         })
     }
 
@@ -4093,22 +3055,11 @@ impl PyMap {
         property_value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
         let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
-        let property_name = runtime::value::lent_text(
-            property_name,
-            Name::Arg("property_name"),
-        )?;
-        let property_value = runtime::value::json(
-            property_value,
-            Name::Arg("property_value"),
-        )?;
+        let property_name = runtime::value::lent_text(property_name, Name::Arg("property_name"))?;
+        let property_value = runtime::value::json(property_value, Name::Arg("property_value"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || {
-                object
-                    .set_style_layer_property(&layer_id, &property_name, property_value)
-            },
-        )?;
+        let started =
+            runtime::call(py, move || object.set_style_layer_property(&layer_id, &property_name, property_value))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
@@ -4120,36 +3071,20 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or ``property_name`` is empty.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
     #[pyo3(signature = (layer_id, property_name))]
-    async fn get_style_layer_property(
-        &self,
-        layer_id: Py<PyAny>,
-        property_name: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn get_style_layer_property(&self, layer_id: Py<PyAny>, property_name: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let layer_id = layer_id.bind(py);
             let property_name = property_name.bind(py);
             let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
-            let property_name = runtime::value::lent_text(
-                property_name,
-                Name::Arg("property_name"),
-            )?;
+            let property_name = runtime::value::lent_text(property_name, Name::Arg("property_name"))?;
             let object = self.0.get(py)?;
-            runtime::call(
-                py,
-                move || object.get_style_layer_property(&layer_id, &property_name),
-            )
+            runtime::call(py, move || object.get_style_layer_property(&layer_id, &property_name))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
-            Ok(
-                runtime::value::encode_optional(
-                        py,
-                        value,
-                        |py, value| runtime::value::encode_json(py, &value),
-                    )?
-                    .unbind(),
-            )
+            Ok(runtime::value::encode_optional(py, value, |py, value| runtime::value::encode_json(py, &value))?
+                .unbind())
         })
     }
 
@@ -4168,25 +3103,14 @@ impl PyMap {
         py: Python<'py>,
         function_names: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let function_names = runtime::value::list(
-            function_names,
-            Name::Arg("function_names"),
-            runtime::value::text,
-        )?;
+        let function_names = runtime::value::list(function_names, Name::Arg("function_names"), runtime::value::text)?;
         let object = self.0.get(py)?;
-        let started = runtime::call(
-            py,
-            move || object.invalidate_expression_functions(&function_names),
-        )?;
+        let started = runtime::call(py, move || object.invalidate_expression_functions(&function_names))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 
     /// Returns the map.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Python awaits `__aenter__`"
-    )]
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
     async fn __aenter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -4194,12 +3118,7 @@ impl PyMap {
     /// Releases the map, as `release` does, unless it was released already. When the
     /// block raised, a release that fails disposes of the map instead, so that the
     /// block's exception propagates.
-    async fn __aexit__(
-        &self,
-        _exc_type: Py<PyAny>,
-        exc: Py<PyAny>,
-        _traceback: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
@@ -4229,10 +3148,7 @@ pub(crate) fn map_tile_settings_class(py: Python<'_>) -> PyResult<&Bound<'_, PyT
 }
 
 /// `value` as an instance of `MapTileSettings`.
-pub(crate) fn encode_map_tile_settings(
-    py: Python<'_>,
-    value: api::map::MapTileSettings,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_map_tile_settings(py: Python<'_>, value: api::map::MapTileSettings) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.prefetch_zoom_delta)?,
         runtime::value::encode(py, value.lod_min_radius)?,
@@ -4251,10 +3167,7 @@ pub(crate) fn camera_bounds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value` as an instance of `CameraBounds`.
-pub(crate) fn encode_camera_bounds(
-    py: Python<'_>,
-    value: api::map::CameraBounds,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_camera_bounds(py: Python<'_>, value: api::map::CameraBounds) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_lat_lng_bounds(py, value.bounds)?,
         runtime::value::encode(py, value.unbounded)?,
@@ -4273,14 +3186,8 @@ pub(crate) fn free_camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value` as an instance of `FreeCamera`.
-pub(crate) fn encode_free_camera(
-    py: Python<'_>,
-    value: api::map::FreeCamera,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        encode_vec3(py, value.position)?,
-        encode_quaternion(py, value.orientation)?,
-    ];
+pub(crate) fn encode_free_camera(py: Python<'_>, value: api::map::FreeCamera) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [encode_vec3(py, value.position)?, encode_quaternion(py, value.orientation)?];
     free_camera_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -4291,17 +3198,13 @@ pub(crate) fn map_snapshot_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value` as an instance of `MapSnapshot`.
-pub(crate) fn encode_map_snapshot(
-    py: Python<'_>,
-    value: api::map::MapSnapshot,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_map_snapshot(py: Python<'_>, value: api::map::MapSnapshot) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.generation)?,
         runtime::value::encode(py, value.fully_loaded)?,
         runtime::value::encode(py, value.gesture_in_progress)?,
         runtime::value::encode(py, value.transition_in_progress)?,
-        crate::generated::runtime::runtime_events_class(py)?
-            .call1((value.event_mask.bits(),))?,
+        crate::generated::runtime::runtime_events_class(py)?.call1((value.event_mask.bits(),))?,
         runtime::value::encode(py, value.latest_render_update_generation)?,
         encode_map_tile_settings(py, value.tile)?,
         encode_camera_bounds(py, value.bounds)?,
@@ -4319,17 +3222,13 @@ pub(crate) fn string_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyT
 }
 
 /// The class `mln.maps.UnsignedIntegerFeatureId`.
-pub(crate) fn unsigned_integer_feature_id_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn unsigned_integer_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "UnsignedIntegerFeatureId")
 }
 
 /// The class `mln.maps.SignedIntegerFeatureId`.
-pub(crate) fn signed_integer_feature_id_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn signed_integer_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "SignedIntegerFeatureId")
 }
@@ -4341,62 +3240,41 @@ pub(crate) fn number_feature_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyT
 }
 
 /// `value`, an instance of one of `FeatureId`'s classes.
-pub(crate) fn decode_feature_id(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::map::FeatureId> {
+pub(crate) fn decode_feature_id(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::map::FeatureId> {
     let py = value.py();
     if value.is_instance(string_feature_id_class(py)?)? {
-        return Ok(
-            api::map::FeatureId::String(
-                runtime::value::text(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::map::FeatureId::String(runtime::value::text(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(unsigned_integer_feature_id_class(py)?)? {
-        return Ok(
-            api::map::FeatureId::UnsignedInteger(
-                runtime::value::extract(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::map::FeatureId::UnsignedInteger(runtime::value::extract(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(signed_integer_feature_id_class(py)?)? {
-        return Ok(
-            api::map::FeatureId::SignedInteger(
-                runtime::value::extract(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::map::FeatureId::SignedInteger(runtime::value::extract(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(number_feature_id_class(py)?)? {
-        return Ok(
-            api::map::FeatureId::Number(
-                runtime::value::extract(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::map::FeatureId::Number(runtime::value::extract(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     Err(runtime::value::type_error(value, name, "a FeatureId"))
 }
 
 /// The class `mln.maps.FeatureStateSelector`.
-pub(crate) fn feature_state_selector_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn feature_state_selector_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.maps", "FeatureStateSelector")
 }
@@ -4408,22 +3286,16 @@ pub(crate) fn decode_feature_state_selector(
 ) -> PyResult<api::map::FeatureStateSelector> {
     runtime::value::instance(value, feature_state_selector_class(value.py())?, name)?;
     Ok(api::map::FeatureStateSelector {
-        source_id: runtime::value::text(
-            &runtime::value::field(value, "source_id")?,
-            name.field("source_id"),
-        )?,
-        source_layer_id: runtime::value::optional(
-            &runtime::value::field(value, "source_layer_id")?,
-            |value| runtime::value::text(value, name.field("source_layer_id")),
-        )?,
-        feature_id: runtime::value::optional(
-            &runtime::value::field(value, "feature_id")?,
-            |value| decode_feature_id(value, name.field("feature_id")),
-        )?,
-        state_key: runtime::value::optional(
-            &runtime::value::field(value, "state_key")?,
-            |value| runtime::value::text(value, name.field("state_key")),
-        )?,
+        source_id: runtime::value::text(&runtime::value::field(value, "source_id")?, name.field("source_id"))?,
+        source_layer_id: runtime::value::optional(&runtime::value::field(value, "source_layer_id")?, |value| {
+            runtime::value::text(value, name.field("source_layer_id"))
+        })?,
+        feature_id: runtime::value::optional(&runtime::value::field(value, "feature_id")?, |value| {
+            decode_feature_id(value, name.field("feature_id"))
+        })?,
+        state_key: runtime::value::optional(&runtime::value::field(value, "state_key")?, |value| {
+            runtime::value::text(value, name.field("state_key"))
+        })?,
     })
 }
 

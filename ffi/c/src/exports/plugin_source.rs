@@ -8,9 +8,8 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::api::map::{LatLng, LatLngBounds, Map, MapUpdate};
 use mln_ffi_runtime::api::plugin_source::{
-    PluginGeometrySourceOptions, PluginRasterDemSourceOptions,
-    PluginSourceFetchTileCallback, PluginSourceHandler, PluginSourceKindOptions,
-    PluginSourceTypeOptions, PluginTileBytes, PluginTileError, PluginTileFetchInfo,
+    PluginGeometrySourceOptions, PluginRasterDemSourceOptions, PluginSourceFetchTileCallback, PluginSourceHandler,
+    PluginSourceKindOptions, PluginSourceTypeOptions, PluginTileBytes, PluginTileError, PluginTileFetchInfo,
     PluginTileJson, PluginTileResponse, PluginTileTimes, TileRequest,
 };
 use mln_ffi_runtime::api::projection::{CrsBounds, CrsPoint};
@@ -19,7 +18,6 @@ use mln_ffi_runtime::api::style::CanonicalTileId;
 use mln_ffi_runtime::vocab::{Enumeration, Json};
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::callback::Registration;
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
@@ -27,54 +25,52 @@ use crate::export::catch_and_log;
 use crate::generated::types::{
     MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP,
     MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP,
-    MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING, MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
-    MLN_PLUGIN_SOURCE_KIND_RASTER, MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM,
-    MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
-    MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY, MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE,
-    MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR, MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON,
-    MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING, MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
-    MLN_PLUGIN_TILE_RESPONSE_KIND_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS,
-    MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS, mln_buffer_view, mln_canonical_tile_id,
-    mln_completion, mln_crs_bounds, mln_crs_point, mln_diagnostic, mln_lat_lng,
-    mln_lat_lng_bounds, mln_map, mln_map_update,
-    mln_plugin_geometry_source_option_fields, mln_plugin_geometry_source_options,
-    mln_plugin_raster_dem_source_option_fields, mln_plugin_raster_dem_source_options,
-    mln_plugin_source_handler, mln_plugin_source_kind_options,
-    mln_plugin_source_type_option_fields, mln_plugin_source_type_options,
-    mln_plugin_tile_bytes, mln_plugin_tile_error, mln_plugin_tile_fetch_info,
-    mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_times,
+    MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING, MLN_PLUGIN_SOURCE_KIND_GEOMETRY, MLN_PLUGIN_SOURCE_KIND_RASTER,
+    MLN_PLUGIN_SOURCE_KIND_RASTER_DEM, MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL, MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME,
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE, MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON, MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING, MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
+    MLN_PLUGIN_TILE_RESPONSE_KIND_MVT, MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS, MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS,
+    mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_crs_bounds, mln_crs_point, mln_diagnostic, mln_lat_lng,
+    mln_lat_lng_bounds, mln_map, mln_map_update, mln_plugin_geometry_source_option_fields,
+    mln_plugin_geometry_source_options, mln_plugin_raster_dem_source_option_fields,
+    mln_plugin_raster_dem_source_options, mln_plugin_source_handler, mln_plugin_source_kind_options,
+    mln_plugin_source_type_option_fields, mln_plugin_source_type_options, mln_plugin_tile_bytes, mln_plugin_tile_error,
+    mln_plugin_tile_fetch_info, mln_plugin_tile_json, mln_plugin_tile_response, mln_plugin_tile_times,
     mln_plugin_tile_times_fields, mln_registry_builder, mln_status, mln_tile_request,
 };
-use crate::handles;
 use crate::lend::{LentList, Memory};
+use crate::{buffer, handles};
 
 /// The bits of `mln_plugin_geometry_source_option_fields` that name a field.
-const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields = MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
-    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
-    | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
+const KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS: mln_plugin_geometry_source_option_fields =
+    MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER
+        | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE
+        | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP
+        | MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP;
 
 /// The bits of `mln_plugin_raster_dem_source_option_fields` that name a field.
-const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields = MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
+const KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS: mln_plugin_raster_dem_source_option_fields =
+    MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING;
 
 /// The bits of `mln_plugin_source_type_option_fields` that name a field.
-const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields = MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
-    | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
+const KNOWN_PLUGIN_SOURCE_TYPE_OPTION_FIELDS: mln_plugin_source_type_option_fields =
+    MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM
+        | MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM
+        | MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE
+        | MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME
+        | MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS
+        | MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL;
 
 /// The bits of `mln_plugin_tile_times_fields` that name a field.
-const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS
-    | MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS;
+const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields =
+    MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS | MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS;
 
 /// A host's `mln_plugin_source_fetch_tile_callback`, with its user data and queue.
 struct CPluginSourceFetchTileCallback {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        *const mln_plugin_tile_fetch_info,
-        mln_tile_request,
-    ),
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_plugin_tile_fetch_info, mln_tile_request),
     registration: Arc<Registration>,
 }
 
@@ -82,26 +78,22 @@ impl PluginSourceFetchTileCallback for CPluginSourceFetchTileCallback {
     fn fetch(&self, info: PluginTileFetchInfo, request: TileRequest) {
         let registration = &self.registration;
         let callback = self.callback;
-        let info = LentList::new(
-            vec![info],
-            |value, memory| {
-                let mut encoded = encode_plugin_tile_fetch_info(value, memory);
-                encoded.size = size_of::<mln_plugin_tile_fetch_info>() as u32;
-                encoded
-            },
-        );
+        let info = LentList::new(vec![info], |value, memory| {
+            let mut encoded = encode_plugin_tile_fetch_info(value, memory);
+            encoded.size = size_of::<mln_plugin_tile_fetch_info>() as u32;
+            encoded
+        });
         // A call without a handle for the host drops the object.
         let Ok(request) = handles::Given::new(request) else { return };
         // A call that the registration's released queue refuses, or that a released queue drops,
         // never runs, and drops the objects it would give.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(user_data.get(), info.items(), request.give());
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(user_data.get(), info.items(), request.give());
+            }
+        });
     }
 }
 
@@ -119,13 +111,8 @@ unsafe fn read_plugin_source_handler(
     let Some(callback) = handler.callback else {
         return Err(Error::invalid_argument("plugin source handler requires a callback"));
     };
-    let registration = Arc::new(
-        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
-    );
-    let callback = Box::new(CPluginSourceFetchTileCallback {
-        callback,
-        registration: Arc::clone(&registration),
-    });
+    let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
+    let callback = Box::new(CPluginSourceFetchTileCallback { callback, registration: Arc::clone(&registration) });
     let handler = PluginSourceHandler { callback };
     Ok((handler, registration))
 }
@@ -152,66 +139,32 @@ unsafe fn read_plugin_source_type_options(
         "mln_plugin_source_type_options.fields",
     )?;
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let name = unsafe {
-        buffer::text((*options).name, "mln_plugin_source_type_options.name")
-    }?
-        .to_owned();
+    let name = unsafe { buffer::text((*options).name, "mln_plugin_source_type_options.name") }?.to_owned();
     // SAFETY: the caller's contract: the kind names the member of the data that is initialized,
     // with views that are valid.
     let kind = unsafe { read_plugin_source_kind_options(&raw const (*options).kind) }?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let min_zoom = unsafe {
-        fields
-            .read(MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, &raw const (*options).min_zoom)
-    };
+    let min_zoom = unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_MIN_ZOOM, &raw const (*options).min_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let max_zoom = unsafe {
-        fields
-            .read(MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, &raw const (*options).max_zoom)
-    };
+    let max_zoom = unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_MAX_ZOOM, &raw const (*options).max_zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let tile_size = unsafe {
-        fields
-            .read(
-                MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE,
-                &raw const (*options).tile_size,
-            )
-    };
+    let tile_size = unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_TILE_SIZE, &raw const (*options).tile_size) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let scheme = unsafe {
-        fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, &raw const (*options).scheme)
-    };
+    let scheme = unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_SCHEME, &raw const (*options).scheme) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bounds = unsafe {
-        fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, &raw const (*options).bounds)
-    };
+    let bounds = unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, &raw const (*options).bounds) };
     // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
-    let attribution = unsafe {
-        buffer::text(
-            (*options).attribution,
-            "mln_plugin_source_type_options.attribution",
-        )
-    }?;
+    let attribution = unsafe { buffer::text((*options).attribution, "mln_plugin_source_type_options.attribution") }?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let fetches_optional = unsafe {
-        fields
-            .read(
-                MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL,
-                &raw const (*options).fetches_optional,
-            )
-    };
+    let fetches_optional =
+        unsafe { fields.read(MLN_PLUGIN_SOURCE_TYPE_OPTION_FETCHES_OPTIONAL, &raw const (*options).fetches_optional) };
     Ok(PluginSourceTypeOptions {
         name,
         kind,
         min_zoom,
         max_zoom,
         tile_size,
-        scheme: scheme
-            .map(|value| abi::enumeration(
-                value,
-                "mln_plugin_source_type_options.scheme",
-            ))
-            .transpose()?,
+        scheme: scheme.map(|value| abi::enumeration(value, "mln_plugin_source_type_options.scheme")).transpose()?,
         bounds: bounds.map(decode_lat_lng_bounds),
         attribution: (!attribution.is_empty()).then(|| attribution.to_owned()),
         fetches_optional,
@@ -234,32 +187,15 @@ unsafe fn decode_plugin_geometry_source_options(
         "mln_plugin_geometry_source_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let buffer = unsafe {
-        fields
-            .read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER, &raw const (*options).buffer)
-    };
+    let buffer = unsafe { fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER, &raw const (*options).buffer) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let tolerance = unsafe {
-        fields
-            .read(
-                MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE,
-                &raw const (*options).tolerance,
-            )
-    };
+    let tolerance =
+        unsafe { fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, &raw const (*options).tolerance) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let clip = unsafe {
-        fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP, &raw const (*options).clip)
-    };
+    let clip = unsafe { fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_CLIP, &raw const (*options).clip) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let wrap = unsafe {
-        fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP, &raw const (*options).wrap)
-    };
-    Ok(PluginGeometrySourceOptions {
-        buffer,
-        tolerance,
-        clip,
-        wrap,
-    })
+    let wrap = unsafe { fields.read(MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_WRAP, &raw const (*options).wrap) };
+    Ok(PluginGeometrySourceOptions { buffer, tolerance, clip, wrap })
 }
 
 /// Decodes the `mln_plugin_raster_dem_source_options` in a caller's struct.
@@ -278,19 +214,10 @@ unsafe fn decode_plugin_raster_dem_source_options(
         "mln_plugin_raster_dem_source_options.fields",
     )?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let encoding = unsafe {
-        fields
-            .read(
-                MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING,
-                &raw const (*options).encoding,
-            )
-    };
+    let encoding = unsafe { fields.read(MLN_PLUGIN_RASTER_DEM_SOURCE_OPTION_ENCODING, &raw const (*options).encoding) };
     Ok(PluginRasterDemSourceOptions {
         encoding: encoding
-            .map(|value| abi::enumeration(
-                value,
-                "mln_plugin_raster_dem_source_options.encoding",
-            ))
+            .map(|value| abi::enumeration(value, "mln_plugin_raster_dem_source_options.encoding"))
             .transpose()?,
     })
 }
@@ -315,9 +242,7 @@ pub(crate) unsafe fn read_plugin_source_kind_options(
             // SAFETY: `kind` names the member of `data` that the caller initialized.
             let data = unsafe { options.data.geometry };
             // SAFETY: the caller's contract: the options' members are valid.
-            let data = unsafe {
-                decode_plugin_geometry_source_options(&raw const data)
-            }?;
+            let data = unsafe { decode_plugin_geometry_source_options(&raw const data) }?;
             Ok(PluginSourceKindOptions::Geometry(data))
         }
         MLN_PLUGIN_SOURCE_KIND_RASTER => Ok(PluginSourceKindOptions::Raster),
@@ -325,9 +250,7 @@ pub(crate) unsafe fn read_plugin_source_kind_options(
             // SAFETY: `kind` names the member of `data` that the caller initialized.
             let data = unsafe { options.data.raster_dem };
             // SAFETY: the caller's contract: the options' members are valid.
-            let data = unsafe {
-                decode_plugin_raster_dem_source_options(&raw const data)
-            }?;
+            let data = unsafe { decode_plugin_raster_dem_source_options(&raw const data) }?;
             Ok(PluginSourceKindOptions::RasterDem(data))
         }
         kind => Err(abi::unknown(kind, "mln_plugin_source_kind_options.kind")),
@@ -395,19 +318,12 @@ pub(crate) unsafe fn read_plugin_tile_response(
 
 /// Decodes a caller's `mln_canonical_tile_id`.
 fn decode_canonical_tile_id(value: mln_canonical_tile_id) -> CanonicalTileId {
-    CanonicalTileId {
-        z: value.z,
-        x: value.x,
-        y: value.y,
-    }
+    CanonicalTileId { z: value.z, x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_lat_lng_bounds`.
 fn decode_lat_lng_bounds(value: mln_lat_lng_bounds) -> LatLngBounds {
-    LatLngBounds {
-        southwest: decode_lat_lng(value.southwest),
-        northeast: decode_lat_lng(value.northeast),
-    }
+    LatLngBounds { southwest: decode_lat_lng(value.southwest), northeast: decode_lat_lng(value.northeast) }
 }
 
 /// Decodes a caller's `mln_plugin_tile_json`.
@@ -415,13 +331,9 @@ fn decode_lat_lng_bounds(value: mln_lat_lng_bounds) -> LatLngBounds {
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_plugin_tile_json(
-    value: mln_plugin_tile_json,
-) -> Result<PluginTileJson, Error> {
+unsafe fn decode_plugin_tile_json(value: mln_plugin_tile_json) -> Result<PluginTileJson, Error> {
     // SAFETY: the caller's view.
-    let json = Json(
-        unsafe { buffer::text(value.json, "mln_plugin_tile_json.json") }?.to_owned(),
-    );
+    let json = Json(unsafe { buffer::text(value.json, "mln_plugin_tile_json.json") }?.to_owned());
     let times = decode_plugin_tile_times(value.times)?;
     Ok(PluginTileJson { json, times })
 }
@@ -431,9 +343,7 @@ unsafe fn decode_plugin_tile_json(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_plugin_tile_bytes(
-    value: mln_plugin_tile_bytes,
-) -> Result<PluginTileBytes, Error> {
+unsafe fn decode_plugin_tile_bytes(value: mln_plugin_tile_bytes) -> Result<PluginTileBytes, Error> {
     // SAFETY: the caller's array.
     let bytes = unsafe {
         buffer::items(
@@ -442,28 +352,17 @@ unsafe fn decode_plugin_tile_bytes(
             ("mln_plugin_tile_bytes.bytes", "mln_plugin_tile_bytes.bytes_size"),
         )
     }?
-        .to_vec();
+    .to_vec();
     let times = decode_plugin_tile_times(value.times)?;
     Ok(PluginTileBytes { bytes, times })
 }
 
 /// Decodes a caller's `mln_plugin_tile_times`.
-fn decode_plugin_tile_times(
-    value: mln_plugin_tile_times,
-) -> Result<PluginTileTimes, Error> {
-    let fields = Fields::new(
-        value.fields,
-        KNOWN_PLUGIN_TILE_TIMES_FIELDS,
-        "mln_plugin_tile_times.fields",
-    )?;
-    let modified_unix_ms = fields
-        .get(MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS, value.modified_unix_ms);
-    let expires_unix_ms = fields
-        .get(MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS, value.expires_unix_ms);
-    Ok(PluginTileTimes {
-        modified_unix_ms,
-        expires_unix_ms,
-    })
+fn decode_plugin_tile_times(value: mln_plugin_tile_times) -> Result<PluginTileTimes, Error> {
+    let fields = Fields::new(value.fields, KNOWN_PLUGIN_TILE_TIMES_FIELDS, "mln_plugin_tile_times.fields")?;
+    let modified_unix_ms = fields.get(MLN_PLUGIN_TILE_TIMES_MODIFIED_UNIX_MS, value.modified_unix_ms);
+    let expires_unix_ms = fields.get(MLN_PLUGIN_TILE_TIMES_EXPIRES_UNIX_MS, value.expires_unix_ms);
+    Ok(PluginTileTimes { modified_unix_ms, expires_unix_ms })
 }
 
 /// Decodes a caller's `mln_plugin_tile_error`.
@@ -471,50 +370,26 @@ fn decode_plugin_tile_times(
 /// # Safety
 ///
 /// The views and arrays of `value` are valid for the header's use of them.
-unsafe fn decode_plugin_tile_error(
-    value: mln_plugin_tile_error,
-) -> Result<PluginTileError, Error> {
+unsafe fn decode_plugin_tile_error(value: mln_plugin_tile_error) -> Result<PluginTileError, Error> {
     // SAFETY: the caller's view.
-    let message = unsafe {
-        buffer::text(value.message, "mln_plugin_tile_error.message")
-    }?
-        .to_owned();
-    Ok(PluginTileError {
-        message,
-        retrying: value.retrying,
-    })
+    let message = unsafe { buffer::text(value.message, "mln_plugin_tile_error.message") }?.to_owned();
+    Ok(PluginTileError { message, retrying: value.retrying })
 }
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
-    mln_map_update {
-        generation: value.generation,
-        render_update_generation: value.render_update_generation,
-    }
+    mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_plugin_tile_fetch_info` for the caller, copying what it points to into `memory`.
 /// Its `size` stays the caller's, as `abi::write_sized` writes it.
-fn encode_plugin_tile_fetch_info(
-    value: PluginTileFetchInfo,
-    memory: &mut Memory,
-) -> mln_plugin_tile_fetch_info {
-    let PluginTileFetchInfo {
-        source_id,
-        options_json,
-        tile_id,
-        necessity,
-        projection_name,
-        tile_bounds,
-    } = value;
+fn encode_plugin_tile_fetch_info(value: PluginTileFetchInfo, memory: &mut Memory) -> mln_plugin_tile_fetch_info {
+    let PluginTileFetchInfo { source_id, options_json, tile_id, necessity, projection_name, tile_bounds } = value;
     mln_plugin_tile_fetch_info {
         size: 0,
         source_id: memory.text(&source_id),
@@ -528,27 +403,17 @@ fn encode_plugin_tile_fetch_info(
 
 /// Encodes a `mln_canonical_tile_id` for the caller.
 fn encode_canonical_tile_id(value: CanonicalTileId) -> mln_canonical_tile_id {
-    mln_canonical_tile_id {
-        z: value.z,
-        x: value.x,
-        y: value.y,
-    }
+    mln_canonical_tile_id { z: value.z, x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_crs_bounds` for the caller.
 fn encode_crs_bounds(value: CrsBounds) -> mln_crs_bounds {
-    mln_crs_bounds {
-        min: encode_crs_point(value.min),
-        max: encode_crs_point(value.max),
-    }
+    mln_crs_bounds { min: encode_crs_point(value.min), max: encode_crs_point(value.max) }
 }
 
 /// Encodes a `mln_crs_point` for the caller.
 fn encode_crs_point(value: CrsPoint) -> mln_crs_point {
-    mln_crs_point {
-        x: value.x,
-        y: value.y,
-    }
+    mln_crs_point { x: value.x, y: value.y }
 }
 
 /// Answers the request.
@@ -597,11 +462,7 @@ pub(crate) unsafe extern "C" fn mln_tile_request_cancellation(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = request.cancellation()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from).map(Plain),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from).map(Plain));
         Ok(())
     })
 }
@@ -663,18 +524,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tile(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.invalidate_source_tile(source_id, tile_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -700,18 +552,9 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_source_region(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.invalidate_source_region(source_id, bounds)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -735,18 +578,9 @@ pub(crate) unsafe extern "C" fn mln_map_clear_source_tiles(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = map.clear_source_tiles(source_id)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }

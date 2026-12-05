@@ -16,55 +16,39 @@ pub(crate) fn momentum_decay_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an instance of `MomentumDecay`.
-pub(crate) fn decode_momentum_decay(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::MomentumDecay> {
+pub(crate) fn decode_momentum_decay(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::MomentumDecay> {
     runtime::value::instance(value, momentum_decay_class(value.py())?, name)?;
     Ok(api::gesture::MomentumDecay {
-        model: runtime::value::optional(
-            &runtime::value::field(value, "model")?,
-            |value| runtime::value::enumeration(value, name.field("model")),
-        )?,
-        half_life_ms: runtime::value::optional(
-            &runtime::value::field(value, "half_life_ms")?,
-            |value| runtime::value::extract(value, name.field("half_life_ms")),
-        )?,
-        stop_speed: runtime::value::optional(
-            &runtime::value::field(value, "stop_speed")?,
-            |value| runtime::value::extract(value, name.field("stop_speed")),
-        )?,
-        reference_speed: runtime::value::optional(
-            &runtime::value::field(value, "reference_speed")?,
-            |value| runtime::value::extract(value, name.field("reference_speed")),
-        )?,
-        duration_ms: runtime::value::optional(
-            &runtime::value::field(value, "duration_ms")?,
-            |value| runtime::value::extract(value, name.field("duration_ms")),
-        )?,
-        duration_exponent: runtime::value::optional(
-            &runtime::value::field(value, "duration_exponent")?,
-            |value| runtime::value::extract(value, name.field("duration_exponent")),
-        )?,
-        easing: runtime::value::optional(
-            &runtime::value::field(value, "easing")?,
-            |value| crate::generated::map::decode_unit_bezier(
-                value,
-                name.field("easing"),
-            ),
-        )?,
-        min_speed: runtime::value::optional(
-            &runtime::value::field(value, "min_speed")?,
-            |value| runtime::value::extract(value, name.field("min_speed")),
-        )?,
-        max_speed: runtime::value::optional(
-            &runtime::value::field(value, "max_speed")?,
-            |value| runtime::value::extract(value, name.field("max_speed")),
-        )?,
-        max_distance: runtime::value::optional(
-            &runtime::value::field(value, "max_distance")?,
-            |value| runtime::value::extract(value, name.field("max_distance")),
-        )?,
+        model: runtime::value::optional(&runtime::value::field(value, "model")?, |value| {
+            runtime::value::enumeration(value, name.field("model"))
+        })?,
+        half_life_ms: runtime::value::optional(&runtime::value::field(value, "half_life_ms")?, |value| {
+            runtime::value::extract(value, name.field("half_life_ms"))
+        })?,
+        stop_speed: runtime::value::optional(&runtime::value::field(value, "stop_speed")?, |value| {
+            runtime::value::extract(value, name.field("stop_speed"))
+        })?,
+        reference_speed: runtime::value::optional(&runtime::value::field(value, "reference_speed")?, |value| {
+            runtime::value::extract(value, name.field("reference_speed"))
+        })?,
+        duration_ms: runtime::value::optional(&runtime::value::field(value, "duration_ms")?, |value| {
+            runtime::value::extract(value, name.field("duration_ms"))
+        })?,
+        duration_exponent: runtime::value::optional(&runtime::value::field(value, "duration_exponent")?, |value| {
+            runtime::value::extract(value, name.field("duration_exponent"))
+        })?,
+        easing: runtime::value::optional(&runtime::value::field(value, "easing")?, |value| {
+            crate::generated::map::decode_unit_bezier(value, name.field("easing"))
+        })?,
+        min_speed: runtime::value::optional(&runtime::value::field(value, "min_speed")?, |value| {
+            runtime::value::extract(value, name.field("min_speed"))
+        })?,
+        max_speed: runtime::value::optional(&runtime::value::field(value, "max_speed")?, |value| {
+            runtime::value::extract(value, name.field("max_speed"))
+        })?,
+        max_distance: runtime::value::optional(&runtime::value::field(value, "max_distance")?, |value| {
+            runtime::value::extract(value, name.field("max_distance"))
+        })?,
     })
 }
 
@@ -75,28 +59,21 @@ pub(crate) fn momentum_snap_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `MomentumSnap`.
-pub(crate) fn decode_momentum_snap(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::MomentumSnap> {
+pub(crate) fn decode_momentum_snap(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::MomentumSnap> {
     runtime::value::instance(value, momentum_snap_class(value.py())?, name)?;
     Ok(api::gesture::MomentumSnap {
-        spacing: runtime::value::optional(
-            &runtime::value::field(value, "spacing")?,
-            |value| runtime::value::extract(value, name.field("spacing")),
-        )?,
-        offset: runtime::value::optional(
-            &runtime::value::field(value, "offset")?,
-            |value| runtime::value::extract(value, name.field("offset")),
-        )?,
-        tolerance: runtime::value::optional(
-            &runtime::value::field(value, "tolerance")?,
-            |value| runtime::value::extract(value, name.field("tolerance")),
-        )?,
-        duration_ms: runtime::value::optional(
-            &runtime::value::field(value, "duration_ms")?,
-            |value| runtime::value::extract(value, name.field("duration_ms")),
-        )?,
+        spacing: runtime::value::optional(&runtime::value::field(value, "spacing")?, |value| {
+            runtime::value::extract(value, name.field("spacing"))
+        })?,
+        offset: runtime::value::optional(&runtime::value::field(value, "offset")?, |value| {
+            runtime::value::extract(value, name.field("offset"))
+        })?,
+        tolerance: runtime::value::optional(&runtime::value::field(value, "tolerance")?, |value| {
+            runtime::value::extract(value, name.field("tolerance"))
+        })?,
+        duration_ms: runtime::value::optional(&runtime::value::field(value, "duration_ms")?, |value| {
+            runtime::value::extract(value, name.field("duration_ms"))
+        })?,
     })
 }
 
@@ -107,24 +84,12 @@ pub(crate) fn gesture_notch_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `GestureNotch`.
-pub(crate) fn decode_gesture_notch(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureNotch> {
+pub(crate) fn decode_gesture_notch(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureNotch> {
     runtime::value::instance(value, gesture_notch_class(value.py())?, name)?;
     Ok(api::gesture::GestureNotch {
-        spacing: runtime::value::extract(
-            &runtime::value::field(value, "spacing")?,
-            name.field("spacing"),
-        )?,
-        offset: runtime::value::extract(
-            &runtime::value::field(value, "offset")?,
-            name.field("offset"),
-        )?,
-        kind: runtime::value::extract(
-            &runtime::value::field(value, "kind")?,
-            name.field("kind"),
-        )?,
+        spacing: runtime::value::extract(&runtime::value::field(value, "spacing")?, name.field("spacing"))?,
+        offset: runtime::value::extract(&runtime::value::field(value, "offset")?, name.field("offset"))?,
+        kind: runtime::value::extract(&runtime::value::field(value, "kind")?, name.field("kind"))?,
     })
 }
 
@@ -141,25 +106,20 @@ pub(crate) fn decode_gesture_pan_options(
 ) -> PyResult<api::gesture::GesturePanOptions> {
     runtime::value::instance(value, gesture_pan_options_class(value.py())?, name)?;
     Ok(api::gesture::GesturePanOptions {
-        enabled: runtime::value::optional(
-            &runtime::value::field(value, "enabled")?,
-            |value| runtime::value::extract(value, name.field("enabled")),
-        )?,
-        glides: runtime::value::optional(
-            &runtime::value::field(value, "glides")?,
-            |value| runtime::value::extract(value, name.field("glides")),
-        )?,
-        momentum: runtime::value::optional(
-            &runtime::value::field(value, "momentum")?,
-            |value| decode_momentum_decay(value, name.field("momentum")),
-        )?,
+        enabled: runtime::value::optional(&runtime::value::field(value, "enabled")?, |value| {
+            runtime::value::extract(value, name.field("enabled"))
+        })?,
+        glides: runtime::value::optional(&runtime::value::field(value, "glides")?, |value| {
+            runtime::value::extract(value, name.field("glides"))
+        })?,
+        momentum: runtime::value::optional(&runtime::value::field(value, "momentum")?, |value| {
+            decode_momentum_decay(value, name.field("momentum"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureAxisOptions`.
-pub(crate) fn gesture_axis_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_axis_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureAxisOptions")
 }
@@ -171,34 +131,24 @@ pub(crate) fn decode_gesture_axis_options(
 ) -> PyResult<api::gesture::GestureAxisOptions> {
     runtime::value::instance(value, gesture_axis_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureAxisOptions {
-        enabled: runtime::value::optional(
-            &runtime::value::field(value, "enabled")?,
-            |value| runtime::value::extract(value, name.field("enabled")),
-        )?,
-        glides: runtime::value::optional(
-            &runtime::value::field(value, "glides")?,
-            |value| runtime::value::extract(value, name.field("glides")),
-        )?,
-        momentum: runtime::value::optional(
-            &runtime::value::field(value, "momentum")?,
-            |value| decode_momentum_decay(value, name.field("momentum")),
-        )?,
-        snaps: runtime::value::optional(
-            &runtime::value::field(value, "snaps")?,
-            |value| runtime::value::extract(value, name.field("snaps")),
-        )?,
-        snap: runtime::value::optional(
-            &runtime::value::field(value, "snap")?,
-            |value| decode_momentum_snap(value, name.field("snap")),
-        )?,
-        notches: runtime::value::optional(
-            &runtime::value::field(value, "notches")?,
-            |value| runtime::value::list(
-                value,
-                name.field("notches"),
-                decode_gesture_notch,
-            ),
-        )?,
+        enabled: runtime::value::optional(&runtime::value::field(value, "enabled")?, |value| {
+            runtime::value::extract(value, name.field("enabled"))
+        })?,
+        glides: runtime::value::optional(&runtime::value::field(value, "glides")?, |value| {
+            runtime::value::extract(value, name.field("glides"))
+        })?,
+        momentum: runtime::value::optional(&runtime::value::field(value, "momentum")?, |value| {
+            decode_momentum_decay(value, name.field("momentum"))
+        })?,
+        snaps: runtime::value::optional(&runtime::value::field(value, "snaps")?, |value| {
+            runtime::value::extract(value, name.field("snaps"))
+        })?,
+        snap: runtime::value::optional(&runtime::value::field(value, "snap")?, |value| {
+            decode_momentum_snap(value, name.field("snap"))
+        })?,
+        notches: runtime::value::optional(&runtime::value::field(value, "notches")?, |value| {
+            runtime::value::list(value, name.field("notches"), decode_gesture_notch)
+        })?,
     })
 }
 
@@ -209,39 +159,30 @@ pub(crate) fn gesture_axes_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `GestureAxes`.
-pub(crate) fn decode_gesture_axes(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureAxes> {
+pub(crate) fn decode_gesture_axes(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureAxes> {
     runtime::value::instance(value, gesture_axes_class(value.py())?, name)?;
     Ok(api::gesture::GestureAxes {
-        pan: runtime::value::optional(
-                &runtime::value::field(value, "pan")?,
-                |value| decode_gesture_pan_options(value, name.field("pan")),
-            )
-            .map(Option::unwrap_or_default)?,
-        zoom: runtime::value::optional(
-                &runtime::value::field(value, "zoom")?,
-                |value| decode_gesture_axis_options(value, name.field("zoom")),
-            )
-            .map(Option::unwrap_or_default)?,
-        bearing: runtime::value::optional(
-                &runtime::value::field(value, "bearing")?,
-                |value| decode_gesture_axis_options(value, name.field("bearing")),
-            )
-            .map(Option::unwrap_or_default)?,
-        pitch: runtime::value::optional(
-                &runtime::value::field(value, "pitch")?,
-                |value| decode_gesture_axis_options(value, name.field("pitch")),
-            )
-            .map(Option::unwrap_or_default)?,
+        pan: runtime::value::optional(&runtime::value::field(value, "pan")?, |value| {
+            decode_gesture_pan_options(value, name.field("pan"))
+        })
+        .map(Option::unwrap_or_default)?,
+        zoom: runtime::value::optional(&runtime::value::field(value, "zoom")?, |value| {
+            decode_gesture_axis_options(value, name.field("zoom"))
+        })
+        .map(Option::unwrap_or_default)?,
+        bearing: runtime::value::optional(&runtime::value::field(value, "bearing")?, |value| {
+            decode_gesture_axis_options(value, name.field("bearing"))
+        })
+        .map(Option::unwrap_or_default)?,
+        pitch: runtime::value::optional(&runtime::value::field(value, "pitch")?, |value| {
+            decode_gesture_axis_options(value, name.field("pitch"))
+        })
+        .map(Option::unwrap_or_default)?,
     })
 }
 
 /// The class `mln.gesture.GestureDragOptions`.
-pub(crate) fn gesture_drag_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_drag_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureDragOptions")
 }
@@ -253,10 +194,9 @@ pub(crate) fn decode_gesture_drag_options(
 ) -> PyResult<api::gesture::GestureDragOptions> {
     runtime::value::instance(value, gesture_drag_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureDragOptions {
-        pan: runtime::value::optional(
-            &runtime::value::field(value, "pan")?,
-            |value| runtime::value::extract(value, name.field("pan")),
-        )?,
+        pan: runtime::value::optional(&runtime::value::field(value, "pan")?, |value| {
+            runtime::value::extract(value, name.field("pan"))
+        })?,
         rotate_bearing_per_px: runtime::value::optional(
             &runtime::value::field(value, "rotate_bearing_per_px")?,
             |value| runtime::value::extract(value, name.field("rotate_bearing_per_px")),
@@ -265,17 +205,14 @@ pub(crate) fn decode_gesture_drag_options(
             &runtime::value::field(value, "rotate_pitch_per_px")?,
             |value| runtime::value::extract(value, name.field("rotate_pitch_per_px")),
         )?,
-        rotate_anchor: runtime::value::optional(
-            &runtime::value::field(value, "rotate_anchor")?,
-            |value| runtime::value::enumeration(value, name.field("rotate_anchor")),
-        )?,
+        rotate_anchor: runtime::value::optional(&runtime::value::field(value, "rotate_anchor")?, |value| {
+            runtime::value::enumeration(value, name.field("rotate_anchor"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GesturePinchOptions`.
-pub(crate) fn gesture_pinch_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_pinch_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GesturePinchOptions")
 }
@@ -287,45 +224,35 @@ pub(crate) fn decode_gesture_pinch_options(
 ) -> PyResult<api::gesture::GesturePinchOptions> {
     runtime::value::instance(value, gesture_pinch_options_class(value.py())?, name)?;
     Ok(api::gesture::GesturePinchOptions {
-        pan: runtime::value::optional(
-            &runtime::value::field(value, "pan")?,
-            |value| runtime::value::extract(value, name.field("pan")),
-        )?,
-        zoom: runtime::value::optional(
-            &runtime::value::field(value, "zoom")?,
-            |value| runtime::value::extract(value, name.field("zoom")),
-        )?,
-        rotate: runtime::value::optional(
-            &runtime::value::field(value, "rotate")?,
-            |value| runtime::value::extract(value, name.field("rotate")),
-        )?,
-        pitch: runtime::value::optional(
-            &runtime::value::field(value, "pitch")?,
-            |value| runtime::value::extract(value, name.field("pitch")),
-        )?,
-        rotate_during_zoom: runtime::value::optional(
-            &runtime::value::field(value, "rotate_during_zoom")?,
-            |value| runtime::value::extract(value, name.field("rotate_during_zoom")),
-        )?,
-        zoom_anchor: runtime::value::optional(
-            &runtime::value::field(value, "zoom_anchor")?,
-            |value| runtime::value::enumeration(value, name.field("zoom_anchor")),
-        )?,
-        rotate_anchor: runtime::value::optional(
-            &runtime::value::field(value, "rotate_anchor")?,
-            |value| runtime::value::enumeration(value, name.field("rotate_anchor")),
-        )?,
-        pitch_per_px: runtime::value::optional(
-            &runtime::value::field(value, "pitch_per_px")?,
-            |value| runtime::value::extract(value, name.field("pitch_per_px")),
-        )?,
+        pan: runtime::value::optional(&runtime::value::field(value, "pan")?, |value| {
+            runtime::value::extract(value, name.field("pan"))
+        })?,
+        zoom: runtime::value::optional(&runtime::value::field(value, "zoom")?, |value| {
+            runtime::value::extract(value, name.field("zoom"))
+        })?,
+        rotate: runtime::value::optional(&runtime::value::field(value, "rotate")?, |value| {
+            runtime::value::extract(value, name.field("rotate"))
+        })?,
+        pitch: runtime::value::optional(&runtime::value::field(value, "pitch")?, |value| {
+            runtime::value::extract(value, name.field("pitch"))
+        })?,
+        rotate_during_zoom: runtime::value::optional(&runtime::value::field(value, "rotate_during_zoom")?, |value| {
+            runtime::value::extract(value, name.field("rotate_during_zoom"))
+        })?,
+        zoom_anchor: runtime::value::optional(&runtime::value::field(value, "zoom_anchor")?, |value| {
+            runtime::value::enumeration(value, name.field("zoom_anchor"))
+        })?,
+        rotate_anchor: runtime::value::optional(&runtime::value::field(value, "rotate_anchor")?, |value| {
+            runtime::value::enumeration(value, name.field("rotate_anchor"))
+        })?,
+        pitch_per_px: runtime::value::optional(&runtime::value::field(value, "pitch_per_px")?, |value| {
+            runtime::value::extract(value, name.field("pitch_per_px"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureTapDragOptions`.
-pub(crate) fn gesture_tap_drag_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_tap_drag_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureTapDragOptions")
 }
@@ -337,25 +264,20 @@ pub(crate) fn decode_gesture_tap_drag_options(
 ) -> PyResult<api::gesture::GestureTapDragOptions> {
     runtime::value::instance(value, gesture_tap_drag_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureTapDragOptions {
-        enabled: runtime::value::optional(
-            &runtime::value::field(value, "enabled")?,
-            |value| runtime::value::extract(value, name.field("enabled")),
-        )?,
-        zoom_per_px: runtime::value::optional(
-            &runtime::value::field(value, "zoom_per_px")?,
-            |value| runtime::value::extract(value, name.field("zoom_per_px")),
-        )?,
-        anchor: runtime::value::optional(
-            &runtime::value::field(value, "anchor")?,
-            |value| runtime::value::enumeration(value, name.field("anchor")),
-        )?,
+        enabled: runtime::value::optional(&runtime::value::field(value, "enabled")?, |value| {
+            runtime::value::extract(value, name.field("enabled"))
+        })?,
+        zoom_per_px: runtime::value::optional(&runtime::value::field(value, "zoom_per_px")?, |value| {
+            runtime::value::extract(value, name.field("zoom_per_px"))
+        })?,
+        anchor: runtime::value::optional(&runtime::value::field(value, "anchor")?, |value| {
+            runtime::value::enumeration(value, name.field("anchor"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureTapZoomOptions`.
-pub(crate) fn gesture_tap_zoom_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_tap_zoom_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureTapZoomOptions")
 }
@@ -367,25 +289,20 @@ pub(crate) fn decode_gesture_tap_zoom_options(
 ) -> PyResult<api::gesture::GestureTapZoomOptions> {
     runtime::value::instance(value, gesture_tap_zoom_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureTapZoomOptions {
-        enabled: runtime::value::optional(
-            &runtime::value::field(value, "enabled")?,
-            |value| runtime::value::extract(value, name.field("enabled")),
-        )?,
-        zoom_levels: runtime::value::optional(
-            &runtime::value::field(value, "zoom_levels")?,
-            |value| runtime::value::extract(value, name.field("zoom_levels")),
-        )?,
-        anchor: runtime::value::optional(
-            &runtime::value::field(value, "anchor")?,
-            |value| runtime::value::enumeration(value, name.field("anchor")),
-        )?,
+        enabled: runtime::value::optional(&runtime::value::field(value, "enabled")?, |value| {
+            runtime::value::extract(value, name.field("enabled"))
+        })?,
+        zoom_levels: runtime::value::optional(&runtime::value::field(value, "zoom_levels")?, |value| {
+            runtime::value::extract(value, name.field("zoom_levels"))
+        })?,
+        anchor: runtime::value::optional(&runtime::value::field(value, "anchor")?, |value| {
+            runtime::value::enumeration(value, name.field("anchor"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureBoxZoomOptions`.
-pub(crate) fn gesture_box_zoom_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_box_zoom_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureBoxZoomOptions")
 }
@@ -397,21 +314,17 @@ pub(crate) fn decode_gesture_box_zoom_options(
 ) -> PyResult<api::gesture::GestureBoxZoomOptions> {
     runtime::value::instance(value, gesture_box_zoom_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureBoxZoomOptions {
-        enabled: runtime::value::optional(
-            &runtime::value::field(value, "enabled")?,
-            |value| runtime::value::extract(value, name.field("enabled")),
-        )?,
-        duration_ms: runtime::value::optional(
-            &runtime::value::field(value, "duration_ms")?,
-            |value| runtime::value::extract(value, name.field("duration_ms")),
-        )?,
+        enabled: runtime::value::optional(&runtime::value::field(value, "enabled")?, |value| {
+            runtime::value::extract(value, name.field("enabled"))
+        })?,
+        duration_ms: runtime::value::optional(&runtime::value::field(value, "duration_ms")?, |value| {
+            runtime::value::extract(value, name.field("duration_ms"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureDeltaOptions`.
-pub(crate) fn gesture_delta_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_delta_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureDeltaOptions")
 }
@@ -423,25 +336,20 @@ pub(crate) fn decode_gesture_delta_options(
 ) -> PyResult<api::gesture::GestureDeltaOptions> {
     runtime::value::instance(value, gesture_delta_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureDeltaOptions {
-        step_duration_ms: runtime::value::optional(
-            &runtime::value::field(value, "step_duration_ms")?,
-            |value| runtime::value::extract(value, name.field("step_duration_ms")),
-        )?,
-        max_step_zoom: runtime::value::optional(
-            &runtime::value::field(value, "max_step_zoom")?,
-            |value| runtime::value::extract(value, name.field("max_step_zoom")),
-        )?,
-        idle_ms: runtime::value::optional(
-            &runtime::value::field(value, "idle_ms")?,
-            |value| runtime::value::extract(value, name.field("idle_ms")),
-        )?,
+        step_duration_ms: runtime::value::optional(&runtime::value::field(value, "step_duration_ms")?, |value| {
+            runtime::value::extract(value, name.field("step_duration_ms"))
+        })?,
+        max_step_zoom: runtime::value::optional(&runtime::value::field(value, "max_step_zoom")?, |value| {
+            runtime::value::extract(value, name.field("max_step_zoom"))
+        })?,
+        idle_ms: runtime::value::optional(&runtime::value::field(value, "idle_ms")?, |value| {
+            runtime::value::extract(value, name.field("idle_ms"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureBehaviorOptions`.
-pub(crate) fn gesture_behavior_options_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_behavior_options_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureBehaviorOptions")
 }
@@ -453,44 +361,34 @@ pub(crate) fn decode_gesture_behavior_options(
 ) -> PyResult<api::gesture::GestureBehaviorOptions> {
     runtime::value::instance(value, gesture_behavior_options_class(value.py())?, name)?;
     Ok(api::gesture::GestureBehaviorOptions {
-        drag: runtime::value::optional(
-                &runtime::value::field(value, "drag")?,
-                |value| decode_gesture_drag_options(value, name.field("drag")),
-            )
-            .map(Option::unwrap_or_default)?,
-        pinch: runtime::value::optional(
-                &runtime::value::field(value, "pinch")?,
-                |value| decode_gesture_pinch_options(value, name.field("pinch")),
-            )
-            .map(Option::unwrap_or_default)?,
-        tap_drag: runtime::value::optional(
-                &runtime::value::field(value, "tap_drag")?,
-                |value| decode_gesture_tap_drag_options(value, name.field("tap_drag")),
-            )
-            .map(Option::unwrap_or_default)?,
-        double_tap: runtime::value::optional(
-                &runtime::value::field(value, "double_tap")?,
-                |value| decode_gesture_tap_zoom_options(value, name.field("double_tap")),
-            )
-            .map(Option::unwrap_or_default)?,
-        two_finger_tap: runtime::value::optional(
-                &runtime::value::field(value, "two_finger_tap")?,
-                |value| decode_gesture_tap_zoom_options(
-                    value,
-                    name.field("two_finger_tap"),
-                ),
-            )
-            .map(Option::unwrap_or_default)?,
-        box_zoom: runtime::value::optional(
-                &runtime::value::field(value, "box_zoom")?,
-                |value| decode_gesture_box_zoom_options(value, name.field("box_zoom")),
-            )
-            .map(Option::unwrap_or_default)?,
-        deltas: runtime::value::optional(
-                &runtime::value::field(value, "deltas")?,
-                |value| decode_gesture_delta_options(value, name.field("deltas")),
-            )
-            .map(Option::unwrap_or_default)?,
+        drag: runtime::value::optional(&runtime::value::field(value, "drag")?, |value| {
+            decode_gesture_drag_options(value, name.field("drag"))
+        })
+        .map(Option::unwrap_or_default)?,
+        pinch: runtime::value::optional(&runtime::value::field(value, "pinch")?, |value| {
+            decode_gesture_pinch_options(value, name.field("pinch"))
+        })
+        .map(Option::unwrap_or_default)?,
+        tap_drag: runtime::value::optional(&runtime::value::field(value, "tap_drag")?, |value| {
+            decode_gesture_tap_drag_options(value, name.field("tap_drag"))
+        })
+        .map(Option::unwrap_or_default)?,
+        double_tap: runtime::value::optional(&runtime::value::field(value, "double_tap")?, |value| {
+            decode_gesture_tap_zoom_options(value, name.field("double_tap"))
+        })
+        .map(Option::unwrap_or_default)?,
+        two_finger_tap: runtime::value::optional(&runtime::value::field(value, "two_finger_tap")?, |value| {
+            decode_gesture_tap_zoom_options(value, name.field("two_finger_tap"))
+        })
+        .map(Option::unwrap_or_default)?,
+        box_zoom: runtime::value::optional(&runtime::value::field(value, "box_zoom")?, |value| {
+            decode_gesture_box_zoom_options(value, name.field("box_zoom"))
+        })
+        .map(Option::unwrap_or_default)?,
+        deltas: runtime::value::optional(&runtime::value::field(value, "deltas")?, |value| {
+            decode_gesture_delta_options(value, name.field("deltas"))
+        })
+        .map(Option::unwrap_or_default)?,
     })
 }
 
@@ -507,26 +405,22 @@ pub(crate) fn decode_gesture_metrics(
 ) -> PyResult<api::gesture::GestureMetrics> {
     runtime::value::instance(value, gesture_metrics_class(value.py())?, name)?;
     Ok(api::gesture::GestureMetrics {
-        touch_slop: runtime::value::optional(
-            &runtime::value::field(value, "touch_slop")?,
-            |value| runtime::value::extract(value, name.field("touch_slop")),
-        )?,
-        pointer_slop: runtime::value::optional(
-            &runtime::value::field(value, "pointer_slop")?,
-            |value| runtime::value::extract(value, name.field("pointer_slop")),
-        )?,
-        double_tap_slop: runtime::value::optional(
-            &runtime::value::field(value, "double_tap_slop")?,
-            |value| runtime::value::extract(value, name.field("double_tap_slop")),
-        )?,
+        touch_slop: runtime::value::optional(&runtime::value::field(value, "touch_slop")?, |value| {
+            runtime::value::extract(value, name.field("touch_slop"))
+        })?,
+        pointer_slop: runtime::value::optional(&runtime::value::field(value, "pointer_slop")?, |value| {
+            runtime::value::extract(value, name.field("pointer_slop"))
+        })?,
+        double_tap_slop: runtime::value::optional(&runtime::value::field(value, "double_tap_slop")?, |value| {
+            runtime::value::extract(value, name.field("double_tap_slop"))
+        })?,
         double_tap_interval_ms: runtime::value::optional(
             &runtime::value::field(value, "double_tap_interval_ms")?,
             |value| runtime::value::extract(value, name.field("double_tap_interval_ms")),
         )?,
-        long_press_ms: runtime::value::optional(
-            &runtime::value::field(value, "long_press_ms")?,
-            |value| runtime::value::extract(value, name.field("long_press_ms")),
-        )?,
+        long_press_ms: runtime::value::optional(&runtime::value::field(value, "long_press_ms")?, |value| {
+            runtime::value::extract(value, name.field("long_press_ms"))
+        })?,
         pinch_zoom_threshold: runtime::value::optional(
             &runtime::value::field(value, "pinch_zoom_threshold")?,
             |value| runtime::value::extract(value, name.field("pinch_zoom_threshold")),
@@ -535,10 +429,9 @@ pub(crate) fn decode_gesture_metrics(
             &runtime::value::field(value, "pinch_rotate_threshold")?,
             |value| runtime::value::extract(value, name.field("pinch_rotate_threshold")),
         )?,
-        pinch_pitch_slop: runtime::value::optional(
-            &runtime::value::field(value, "pinch_pitch_slop")?,
-            |value| runtime::value::extract(value, name.field("pinch_pitch_slop")),
-        )?,
+        pinch_pitch_slop: runtime::value::optional(&runtime::value::field(value, "pinch_pitch_slop")?, |value| {
+            runtime::value::extract(value, name.field("pinch_pitch_slop"))
+        })?,
     })
 }
 
@@ -549,25 +442,18 @@ pub(crate) fn decode_gesture_pointer_flags(
 ) -> PyResult<api::gesture::GesturePointerFlags> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::gesture::GesturePointerFlags::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::gesture::GesturePointerFlags::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::gesture::GesturePointerFlags::from_bits_truncate)
 }
 
 /// `value`, an integer of `GestureModes`'s bits.
-pub(crate) fn decode_gesture_modes(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureModes> {
+pub(crate) fn decode_gesture_modes(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureModes> {
     let bits = runtime::value::extract::<u32>(value, name)?;
     let known = api::gesture::GestureModes::from_bits_truncate(u32::MAX).bits();
-    runtime::value::flags(value.py(), bits, known, name)
-        .map(api::gesture::GestureModes::from_bits_truncate)
+    runtime::value::flags(value.py(), bits, known, name).map(api::gesture::GestureModes::from_bits_truncate)
 }
 
 /// The class `mln.gesture.GesturePointerDown`.
-pub(crate) fn gesture_pointer_down_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_pointer_down_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GesturePointerDown")
 }
@@ -579,14 +465,8 @@ pub(crate) fn decode_gesture_pointer_down(
 ) -> PyResult<api::gesture::GesturePointerDown> {
     runtime::value::instance(value, gesture_pointer_down_class(value.py())?, name)?;
     Ok(api::gesture::GesturePointerDown {
-        id: runtime::value::extract(
-            &runtime::value::field(value, "id")?,
-            name.field("id"),
-        )?,
-        kind: runtime::value::enumeration(
-            &runtime::value::field(value, "kind")?,
-            name.field("kind"),
-        )?,
+        id: runtime::value::extract(&runtime::value::field(value, "id")?, name.field("id"))?,
+        kind: runtime::value::enumeration(&runtime::value::field(value, "kind")?, name.field("kind"))?,
         position: crate::generated::map::decode_screen_point(
             &runtime::value::field(value, "position")?,
             name.field("position"),
@@ -595,10 +475,7 @@ pub(crate) fn decode_gesture_pointer_down(
             &runtime::value::field(value, "drag_action")?,
             name.field("drag_action"),
         )?,
-        flags: decode_gesture_pointer_flags(
-            &runtime::value::field(value, "flags")?,
-            name.field("flags"),
-        )?,
+        flags: decode_gesture_pointer_flags(&runtime::value::field(value, "flags")?, name.field("flags"))?,
     })
 }
 
@@ -615,10 +492,7 @@ pub(crate) fn decode_gesture_pointer(
 ) -> PyResult<api::gesture::GesturePointer> {
     runtime::value::instance(value, gesture_pointer_class(value.py())?, name)?;
     Ok(api::gesture::GesturePointer {
-        id: runtime::value::extract(
-            &runtime::value::field(value, "id")?,
-            name.field("id"),
-        )?,
+        id: runtime::value::extract(&runtime::value::field(value, "id")?, name.field("id"))?,
         position: crate::generated::map::decode_screen_point(
             &runtime::value::field(value, "position")?,
             name.field("position"),
@@ -633,39 +507,17 @@ pub(crate) fn gesture_delta_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `GestureDelta`.
-pub(crate) fn decode_gesture_delta(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureDelta> {
+pub(crate) fn decode_gesture_delta(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureDelta> {
     runtime::value::instance(value, gesture_delta_class(value.py())?, name)?;
     Ok(api::gesture::GestureDelta {
-        anchor: runtime::value::optional(
-            &runtime::value::field(value, "anchor")?,
-            |value| crate::generated::map::decode_screen_point(
-                value,
-                name.field("anchor"),
-            ),
-        )?,
-        discrete: runtime::value::extract(
-            &runtime::value::field(value, "discrete")?,
-            name.field("discrete"),
-        )?,
-        pan: crate::generated::map::decode_screen_point(
-            &runtime::value::field(value, "pan")?,
-            name.field("pan"),
-        )?,
-        zoom: runtime::value::extract(
-            &runtime::value::field(value, "zoom")?,
-            name.field("zoom"),
-        )?,
-        bearing: runtime::value::extract(
-            &runtime::value::field(value, "bearing")?,
-            name.field("bearing"),
-        )?,
-        pitch: runtime::value::extract(
-            &runtime::value::field(value, "pitch")?,
-            name.field("pitch"),
-        )?,
+        anchor: runtime::value::optional(&runtime::value::field(value, "anchor")?, |value| {
+            crate::generated::map::decode_screen_point(value, name.field("anchor"))
+        })?,
+        discrete: runtime::value::extract(&runtime::value::field(value, "discrete")?, name.field("discrete"))?,
+        pan: crate::generated::map::decode_screen_point(&runtime::value::field(value, "pan")?, name.field("pan"))?,
+        zoom: runtime::value::extract(&runtime::value::field(value, "zoom")?, name.field("zoom"))?,
+        bearing: runtime::value::extract(&runtime::value::field(value, "bearing")?, name.field("bearing"))?,
+        pitch: runtime::value::extract(&runtime::value::field(value, "pitch")?, name.field("pitch"))?,
     })
 }
 
@@ -676,35 +528,16 @@ pub(crate) fn gesture_fling_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `GestureFling`.
-pub(crate) fn decode_gesture_fling(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureFling> {
+pub(crate) fn decode_gesture_fling(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureFling> {
     runtime::value::instance(value, gesture_fling_class(value.py())?, name)?;
     Ok(api::gesture::GestureFling {
-        anchor: runtime::value::optional(
-            &runtime::value::field(value, "anchor")?,
-            |value| crate::generated::map::decode_screen_point(
-                value,
-                name.field("anchor"),
-            ),
-        )?,
-        pan: crate::generated::map::decode_screen_point(
-            &runtime::value::field(value, "pan")?,
-            name.field("pan"),
-        )?,
-        zoom: runtime::value::extract(
-            &runtime::value::field(value, "zoom")?,
-            name.field("zoom"),
-        )?,
-        bearing: runtime::value::extract(
-            &runtime::value::field(value, "bearing")?,
-            name.field("bearing"),
-        )?,
-        pitch: runtime::value::extract(
-            &runtime::value::field(value, "pitch")?,
-            name.field("pitch"),
-        )?,
+        anchor: runtime::value::optional(&runtime::value::field(value, "anchor")?, |value| {
+            crate::generated::map::decode_screen_point(value, name.field("anchor"))
+        })?,
+        pan: crate::generated::map::decode_screen_point(&runtime::value::field(value, "pan")?, name.field("pan"))?,
+        zoom: runtime::value::extract(&runtime::value::field(value, "zoom")?, name.field("zoom"))?,
+        bearing: runtime::value::extract(&runtime::value::field(value, "bearing")?, name.field("bearing"))?,
+        pitch: runtime::value::extract(&runtime::value::field(value, "pitch")?, name.field("pitch"))?,
     })
 }
 
@@ -721,17 +554,14 @@ pub(crate) fn decode_gesture_delta_end(
 ) -> PyResult<api::gesture::GestureDeltaEnd> {
     runtime::value::instance(value, gesture_delta_end_class(value.py())?, name)?;
     Ok(api::gesture::GestureDeltaEnd {
-        fling: runtime::value::optional(
-            &runtime::value::field(value, "fling")?,
-            |value| decode_gesture_fling(value, name.field("fling")),
-        )?,
+        fling: runtime::value::optional(&runtime::value::field(value, "fling")?, |value| {
+            decode_gesture_fling(value, name.field("fling"))
+        })?,
     })
 }
 
 /// The class `mln.gesture.GestureDragDecision`.
-pub(crate) fn gesture_drag_decision_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_drag_decision_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureDragDecision")
 }
@@ -743,10 +573,7 @@ pub(crate) fn decode_gesture_drag_decision(
 ) -> PyResult<api::gesture::GestureDragDecision> {
     runtime::value::instance(value, gesture_drag_decision_class(value.py())?, name)?;
     Ok(api::gesture::GestureDragDecision {
-        id: runtime::value::extract(
-            &runtime::value::field(value, "id")?,
-            name.field("id"),
-        )?,
+        id: runtime::value::extract(&runtime::value::field(value, "id")?, name.field("id"))?,
         drag_action: runtime::value::enumeration(
             &runtime::value::field(value, "drag_action")?,
             name.field("drag_action"),
@@ -755,25 +582,19 @@ pub(crate) fn decode_gesture_drag_decision(
 }
 
 /// The class `mln.gesture.PointerMoveGestureInput`.
-pub(crate) fn pointer_move_gesture_input_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn pointer_move_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "PointerMoveGestureInput")
 }
 
 /// The class `mln.gesture.PointerUpGestureInput`.
-pub(crate) fn pointer_up_gesture_input_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn pointer_up_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "PointerUpGestureInput")
 }
 
 /// The class `mln.gesture.PointerCancelGestureInput`.
-pub(crate) fn pointer_cancel_gesture_input_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn pointer_cancel_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "PointerCancelGestureInput")
 }
@@ -785,69 +606,44 @@ pub(crate) fn modes_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, P
 }
 
 /// The class `mln.gesture.DeltaCancelGestureInput`.
-pub(crate) fn delta_cancel_gesture_input_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn delta_cancel_gesture_input_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "DeltaCancelGestureInput")
 }
 
 /// `value`, an instance of one of `GestureInput`'s classes.
-pub(crate) fn decode_gesture_input(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::gesture::GestureInput> {
+pub(crate) fn decode_gesture_input(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::gesture::GestureInput> {
     let py = value.py();
     if value.is_instance(gesture_pointer_down_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::PointerDown(
-                decode_gesture_pointer_down(value, name)?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::PointerDown(decode_gesture_pointer_down(value, name)?));
     }
 
     if value.is_instance(pointer_move_gesture_input_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::PointerMove(
-                decode_gesture_pointer(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::PointerMove(decode_gesture_pointer(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(pointer_up_gesture_input_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::PointerUp(
-                decode_gesture_pointer(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::PointerUp(decode_gesture_pointer(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(pointer_cancel_gesture_input_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::PointerCancel(
-                decode_gesture_pointer(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::PointerCancel(decode_gesture_pointer(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(modes_gesture_input_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::Modes(
-                decode_gesture_modes(
-                    &runtime::value::field(value, "value")?,
-                    name.field("value"),
-                )?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::Modes(decode_gesture_modes(
+            &runtime::value::field(value, "value")?,
+            name.field("value"),
+        )?));
     }
 
     if value.is_instance(gesture_delta_class(py)?)? {
@@ -855,9 +651,7 @@ pub(crate) fn decode_gesture_input(
     }
 
     if value.is_instance(gesture_delta_end_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::DeltaEnd(decode_gesture_delta_end(value, name)?),
-        );
+        return Ok(api::gesture::GestureInput::DeltaEnd(decode_gesture_delta_end(value, name)?));
     }
 
     if value.is_instance(delta_cancel_gesture_input_class(py)?)? {
@@ -865,11 +659,7 @@ pub(crate) fn decode_gesture_input(
     }
 
     if value.is_instance(gesture_drag_decision_class(py)?)? {
-        return Ok(
-            api::gesture::GestureInput::DragDecision(
-                decode_gesture_drag_decision(value, name)?,
-            ),
-        );
+        return Ok(api::gesture::GestureInput::DragDecision(decode_gesture_drag_decision(value, name)?));
     }
 
     Err(runtime::value::type_error(value, name, "a GestureInput"))
@@ -882,14 +672,9 @@ pub(crate) fn gesture_tap_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value` as an instance of `GestureTap`.
-pub(crate) fn encode_gesture_tap(
-    py: Python<'_>,
-    value: api::gesture::GestureTap,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.id)?,
-        crate::generated::map::encode_screen_point(py, value.position)?,
-    ];
+pub(crate) fn encode_gesture_tap(py: Python<'_>, value: api::gesture::GestureTap) -> PyResult<Bound<'_, PyAny>> {
+    let fields =
+        [runtime::value::encode(py, value.id)?, crate::generated::map::encode_screen_point(py, value.position)?];
     gesture_tap_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -919,9 +704,7 @@ pub(crate) fn encode_gesture_notch_event(
 }
 
 /// The class `mln.gesture.GestureDragPending`.
-pub(crate) fn gesture_drag_pending_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn gesture_drag_pending_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "GestureDragPending")
 }
@@ -946,74 +729,55 @@ pub(crate) fn tap_gesture_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyT
 }
 
 /// The class `mln.gesture.DoubleTapGestureEvent`.
-pub(crate) fn double_tap_gesture_event_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn double_tap_gesture_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "DoubleTapGestureEvent")
 }
 
 /// The class `mln.gesture.TwoFingerTapGestureEvent`.
-pub(crate) fn two_finger_tap_gesture_event_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn two_finger_tap_gesture_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "TwoFingerTapGestureEvent")
 }
 
 /// The class `mln.gesture.LongPressGestureEvent`.
-pub(crate) fn long_press_gesture_event_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn long_press_gesture_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "LongPressGestureEvent")
 }
 
 /// The class `mln.gesture.SingleTapGestureEvent`.
-pub(crate) fn single_tap_gesture_event_class(
-    py: Python<'_>,
-) -> PyResult<&Bound<'_, PyType>> {
+pub(crate) fn single_tap_gesture_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.gesture", "SingleTapGestureEvent")
 }
 
 /// `value` as an instance of its `GestureEvent` class.
-pub(crate) fn encode_gesture_event(
-    py: Python<'_>,
-    value: api::gesture::GestureEvent,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_gesture_event(py: Python<'_>, value: api::gesture::GestureEvent) -> PyResult<Bound<'_, PyAny>> {
     match value {
         api::gesture::GestureEvent::Tap(payload) => {
             tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
 
         api::gesture::GestureEvent::DoubleTap(payload) => {
-            double_tap_gesture_event_class(py)?
-                .call1((encode_gesture_tap(py, payload)?,))
+            double_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
 
         api::gesture::GestureEvent::TwoFingerTap(payload) => {
-            two_finger_tap_gesture_event_class(py)?
-                .call1((encode_gesture_tap(py, payload)?,))
+            two_finger_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
 
-        api::gesture::GestureEvent::Notch(payload) => {
-            encode_gesture_notch_event(py, payload)
-        }
+        api::gesture::GestureEvent::Notch(payload) => encode_gesture_notch_event(py, payload),
 
         api::gesture::GestureEvent::LongPress(payload) => {
-            long_press_gesture_event_class(py)?
-                .call1((encode_gesture_tap(py, payload)?,))
+            long_press_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
 
         api::gesture::GestureEvent::SingleTap(payload) => {
-            single_tap_gesture_event_class(py)?
-                .call1((encode_gesture_tap(py, payload)?,))
+            single_tap_gesture_event_class(py)?.call1((encode_gesture_tap(py, payload)?,))
         }
 
-        api::gesture::GestureEvent::DragPending(payload) => {
-            encode_gesture_drag_pending(py, payload)
-        }
+        api::gesture::GestureEvent::DragPending(payload) => encode_gesture_drag_pending(py, payload),
     }
 }
 
@@ -1030,10 +794,7 @@ pub(crate) fn gesture_result_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value` as an instance of `GestureResult`.
-pub(crate) fn encode_gesture_result(
-    py: Python<'_>,
-    value: api::gesture::GestureResult,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_gesture_result(py: Python<'_>, value: api::gesture::GestureResult) -> PyResult<Bound<'_, PyAny>> {
     runtime::value::within_capacity(
         py,
         value.events.len(),
@@ -1042,16 +803,9 @@ pub(crate) fn encode_gesture_result(
     )?;
     let fields = [
         runtime::value::encode(py, value.handled)?,
-        runtime::value::encode_enumeration(
-            gesture_next_tick_class(py)?,
-            value.next_tick,
-        )?,
+        runtime::value::encode_enumeration(gesture_next_tick_class(py)?, value.next_tick)?,
         runtime::value::encode(py, value.next_tick_ms)?,
-        runtime::value::encode_optional(
-            py,
-            value.box_zoom,
-            crate::generated::map::encode_screen_box,
-        )?,
+        runtime::value::encode_optional(py, value.box_zoom, crate::generated::map::encode_screen_box)?,
         runtime::value::encode_list(py, value.events, encode_gesture_event)?,
         runtime::value::encode(py, value.pointer_gesture_active)?,
     ];
@@ -1064,14 +818,11 @@ pub(crate) fn encode_gesture_result(
 /// and camera events report them as gestures. After the map is released, its moves do nothing.
 /// Calls run on the caller's thread. Releasing the recognizer leaves a glide that it started going.
 #[pyclass(frozen, weakref, module = "mln.gesture", name = "GestureRecognizer")]
-pub(crate) struct PyGestureRecognizer(
-    runtime::object::Handle<api::gesture::GestureRecognizer>,
-);
+pub(crate) struct PyGestureRecognizer(runtime::object::Handle<api::gesture::GestureRecognizer>);
 
 /// The Python object of each gesture recognizer.
-static GESTURE_RECOGNIZER_OBJECTS: runtime::object::Identity<
-    api::gesture::GestureRecognizer,
-> = runtime::object::Identity::new();
+static GESTURE_RECOGNIZER_OBJECTS: runtime::object::Identity<api::gesture::GestureRecognizer> =
+    runtime::object::Identity::new();
 
 /// The Python object of `object`: the `GestureRecognizer` that holds it, or a new one.
 pub(crate) fn encode_gesture_recognizer(
@@ -1079,13 +830,7 @@ pub(crate) fn encode_gesture_recognizer(
     object: api::gesture::GestureRecognizer,
 ) -> PyResult<Bound<'_, PyAny>> {
     let python = GESTURE_RECOGNIZER_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyGestureRecognizer(
-                runtime::object::Handle::new(object, "gesture recognizer"),
-            ),
-        )?;
+        .wrap(py, object, |object| PyGestureRecognizer(runtime::object::Handle::new(object, "gesture recognizer")))?;
     Ok(python.into_any())
 }
 
@@ -1115,11 +860,7 @@ impl PyGestureRecognizer {
             .map(|value| decode_gesture_metrics(value, Name::Arg("metrics")))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let param_options = api::gesture::GestureOptions {
-            axes,
-            gestures,
-            metrics,
-        };
+        let param_options = api::gesture::GestureOptions { axes, gestures, metrics };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_options(param_options))
     }
@@ -1136,16 +877,10 @@ impl PyGestureRecognizer {
         gesture_input: &Bound<'py, PyAny>,
         time_ms: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let gesture_input = decode_gesture_input(
-            gesture_input,
-            Name::Arg("gesture_input"),
-        )?;
+        let gesture_input = decode_gesture_input(gesture_input, Name::Arg("gesture_input"))?;
         let time_ms = runtime::value::extract(time_ms, Name::Arg("time_ms"))?;
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.handle_input(gesture_input, time_ms),
-        )?;
+        let result = runtime::call(py, move || object.handle_input(gesture_input, time_ms))?;
         encode_gesture_result(py, result)
     }
 
@@ -1156,11 +891,7 @@ impl PyGestureRecognizer {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the time isn't finite.
     #[pyo3(signature = (time_ms))]
-    fn tick<'py>(
-        &self,
-        py: Python<'py>,
-        time_ms: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn tick<'py>(&self, py: Python<'py>, time_ms: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let time_ms = runtime::value::extract(time_ms, Name::Arg("time_ms"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.tick(time_ms))?;

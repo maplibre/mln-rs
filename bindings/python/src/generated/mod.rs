@@ -2,8 +2,8 @@
 
 //! The binding surface's modules in Python's terms, from ffi/runtime/api.json.
 
-pub(crate) mod errors;
 pub(crate) mod camera;
+pub(crate) mod errors;
 pub(crate) mod gesture;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;

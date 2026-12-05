@@ -6,31 +6,22 @@ use core::ffi::c_void;
 use core::ptr::{from_ref, null};
 use std::sync::Arc;
 
-use mln_ffi_runtime::api::logging::{
-    self, LogCallback, LogHandler, LogSeverities, LogSeverity,
-};
+use mln_ffi_runtime::api::logging::{self, LogCallback, LogHandler, LogSeverities, LogSeverity};
 use mln_ffi_runtime::api::runtime::Runtime;
 use mln_ffi_runtime::vocab::Enumeration;
 
-use crate::abi;
 use crate::buffer::LentText;
 use crate::callback::Registration;
 use crate::error::Error;
 use crate::export::{ForbidReentry, REENTRY};
 use crate::generated::types::{
-    mln_buffer_view, mln_diagnostic, mln_log_handler, mln_log_severity, mln_runtime,
-    mln_status,
+    mln_buffer_view, mln_diagnostic, mln_log_handler, mln_log_severity, mln_runtime, mln_status,
 };
-use crate::handles;
+use crate::{abi, handles};
 
 /// A host's `mln_log_callback`, with its user data and queue.
 struct CLogCallback {
-    callback: unsafe extern "C" fn(
-        *mut c_void,
-        mln_log_severity,
-        *const i64,
-        mln_buffer_view,
-    ),
+    callback: unsafe extern "C" fn(*mut c_void, mln_log_severity, *const i64, mln_buffer_view),
     registration: Option<Arc<Registration>>,
 }
 
@@ -42,19 +33,13 @@ impl LogCallback for CLogCallback {
         let severity = severity.value();
         let message = LentText::new(message);
         // A call that the registration's released queue refuses is dropped.
-        let _ = registration
-            .deliver(move |user_data| {
-                // SAFETY: the host's callback, with its user data, and arguments that live until it
-                // returns.
-                unsafe {
-                    callback(
-                        user_data.get(),
-                        severity,
-                        code.as_ref().map_or(null(), from_ref),
-                        message.view(),
-                    );
-                }
-            });
+        let _ = registration.deliver(move |user_data| {
+            // SAFETY: the host's callback, with its user data, and arguments that live until it
+            // returns.
+            unsafe {
+                callback(user_data.get(), severity, code.as_ref().map_or(null(), from_ref), message.view());
+            }
+        });
     }
 }
 
@@ -72,29 +57,17 @@ impl Drop for CLogCallback {
 /// # Safety
 ///
 /// `handler` is null or points to a readable `mln_log_handler` of the size it declares.
-unsafe fn read_log_handler(
-    handler: *const mln_log_handler,
-) -> Result<(LogHandler, Arc<Registration>), Error> {
+unsafe fn read_log_handler(handler: *const mln_log_handler) -> Result<(LogHandler, Arc<Registration>), Error> {
     // SAFETY: the caller's contract.
     let handler = unsafe { abi::read_sized(handler) }?;
     let Some(callback) = handler.callback else {
         return Err(Error::invalid_argument("log handler requires a callback"));
     };
-    let platform_severities = LogSeverities::from_bits(
-        handler.platform_severities,
-        "mln_log_handler.platform_severities",
-    )?;
-    let registration = Arc::new(
-        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
-    );
-    let callback = Box::new(CLogCallback {
-        callback,
-        registration: Some(Arc::clone(&registration)),
-    });
-    let handler = LogHandler {
-        callback,
-        platform_severities,
-    };
+    let platform_severities =
+        LogSeverities::from_bits(handler.platform_severities, "mln_log_handler.platform_severities")?;
+    let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
+    let callback = Box::new(CLogCallback { callback, registration: Some(Arc::clone(&registration)) });
+    let handler = LogHandler { callback, platform_severities };
     Ok((handler, registration))
 }
 
@@ -130,9 +103,7 @@ pub(crate) unsafe extern "C" fn mln_log_set_callback(
 ///
 /// `out_diagnostic` is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_logging_reset(
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
+pub(crate) unsafe extern "C" fn mln_logging_reset(out_diagnostic: *mut mln_diagnostic) -> mln_status {
     export!(out_diagnostic, {
         logging::reset();
         Ok(())

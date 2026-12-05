@@ -7,37 +7,33 @@ use core::ffi::c_char;
 use core::mem::zeroed;
 
 use mln_ffi_runtime::api::map::{
-    Camera, EdgeInsets, FrameProjection, LatLng, LogicalExtent, MapUpdate, MapView,
-    MapViewport, Mat4, ProjectionDefinition, ProjectionMode, Vec4,
+    Camera, EdgeInsets, FrameProjection, LatLng, LogicalExtent, MapUpdate, MapView, MapViewport, Mat4,
+    ProjectionDefinition, ProjectionMode, Vec4,
 };
 use mln_ffi_runtime::api::render_session::{
-    FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult,
-    RenderFrameResult, RenderSession, RenderSessionSnapshot,
+    FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult, RenderFrameResult, RenderSession,
+    RenderSessionSnapshot,
 };
 use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::generated::types::{
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW,
-    MLN_STATUS_OK, mln_camera, mln_completion, mln_diagnostic, mln_edge_insets,
-    mln_frame_demand, mln_frame_pacing_option_fields, mln_frame_pacing_options,
-    mln_frame_projection, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map_update,
-    mln_map_view, mln_map_viewport, mln_mat4, mln_projection_definition,
-    mln_projection_mode, mln_render_abandon_result, mln_render_frame_result,
-    mln_render_frame_result_list, mln_render_session, mln_render_session_capabilities,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_OK, mln_camera, mln_completion,
+    mln_diagnostic, mln_edge_insets, mln_frame_demand, mln_frame_pacing_option_fields, mln_frame_pacing_options,
+    mln_frame_projection, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map_update, mln_map_view,
+    mln_map_viewport, mln_mat4, mln_projection_definition, mln_projection_mode, mln_render_abandon_result,
+    mln_render_frame_result, mln_render_frame_result_list, mln_render_session, mln_render_session_capabilities,
     mln_render_session_snapshot, mln_status, mln_vec4,
 };
-use crate::handles;
-use crate::lend;
+use crate::{buffer, handles, lend};
 
 /// The bits of `mln_frame_pacing_option_fields` that name a field.
-const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields = MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND
-    | MLN_FRAME_PACING_OPTION_VIEW;
+const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields =
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND | MLN_FRAME_PACING_OPTION_VIEW;
 
 /// Reads a caller's `mln_frame_pacing_options`, where null means the defaults.
 ///
@@ -45,9 +41,7 @@ const KNOWN_FRAME_PACING_OPTION_FIELDS: mln_frame_pacing_option_fields = MLN_FRA
 ///
 /// `options` is null or points to a readable `mln_frame_pacing_options` of the size it declares,
 /// whose members are valid for the header's use of them.
-unsafe fn read_frame_pacing_options(
-    options: *const mln_frame_pacing_options,
-) -> Result<FramePacingOptions, Error> {
+unsafe fn read_frame_pacing_options(options: *const mln_frame_pacing_options) -> Result<FramePacingOptions, Error> {
     if options.is_null() {
         return Ok(FramePacingOptions::default());
     }
@@ -55,54 +49,34 @@ unsafe fn read_frame_pacing_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_FRAME_PACING_OPTION_FIELDS,
-        "mln_frame_pacing_options.fields",
-    )?;
+    let fields =
+        Fields::new(unsafe { (*options).fields }, KNOWN_FRAME_PACING_OPTION_FIELDS, "mln_frame_pacing_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let maximum_frames_per_second = unsafe {
-        fields
-            .read(
-                MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND,
-                &raw const (*options).maximum_frames_per_second,
-            )
+        fields.read(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, &raw const (*options).maximum_frames_per_second)
     };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let view = unsafe {
-        fields.read(MLN_FRAME_PACING_OPTION_VIEW, &raw const (*options).view)
-    };
+    let view = unsafe { fields.read(MLN_FRAME_PACING_OPTION_VIEW, &raw const (*options).view) };
     Ok(FramePacingOptions {
         maximum_frames_per_second,
-        view: view
-            .map(|value| abi::native_pointer(value, "mln_frame_pacing_options.view"))
-            .transpose()?,
+        view: view.map(|value| abi::native_pointer(value, "mln_frame_pacing_options.view")).transpose()?,
     })
 }
 
 /// Decodes a caller's `mln_frame_demand`.
 fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
     let flags = FrameDemandFlags::from_bits(value.flags, "mln_frame_demand.flags")?;
-    Ok(FrameDemand {
-        flags,
-        token: value.token,
-    })
+    Ok(FrameDemand { flags, token: value.token })
 }
 
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
-    LogicalExtent {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-    }
+    LogicalExtent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Encodes a `mln_render_abandon_result` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_abandon_result(
-    value: RenderAbandonResult,
-) -> mln_render_abandon_result {
+fn encode_render_abandon_result(value: RenderAbandonResult) -> mln_render_abandon_result {
     mln_render_abandon_result {
         size: 0,
         disposition: value.disposition.value(),
@@ -112,9 +86,7 @@ fn encode_render_abandon_result(
 
 /// Encodes a `mln_render_session_capabilities` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_session_capabilities(
-    value: RenderSessionCapabilities,
-) -> mln_render_session_capabilities {
+fn encode_render_session_capabilities(value: RenderSessionCapabilities) -> mln_render_session_capabilities {
     mln_render_session_capabilities {
         size: 0,
         driver: value.driver.value(),
@@ -128,9 +100,7 @@ fn encode_render_session_capabilities(
 
 /// Encodes a `mln_render_session_snapshot` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_session_snapshot(
-    value: RenderSessionSnapshot,
-) -> mln_render_session_snapshot {
+fn encode_render_session_snapshot(value: RenderSessionSnapshot) -> mln_render_session_snapshot {
     mln_render_session_snapshot {
         size: 0,
         state: value.state.value(),
@@ -138,11 +108,7 @@ fn encode_render_session_snapshot(
         generation: value.generation,
         frame_generation: value.frame_generation,
         acquired_frame_count: value.acquired_frame_count,
-        failure: if let Some(value) = value.failure {
-            error::status(value)
-        } else {
-            MLN_STATUS_OK
-        },
+        failure: if let Some(value) = value.failure { error::status(value) } else { MLN_STATUS_OK },
         has_target: value.has_target,
     }
 }
@@ -153,11 +119,7 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
     mln_render_frame_result {
         size: 0,
         fields: if value.view.is_some() { MLN_RENDER_FRAME_RESULT_VIEW } else { 0 }
-            | if value.frame_projection.is_some() {
-                MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION
-            } else {
-                0
-            },
+            | if value.frame_projection.is_some() { MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION } else { 0 },
         disposition: value.disposition.value(),
         token: value.token,
         map_update_generation: value.map_update_generation,
@@ -167,18 +129,14 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
         view: if let Some(value) = value.view {
             encode_map_view(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         frame_projection: if let Some(value) = value.frame_projection {
             encode_frame_projection(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         mode: value.mode.value(),
     }
@@ -186,30 +144,18 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
 
 /// Encodes a `mln_map_update` for the caller.
 fn encode_map_update(value: MapUpdate) -> mln_map_update {
-    mln_map_update {
-        generation: value.generation,
-        render_update_generation: value.render_update_generation,
-    }
+    mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
 /// writes it.
 fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
-    mln_gpu_sync {
-        size: 0,
-        kind: value.kind.value(),
-        handle: value.handle,
-        value: value.value,
-    }
+    mln_gpu_sync { size: 0, kind: value.kind.value(), handle: value.handle, value: value.value }
 }
 
 /// Encodes a `mln_logical_extent` for the caller.
 fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
-    mln_logical_extent {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-    }
+    mln_logical_extent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Encodes a `mln_map_view` for the caller.
@@ -251,11 +197,7 @@ fn encode_camera(value: Camera) -> mln_camera {
 
 /// Encodes a `mln_projection_mode` for the caller.
 fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
-    mln_projection_mode {
-        axonometric: value.axonometric,
-        x_skew: value.x_skew,
-        y_skew: value.y_skew,
-    }
+    mln_projection_mode { axonometric: value.axonometric, x_skew: value.x_skew, y_skew: value.y_skew }
 }
 
 /// Encodes a `mln_map_viewport` for the caller.
@@ -270,52 +212,28 @@ fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
 }
 
 /// Encodes a `mln_projection_definition` for the caller.
-fn encode_projection_definition(
-    value: ProjectionDefinition,
-) -> mln_projection_definition {
-    mln_projection_definition {
-        from: value.from.value(),
-        to: value.to.value(),
-        transition: value.transition,
-    }
+fn encode_projection_definition(value: ProjectionDefinition) -> mln_projection_definition {
+    mln_projection_definition { from: value.from.value(), to: value.to.value(), transition: value.transition }
 }
 
 /// Encodes a `mln_mat4` for the caller.
 fn encode_mat4(value: Mat4) -> mln_mat4 {
-    mln_mat4 {
-        x: encode_vec4(value.x),
-        y: encode_vec4(value.y),
-        z: encode_vec4(value.z),
-        w: encode_vec4(value.w),
-    }
+    mln_mat4 { x: encode_vec4(value.x), y: encode_vec4(value.y), z: encode_vec4(value.z), w: encode_vec4(value.w) }
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
-    mln_lat_lng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
 fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
-    mln_edge_insets {
-        top: value.top,
-        left: value.left,
-        bottom: value.bottom,
-        right: value.right,
-    }
+    mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Encodes a `mln_vec4` for the caller.
 fn encode_vec4(value: Vec4) -> mln_vec4 {
-    mln_vec4 {
-        x: value.x,
-        y: value.y,
-        z: value.z,
-        w: value.w,
-    }
+    mln_vec4 { x: value.x, y: value.y, z: value.z, w: value.w }
 }
 
 /// Detaches the session from its map and frees its graphics objects.
@@ -338,11 +256,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_detach(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.detach()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -373,15 +287,11 @@ pub(crate) unsafe extern "C" fn mln_render_session_release(
         let released = object.release()?;
         // A dispose on another thread may have retired the handle since.
         let entry = handles::remove::<RenderSession>(session).ok();
-        completion::forward(
-            released,
-            Some(pending.accept()),
-            move |result| {
-                // The entry lives until the completion runs.
-                drop(entry);
-                result.map_err(Error::from)
-            },
-        );
+        completion::forward(released, Some(pending.accept()), move |result| {
+            // The entry lives until the completion runs.
+            drop(entry);
+            result.map_err(Error::from)
+        });
         Ok(())
     })
 }
@@ -461,12 +371,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
         let session = handles::resolve::<RenderSession>(session)?;
         let capabilities = session.get_capabilities()?;
         // SAFETY: the caller's contract.
-        unsafe {
-            abi::write_sized(
-                out_capabilities,
-                &encode_render_session_capabilities(capabilities),
-            )
-        }?;
+        unsafe { abi::write_sized(out_capabilities, &encode_render_session_capabilities(capabilities)) }?;
         Ok(())
     })
 }
@@ -488,9 +393,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_snapshot(
         let session = handles::resolve::<RenderSession>(session)?;
         let snapshot = session.get_snapshot()?;
         // SAFETY: the caller's contract.
-        unsafe {
-            abi::write_sized(out_snapshot, &encode_render_session_snapshot(snapshot))
-        }?;
+        unsafe { abi::write_sized(out_snapshot, &encode_render_session_snapshot(snapshot)) }?;
         Ok(())
     })
 }
@@ -513,23 +416,12 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_failure(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        buffer::check_text_output(
-            out_text,
-            text_capacity,
-            out_text_length,
-            ("out_text", "out_text_length"),
-        )?;
+        buffer::check_text_output(out_text, text_capacity, out_text_length, ("out_text", "out_text_length"))?;
         let session = handles::resolve::<RenderSession>(session)?;
         let text = session.get_failure()?;
         // SAFETY: the caller's contract.
         unsafe {
-            buffer::write_text(
-                &text,
-                out_text,
-                text_capacity,
-                out_text_length,
-                ("out_text", "out_text_length"),
-            )
+            buffer::write_text(&text, out_text, text_capacity, out_text_length, ("out_text", "out_text_length"))
         }?;
         Ok(())
     })
@@ -635,24 +527,18 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_results) }?;
-        let (object, lease) = handles::resolve_lending::<
-            RenderSession,
-        >(
+        let (object, lease) = handles::resolve_lending::<RenderSession>(
             session,
             handles::Access::default(),
             "mln_render_session_drain_frame_results",
         )?;
         let results = object.drain_frame_results()?;
         let (encoded, memory) = lend::encode(|memory| {
-            let (items, count) = memory
-                .list(
-                    results,
-                    |value, _| {
-                        let mut encoded = encode_render_frame_result(value);
-                        encoded.size = size_of::<mln_render_frame_result>() as u32;
-                        encoded
-                    },
-                );
+            let (items, count) = memory.list(results, |value, _| {
+                let mut encoded = encode_render_frame_result(value);
+                encoded.size = size_of::<mln_render_frame_result>() as u32;
+                encoded
+            });
             mln_render_frame_result_list {
                 size: 0,
                 item_size: size_of::<mln_render_frame_result>() as u32,
@@ -692,18 +578,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_resize(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let started = session.resize(extent)?;
-        completion::forward(
-            started,
-            pending.map(PendingCompletion::accept),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| encode_map_update(value),
-                    ))
-            },
-        );
+        completion::forward(started, pending.map(PendingCompletion::accept), |result| {
+            result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
+        });
         Ok(())
     })
 }
@@ -744,22 +621,15 @@ pub(crate) unsafe extern "C" fn mln_render_session_release_target(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.release_target()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::optional(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_gpu_sync(value);
-                            encoded.size = size_of::<mln_gpu_sync>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::optional(value, |value, _| {
+                    let mut encoded = encode_gpu_sync(value);
+                    encoded.size = size_of::<mln_gpu_sync>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -783,11 +653,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_barrier(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.barrier()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -808,11 +674,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_reduce_memory_use(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.reduce_memory_use()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -834,11 +696,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_clear_data(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.clear_data()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }
@@ -859,11 +717,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_dump_debug_logs(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = session.dump_debug_logs()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| result.map_err(Error::from),
-        );
+        completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
 }

@@ -16,10 +16,7 @@ pub(crate) fn runtime_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value` as an instance of `RuntimeInfo`.
-pub(crate) fn encode_runtime_info(
-    py: Python<'_>,
-    value: api::runtime::RuntimeInfo,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_runtime_info(py: Python<'_>, value: api::runtime::RuntimeInfo) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.map_count)?,
         runtime::value::encode_optional(py, value.cache_path, runtime::value::encode)?,
@@ -35,14 +32,8 @@ pub(crate) fn region_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// `value` as an instance of `Region`.
-pub(crate) fn encode_region(
-    py: Python<'_>,
-    value: api::runtime::Region,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.id)?,
-        runtime::value::encode(py, value.name)?,
-    ];
+pub(crate) fn encode_region(py: Python<'_>, value: api::runtime::Region) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.id)?, runtime::value::encode(py, value.name)?];
     region_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -53,10 +44,7 @@ pub(crate) fn region_batch_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value` as an instance of `RegionBatch`.
-pub(crate) fn encode_region_batch(
-    py: Python<'_>,
-    value: api::runtime::RegionBatch,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_region_batch(py: Python<'_>, value: api::runtime::RegionBatch) -> PyResult<Bound<'_, PyAny>> {
     let fields = [runtime::value::encode_list(py, value.regions, encode_region)?];
     region_batch_class(py)?.call1(PyTuple::new(py, fields)?)
 }
@@ -68,10 +56,7 @@ pub(crate) fn zoom_levels_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 }
 
 /// `value`, an instance of `ZoomLevels`.
-pub(crate) fn decode_zoom_levels(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::ZoomLevels> {
+pub(crate) fn decode_zoom_levels(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::ZoomLevels> {
     runtime::value::instance(value, zoom_levels_class(value.py())?, name)?;
     let decoded = api::runtime::ZoomLevels {
         levels: runtime::value::list(
@@ -80,28 +65,14 @@ pub(crate) fn decode_zoom_levels(
             runtime::value::extract,
         )?,
     };
-    runtime::value::fits_capacity(
-        decoded.levels.len(),
-        api::runtime::MAX_ZOOM_LEVELS,
-        name.field("levels"),
-    )?;
+    runtime::value::fits_capacity(decoded.levels.len(), api::runtime::MAX_ZOOM_LEVELS, name.field("levels"))?;
     Ok(decoded)
 }
 
 /// `value` as an instance of `ZoomLevels`.
-pub(crate) fn encode_zoom_levels(
-    py: Python<'_>,
-    value: api::runtime::ZoomLevels,
-) -> PyResult<Bound<'_, PyAny>> {
-    runtime::value::within_capacity(
-        py,
-        value.levels.len(),
-        api::runtime::MAX_ZOOM_LEVELS,
-        "ZoomLevels.levels",
-    )?;
-    let fields = [
-        runtime::value::encode_list(py, value.levels, runtime::value::encode)?,
-    ];
+pub(crate) fn encode_zoom_levels(py: Python<'_>, value: api::runtime::ZoomLevels) -> PyResult<Bound<'_, PyAny>> {
+    runtime::value::within_capacity(py, value.levels.len(), api::runtime::MAX_ZOOM_LEVELS, "ZoomLevels.levels")?;
+    let fields = [runtime::value::encode_list(py, value.levels, runtime::value::encode)?];
     zoom_levels_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -113,38 +84,21 @@ pub(crate) struct PyRegistry(runtime::object::Handle<api::runtime::Registry>);
 static REGISTRY_OBJECTS: runtime::object::Identity<api::runtime::Registry> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `Registry` that holds it, or a new one.
-pub(crate) fn encode_registry(
-    py: Python<'_>,
-    object: api::runtime::Registry,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = REGISTRY_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyRegistry(runtime::object::Handle::new(object, "registry")),
-        )?;
+pub(crate) fn encode_registry(py: Python<'_>, object: api::runtime::Registry) -> PyResult<Bound<'_, PyAny>> {
+    let python =
+        REGISTRY_OBJECTS.wrap(py, object, |object| PyRegistry(runtime::object::Handle::new(object, "registry")))?;
     Ok(python.into_any())
 }
 
 /// The registry that `value`, a `Registry`, holds.
-pub(crate) fn decode_registry(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::Registry> {
-    let python = value
-        .cast::<PyRegistry>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
+pub(crate) fn decode_registry(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::Registry> {
+    let python = value.cast::<PyRegistry>().map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
     python.get().0.get(value.py())
 }
 
 /// The registry that `value`, a `Registry`, holds, which the call consumes.
-pub(crate) fn take_registry(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::Registry> {
-    let python = value
-        .cast::<PyRegistry>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
+pub(crate) fn take_registry(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::Registry> {
+    let python = value.cast::<PyRegistry>().map_err(|_| runtime::value::type_error(value, name, "a Registry"))?;
     python.get().0.take(value.py())
 }
 
@@ -172,26 +126,16 @@ impl PyRegistry {
 
 /// A view of a runtime's cache database, which stays open while the view lives.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "CacheView")]
-#[expect(
-    dead_code,
-    reason = "no method or argument of the surface reads the object yet"
-)]
+#[expect(dead_code, reason = "no method or argument of the surface reads the object yet")]
 pub(crate) struct PyCacheView(runtime::object::Handle<api::runtime::CacheView>);
 
 /// The Python object of each cache view.
 static CACHE_VIEW_OBJECTS: runtime::object::Identity<api::runtime::CacheView> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `CacheView` that holds it, or a new one.
-pub(crate) fn encode_cache_view(
-    py: Python<'_>,
-    object: api::runtime::CacheView,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_cache_view(py: Python<'_>, object: api::runtime::CacheView) -> PyResult<Bound<'_, PyAny>> {
     let python = CACHE_VIEW_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyCacheView(runtime::object::Handle::new(object, "cache view")),
-        )?;
+        .wrap(py, object, |object| PyCacheView(runtime::object::Handle::new(object, "cache view")))?;
     Ok(python.into_any())
 }
 
@@ -207,38 +151,21 @@ pub(crate) struct PyRuntime(runtime::object::Handle<api::runtime::Runtime>);
 static RUNTIME_OBJECTS: runtime::object::Identity<api::runtime::Runtime> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `Runtime` that holds it, or a new one.
-pub(crate) fn encode_runtime(
-    py: Python<'_>,
-    object: api::runtime::Runtime,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = RUNTIME_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyRuntime(runtime::object::Handle::new(object, "runtime")),
-        )?;
+pub(crate) fn encode_runtime(py: Python<'_>, object: api::runtime::Runtime) -> PyResult<Bound<'_, PyAny>> {
+    let python =
+        RUNTIME_OBJECTS.wrap(py, object, |object| PyRuntime(runtime::object::Handle::new(object, "runtime")))?;
     Ok(python.into_any())
 }
 
 /// The runtime that `value`, a `Runtime`, holds.
-pub(crate) fn decode_runtime(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::Runtime> {
-    let python = value
-        .cast::<PyRuntime>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Runtime"))?;
+pub(crate) fn decode_runtime(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::Runtime> {
+    let python = value.cast::<PyRuntime>().map_err(|_| runtime::value::type_error(value, name, "a Runtime"))?;
     python.get().0.get(value.py())
 }
 
 /// The runtime that `value`, a `Runtime`, holds, which the call consumes.
-pub(crate) fn take_runtime(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::Runtime> {
-    let python = value
-        .cast::<PyRuntime>()
-        .map_err(|_| runtime::value::type_error(value, name, "a Runtime"))?;
+pub(crate) fn take_runtime(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::Runtime> {
+    let python = value.cast::<PyRuntime>().map_err(|_| runtime::value::type_error(value, name, "a Runtime"))?;
     python.get().0.take(value.py())
 }
 
@@ -265,54 +192,27 @@ impl PyRuntime {
         statuses: Option<&Bound<'py, PyAny>>,
         stretch_x: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
-        let cache_path = runtime::value::optional_arg(
-            cache_path,
-            |value| runtime::value::text(value, Name::Arg("cache_path")),
-        )?;
-        let registry = runtime::value::optional_arg(
-            registry,
-            |value| decode_registry(value, Name::Arg("registry")),
-        )?;
-        let maximum_cache_size = runtime::value::optional_arg(
-            maximum_cache_size,
-            |value| runtime::value::extract(value, Name::Arg("maximum_cache_size")),
-        )?;
+        let cache_path =
+            runtime::value::optional_arg(cache_path, |value| runtime::value::text(value, Name::Arg("cache_path")))?;
+        let registry = runtime::value::optional_arg(registry, |value| decode_registry(value, Name::Arg("registry")))?;
+        let maximum_cache_size = runtime::value::optional_arg(maximum_cache_size, |value| {
+            runtime::value::extract(value, Name::Arg("maximum_cache_size"))
+        })?;
         let tags = tags
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("tags"),
-                runtime::value::text,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("tags"), runtime::value::text))
             .transpose()
             .map(Option::unwrap_or_default)?;
         let statuses = statuses
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("statuses"),
-                runtime::value::extract,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("statuses"), runtime::value::extract))
             .transpose()
             .map(Option::unwrap_or_default)?;
         let stretch_x = stretch_x
-            .map(|value| runtime::value::list(
-                value,
-                Name::Arg("stretch_x"),
-                runtime::value::extract,
-            ))
+            .map(|value| runtime::value::list(value, Name::Arg("stretch_x"), runtime::value::extract))
             .transpose()
             .map(Option::unwrap_or_default)?;
-        let param_options = api::runtime::RuntimeOptions {
-            cache_path,
-            registry,
-            maximum_cache_size,
-            tags,
-            statuses,
-            stretch_x,
-        };
-        let created = runtime::call(
-            py,
-            move || api::runtime::Runtime::new(param_options),
-        )?;
+        let param_options =
+            api::runtime::RuntimeOptions { cache_path, registry, maximum_cache_size, tags, statuses, stretch_x };
+        let created = runtime::call(py, move || api::runtime::Runtime::new(param_options))?;
         Ok(Self(runtime::object::Handle::new(created, "runtime")))
     }
 
@@ -359,16 +259,10 @@ impl PyRuntime {
     /// :raises ~mln.errors.UnsupportedError: when the runtime has no :class:`cache_path
     ///     <mln.runtime.Runtime>`.
     #[pyo3(signature = (operation))]
-    async fn run_cache_database_operation(
-        &self,
-        operation: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn run_cache_database_operation(&self, operation: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let operation = operation.bind(py);
-            let operation = runtime::value::enumeration(
-                operation,
-                Name::Arg("operation"),
-            )?;
+            let operation = runtime::value::enumeration(operation, Name::Arg("operation"))?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.run_cache_database_operation(operation))
         })?;
@@ -420,11 +314,7 @@ impl PyRuntime {
 
     /// Replaces the runtime's cache database with a :attr:`~mln.runtime.RuntimeInfo.snapshot`.
     #[pyo3(signature = (snapshot))]
-    fn restore<'py>(
-        &self,
-        py: Python<'py>,
-        snapshot: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn restore<'py>(&self, py: Python<'py>, snapshot: &Bound<'py, PyAny>) -> PyResult<()> {
         let snapshot = runtime::value::lent_bytes(snapshot, Name::Arg("snapshot"))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.restore(&snapshot))
@@ -432,12 +322,7 @@ impl PyRuntime {
 
     /// Names the runtime in its log messages, and shares ``registry``'s plugins.
     #[pyo3(signature = (label, registry))]
-    fn set_label<'py>(
-        &self,
-        py: Python<'py>,
-        label: &Bound<'py, PyAny>,
-        registry: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_label<'py>(&self, py: Python<'py>, label: &Bound<'py, PyAny>, registry: &Bound<'py, PyAny>) -> PyResult<()> {
         let label = runtime::value::lent_text(label, Name::Arg("label"))?;
         let registry = decode_registry(registry, Name::Arg("registry"))?;
         let object = self.0.get(py)?;
@@ -450,11 +335,7 @@ impl PyRuntime {
     ///
     /// :param other: The call consumes it: a later call on it raises :class:`~mln.errors.StateError`.
     #[pyo3(signature = (other))]
-    fn merge_into<'py>(
-        &self,
-        py: Python<'py>,
-        other: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn merge_into<'py>(&self, py: Python<'py>, other: &Bound<'py, PyAny>) -> PyResult<()> {
         let other = take_runtime(other, Name::Arg("other"))?;
         let object = self.0.take(py)?;
         runtime::call(py, move || object.merge_into(other))
@@ -473,30 +354,16 @@ impl PyRuntime {
     /// :param registry: The call consumes it: a later call on it raises
     ///     :class:`~mln.errors.StateError`.
     #[pyo3(signature = (*, registry = None))]
-    fn take<'py>(
-        &self,
-        py: Python<'py>,
-        registry: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<()> {
-        let registry = runtime::value::optional_arg(
-            registry,
-            |value| take_registry(value, Name::Arg("registry")),
-        )?;
+    fn take<'py>(&self, py: Python<'py>, registry: Option<&Bound<'py, PyAny>>) -> PyResult<()> {
+        let registry = runtime::value::optional_arg(registry, |value| take_registry(value, Name::Arg("registry")))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.take(registry))
     }
 
     /// Creates a map on ``surface``, a union of another module.
     #[pyo3(signature = (surface))]
-    fn create_map<'py>(
-        &self,
-        py: Python<'py>,
-        surface: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
-        let surface = crate::generated::values::decode_surface(
-            surface,
-            Name::Arg("surface"),
-        )?;
+    fn create_map<'py>(&self, py: Python<'py>, surface: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let surface = crate::generated::values::decode_surface(surface, Name::Arg("surface"))?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.create_map(surface))?;
         crate::generated::values::encode_map(py, result)
@@ -507,15 +374,9 @@ impl PyRuntime {
     /// :param rules: The hosts that requests may go to, which decide for a ``RequestFilter`` where a
     ///     host's own code can't.
     #[pyo3(signature = (rules))]
-    fn set_request_filter<'py>(
-        &self,
-        py: Python<'py>,
-        rules: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_request_filter<'py>(&self, py: Python<'py>, rules: &Bound<'py, PyAny>) -> PyResult<()> {
         let rules = decode_request_rules(rules, Name::Arg("rules"))?;
-        let param_handler = api::runtime::RequestHandler {
-            callback: Box::new(rules),
-        };
+        let param_handler = api::runtime::RequestHandler { callback: Box::new(rules) };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_request_filter(param_handler))
     }
@@ -536,14 +397,9 @@ impl PyRuntime {
     ) -> PyResult<Bound<'py, PyAny>> {
         let services = runtime::value::extract(services, Name::Arg("services"))?;
         let rules = decode_request_rules(rules, Name::Arg("rules"))?;
-        let param_handler = api::runtime::RequestHandler {
-            callback: Box::new(rules),
-        };
+        let param_handler = api::runtime::RequestHandler { callback: Box::new(rules) };
         let object = self.0.get(py)?;
-        let result = runtime::call(
-            py,
-            move || object.create_work(services, param_handler),
-        )?;
+        let result = runtime::call(py, move || object.create_work(services, param_handler))?;
         encode_host_work(py, result)
     }
 
@@ -552,15 +408,9 @@ impl PyRuntime {
     /// :param rules: The headers that every request gets, which decide for a :meth:`HeaderSource
     ///     <mln.runtime.Runtime.set_header_source>` where a host's own code can't.
     #[pyo3(signature = (rules))]
-    fn set_header_source<'py>(
-        &self,
-        py: Python<'py>,
-        rules: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_header_source<'py>(&self, py: Python<'py>, rules: &Bound<'py, PyAny>) -> PyResult<()> {
         let rules = decode_header_rules(rules, Name::Arg("rules"))?;
-        let param_source = api::runtime::HeaderSourcing {
-            callback: Box::new(rules),
-        };
+        let param_source = api::runtime::HeaderSourcing { callback: Box::new(rules) };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_header_source(param_source))
     }
@@ -569,19 +419,9 @@ impl PyRuntime {
     ///
     /// :param limit: The most tiles to prefetch.
     #[pyo3(signature = (*, limit = None))]
-    fn prefetch<'py>(
-        &self,
-        py: Python<'py>,
-        limit: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<()> {
-        let limit = runtime::value::optional_arg(
-            limit,
-            |value| runtime::value::extract(value, Name::Arg("limit")),
-        )?;
-        let param_options = api::runtime::PrefetchOptions {
-            limit,
-            picker: None,
-        };
+    fn prefetch<'py>(&self, py: Python<'py>, limit: Option<&Bound<'py, PyAny>>) -> PyResult<()> {
+        let limit = runtime::value::optional_arg(limit, |value| runtime::value::extract(value, Name::Arg("limit")))?;
+        let param_options = api::runtime::PrefetchOptions { limit, picker: None };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.prefetch(param_options))
     }
@@ -599,14 +439,9 @@ impl PyRuntime {
         interval: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
         let wake = runtime::wake::decode(wake, Name::Arg("wake"))?;
-        let interval = runtime::value::optional_arg(
-            interval,
-            |value| runtime::value::extract(value, Name::Arg("interval")),
-        )?;
-        let param_options = api::runtime::WatchOptions {
-            wake,
-            interval,
-        };
+        let interval =
+            runtime::value::optional_arg(interval, |value| runtime::value::extract(value, Name::Arg("interval")))?;
+        let param_options = api::runtime::WatchOptions { wake, interval };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.watch(param_options))
     }
@@ -617,15 +452,9 @@ impl PyRuntime {
     ///     <mln.runtime.Runtime.set_url_rewriter>` where a host's own code can't: the first rule whose
     ///     prefix a URL starts with adds its parameters, and a URL that no rule matches keeps its URL.
     #[pyo3(signature = (rules))]
-    fn set_url_rewriter<'py>(
-        &self,
-        py: Python<'py>,
-        rules: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_url_rewriter<'py>(&self, py: Python<'py>, rules: &Bound<'py, PyAny>) -> PyResult<()> {
         let rules = decode_rewrite_rules(rules, Name::Arg("rules"))?;
-        let param_rewriting = api::runtime::UrlRewriting {
-            callback: Box::new(rules),
-        };
+        let param_rewriting = api::runtime::UrlRewriting { callback: Box::new(rules) };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_url_rewriter(param_rewriting))
     }
@@ -639,20 +468,11 @@ impl PyRuntime {
     /// :attr:`~mln.Stream.dropped`.
     #[pyo3(signature = ())]
     fn requests<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let (sender, stream) = runtime::stream::channel(
-            16,
-            runtime::stream::Overflow::DropNewest,
-        );
-        let param_questioner = api::runtime::RequestQuestioner {
-            callback: Some(Box::new(RequestCallbackStream(sender))),
-        };
+        let (sender, stream) = runtime::stream::channel(16, runtime::stream::Overflow::DropNewest);
+        let param_questioner =
+            api::runtime::RequestQuestioner { callback: Some(Box::new(RequestCallbackStream(sender))) };
         let object = self.0.get(py)?;
-        runtime::call(
-            py,
-            move || runtime::stream::register(|| {
-                object.set_request_callback(param_questioner)
-            }),
-        )?;
+        runtime::call(py, move || runtime::stream::register(|| object.set_request_callback(param_questioner)))?;
         Ok(Bound::new(py, stream)?.into_any())
     }
 
@@ -671,19 +491,12 @@ impl PyRuntime {
     /// :class:`~mln.errors.StreamOverflowError` once you have the items that wait, which ends it.
     #[pyo3(signature = ())]
     fn events<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let (sender, stream) = runtime::stream::channel(
-            64,
-            runtime::stream::Overflow::Fail,
-        );
-        let param_handler = api::runtime::RuntimeEventHandler {
-            callback: Box::new(RuntimeEventCallbackStream(sender)),
-        };
+        let (sender, stream) = runtime::stream::channel(64, runtime::stream::Overflow::Fail);
+        let param_handler =
+            api::runtime::RuntimeEventHandler { callback: Box::new(RuntimeEventCallbackStream(sender)) };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        let sent = runtime::call(
-            py,
-            move || runtime::stream::register(|| object.set_event_handler(param_handler)),
-        )?;
+        let sent = runtime::call(py, move || runtime::stream::register(|| object.set_event_handler(param_handler)))?;
         let stream = stream.registered_by(sent);
         let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
         Ok(Bound::new(py, stream)?.into_any())
@@ -705,11 +518,7 @@ impl PyRuntime {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     #[pyo3(signature = (bytes))]
-    fn set_cache_limit<'py>(
-        &self,
-        py: Python<'py>,
-        bytes: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn set_cache_limit<'py>(&self, py: Python<'py>, bytes: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let bytes = runtime::value::extract(bytes, Name::Arg("bytes"))?;
         let object = self.0.get(py)?;
         let started = runtime::call(py, move || object.set_cache_limit(bytes))?;
@@ -786,11 +595,7 @@ impl PyRuntime {
 
     /// Downloads ``levels`` from now on.
     #[pyo3(signature = (levels))]
-    fn download_zoom_levels<'py>(
-        &self,
-        py: Python<'py>,
-        levels: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn download_zoom_levels<'py>(&self, py: Python<'py>, levels: &Bound<'py, PyAny>) -> PyResult<()> {
         let levels = decode_zoom_levels(levels, Name::Arg("levels"))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.download_zoom_levels(levels))
@@ -798,11 +603,7 @@ impl PyRuntime {
 
     /// The size of each region of ``ids`` in the cache database, in bytes.
     #[pyo3(signature = (ids))]
-    fn measure_regions<'py>(
-        &self,
-        py: Python<'py>,
-        ids: &Bound<'py, PyAny>,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    fn measure_regions<'py>(&self, py: Python<'py>, ids: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         let ids = runtime::value::list(ids, Name::Arg("ids"), runtime::value::extract)?;
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.measure_regions(&ids))?;
@@ -825,22 +626,14 @@ impl PyRuntime {
 
     /// Sets the least :class:`severity <mln.log.LogSeverity>` that the runtime's maps log.
     #[pyo3(signature = (severity))]
-    fn set_log_severity<'py>(
-        &self,
-        py: Python<'py>,
-        severity: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
+    fn set_log_severity<'py>(&self, py: Python<'py>, severity: &Bound<'py, PyAny>) -> PyResult<()> {
         let severity = runtime::value::enumeration(severity, Name::Arg("severity"))?;
         let object = self.0.get(py)?;
         runtime::call(py, move || object.set_log_severity(severity))
     }
 
     /// Returns the runtime.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Python awaits `__aenter__`"
-    )]
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
     async fn __aenter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -848,12 +641,7 @@ impl PyRuntime {
     /// Releases the runtime, as `release` does, unless it was released already. When the
     /// block raised, a release that fails disposes of the runtime instead, so that the
     /// block's exception propagates.
-    async fn __aexit__(
-        &self,
-        _exc_type: Py<PyAny>,
-        exc: Py<PyAny>,
-        _traceback: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
@@ -877,10 +665,7 @@ pub(crate) fn request_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `RequestRules`.
-pub(crate) fn decode_request_rules(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::RequestRules> {
+pub(crate) fn decode_request_rules(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::RequestRules> {
     runtime::value::instance(value, request_rules_class(value.py())?, name)?;
     Ok(api::runtime::RequestRules {
         allowed_hosts: runtime::value::list(
@@ -898,20 +683,11 @@ pub(crate) fn request_header_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
 }
 
 /// `value`, an instance of `RequestHeader`.
-pub(crate) fn decode_request_header(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::RequestHeader> {
+pub(crate) fn decode_request_header(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::RequestHeader> {
     runtime::value::instance(value, request_header_class(value.py())?, name)?;
     Ok(api::runtime::RequestHeader {
-        name: runtime::value::text(
-            &runtime::value::field(value, "name")?,
-            name.field("name"),
-        )?,
-        value: runtime::value::text(
-            &runtime::value::field(value, "value")?,
-            name.field("value"),
-        )?,
+        name: runtime::value::text(&runtime::value::field(value, "name")?, name.field("name"))?,
+        value: runtime::value::text(&runtime::value::field(value, "value")?, name.field("value"))?,
     })
 }
 
@@ -922,10 +698,7 @@ pub(crate) fn header_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `HeaderRules`.
-pub(crate) fn decode_header_rules(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::HeaderRules> {
+pub(crate) fn decode_header_rules(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::HeaderRules> {
     runtime::value::instance(value, header_rules_class(value.py())?, name)?;
     Ok(api::runtime::HeaderRules {
         headers: runtime::value::list(
@@ -949,14 +722,8 @@ pub(crate) fn decode_query_parameter(
 ) -> PyResult<api::runtime::QueryParameter> {
     runtime::value::instance(value, query_parameter_class(value.py())?, name)?;
     Ok(api::runtime::QueryParameter {
-        name: runtime::value::text(
-            &runtime::value::field(value, "name")?,
-            name.field("name"),
-        )?,
-        value: runtime::value::text(
-            &runtime::value::field(value, "value")?,
-            name.field("value"),
-        )?,
+        name: runtime::value::text(&runtime::value::field(value, "name")?, name.field("name"))?,
+        value: runtime::value::text(&runtime::value::field(value, "value")?, name.field("value"))?,
     })
 }
 
@@ -967,16 +734,10 @@ pub(crate) fn rewrite_rule_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value`, an instance of `RewriteRule`.
-pub(crate) fn decode_rewrite_rule(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::RewriteRule> {
+pub(crate) fn decode_rewrite_rule(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::RewriteRule> {
     runtime::value::instance(value, rewrite_rule_class(value.py())?, name)?;
     Ok(api::runtime::RewriteRule {
-        prefix: runtime::value::text(
-            &runtime::value::field(value, "prefix")?,
-            name.field("prefix"),
-        )?,
+        prefix: runtime::value::text(&runtime::value::field(value, "prefix")?, name.field("prefix"))?,
         parameters: runtime::value::list(
             &runtime::value::field(value, "parameters")?,
             name.field("parameters"),
@@ -992,31 +753,21 @@ pub(crate) fn rewrite_rules_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value`, an instance of `RewriteRules`.
-pub(crate) fn decode_rewrite_rules(
-    value: &Bound<'_, PyAny>,
-    name: Name<'_>,
-) -> PyResult<api::runtime::RewriteRules> {
+pub(crate) fn decode_rewrite_rules(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::runtime::RewriteRules> {
     runtime::value::instance(value, rewrite_rules_class(value.py())?, name)?;
     Ok(api::runtime::RewriteRules {
-        rules: runtime::value::list(
-            &runtime::value::field(value, "rules")?,
-            name.field("rules"),
-            decode_rewrite_rule,
-        )?,
+        rules: runtime::value::list(&runtime::value::field(value, "rules")?, name.field("rules"), decode_rewrite_rule)?,
     })
 }
 
 /// A question about a request, which its host answers, or drops for the default answer: the request
 /// goes ahead.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "RequestQuestion")]
-pub(crate) struct PyRequestQuestion(
-    runtime::object::Handle<api::runtime::RequestQuestion>,
-);
+pub(crate) struct PyRequestQuestion(runtime::object::Handle<api::runtime::RequestQuestion>);
 
 /// The Python object of each request question.
-static REQUEST_QUESTION_OBJECTS: runtime::object::Identity<
-    api::runtime::RequestQuestion,
-> = runtime::object::Identity::new();
+static REQUEST_QUESTION_OBJECTS: runtime::object::Identity<api::runtime::RequestQuestion> =
+    runtime::object::Identity::new();
 
 /// The Python object of `object`: the `RequestQuestion` that holds it, or a new one.
 pub(crate) fn encode_request_question(
@@ -1024,13 +775,7 @@ pub(crate) fn encode_request_question(
     object: api::runtime::RequestQuestion,
 ) -> PyResult<Bound<'_, PyAny>> {
     let python = REQUEST_QUESTION_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyRequestQuestion(
-                runtime::object::Handle::new(object, "request question"),
-            ),
-        )?;
+        .wrap(py, object, |object| PyRequestQuestion(runtime::object::Handle::new(object, "request question")))?;
     Ok(python.into_any())
 }
 
@@ -1051,14 +796,8 @@ pub(crate) fn request_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>>
 }
 
 /// `value` as an instance of `RequestInfo`.
-pub(crate) fn encode_request_info(
-    py: Python<'_>,
-    value: api::runtime::RequestInfo,
-) -> PyResult<Bound<'_, PyAny>> {
-    let fields = [
-        runtime::value::encode(py, value.url)?,
-        encode_zoom_levels(py, value.levels)?,
-    ];
+pub(crate) fn encode_request_info(py: Python<'_>, value: api::runtime::RequestInfo) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.url)?, encode_zoom_levels(py, value.levels)?];
     request_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
@@ -1073,15 +812,7 @@ impl api::runtime::RequestCallback for RequestCallbackStream {
         source: &api::runtime::Runtime,
     ) {
         if self.0.is_open() {
-            self.0
-                .send(
-                    api::runtime::RequestAsked {
-                        info,
-                        question,
-                        source: source.clone(),
-                    },
-                    encode_request_asked,
-                );
+            self.0.send(api::runtime::RequestAsked { info, question, source: source.clone() }, encode_request_asked);
         }
     }
 }
@@ -1093,10 +824,7 @@ pub(crate) fn request_asked_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value` as an instance of `RequestAsked`.
-pub(crate) fn encode_request_asked(
-    py: Python<'_>,
-    value: api::runtime::RequestAsked,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_request_asked(py: Python<'_>, value: api::runtime::RequestAsked) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         encode_request_info(py, value.info)?,
         encode_request_question(py, value.question)?,
@@ -1112,10 +840,7 @@ pub(crate) fn runtime_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 }
 
 /// `value` as an instance of `RuntimeEvent`.
-pub(crate) fn encode_runtime_event(
-    py: Python<'_>,
-    value: api::runtime::RuntimeEvent,
-) -> PyResult<Bound<'_, PyAny>> {
+pub(crate) fn encode_runtime_event(py: Python<'_>, value: api::runtime::RuntimeEvent) -> PyResult<Bound<'_, PyAny>> {
     let fields = [
         runtime::value::encode(py, value.region)?,
         runtime::value::encode(py, value.message)?,
@@ -1148,16 +873,9 @@ pub(crate) struct PyHostWork(runtime::object::Handle<api::runtime::HostWork>);
 static HOST_WORK_OBJECTS: runtime::object::Identity<api::runtime::HostWork> = runtime::object::Identity::new();
 
 /// The Python object of `object`: the `HostWork` that holds it, or a new one.
-pub(crate) fn encode_host_work(
-    py: Python<'_>,
-    object: api::runtime::HostWork,
-) -> PyResult<Bound<'_, PyAny>> {
-    let python = HOST_WORK_OBJECTS
-        .wrap(
-            py,
-            object,
-            |object| PyHostWork(runtime::object::Handle::new(object, "host work")),
-        )?;
+pub(crate) fn encode_host_work(py: Python<'_>, object: api::runtime::HostWork) -> PyResult<Bound<'_, PyAny>> {
+    let python =
+        HOST_WORK_OBJECTS.wrap(py, object, |object| PyHostWork(runtime::object::Handle::new(object, "host work")))?;
     Ok(python.into_any())
 }
 
@@ -1198,7 +916,7 @@ impl PyHostWork {
                 Ok(py.None())
             })
         }
-            .await;
+        .await;
         self.0.release();
         settled
     }
@@ -1220,10 +938,7 @@ impl PyHostWork {
     /// It takes the host work while its release is pending, until that release completes.
     #[pyo3(signature = ())]
     fn service<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let access = runtime::object::Access {
-            thread_bound: true,
-            after_release: true,
-        };
+        let access = runtime::object::Access { thread_bound: true, after_release: true };
         let object = self.0.get_as(py, access)?;
         let result = runtime::call(py, move || object.service())?;
         runtime::value::encode(py, result)
@@ -1235,21 +950,14 @@ impl PyHostWork {
     /// released: a call from another thread raises :class:`~mln.errors.WrongThreadError`.
     #[pyo3(signature = ())]
     fn get_service_count<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let access = runtime::object::Access {
-            thread_bound: true,
-            after_release: false,
-        };
+        let access = runtime::object::Access { thread_bound: true, after_release: false };
         let object = self.0.get_as(py, access)?;
         let result = runtime::call(py, move || object.get_service_count())?;
         runtime::value::encode(py, result)
     }
 
     /// Returns the host work.
-    #[expect(
-        clippy::unused_async,
-        clippy::unused_async_trait_impl,
-        reason = "Python awaits `__aenter__`"
-    )]
+    #[expect(clippy::unused_async, clippy::unused_async_trait_impl, reason = "Python awaits `__aenter__`")]
     async fn __aenter__(slf: Py<Self>) -> Py<Self> {
         slf
     }
@@ -1257,12 +965,7 @@ impl PyHostWork {
     /// Releases the host work, as `release` does, unless it was released already. When the
     /// block raised, a release that fails disposes of the host work instead, so that the
     /// block's exception propagates.
-    async fn __aexit__(
-        &self,
-        _exc_type: Py<PyAny>,
-        exc: Py<PyAny>,
-        _traceback: Py<PyAny>,
-    ) -> PyResult<Py<PyAny>> {
+    async fn __aexit__(&self, _exc_type: Py<PyAny>, exc: Py<PyAny>, _traceback: Py<PyAny>) -> PyResult<Py<PyAny>> {
         if !self.0.is_live() {
             return Python::attach(|py| Ok(py.None()));
         }
@@ -1283,13 +986,10 @@ impl PyHostWork {
 #[pyfunction]
 #[pyo3(signature = ())]
 fn reset(py: Python<'_>) -> PyResult<()> {
-    runtime::call(
-        py,
-        move || {
-            api::runtime::reset();
-            Ok(())
-        },
-    )
+    runtime::call(py, move || {
+        api::runtime::reset();
+        Ok(())
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

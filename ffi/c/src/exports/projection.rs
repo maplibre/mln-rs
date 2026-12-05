@@ -3,31 +3,33 @@
 //! `projection.h`: convert between coordinates, screen points, and projected meters.
 
 use mln_ffi_runtime::api::map::{
-    Camera, CameraOptions, EdgeInsets, LatLng, LogicalExtent, Map, MapView, MapViewport,
-    ProjectionDefinition, ProjectionMode, ScreenPoint,
+    Camera, CameraOptions, EdgeInsets, LatLng, LogicalExtent, Map, MapView, MapViewport, ProjectionDefinition,
+    ProjectionMode, ScreenPoint,
 };
 use mln_ffi_runtime::api::projection::{self, MapProjection, ProjectedMeters};
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
-    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FIELD_OF_VIEW,
-    MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL,
-    MLN_CAMERA_OPTION_ZOOM, mln_camera, mln_camera_option_fields, mln_camera_options,
-    mln_diagnostic, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map,
-    mln_map_projection, mln_map_view, mln_map_viewport, mln_projected_meters,
+    MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_CENTER_ALTITUDE,
+    MLN_CAMERA_OPTION_FIELD_OF_VIEW, MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL,
+    MLN_CAMERA_OPTION_ZOOM, mln_camera, mln_camera_option_fields, mln_camera_options, mln_diagnostic, mln_edge_insets,
+    mln_lat_lng, mln_logical_extent, mln_map, mln_map_projection, mln_map_view, mln_map_viewport, mln_projected_meters,
     mln_projection_definition, mln_projection_mode, mln_screen_point, mln_status,
 };
-use crate::handles;
+use crate::{buffer, handles};
 
 /// The bits of `mln_camera_option_fields` that name a field.
 const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER
-    | MLN_CAMERA_OPTION_CENTER_ALTITUDE | MLN_CAMERA_OPTION_PADDING
-    | MLN_CAMERA_OPTION_ANCHOR | MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_BEARING
-    | MLN_CAMERA_OPTION_PITCH | MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FIELD_OF_VIEW;
+    | MLN_CAMERA_OPTION_CENTER_ALTITUDE
+    | MLN_CAMERA_OPTION_PADDING
+    | MLN_CAMERA_OPTION_ANCHOR
+    | MLN_CAMERA_OPTION_ZOOM
+    | MLN_CAMERA_OPTION_BEARING
+    | MLN_CAMERA_OPTION_PITCH
+    | MLN_CAMERA_OPTION_ROLL
+    | MLN_CAMERA_OPTION_FIELD_OF_VIEW;
 
 /// Reads a caller's `mln_camera_options`, where null means the defaults.
 ///
@@ -35,9 +37,7 @@ const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_C
 ///
 /// `options` is null or points to a readable `mln_camera_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_camera_options(
-    options: *const mln_camera_options,
-) -> Result<CameraOptions, Error> {
+unsafe fn read_camera_options(options: *const mln_camera_options) -> Result<CameraOptions, Error> {
     if options.is_null() {
         return Ok(CameraOptions::default());
     }
@@ -45,51 +45,26 @@ unsafe fn read_camera_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_CAMERA_OPTION_FIELDS,
-        "mln_camera_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_CAMERA_OPTION_FIELDS, "mln_camera_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let center = unsafe {
-        fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center)
-    };
+    let center = unsafe { fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let center_altitude = unsafe {
-        fields
-            .read(
-                MLN_CAMERA_OPTION_CENTER_ALTITUDE,
-                &raw const (*options).center_altitude,
-            )
-    };
+    let center_altitude =
+        unsafe { fields.read(MLN_CAMERA_OPTION_CENTER_ALTITUDE, &raw const (*options).center_altitude) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let padding = unsafe {
-        fields.read(MLN_CAMERA_OPTION_PADDING, &raw const (*options).padding)
-    };
+    let padding = unsafe { fields.read(MLN_CAMERA_OPTION_PADDING, &raw const (*options).padding) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let anchor = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ANCHOR, &raw const (*options).anchor)
-    };
+    let anchor = unsafe { fields.read(MLN_CAMERA_OPTION_ANCHOR, &raw const (*options).anchor) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let zoom = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ZOOM, &raw const (*options).zoom)
-    };
+    let zoom = unsafe { fields.read(MLN_CAMERA_OPTION_ZOOM, &raw const (*options).zoom) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let bearing = unsafe {
-        fields.read(MLN_CAMERA_OPTION_BEARING, &raw const (*options).bearing)
-    };
+    let bearing = unsafe { fields.read(MLN_CAMERA_OPTION_BEARING, &raw const (*options).bearing) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let pitch = unsafe {
-        fields.read(MLN_CAMERA_OPTION_PITCH, &raw const (*options).pitch)
-    };
+    let pitch = unsafe { fields.read(MLN_CAMERA_OPTION_PITCH, &raw const (*options).pitch) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let roll = unsafe {
-        fields.read(MLN_CAMERA_OPTION_ROLL, &raw const (*options).roll)
-    };
+    let roll = unsafe { fields.read(MLN_CAMERA_OPTION_ROLL, &raw const (*options).roll) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let field_of_view = unsafe {
-        fields.read(MLN_CAMERA_OPTION_FIELD_OF_VIEW, &raw const (*options).field_of_view)
-    };
+    let field_of_view = unsafe { fields.read(MLN_CAMERA_OPTION_FIELD_OF_VIEW, &raw const (*options).field_of_view) };
     Ok(CameraOptions {
         center: center.map(decode_lat_lng),
         center_altitude,
@@ -118,26 +93,17 @@ fn decode_map_view(value: mln_map_view) -> Result<MapView, Error> {
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Decodes a caller's `mln_screen_point`.
 fn decode_screen_point(value: mln_screen_point) -> ScreenPoint {
-    ScreenPoint {
-        x: value.x,
-        y: value.y,
-    }
+    ScreenPoint { x: value.x, y: value.y }
 }
 
 /// Decodes a caller's `mln_projected_meters`.
 fn decode_projected_meters(value: mln_projected_meters) -> ProjectedMeters {
-    ProjectedMeters {
-        northing: value.northing,
-        easting: value.easting,
-    }
+    ProjectedMeters { northing: value.northing, easting: value.easting }
 }
 
 /// Decodes a caller's `mln_camera`.
@@ -156,32 +122,18 @@ fn decode_camera(value: mln_camera) -> Camera {
 
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
-    LogicalExtent {
-        width: value.width,
-        height: value.height,
-        scale_factor: value.scale_factor,
-    }
+    LogicalExtent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Decodes a caller's `mln_projection_mode`.
 fn decode_projection_mode(value: mln_projection_mode) -> ProjectionMode {
-    ProjectionMode {
-        axonometric: value.axonometric,
-        x_skew: value.x_skew,
-        y_skew: value.y_skew,
-    }
+    ProjectionMode { axonometric: value.axonometric, x_skew: value.x_skew, y_skew: value.y_skew }
 }
 
 /// Decodes a caller's `mln_map_viewport`.
 fn decode_map_viewport(value: mln_map_viewport) -> Result<MapViewport, Error> {
-    let north_orientation = abi::enumeration(
-        value.north_orientation,
-        "mln_map_viewport.north_orientation",
-    )?;
-    let constrain_mode = abi::enumeration(
-        value.constrain_mode,
-        "mln_map_viewport.constrain_mode",
-    )?;
+    let north_orientation = abi::enumeration(value.north_orientation, "mln_map_viewport.north_orientation")?;
+    let constrain_mode = abi::enumeration(value.constrain_mode, "mln_map_viewport.constrain_mode")?;
     Ok(MapViewport {
         north_orientation,
         constrain_mode,
@@ -192,26 +144,15 @@ fn decode_map_viewport(value: mln_map_viewport) -> Result<MapViewport, Error> {
 }
 
 /// Decodes a caller's `mln_projection_definition`.
-fn decode_projection_definition(
-    value: mln_projection_definition,
-) -> Result<ProjectionDefinition, Error> {
+fn decode_projection_definition(value: mln_projection_definition) -> Result<ProjectionDefinition, Error> {
     let from = abi::enumeration(value.from, "mln_projection_definition.from")?;
     let to = abi::enumeration(value.to, "mln_projection_definition.to")?;
-    Ok(ProjectionDefinition {
-        from,
-        to,
-        transition: value.transition,
-    })
+    Ok(ProjectionDefinition { from, to, transition: value.transition })
 }
 
 /// Decodes a caller's `mln_edge_insets`.
 fn decode_edge_insets(value: mln_edge_insets) -> EdgeInsets {
-    EdgeInsets {
-        top: value.top,
-        left: value.left,
-        bottom: value.bottom,
-        right: value.right,
-    }
+    EdgeInsets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Encodes a `mln_camera` for the caller.
@@ -230,36 +171,22 @@ fn encode_camera(value: Camera) -> mln_camera {
 
 /// Encodes a `mln_screen_point` for the caller.
 fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
-    mln_screen_point {
-        x: value.x,
-        y: value.y,
-    }
+    mln_screen_point { x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
-    mln_lat_lng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_projected_meters` for the caller.
 fn encode_projected_meters(value: ProjectedMeters) -> mln_projected_meters {
-    mln_projected_meters {
-        northing: value.northing,
-        easting: value.easting,
-    }
+    mln_projected_meters { northing: value.northing, easting: value.easting }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
 fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
-    mln_edge_insets {
-        top: value.top,
-        left: value.left,
-        bottom: value.bottom,
-        right: value.right,
-    }
+    mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Creates a projection for a view of a map, such as a frame's, or for the map's current view
@@ -281,9 +208,7 @@ pub(crate) unsafe extern "C" fn mln_map_projection_create(
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
-        let out_projection = unsafe {
-            handles::out_handle(out_projection, "out_projection")
-        }?;
+        let out_projection = unsafe { handles::out_handle(out_projection, "out_projection") }?;
         let for_map = handles::resolve::<Map>(for_map)?;
         let view = if view.is_null() {
             None
@@ -478,22 +403,12 @@ pub(crate) unsafe extern "C" fn mln_map_projection_pixels_for_lat_lngs(
 ) -> mln_status {
     export!(out_diagnostic, {
         if out_points.is_null() && coordinate_count != 0 {
-            return Err(
-                Error::invalid_argument(
-                    "out_points must not be null when coordinate_count is nonzero",
-                ),
-            );
+            return Err(Error::invalid_argument("out_points must not be null when coordinate_count is nonzero"));
         }
         let projection = handles::resolve::<MapProjection>(projection)?;
         let coordinates = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(
-                    coordinates,
-                    coordinate_count,
-                    ("coordinates", "coordinate_count"),
-                )
-            }?;
+            let items = unsafe { buffer::items(coordinates, coordinate_count, ("coordinates", "coordinate_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_lat_lng(*item);
@@ -503,14 +418,11 @@ pub(crate) unsafe extern "C" fn mln_map_projection_pixels_for_lat_lngs(
         };
         let points = projection.pixels_for_lat_lngs(&coordinates)?;
         if points.len() != coordinate_count {
-            return Err(
-                Error::failed(
-                    format!(
-                        "mln_map_projection_pixels_for_lat_lngs returned {} values for {} coordinates",
-                        points.len(), coordinate_count
-                    ),
-                ),
-            );
+            return Err(Error::failed(format!(
+                "mln_map_projection_pixels_for_lat_lngs returned {} values for {} coordinates",
+                points.len(),
+                coordinate_count
+            )));
         }
         for (index, value) in points.into_iter().enumerate() {
             // SAFETY: the caller's contract: `out_points` holds `coordinate_count` items.
@@ -536,18 +448,12 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels(
 ) -> mln_status {
     export!(out_diagnostic, {
         if out_coordinates.is_null() && point_count != 0 {
-            return Err(
-                Error::invalid_argument(
-                    "out_coordinates must not be null when point_count is nonzero",
-                ),
-            );
+            return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
         }
         let projection = handles::resolve::<MapProjection>(projection)?;
         let points = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(points, point_count, ("points", "point_count"))
-            }?;
+            let items = unsafe { buffer::items(points, point_count, ("points", "point_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_screen_point(*item);
@@ -557,14 +463,11 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels(
         };
         let coordinates = projection.lat_lngs_for_pixels(&points)?;
         if coordinates.len() != point_count {
-            return Err(
-                Error::failed(
-                    format!(
-                        "mln_map_projection_lat_lngs_for_pixels returned {} values for {} points",
-                        coordinates.len(), point_count
-                    ),
-                ),
-            );
+            return Err(Error::failed(format!(
+                "mln_map_projection_lat_lngs_for_pixels returned {} values for {} points",
+                coordinates.len(),
+                point_count
+            )));
         }
         for (index, value) in coordinates.into_iter().enumerate() {
             // SAFETY: the caller's contract: `out_coordinates` holds `point_count` items.
@@ -590,18 +493,12 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels_unwrapped
 ) -> mln_status {
     export!(out_diagnostic, {
         if out_coordinates.is_null() && point_count != 0 {
-            return Err(
-                Error::invalid_argument(
-                    "out_coordinates must not be null when point_count is nonzero",
-                ),
-            );
+            return Err(Error::invalid_argument("out_coordinates must not be null when point_count is nonzero"));
         }
         let projection = handles::resolve::<MapProjection>(projection)?;
         let points = {
             // SAFETY: the caller's array.
-            let items = unsafe {
-                buffer::items(points, point_count, ("points", "point_count"))
-            }?;
+            let items = unsafe { buffer::items(points, point_count, ("points", "point_count")) }?;
             let mut list = Vec::with_capacity(items.len());
             for item in items {
                 let item = decode_screen_point(*item);
@@ -611,14 +508,11 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels_unwrapped
         };
         let coordinates = projection.lat_lngs_for_pixels_unwrapped(&points)?;
         if coordinates.len() != point_count {
-            return Err(
-                Error::failed(
-                    format!(
-                        "mln_map_projection_lat_lngs_for_pixels_unwrapped returned {} values for {} points",
-                        coordinates.len(), point_count
-                    ),
-                ),
-            );
+            return Err(Error::failed(format!(
+                "mln_map_projection_lat_lngs_for_pixels_unwrapped returned {} values for {} points",
+                coordinates.len(),
+                point_count
+            )));
         }
         for (index, value) in coordinates.into_iter().enumerate() {
             // SAFETY: the caller's contract: `out_coordinates` holds `point_count` items.

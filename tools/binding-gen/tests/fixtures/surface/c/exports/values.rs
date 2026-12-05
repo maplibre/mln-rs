@@ -6,38 +6,34 @@ use core::mem::zeroed;
 use core::ptr::null_mut;
 
 use mln_ffi_runtime::api::values::{
-    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, NativeWindow,
-    PaddingOptions, SourceState, Surface,
+    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, NativeWindow, PaddingOptions, SourceState,
+    Surface,
 };
 use mln_ffi_runtime::vocab::{NativeId, NativePointer, WebObject};
 
 use crate::abi::{self, Fields};
-use crate::buffer;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_SURFACE, MLN_EDGE_BOTTOM, MLN_EDGE_TOP,
-    MLN_PADDING_OPTION_EDGES, MLN_PADDING_OPTION_ZOOMS, MLN_SOURCE_STATE_ZOOM,
-    MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED, MLN_SURFACE_KIND_DETACHED, mln_buffer_view,
-    mln_camera_option_fields, mln_camera_options, mln_completion,
-    mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng,
-    mln_map, mln_map_status, mln_native_window, mln_padding_option_fields,
-    mln_padding_options, mln_source_state, mln_status, mln_surface, mln_surface_data,
+    MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_SURFACE, MLN_EDGE_BOTTOM, MLN_EDGE_TOP, MLN_PADDING_OPTION_EDGES,
+    MLN_PADDING_OPTION_ZOOMS, MLN_SOURCE_STATE_ZOOM, MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED,
+    MLN_SURFACE_KIND_DETACHED, mln_buffer_view, mln_camera_option_fields, mln_camera_options, mln_completion,
+    mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status,
+    mln_native_window, mln_padding_option_fields, mln_padding_options, mln_source_state, mln_status, mln_surface,
+    mln_surface_data,
 };
-use crate::handles;
 use crate::lend::{self, Memory};
+use crate::{buffer, handles};
 
 /// The bits of `mln_camera_option_fields` that name a field.
-const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER
-    | MLN_CAMERA_OPTION_SURFACE;
+const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_SURFACE;
 
 /// The bits of `mln_edge_fields` that name a field.
 const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;
 
 /// The bits of `mln_padding_option_fields` that name a field.
-const KNOWN_PADDING_OPTION_FIELDS: mln_padding_option_fields = MLN_PADDING_OPTION_EDGES
-    | MLN_PADDING_OPTION_ZOOMS;
+const KNOWN_PADDING_OPTION_FIELDS: mln_padding_option_fields = MLN_PADDING_OPTION_EDGES | MLN_PADDING_OPTION_ZOOMS;
 
 /// Reads a caller's `mln_camera_options`, where null means the defaults.
 ///
@@ -45,9 +41,7 @@ const KNOWN_PADDING_OPTION_FIELDS: mln_padding_option_fields = MLN_PADDING_OPTIO
 ///
 /// `options` is null or points to a readable `mln_camera_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_camera_options(
-    options: *const mln_camera_options,
-) -> Result<CameraOptions, Error> {
+unsafe fn read_camera_options(options: *const mln_camera_options) -> Result<CameraOptions, Error> {
     if options.is_null() {
         return Ok(CameraOptions::default());
     }
@@ -55,21 +49,13 @@ unsafe fn read_camera_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_CAMERA_OPTION_FIELDS,
-        "mln_camera_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_CAMERA_OPTION_FIELDS, "mln_camera_options.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let center = unsafe {
-        fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center)
-    };
+    let center = unsafe { fields.read(MLN_CAMERA_OPTION_CENTER, &raw const (*options).center) };
     // SAFETY: the caller's contract: the options' members are valid.
     let padding = unsafe { decode_edges(&raw const (*options).padding) }?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
-    let surface = unsafe {
-        fields.read(MLN_CAMERA_OPTION_SURFACE, &raw const (*options).surface)
-    };
+    let surface = unsafe { fields.read(MLN_CAMERA_OPTION_SURFACE, &raw const (*options).surface) };
     let surface = match surface {
         Some(value) => {
             // SAFETY: the caller's contract: the kind names the member of the data that is
@@ -78,11 +64,7 @@ unsafe fn read_camera_options(
         }
         None => None,
     };
-    Ok(CameraOptions {
-        center: center.map(decode_lat_lng),
-        padding,
-        surface,
-    })
+    Ok(CameraOptions { center: center.map(decode_lat_lng), padding, surface })
 }
 
 /// Reads a caller's `mln_padding_options`, where null means the defaults.
@@ -91,9 +73,7 @@ unsafe fn read_camera_options(
 ///
 /// `options` is null or points to a readable `mln_padding_options` of the size it declares, whose
 /// members are valid for the header's use of them.
-unsafe fn read_padding_options(
-    options: *const mln_padding_options,
-) -> Result<PaddingOptions, Error> {
+unsafe fn read_padding_options(options: *const mln_padding_options) -> Result<PaddingOptions, Error> {
     if options.is_null() {
         return Ok(PaddingOptions::default());
     }
@@ -101,11 +81,7 @@ unsafe fn read_padding_options(
     let copy = unsafe { abi::read_sized_uninit(options) }?;
     let options = copy.as_ptr();
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*options).fields },
-        KNOWN_PADDING_OPTION_FIELDS,
-        "mln_padding_options.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*options).fields }, KNOWN_PADDING_OPTION_FIELDS, "mln_padding_options.fields")?;
     let edges = if fields.has(MLN_PADDING_OPTION_EDGES) {
         // SAFETY: the caller's contract: the options' members are valid.
         let edges = unsafe { decode_edges(&raw const (*options).edges) }?;
@@ -123,7 +99,7 @@ unsafe fn read_padding_options(
                 ("mln_padding_options.zooms", "mln_padding_options.zoom_count"),
             )
         }?
-            .to_vec();
+        .to_vec();
         Some(zooms)
     } else {
         None
@@ -138,11 +114,7 @@ unsafe fn read_padding_options(
 /// `edges` points to a readable `mln_edges`, whose members are valid for the header's use of them.
 unsafe fn decode_edges(edges: *const mln_edges) -> Result<Edges, Error> {
     // SAFETY: the caller's contract: `fields` is initialized.
-    let fields = Fields::new(
-        unsafe { (*edges).fields },
-        KNOWN_EDGE_FIELDS,
-        "mln_edges.fields",
-    )?;
+    let fields = Fields::new(unsafe { (*edges).fields }, KNOWN_EDGE_FIELDS, "mln_edges.fields")?;
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
     let top = unsafe { fields.read(MLN_EDGE_TOP, &raw const (*edges).top) };
     // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
@@ -157,9 +129,7 @@ unsafe fn decode_edges(edges: *const mln_edges) -> Result<Edges, Error> {
 /// `surface` is null or points to a readable `mln_surface` of the size it declares, whose kind
 /// names the member of its data that is initialized, with views and arrays that are valid for the
 /// header's use of them.
-pub(crate) unsafe fn read_surface(
-    surface: *const mln_surface,
-) -> Result<Surface, Error> {
+pub(crate) unsafe fn read_surface(surface: *const mln_surface) -> Result<Surface, Error> {
     if surface.is_null() {
         return Err(Error::invalid_argument("surface must not be null"));
     }
@@ -178,10 +148,7 @@ pub(crate) unsafe fn read_surface(
 
 /// Decodes a caller's `mln_lat_lng`.
 fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
-    LatLng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    LatLng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Decodes a caller's `mln_native_window`.
@@ -197,10 +164,7 @@ fn decode_native_window(value: mln_native_window) -> Result<NativeWindow, Error>
 
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
-    mln_lat_lng {
-        latitude: value.latitude,
-        longitude: value.longitude,
-    }
+    mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_source_state` for the caller.
@@ -208,11 +172,7 @@ fn encode_source_state(value: SourceState) -> mln_source_state {
     mln_source_state {
         fields: if value.zoom.is_some() { MLN_SOURCE_STATE_ZOOM } else { 0 },
         zoom: value.zoom.unwrap_or_default(),
-        error: if let Some(value) = value.error {
-            error::status(value)
-        } else {
-            MLN_STATUS_OK
-        },
+        error: if let Some(value) = value.error { error::status(value) } else { MLN_STATUS_OK },
     }
 }
 
@@ -252,19 +212,15 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
         center: if let Some(value) = value.center {
             encode_lat_lng(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
         padding: encode_edges(value.padding),
         surface: if let Some(value) = value.surface {
             encode_surface(value)
         } else {
-            {
-                // SAFETY: zero is a valid value of a header struct.
-                unsafe { zeroed() }
-            }
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
         },
     }
 }
@@ -276,11 +232,7 @@ fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
     mln_map_status {
         size: 0,
         surface: encode_surface(surface),
-        leader: if let Some(value) = leader {
-            memory.handle(&value)
-        } else {
-            handles::NULL
-        },
+        leader: if let Some(value) = leader { memory.handle(&value) } else { handles::NULL },
     }
 }
 
@@ -290,11 +242,7 @@ fn encode_native_window(value: NativeWindow) -> mln_native_window {
     mln_native_window {
         size: 0,
         window: value.window.as_ptr(),
-        display: if let Some(value) = value.display {
-            value.as_ptr()
-        } else {
-            null_mut()
-        },
+        display: if let Some(value) = value.display { value.as_ptr() } else { null_mut() },
         texture: if let Some(value) = value.texture { value.get() } else { 0 },
         canvas: if let Some(value) = value.canvas { value.get() } else { 0 },
     }
@@ -609,22 +557,15 @@ pub(crate) unsafe extern "C" fn mln_map_read_camera(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = map.read_camera()?;
-        completion::forward(
-            started,
-            Some(pending.accept()),
-            |result| {
-                result
-                    .map_err(Error::from)
-                    .map(|value| Lending::one(
-                        value,
-                        |value, _| {
-                            let mut encoded = encode_camera_options(value);
-                            encoded.size = size_of::<mln_camera_options>() as u32;
-                            encoded
-                        },
-                    ))
-            },
-        );
+        completion::forward(started, Some(pending.accept()), |result| {
+            result.map_err(Error::from).map(|value| {
+                Lending::one(value, |value, _| {
+                    let mut encoded = encode_camera_options(value);
+                    encoded.size = size_of::<mln_camera_options>() as u32;
+                    encoded
+                })
+            })
+        });
         Ok(())
     })
 }
@@ -643,9 +584,7 @@ pub(crate) unsafe extern "C" fn mln_map_get_status(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_status) }?;
-        let (object, lease) = handles::resolve_lending::<
-            Map,
-        >(map, handles::Access::default(), "mln_map_get_status")?;
+        let (object, lease) = handles::resolve_lending::<Map>(map, handles::Access::default(), "mln_map_get_status")?;
         let status = object.get_status();
         let (encoded, memory) = lend::encode(|memory| encode_map_status(status, memory));
         lease.lend(memory);
