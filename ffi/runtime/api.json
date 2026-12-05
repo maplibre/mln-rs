@@ -13676,12 +13676,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Logs debugging information about the map's style and sources."
       }
@@ -13713,10 +13707,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the [[map_viewport_options.frustum_offset|frustum offset]] isn't finite and at least 0."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -13751,10 +13741,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the [[map_tile_options.prefetch_zoom_delta|prefetch zoom delta]] is above 255, or a number isn't finite."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -13801,10 +13787,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a part of the camera or the animation is out of range, such as a number that isn't finite."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -13845,10 +13827,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a part of the delta or the animation is out of range, or an anchor has no [[camera_delta.scale|scale]], [[camera_delta.bearing|bearing]], or [[camera_delta.pitch|pitch]] to hold in place."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -13872,12 +13850,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Stops every running camera animation where it is.",
         "body": "Each stopped change ends as\n[[camera_transition_outcome.cancelled|cancelled]]."
@@ -13906,12 +13878,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Stops the running camera animations whose [[animation_options.transition_id|transition ID]] is `transition_id`.",
         "body": "Other animations keep running. Each stopped change ends as\n[[camera_transition_outcome.cancelled|cancelled]]."
@@ -13933,12 +13899,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Reads the map's camera, after the map applies the commands sent before."
       }
@@ -13976,10 +13936,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the bounds aren't on the globe or their southwest isn't south and west of their northeast, or a part of the fit is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14030,10 +13986,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when there are no coordinates, one isn't on the globe, or a part of the fit is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14077,10 +14029,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the geometry isn't a GeoJSON geometry with a coordinate, or a part of the fit is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14139,10 +14087,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the bounds aren't on the globe or their southwest isn't south and west of their northeast, or a part of the fit or the animation is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14205,10 +14149,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when there are no coordinates, one isn't on the globe, or a part of the fit or the animation is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14264,10 +14204,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the geometry isn't a GeoJSON geometry with a coordinate, or a part of the fit or the animation is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14308,10 +14244,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a part of the camera is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -14346,10 +14278,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the options both set and remove the bounds, a number isn't finite, or a minimum is above its maximum."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -14390,10 +14318,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the position isn't finite, or the orientation isn't finite or has no length."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -14428,10 +14352,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a skew isn't finite."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -15047,10 +14967,6 @@
           "doc": "when the definition has no style URL, bounds whose corners are off the globe or out of order, a geometry that isn't a GeoJSON geometry with a coordinate, a negative or reversed zoom range, or a negative or infinite pixel ratio."
         },
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15087,10 +15003,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15118,10 +15030,6 @@
       },
       "fallible": true,
       "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
         {
           "kind": "unsupported",
           "doc": "without a cache database."
@@ -15159,10 +15067,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `side_database_path` isn't a readable database file."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
         },
         {
           "kind": "unsupported",
@@ -15205,10 +15109,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15247,10 +15147,6 @@
       },
       "fallible": true,
       "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
         {
           "kind": "unsupported",
           "doc": "without a cache database."
@@ -15291,10 +15187,6 @@
       },
       "fallible": true,
       "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
         {
           "kind": "unsupported",
           "doc": "without a cache database."
@@ -15343,10 +15235,6 @@
           "doc": "when `events` holds a map's event."
         },
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15391,10 +15279,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15433,10 +15317,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database."
         }
@@ -15474,10 +15354,6 @@
       },
       "fallible": true,
       "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
         {
           "kind": "unsupported",
           "doc": "without a cache database."
@@ -15521,10 +15397,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the [[map_options.initial_extent|initial extent]] has no area or a scale factor that isn't finite and positive, or the [[map_options.fallback_font_faces|fallback font faces]] aren't a list of font files."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
         }
       ],
       "doc": {
@@ -15660,12 +15532,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Renders a new frame of a continuous map, even when nothing changed."
       }
@@ -15686,12 +15552,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Holds back the map's changes from rendering until [[map.end_command_group]], so they show in the same frame.",
         "body": "Groups nest, and the changes render when the outermost group ends."
@@ -15713,12 +15573,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Ends the group that [[map.begin_command_group]] began."
       }
@@ -15754,10 +15608,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the selector has no source ID or feature ID, or the state isn't a JSON object."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -15790,10 +15640,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the selector has no source ID or feature ID."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -15828,10 +15674,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the selector has no source ID, or a [[feature_state_selector.state_key|state key]] without a feature ID."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -15903,10 +15745,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when the URL is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -15945,12 +15783,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "completion_errors": [
         {
           "kind": "invalid_argument",
@@ -15976,12 +15808,6 @@
         "completion": "json"
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Reads the JSON of the style that the map loaded.",
         "body": "The JSON doesn't include the changes made to the style since it\nloaded."
@@ -16001,12 +15827,6 @@
         "completion": "string"
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Reads the URL of the map's style, which is empty when the style came from [[map.set_style_json]]."
       }
@@ -16034,12 +15854,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Selects the events that the map reports."
       }
@@ -16183,10 +15997,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -16236,10 +16046,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -16282,10 +16088,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -17142,12 +16944,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the session was released."
-        }
-      ],
       "completion_errors": [
         {
           "kind": "target_lost",
@@ -17246,12 +17042,6 @@
       },
       "fallible": true,
       "c_result": "capabilities",
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the session was released or disposed."
-        }
-      ],
       "doc": {
         "summary": "Reads what the session supports."
       }
@@ -17271,12 +17061,6 @@
       },
       "fallible": true,
       "c_result": "snapshot",
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the session was released or disposed."
-        }
-      ],
       "doc": {
         "summary": "Reads the session's current state."
       }
@@ -17293,12 +17077,6 @@
       "params": [],
       "result": "string",
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the session was released or disposed."
-        }
-      ],
       "doc": {
         "summary": "Reads the message of the error that made the session fail.",
         "body": "[[render_session_snapshot.failure]] reports the error's kind. The\nmessage is empty while the session hasn't failed, and doesn't change\nonce it fails."
@@ -17714,12 +17492,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "stream_name": "events",
       "doc": {
         "summary": "Sends the events of the runtime and its maps to a callback.",
@@ -17892,10 +17664,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a route's URL holds a NUL, or is a glob of more than 4096 tokens."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
         }
       ],
       "stream_name": "resource_requests",
@@ -17918,12 +17686,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Removes the runtime's resource provider, so the library loads every request itself."
       }
@@ -17949,12 +17711,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Rewrites the URLs of the runtime's network requests.",
         "body": "The transform replaces the one set before."
@@ -17974,12 +17730,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Stops rewriting the URLs of the runtime's network requests."
       }
@@ -18005,12 +17755,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Adds headers to the runtime's HTTP requests.",
         "body": "The transform replaces the one set before. A redirect to another\norigin drops its headers.",
@@ -18033,12 +17777,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Stops adding headers to the runtime's HTTP requests."
       }
@@ -18106,10 +17844,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without a cache database: in a browser, or in a build without SQLite."
         }
@@ -18141,10 +17875,6 @@
       "fallible": true,
       "errors": [
         {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        },
-        {
           "kind": "unsupported",
           "doc": "without an ambient cache: in a browser, or in a build without one."
         }
@@ -18168,12 +17898,6 @@
         "completion": null
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the runtime was released."
-        }
-      ],
       "doc": {
         "summary": "Stops sending the events of the runtime and its maps to a callback."
       }
@@ -18246,12 +17970,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "completion_errors": [
         {
           "kind": "invalid_state",
@@ -18276,12 +17994,6 @@
         "completion": "json"
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Reads the global state of the map's style as a JSON object."
       }
@@ -18316,10 +18028,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18367,10 +18075,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18415,10 +18119,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -18458,10 +18158,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18497,12 +18193,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Lists the sources of the map's style."
       }
@@ -18546,10 +18236,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty, or a [[geo_json_source_options|GeoJSON source option]] is out of range."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18602,10 +18288,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` or `url` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18656,10 +18338,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` or `data` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18717,10 +18395,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18780,10 +18454,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `image_id` is empty, the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need, or an [[style_image_options|option]] is invalid: a pixel ratio that isn't finite and positive, stretches that aren't finite, increasing and apart, or content insets that aren't finite or run backwards."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18822,10 +18492,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `image_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18870,10 +18536,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `image_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -18922,10 +18584,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty, there aren't four coordinates, a coordinate is off the globe, they all match, or the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -18974,10 +18632,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` or `url` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19030,10 +18684,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty, or the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19090,10 +18740,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty, there aren't four coordinates, a coordinate is off the globe, or they all match."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19143,10 +18789,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `source_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19191,12 +18833,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "completion_errors": [
         {
           "kind": "not_found",
@@ -19246,10 +18882,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19294,10 +18926,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -19322,12 +18950,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Lists the layers of the map's style, from bottom to top."
       }
@@ -19365,10 +18987,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19411,10 +19029,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {
@@ -19451,10 +19065,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `property_name` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19502,10 +19112,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `property_name` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19542,12 +19148,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "completion_errors": [
         {
           "kind": "invalid_argument",
@@ -19578,12 +19178,6 @@
         }
       },
       "fallible": true,
-      "errors": [
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
-        }
-      ],
       "doc": {
         "summary": "Reads the default transition of the map's style."
       }
@@ -19623,10 +19217,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` or `property_name` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19679,10 +19269,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when `layer_id` or `property_name` is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "completion_errors": [
@@ -19725,10 +19311,6 @@
         {
           "kind": "invalid_argument",
           "doc": "when a name is empty."
-        },
-        {
-          "kind": "invalid_state",
-          "doc": "when the map was released."
         }
       ],
       "doc": {

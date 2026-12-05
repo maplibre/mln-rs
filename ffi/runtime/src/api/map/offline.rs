@@ -193,7 +193,6 @@ impl Runtime {
     ///   bounds whose corners are off the globe or out of order, a geometry
     ///   that isn't a GeoJSON geometry with a coordinate, a negative or
     ///   reversed zoom range, or a negative or infinite pixel ratio.
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     #[ffi(execution = operation)]
     pub fn create_offline_region(
@@ -211,7 +210,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     #[ffi(execution = query)]
     pub fn get_offline_region(
@@ -226,7 +224,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     #[ffi(execution = query)]
     pub fn list_offline_regions(&self) -> Result<Completion<Vec<OfflineRegionInfo>>, Error> {
@@ -245,7 +242,6 @@ impl Runtime {
     ///
     /// - [`ErrorKind::InvalidArgument`] when `side_database_path` isn't a
     ///   readable database file.
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     #[ffi(execution = operation)]
     pub fn merge_offline_regions(&self, side_database_path: &str) -> Result<Completion<Vec<OfflineRegionInfo>>, Error> {
@@ -257,7 +253,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -283,7 +278,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -304,7 +298,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -330,7 +323,6 @@ impl Runtime {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `events` holds a map's event.
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -355,7 +347,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -384,7 +375,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors
@@ -401,7 +391,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database.
     ///
     /// # Completion errors

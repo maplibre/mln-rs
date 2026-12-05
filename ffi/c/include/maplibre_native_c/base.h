@@ -1,6 +1,27 @@
 /**
  * @file maplibre_native_c/base.h
  * Statuses, diagnostics, handles, and other types that every header uses.
+ *
+ * Threads:
+ * Any thread can call any function, and several threads can call at once,
+ * unless the function's `Threads:` section says otherwise. A callback runs on
+ * a thread of the library's unless its registration names a delivery queue.
+ *
+ * Returns:
+ * Besides the statuses that its comment lists, every function that returns an
+ * mln_status can fail with these, which no comment repeats:
+ * - MLN_STATUS_INVALID_ARGUMENT when a handle is null, or isn't one that the
+ *   library made for its type; when a pointer that the function needs is
+ *   null; when a struct's `size` is smaller than its first version's; when a
+ *   `fields` member or a set of flags has a bit that the library doesn't know,
+ *   or an enum a value that it doesn't know; when an out handle doesn't hold
+ *   MLN_HANDLE_NULL; or when text isn't UTF-8 or holds a NUL.
+ * - MLN_STATUS_INVALID_STATE when a handle was released or disposed, or a
+ *   delivery queue was released; when a function other than the ones that
+ *   take it after a release names a handle whose release is pending; or when
+ *   a callback calls a function that the library can't run from inside it.
+ * - MLN_STATUS_WRONG_THREAD when the function's comment binds its handle to
+ *   another thread.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_BASE_H
@@ -179,9 +200,9 @@ typedef struct mln_buffer_view {
  * Frees the `user_data` of a callback registration.
  *
  * Lifetimes:
- * Native calls it once, after the last call to the registration's callback.
- * When the function that takes the registration fails, native never calls it,
- * and the caller still owns `user_data`.
+ * The library calls it once, after the last call to the registration's
+ * callback. When the function that takes the registration fails, the library
+ * never calls it, and the caller still owns `user_data`.
  */
 typedef void (*mln_user_data_release)(void* user_data);
 
@@ -220,8 +241,8 @@ static inline mln_buffer_view mln_buffer_view_from_cstr(const char* text) {
 /**
  * Points at item `index` of an array whose items are `stride` bytes apart.
  *
- * Use it to read arrays whose item size native reports, such as a completion's
- * `value`, because a newer library can return larger items.
+ * Use it to read arrays whose item size the library reports, such as a
+ * completion's `value`, because a newer library can return larger items.
  */
 #define MLN_STRIDED_AT(type, items, stride, index) \
   ((const type*)((const unsigned char*)(items) +   \

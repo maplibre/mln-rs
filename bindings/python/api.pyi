@@ -2040,8 +2040,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def begin_command_group(self) -> Awaitable[MapUpdate]:
@@ -2052,8 +2050,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def end_command_group(self) -> Awaitable[MapUpdate]:
@@ -2061,8 +2057,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_feature_state(
@@ -2088,7 +2082,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when the selector has no source
             ID or feature ID, or the state isn't a JSON object.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def get_feature_state(self, selector: FeatureStateSelector) -> Json:
@@ -2100,7 +2093,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when the selector has no source
             ID or feature ID.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def remove_feature_state(
@@ -2115,7 +2107,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the selector has no source
             ID, or a :attr:`state key <mln.maps.FeatureStateSelector.state_key>`
             without a feature ID.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def request_still_image(self) -> None:
@@ -2162,7 +2153,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when the URL is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.FailedError: when the style document fails to load or
             isn't a valid style.
         :raises ~mln.errors.OperationCancelledError: when the map is released, or
@@ -2179,7 +2169,6 @@ class Map:
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
 
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the JSON isn't a valid
             style. The map keeps its current style.
         """
@@ -2188,15 +2177,11 @@ class Map:
         """Reads the JSON of the style that the map loaded.
 
         The JSON doesn't include the changes made to the style since it loaded.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def get_style_url(self) -> str:
         """Reads the URL of the map's style, which is empty when the style came from
         :meth:`~mln.maps.Map.set_style_json`.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_event_mask(self, mask: RuntimeEvents) -> Awaitable[MapUpdate]:
@@ -2204,8 +2189,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def dump_debug_logs(self) -> Awaitable[MapUpdate]:
@@ -2213,8 +2196,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_viewport_options(
@@ -2241,7 +2222,6 @@ class Map:
             camera over a pole. Off at first.
         :raises ~mln.errors.InvalidArgumentError: when the :meth:`frustum offset
             <mln.maps.Map.set_viewport_options>` isn't finite and at least 0.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_tile_options(
@@ -2277,7 +2257,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom
             delta <mln.maps.Map.set_tile_options>` is above 255, or a number isn't
             finite.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def update_camera(
@@ -2339,7 +2318,6 @@ class Map:
             change by. Several changes can share one.
         :raises ~mln.errors.InvalidArgumentError: when a part of the camera or the
             animation is out of range, such as a number that isn't finite.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def apply_camera_delta(
@@ -2403,7 +2381,6 @@ class Map:
             <mln.maps.Map.apply_camera_delta>`, :meth:`bearing
             <mln.maps.Map.apply_camera_delta>`, or :meth:`pitch
             <mln.maps.Map.apply_camera_delta>` to hold in place.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def cancel_camera_transitions(self) -> Awaitable[MapUpdate]:
@@ -2414,8 +2391,6 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def cancel_camera_transitions_with_id(
@@ -2430,15 +2405,10 @@ class Map:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def get_camera(self) -> CameraQueryResult:
-        """Reads the map's camera, after the map applies the commands sent before.
-
-        :raises ~mln.errors.StateError: when the map was released.
-        """
+        """Reads the map's camera, after the map applies the commands sent before."""
 
     async def camera_for_lat_lng_bounds(
         self,
@@ -2471,7 +2441,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the
             globe or their southwest isn't south and west of their northeast, or a
             part of the fit is out of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area.
         """
@@ -2503,7 +2472,6 @@ class Map:
             too small to fill the view. Without it, the map's maximum zoom.
         :raises ~mln.errors.InvalidArgumentError: when there are no coordinates,
             one isn't on the globe, or a part of the fit is out of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area.
         """
@@ -2539,7 +2507,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a
             GeoJSON geometry with a coordinate, or a part of the fit is out of
             range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area.
         """
@@ -2603,7 +2570,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the
             globe or their southwest isn't south and west of their northeast, or a
             part of the fit or the animation is out of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area. The camera doesn't move.
         """
@@ -2661,7 +2627,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when there are no coordinates,
             one isn't on the globe, or a part of the fit or the animation is out
             of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area. The camera doesn't move.
         """
@@ -2722,7 +2687,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a
             GeoJSON geometry with a coordinate, or a part of the fit or the
             animation is out of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the padding and margin
             leave no room for the area. The camera doesn't move.
         """
@@ -2759,7 +2723,6 @@ class Map:
         :param field_of_view: The vertical field of view, in degrees.
         :raises ~mln.errors.InvalidArgumentError: when a part of the camera is out
             of range.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_bounds(
@@ -2789,7 +2752,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when the options both set and
             remove the bounds, a number isn't finite, or a minimum is above its
             maximum.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: , changing nothing, when the
             minimum zoom would be above the maximum zoom, the minimum pitch above
             the maximum pitch, or the maximum zoom below the lowest zoom that the
@@ -2823,7 +2785,6 @@ class Map:
             north at the top of the screen.
         :raises ~mln.errors.InvalidArgumentError: when the position isn't finite,
             or the orientation isn't finite or has no length.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_projection_mode(
@@ -2843,7 +2804,6 @@ class Map:
 
         :param axonometric: Whether the map draws without perspective.
         :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def create_gesture_recognizer(
@@ -2871,7 +2831,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when ``tile_id`` is out of range
@@ -2890,7 +2849,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when ``bounds`` is invalid or
@@ -2904,7 +2862,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -2923,15 +2880,11 @@ class Map:
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
 
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
         """
 
     async def get_global_state(self) -> Json:
-        """Reads the global state of the map's style as a JSON object.
-
-        :raises ~mln.errors.StateError: when the map was released.
-        """
+        """Reads the global state of the map's style as a JSON object."""
 
     def add_style_source_json(
         self,
@@ -2947,7 +2900,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.AlreadyExistsError: when the style already has a
             source named ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when ``source_json`` isn't a
@@ -2962,7 +2914,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.StateError: when a layer still uses the source, or
@@ -2978,7 +2929,6 @@ class Map:
         event.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_style_source_volatile(
@@ -2995,17 +2945,13 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
         """
 
     async def list_style_sources(self) -> Sequence[StyleSourceInfo]:
-        """Lists the sources of the map's style.
-
-        :raises ~mln.errors.StateError: when the map was released.
-        """
+        """Lists the sources of the map's style."""
 
     def add_geo_json_source(
         self,
@@ -3053,7 +2999,6 @@ class Map:
         :param cluster: Whether points gather into clusters.
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or
             a GeoJSON source option is out of range.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.AlreadyExistsError: when the style already has a
             source named ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
@@ -3068,7 +3013,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is
             empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3100,7 +3044,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``data``
             is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3130,7 +3073,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3174,7 +3116,6 @@ class Map:
             than its rows need, or an option is invalid: a pixel ratio that isn't
             finite and positive, stretches that aren't finite, increasing and
             apart, or content insets that aren't finite or run backwards.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
         """
 
@@ -3185,7 +3126,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no image named
             ``image_id``.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3196,7 +3136,6 @@ class Map:
         named ``image_id``.
 
         :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def add_image_source_image(
@@ -3216,7 +3155,6 @@ class Map:
             there aren't four coordinates, a coordinate is off the globe, they all
             match, or the image has no pixels, a stride shorter than its rows or
             fewer pixels than its rows need.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.AlreadyExistsError: when the style already has a
             source named ``source_id``.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3230,7 +3168,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is
             empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3251,7 +3188,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or
             the image has no pixels, a stride shorter than its rows or fewer
             pixels than its rows need.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3274,7 +3210,6 @@ class Map:
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty,
             there aren't four coordinates, a coordinate is off the globe, or they
             all match.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3286,7 +3221,6 @@ class Map:
         """Reads the corners of an image source's image, clockwise from the top left.
 
         :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no source named
             ``source_id``.
         :raises ~mln.errors.InvalidArgumentError: when the source named
@@ -3309,7 +3243,6 @@ class Map:
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
 
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no layer named
             ``before_layer_id``, or no source with the ID that the layer uses.
         :raises ~mln.errors.AlreadyExistsError: when the style already has a layer
@@ -3326,7 +3259,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no layer named
             ``layer_id``.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3337,14 +3269,10 @@ class Map:
         named ``layer_id``.
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def list_style_layers(self) -> Sequence[StyleLayerInfo]:
-        """Lists the layers of the map's style, from bottom to top.
-
-        :raises ~mln.errors.StateError: when the map was released.
-        """
+        """Lists the layers of the map's style, from bottom to top."""
 
     def move_style_layer(
         self,
@@ -3359,7 +3287,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no layer named
             ``layer_id`` or ``before_layer_id``.
         :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3371,7 +3298,6 @@ class Map:
         none when the style has no layer named ``layer_id``.
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     def set_style_root_property(
@@ -3392,7 +3318,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a
             root property, is ``sources`` or ``layers``, or when
             ``property_value`` isn't a valid value for it.
@@ -3411,7 +3336,6 @@ class Map:
         ``"#ff0000"`` reads back as ``"rgba(255,0,0,1)"``.
 
         :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a
             root property, or is ``sources`` or ``layers``.
         """
@@ -3435,7 +3359,6 @@ class Map:
             share of its duration. Without it, transitions ease in and out with
             (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears
             it.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.InvalidArgumentError: when the :meth:`duration
             <mln.maps.Map.set_style_transition_options>` or :meth:`delay
             <mln.maps.Map.set_style_transition_options>` is negative or not
@@ -3446,10 +3369,7 @@ class Map:
         """
 
     async def get_style_transition_options(self) -> StyleTransitionOptions:
-        """Reads the default transition of the map's style.
-
-        :raises ~mln.errors.StateError: when the map was released.
-        """
+        """Reads the default transition of the map's style."""
 
     def set_style_layer_property(
         self,
@@ -3471,7 +3391,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or
             ``property_name`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no layer named
             ``layer_id``.
         :raises ~mln.errors.InvalidArgumentError: when ``property_value`` isn't a
@@ -3492,7 +3411,6 @@ class Map:
 
         :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or
             ``property_name`` is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         :raises ~mln.errors.NotFoundError: when the style has no layer named
             ``layer_id``.
         """
@@ -3511,7 +3429,6 @@ class Map:
         command finishes, and whether it failed.
 
         :raises ~mln.errors.InvalidArgumentError: when a name is empty.
-        :raises ~mln.errors.StateError: when the map was released.
         """
 
     async def __aenter__(self) -> Self:
@@ -4333,7 +4250,6 @@ class RenderSession:
         uses your graphics objects, and you can attach another session to the map.
         Release the session afterward.
 
-        :raises ~mln.errors.StateError: when the session was released.
         :raises ~mln.errors.TargetLostError: when the session loses its target
             before the detach runs.
         """
@@ -4392,16 +4308,10 @@ class RenderSession:
         """
 
     def get_capabilities(self) -> RenderSessionCapabilities:
-        """Reads what the session supports.
-
-        :raises ~mln.errors.StateError: when the session was released or disposed.
-        """
+        """Reads what the session supports."""
 
     def get_snapshot(self) -> RenderSessionSnapshot:
-        """Reads the session's current state.
-
-        :raises ~mln.errors.StateError: when the session was released or disposed.
-        """
+        """Reads the session's current state."""
 
     def get_failure(self) -> str:
         """Reads the message of the error that made the session fail.
@@ -4409,8 +4319,6 @@ class RenderSession:
         :attr:`~mln.render_session.RenderSessionSnapshot.failure` reports the
         error's kind. The message is empty while the session hasn't failed, and
         doesn't change once it fails.
-
-        :raises ~mln.errors.StateError: when the session was released or disposed.
         """
 
     def demand_frame(self, demand: FrameDemand) -> None:
@@ -6702,8 +6610,6 @@ class Runtime:
         At most 1024 items wait: a stream that would hold more raises
         :class:`~mln.errors.StreamOverflowError` once you have the items that
         wait, which ends it.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def resource_requests(
@@ -6735,7 +6641,6 @@ class Runtime:
             serves every network request.
         :raises ~mln.errors.InvalidArgumentError: when a route's URL holds a NUL,
             or is a glob of more than 4096 tokens.
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def clear_resource_provider(self) -> Awaitable[None]:
@@ -6744,8 +6649,6 @@ class Runtime:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def set_resource_transform(self, rules: ResourceTransformRules) -> Awaitable[None]:
@@ -6763,7 +6666,6 @@ class Runtime:
             no other. A request that no rule matches keeps its URL. A rule whose
             URL holds a NUL, or is a glob of more than 4096 tokens, matches no
             request.
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def clear_resource_transform(self) -> Awaitable[None]:
@@ -6771,8 +6673,6 @@ class Runtime:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def set_http_header_transform(self, rules: HttpHeaderRules) -> Awaitable[None]:
@@ -6790,7 +6690,6 @@ class Runtime:
             code can't. The first rule that matches a request adds its headers,
             and no other. A rule whose URL holds a NUL, or is a glob of more than
             4096 tokens, matches no request.
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def clear_http_header_transform(self) -> Awaitable[None]:
@@ -6798,8 +6697,6 @@ class Runtime:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     def __init__(
@@ -6842,7 +6739,6 @@ class Runtime:
     ) -> None:
         """Runs a maintenance action on the runtime's cache database.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database: in a
             browser, or in a build without SQLite.
         """
@@ -6853,7 +6749,6 @@ class Runtime:
         ``size`` is in bytes. Offline regions don't count toward it. It defaults
         to 50 MB, or to 0 in a browser when the runtime has no cache file.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without an ambient cache: in a
             browser, or in a build without one.
         """
@@ -6863,8 +6758,6 @@ class Runtime:
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
-
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     async def release(self) -> None:
@@ -6899,7 +6792,6 @@ class Runtime:
             URL, bounds whose corners are off the globe or out of order, a
             geometry that isn't a GeoJSON geometry with a coordinate, a negative
             or reversed zoom range, or a negative or infinite pixel ratio.
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         """
 
@@ -6910,14 +6802,12 @@ class Runtime:
         """Reads the offline region ``region_id``, or none when the cache database
         has no region with that ID.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         """
 
     async def list_offline_regions(self) -> Sequence[OfflineRegionInfo]:
         """Lists the offline regions in the runtime's cache database.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         """
 
@@ -6934,7 +6824,6 @@ class Runtime:
 
         :raises ~mln.errors.InvalidArgumentError: when ``side_database_path``
             isn't a readable database file.
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         """
 
@@ -6945,7 +6834,6 @@ class Runtime:
     ) -> OfflineRegionInfo:
         """Replaces the metadata of the offline region ``region_id``.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -6962,7 +6850,6 @@ class Runtime:
         that only earlier versions of its style listed, so the completed counts
         can exceed the required counts.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -6975,7 +6862,6 @@ class Runtime:
         """Reads how long the resources of the offline region ``region_id`` stay
         usable.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -6995,7 +6881,6 @@ class Runtime:
 
         :raises ~mln.errors.InvalidArgumentError: when ``events`` holds a map's
             event.
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -7013,7 +6898,6 @@ class Runtime:
         arrives. Setting the state that the download already has does nothing. A
         download stops when the runtime closes.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -7031,7 +6915,6 @@ class Runtime:
         Resources that the current style no longer lists stay in the region until
         it's deleted.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -7041,7 +6924,6 @@ class Runtime:
         """Deletes the offline region ``region_id`` from the runtime's cache
         database.
 
-        :raises ~mln.errors.StateError: when the runtime was released.
         :raises ~mln.errors.UnsupportedError: without a cache database.
         :raises ~mln.errors.NotFoundError: when the cache database has no region
             ``region_id``.
@@ -7106,7 +6988,6 @@ class Runtime:
             <mln.runtime.Runtime.create_map>` has no area or a scale factor that
             isn't finite and positive, or the :meth:`fallback font faces
             <mln.runtime.Runtime.create_map>` aren't a list of font files.
-        :raises ~mln.errors.StateError: when the runtime was released.
         """
 
     async def __aenter__(self) -> Self:

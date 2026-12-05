@@ -24,9 +24,6 @@ pub struct CanonicalTileId {
 impl CanonicalTileId {
     /// The tile, checked to have a zoom level from 0 to 32 and a column and
     /// row within it. `name` names it in the error.
-    ///
-    /// # Errors
-    ///
     /// An invalid argument when the tile is outside those ranges.
     pub fn to_tile_id(self, name: &str) -> Result<CanonicalTileID, Error> {
         let Some(z) = u8::try_from(self.z).ok().filter(|z| *z <= 32) else {
@@ -356,10 +353,6 @@ impl Map {
     /// [expressions](https://maplibre.org/maplibre-style-spec/expressions/)
     /// read.
     ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
-    ///
     /// # Completion errors
     ///
     /// - [`ErrorKind::InvalidState`] while the map's style isn't loaded.
@@ -374,10 +367,6 @@ impl Map {
     }
 
     /// Reads the global state of the map's style as a JSON object.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_global_state(&self) -> Result<Completion<Json>, Error> {
         Ok(self.inner().global_state()?.map(Json))
@@ -391,7 +380,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -412,7 +400,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -438,7 +425,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_source(&self, source_id: &str) -> Result<Completion<Option<StyleSourceInfo>>, Error> {
         style::require_text(source_id, "source_id")?;
@@ -453,7 +439,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -472,10 +457,6 @@ impl Map {
     }
 
     /// Lists the sources of the map's style.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn list_style_sources(&self) -> Result<Completion<Vec<StyleSourceInfo>>, Error> {
         Ok(self.inner().style_sources()?.map(|sources| sources.into_iter().map(style::source_info).collect()))
@@ -496,7 +477,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty, or a
     ///   [GeoJSON source option](GeoJsonSourceOptions) is out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -523,7 +503,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` or `url` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -556,7 +535,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` or `data` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -589,7 +567,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -620,7 +597,6 @@ impl Map {
     ///   ratio that isn't finite and positive, stretches that aren't finite,
     ///   increasing and apart, or content insets that aren't finite or run
     ///   backwards.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -642,7 +618,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `image_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -662,7 +637,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `image_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_image(&self, image_id: &str) -> Result<Completion<Option<StyleImageInfo>>, Error> {
         style::require_text(image_id, "image_id")?;
@@ -680,7 +654,6 @@ impl Map {
     ///   aren't four coordinates, a coordinate is off the globe, they all
     ///   match, or the image has no pixels, a stride shorter than its rows or
     ///   fewer pixels than its rows need.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -706,7 +679,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` or `url` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -730,7 +702,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty, or the
     ///   image has no pixels, a stride shorter than its rows or fewer pixels
     ///   than its rows need.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -761,7 +732,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty, there
     ///   aren't four coordinates, a coordinate is off the globe, or they all
     ///   match.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -788,7 +758,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -808,10 +777,6 @@ impl Map {
     /// [layer](https://maplibre.org/maplibre-style-spec/layers/) object. The
     /// layer goes below the layer named `before_layer_id`, or above every
     /// layer without one.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -837,7 +802,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -857,7 +821,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_layer(&self, layer_id: &str) -> Result<Completion<Option<StyleLayerInfo>>, Error> {
         style::require_text(layer_id, "layer_id")?;
@@ -865,10 +828,6 @@ impl Map {
     }
 
     /// Lists the layers of the map's style, from bottom to top.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn list_style_layers(&self) -> Result<Completion<Vec<StyleLayerInfo>>, Error> {
         Ok(self.inner().style_layers()?.map(|layers| layers.into_iter().map(style::layer_info).collect()))
@@ -880,7 +839,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -906,7 +864,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_layer_json(&self, layer_id: &str) -> Result<Completion<Option<Json>>, Error> {
         style::require_text(layer_id, "layer_id")?;
@@ -925,7 +882,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `property_name` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -958,7 +914,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `property_name` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -971,10 +926,6 @@ impl Map {
     }
 
     /// Sets the default transition of the map's style.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -993,10 +944,6 @@ impl Map {
     }
 
     /// Reads the default transition of the map's style.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_transition_options(&self) -> Result<Completion<StyleTransitionOptions>, Error> {
         Ok(self.inner().style_transition_options()?.map(style::from_transition_options))
@@ -1014,7 +961,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` or `property_name` is
     ///   empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -1046,7 +992,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when `layer_id` or `property_name` is
     ///   empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -1072,7 +1017,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when a name is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn invalidate_expression_functions(
         &self,

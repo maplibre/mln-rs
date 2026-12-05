@@ -23,7 +23,6 @@ impl PyRenderSession {
     /// ready. Once the detach completes, the library no longer uses your graphics objects, and you can
     /// attach another session to the map. Release the session afterward.
     ///
-    /// :raises ~mln.errors.StateError: when the session was released.
     /// :raises ~mln.errors.TargetLostError: when the session loses its target before the detach runs.
     #[pyo3(signature = ())]
     async fn detach(&self) -> PyResult<Py<PyAny>> {
@@ -105,8 +104,6 @@ impl PyRenderSession {
     }
 
     /// Reads what the session supports.
-    ///
-    /// :raises ~mln.errors.StateError: when the session was released or disposed.
     #[pyo3(signature = ())]
     fn get_capabilities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -115,8 +112,6 @@ impl PyRenderSession {
     }
 
     /// Reads the session's current state.
-    ///
-    /// :raises ~mln.errors.StateError: when the session was released or disposed.
     #[pyo3(signature = ())]
     fn get_snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -128,8 +123,6 @@ impl PyRenderSession {
     ///
     /// :attr:`~mln.render_session.RenderSessionSnapshot.failure` reports the error's kind. The message
     /// is empty while the session hasn't failed, and doesn't change once it fails.
-    ///
-    /// :raises ~mln.errors.StateError: when the session was released or disposed.
     #[pyo3(signature = ())]
     fn get_failure<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;

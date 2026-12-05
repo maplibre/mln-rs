@@ -84,9 +84,9 @@ pub struct mln_buffer_view {
 /** Frees the `user_data` of a callback registration.
 
  Lifetimes:
- Native calls it once, after the last call to the registration's callback.
- When the function that takes the registration fails, native never calls it,
- and the caller still owns `user_data`.*/
+ The library calls it once, after the last call to the registration's
+ callback. When the function that takes the registration fails, the library
+ never calls it, and the caller still owns `user_data`.*/
 pub type mln_user_data_release = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
 >;
@@ -94,9 +94,9 @@ pub type mln_user_data_release = ::core::option::Option<
 
  Lifetimes:
  `diagnostic` and `value` stay valid until the callback returns. `value`
- points at `value_count` results of the type that the function's annotation
- names, each `value_size` bytes apart, so read them with MLN_STRIDED_AT().
- `value` is null when there is no result.*/
+ points at `value_count` results of the type that the `Lifetimes:` section of
+ the function that took the completion names, each `value_size` bytes apart,
+ so read them with MLN_STRIDED_AT(). `value` is null when there is no result.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_completion_result {
@@ -2929,9 +2929,6 @@ unsafe extern "C" {
     /** Sets a value that the style's `global-state`
  [expressions](https://maplibre.org/maplibre-style-spec/expressions/) read.
 
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
-
  Completes with:
  - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
 
@@ -2951,9 +2948,6 @@ unsafe extern "C" {
     ) -> mln_status;
     /** Reads the global state of the map's style as a JSON object.
 
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
-
  Lifetimes:
  On success, the completion result's `value` points to one `mln_buffer_view`,
  which stays valid, with what it points to, until the callback returns.*/
@@ -2969,7 +2963,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -2995,7 +2988,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3023,7 +3015,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  The library uses `source_id` only until the function returns.
@@ -3043,7 +3034,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3064,9 +3054,6 @@ unsafe extern "C" {
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
     /** Lists the sources of the map's style.
-
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  On success, the completion result's `value` points to `value_count`
@@ -3090,7 +3077,6 @@ unsafe extern "C" {
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or a GeoJSON source
    option is out of range.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -3118,7 +3104,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3153,7 +3138,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `data` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3188,7 +3172,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3218,7 +3201,6 @@ unsafe extern "C" {
    or an option is invalid: a pixel ratio that isn't finite and positive,
    stretches that aren't finite, increasing and apart, or content insets that
    aren't finite or run backwards.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
@@ -3242,7 +3224,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no image named `image_id`.
@@ -3266,7 +3247,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  The library uses `image_id` only until the function returns.
@@ -3289,7 +3269,6 @@ unsafe extern "C" {
    coordinates, a coordinate is off the globe, they all match, or the image
    has no pixels, a stride shorter than its rows or fewer pixels than its rows
    need.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -3317,7 +3296,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3344,7 +3322,6 @@ unsafe extern "C" {
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or the image has no
    pixels, a stride shorter than its rows or fewer pixels than its rows need.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3373,7 +3350,6 @@ unsafe extern "C" {
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, there aren't four
    coordinates, a coordinate is off the globe, or they all match.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3401,7 +3377,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -3425,9 +3400,6 @@ unsafe extern "C" {
  `layer_json` is a [layer](https://maplibre.org/maplibre-style-spec/layers/)
  object. The layer goes below the layer named `before_layer_id`, or above
  every layer without one.
-
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no layer named `before_layer_id`,
@@ -3455,7 +3427,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -3479,7 +3450,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  The library uses `layer_id` only until the function returns.
@@ -3495,9 +3465,6 @@ unsafe extern "C" {
     ) -> mln_status;
     /** Lists the layers of the map's style, from bottom to top.
 
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
-
  Lifetimes:
  On success, the completion result's `value` points to `value_count`
  `mln_style_layer_info` items, each `value_size` bytes apart, which stay
@@ -3512,7 +3479,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id` or
@@ -3540,7 +3506,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  The library uses `layer_id` only until the function returns.
@@ -3565,7 +3530,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, is
@@ -3598,7 +3562,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, or
@@ -3618,9 +3581,6 @@ unsafe extern "C" {
     ) -> mln_status;
     /** Sets the default transition of the map's style.
 
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
-
  Completes with:
  - MLN_STATUS_INVALID_ARGUMENT when the duration or delay is negative or not
    finite, or the easing has a value that isn't finite or an x outside [0, 1].
@@ -3638,9 +3598,6 @@ unsafe extern "C" {
         out_diagnostic: *mut mln_diagnostic,
     ) -> mln_status;
     /** Reads the default transition of the map's style.
-
- Returns:
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  On success, the completion result's `value` points to one
@@ -3660,7 +3617,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -3692,7 +3648,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -3718,7 +3673,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when a name is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Lifetimes:
  The library uses `function_names` only until the function returns.
@@ -5342,7 +5296,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -5368,7 +5321,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -5393,7 +5345,6 @@ unsafe extern "C" {
 
  Returns:
  - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- - MLN_STATUS_INVALID_STATE when the map was released.
 
  Completes with:
  - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.

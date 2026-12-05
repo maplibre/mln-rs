@@ -276,10 +276,6 @@ pub struct CameraQueryResult {
 #[ffi::export]
 impl Map {
     /// Logs debugging information about the map's style and sources.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn dump_debug_logs(&self) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().dump_debug_logs()?.map(MapUpdate::from))
@@ -294,7 +290,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the
     ///   [frustum offset](MapViewportOptions::frustum_offset) isn't finite and
     ///   at least 0.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_viewport_options(&self, options: MapViewportOptions) -> Result<Completion<MapUpdate>, Error> {
         let options = options.try_into()?;
@@ -310,7 +305,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the
     ///   [prefetch zoom delta](MapTileOptions::prefetch_zoom_delta) is above
     ///   255, or a number isn't finite.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_tile_options(&self, options: MapTileOptions) -> Result<Completion<MapUpdate>, Error> {
         let options = options.try_into()?;
@@ -328,7 +322,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when a part of the camera or the
     ///   animation is out of range, such as a number that isn't finite.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn update_camera(
         &self,
@@ -362,7 +355,6 @@ impl Map {
     ///   animation is out of range, or an anchor has no
     ///   [scale](CameraDelta::scale), [bearing](CameraDelta::bearing), or
     ///   [pitch](CameraDelta::pitch) to hold in place.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn apply_camera_delta(
         &self,
@@ -377,10 +369,6 @@ impl Map {
     ///
     /// Each stopped change ends as
     /// [cancelled](CameraTransitionOutcome::Cancelled).
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn cancel_camera_transitions(&self) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().cancel_camera_transitions()?.map(MapUpdate::from))
@@ -391,10 +379,6 @@ impl Map {
     ///
     /// Other animations keep running. Each stopped change ends as
     /// [cancelled](CameraTransitionOutcome::Cancelled).
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn cancel_camera_transitions_with_id(&self, transition_id: u64) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().cancel_camera_transitions_with_id(transition_id)?.map(MapUpdate::from))
@@ -402,10 +386,6 @@ impl Map {
 
     /// Reads the map's camera, after the map applies the commands sent
     /// before.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_camera(&self) -> Result<Completion<CameraQueryResult>, Error> {
         Ok(self
@@ -425,7 +405,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the bounds aren't on the globe
     ///   or their southwest isn't south and west of their northeast, or a
     ///   part of the fit is out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -447,7 +426,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when there are no coordinates, one
     ///   isn't on the globe, or a part of the fit is out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -472,7 +450,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the geometry isn't a GeoJSON
     ///   geometry with a coordinate, or a part of the fit is out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -502,7 +479,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the bounds aren't on the globe
     ///   or their southwest isn't south and west of their northeast, or a
     ///   part of the fit or the animation is out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -528,7 +504,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when there are no coordinates, one
     ///   isn't on the globe, or a part of the fit or the animation is out of
     ///   range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -557,7 +532,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the geometry isn't a GeoJSON
     ///   geometry with a coordinate, or a part of the fit or the animation is
     ///   out of range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -584,7 +558,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when a part of the camera is out of
     ///   range.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn lat_lng_bounds_for_camera(&self, options: CameraOptions) -> Result<Completion<LatLngBounds>, Error> {
         let camera = options.try_into()?;
@@ -601,7 +574,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the options both set and remove
     ///   the bounds, a number isn't finite, or a minimum is above its maximum.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -625,7 +597,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the position isn't finite, or
     ///   the orientation isn't finite or has no length.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_free_camera_options(&self, options: FreeCameraOptions) -> Result<Completion<MapUpdate>, Error> {
         let options = options.try_into()?;
@@ -640,7 +611,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when a skew isn't finite.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_projection_mode(&self, options: ProjectionModeOptions) -> Result<Completion<MapUpdate>, Error> {
         let mode = options.try_into()?;

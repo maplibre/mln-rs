@@ -51,10 +51,6 @@ impl RenderSession {
     /// longer uses your graphics objects, and you can attach another session
     /// to the map. Release the session afterward.
     ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the session was released.
-    ///
     /// # Completion errors
     ///
     /// - [`ErrorKind::TargetLost`] when the session loses its target before
@@ -392,11 +388,6 @@ pub struct RenderSessionSnapshot {
 #[ffi::export]
 impl RenderSession {
     /// Reads what the session supports.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the session was released or
-    ///   disposed.
     pub fn get_capabilities(&self) -> Result<RenderSessionCapabilities, Error> {
         let capabilities = self.inner().capabilities()?;
         let flag = |set: bool, flag| if set { flag } else { RenderSessionCapabilityFlags::NONE };
@@ -417,11 +408,6 @@ impl RenderSession {
     }
 
     /// Reads the session's current state.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the session was released or
-    ///   disposed.
     pub fn get_snapshot(&self) -> Result<RenderSessionSnapshot, Error> {
         let snapshot = self.inner().snapshot()?;
         Ok(RenderSessionSnapshot {
@@ -450,11 +436,6 @@ impl RenderSession {
     /// [`RenderSessionSnapshot::failure`] reports the error's kind. The
     /// message is empty while the session hasn't failed, and doesn't change
     /// once it fails.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the session was released or
-    ///   disposed.
     pub fn get_failure(&self) -> Result<String, Error> {
         let snapshot = self.inner().snapshot()?;
         Ok(snapshot.failure.map(|error| error.message).unwrap_or_default())

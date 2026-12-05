@@ -159,15 +159,14 @@ own terms:
   callback lends its text, lists, bytes and `&Object`s, which stay valid until
   it returns, and gives its records as values: C passes an unsized one by value
   and a sized one behind a pointer, valid until the callback returns, as a
-  function takes them. C passes a callback's list of records
-  as a pointer to its list view, `mln_<item>_list`, as it returns one, and any
-  other list as a pointer to its items and their count. An object that a
-  callback takes by value, such as a question that the host answers, becomes the
-  host's own: a new handle in C, which the host releases, and the host's object
-  in Python. Dropping it gives the object's default answer, so the object's doc
-  says what that is. An object inside a record that a callback passes is lent,
-  as a C callback finds the host's handle of an object, or lends one until it
-  returns.
+  function takes them. C passes a callback's list of records as a pointer to its
+  list view, `mln_<item>_list`, as it returns one, and any other list as a
+  pointer to its items and their count. An object that a callback takes by
+  value, such as a question that the host answers, becomes the host's own: a new
+  handle in C, which the host releases, and the host's object in Python.
+  Dropping it gives the object's default answer, so the object's doc says what
+  that is. An object inside a record that a callback passes is lent, as a C
+  callback finds the host's handle of an object, or lends one until it returns.
 - `Option` holds a primitive, an enum, flags, a record, a union, a platform
   object, an object, text or JSON, as a parameter, a result or a callback's
   parameter. An empty list is a list's none, so `Option<Vec<_>>` is an error. In
@@ -195,9 +194,8 @@ own terms:
   `out_<word>` points to stays valid until the next call of the same function on
   the same handle, from any thread, or until the handle is released, and Zig
   borrows it as long. A host makes one such call at a time on a handle, and
-  copies the result before the next, whichever threads they run on, as a
-  runtime that moves its tasks between threads, such as Go's, needs. So does an
-  object
+  copies the result before the next, whichever threads they run on, as a runtime
+  that moves its tasks between threads, such as Go's, needs. So does an object
   inside a returned record, options or union: C lends the host's own handle of
   it, or a handle of its own, which the host doesn't release. A free function
   has no receiver to lend from, so it returns such a value only as text itself,
@@ -340,12 +338,15 @@ A function fails with `mln_style::error::Error`, whose `ErrorKind` every binding
 maps to an error type of its own, such as an exception class. Its `# Errors`
 lists every kind that the surface raises when it is called, and
 `# Completion errors` every kind that its completion fails with, each with when:
-the lists are complete for the surface, so no flag marks them complete. A
-binding adds the failures of its own form, which the surface can't raise, and
-documents them in its own terms: C adds `MLN_STATUS_INVALID_STATE` for a
-released handle or delivery queue, `MLN_STATUS_INVALID_ARGUMENT` for a struct
-size, a `fields` bit or an enum value that it doesn't know, and
-`MLN_STATUS_WRONG_THREAD` for a call from a thread that can't make it.
+the lists are complete for the surface, so no flag marks them complete, but for
+one rule that they leave out: every method of a two-phase object fails with
+`ErrorKind::InvalidState` once the object was released or disposed, except an
+`after_release` method while its release is pending. A binding adds the failures
+of its own form, which the surface can't raise, and documents them in its own
+terms: C adds `MLN_STATUS_INVALID_STATE` for a released handle or delivery
+queue, `MLN_STATUS_INVALID_ARGUMENT` for a struct size, a `fields` bit or an
+enum value that it doesn't know, and `MLN_STATUS_WRONG_THREAD` for a call from a
+thread that can't make it.
 
 C's statuses are `mln_ffi_model::c::Status`: one for each kind, and
 `WRONG_THREAD`, which only C's projection has, as the bindings that hide the

@@ -396,7 +396,6 @@ MLN_API mln_status mln_registry_builder_register_source_type(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -422,7 +421,6 @@ MLN_API mln_status mln_map_invalidate_source_tile(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -447,7 +445,6 @@ MLN_API mln_status mln_map_invalidate_source_region(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.

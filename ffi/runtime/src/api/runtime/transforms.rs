@@ -5,8 +5,6 @@
 
 use mln_engine::storage::http_header_transform::HttpHeaders;
 use mln_style::error::Error;
-#[cfg(doc)]
-use mln_style::error::ErrorKind;
 
 use super::{ResourceKind, ResourceKinds, Runtime, UrlMatchFlags, pattern};
 use crate::url_rules::{self, HeaderRule, HeaderRules, QueryRule, QueryRules};
@@ -185,10 +183,6 @@ impl Runtime {
     /// Rewrites the URLs of the runtime's network requests.
     ///
     /// The transform replaces the one set before.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = command)]
     pub fn set_resource_transform(&self, transform: ResourceTransform) -> Result<Completion<()>, Error> {
         let callback = transform.callback;
@@ -199,10 +193,6 @@ impl Runtime {
     }
 
     /// Stops rewriting the URLs of the runtime's network requests.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = command)]
     pub fn clear_resource_transform(&self) -> Result<Completion<()>, Error> {
         self.inner().clear_resource_transform()
@@ -212,10 +202,6 @@ impl Runtime {
     ///
     /// The transform replaces the one set before. A redirect to another
     /// origin drops its headers.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     ///
     /// # Web
     ///
@@ -234,10 +220,6 @@ impl Runtime {
     }
 
     /// Stops adding headers to the runtime's HTTP requests.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = command)]
     pub fn clear_http_header_transform(&self) -> Result<Completion<()>, Error> {
         self.inner().clear_http_header_transform()

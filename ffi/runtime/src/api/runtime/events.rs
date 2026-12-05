@@ -6,8 +6,6 @@ use mln_engine::tile::OverscaledTileID;
 use mln_runtime::{EventSource, RuntimeEventKind};
 use mln_style::StyleLoadError;
 use mln_style::error::Error;
-#[cfg(doc)]
-use mln_style::error::ErrorKind;
 use mln_style::sprite::Sprite;
 
 #[cfg(doc)]
@@ -427,10 +425,6 @@ impl Runtime {
     /// Sends the events of the runtime and its maps to a callback.
     ///
     /// The callback replaces the one set before.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(stream = "events", execution = command)]
     pub fn set_event_handler(&self, handler: RuntimeEventHandler) -> Result<Completion<()>, Error> {
         let maps = self.maps();

@@ -3,9 +3,12 @@
 The MapLibre Native C API: the headers in `include/` define it, and this crate
 implements it as the C library `libmaplibre_native_c`.
 
-[maplibre-native-ffi](https://github.com/maplibre/maplibre-native-ffi) includes
-mln-rs as a submodule: it builds this crate, packages the library for each
-platform, and generates bindings for other languages from the headers here.
+The language bindings come from the binding model (ffi/runtime/api.json), not
+from these headers: tools/binding-gen generates them, as it generates most of
+the headers.
+[maplibre-native-ffi](https://github.com/maplibre/maplibre-native-ffi), which
+generated its bindings from the handwritten headers' `MLN_BINDING` annotations,
+pins mln-rs at the last commit whose headers were handwritten.
 
 ## Changing the API
 
@@ -136,6 +139,9 @@ For the prebuilt `c-web` `.wasm` package:
 
 ### General API design
 
+- `base.h` states the statuses that every function can return, for a bad handle,
+  size, bit, enum value or pointer, and which threads can call a function. A
+  function's comment lists only the statuses of its own.
 - A function that returns an error status must not change any state, except an
   answer to a request, such as `mln_resource_request_complete`. An answer ends
   its handle whatever it returns.

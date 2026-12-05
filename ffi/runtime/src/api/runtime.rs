@@ -311,7 +311,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without a cache database: in a browser, or
     ///   in a build without SQLite.
     #[ffi(execution = operation)]
@@ -327,7 +326,6 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     /// - [`ErrorKind::Unsupported`] without an ambient cache: in a browser, or
     ///   in a build without one.
     #[ffi(execution = operation)]
@@ -336,10 +334,6 @@ impl Runtime {
     }
 
     /// Stops sending the events of the runtime and its maps to a callback.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = command)]
     pub fn clear_event_handler(&self) -> Result<Completion<()>, Error> {
         self.0.runtime.clear_event_handler()

@@ -388,9 +388,6 @@ typedef struct mln_style_transition_options {
  * Sets a value that the style's `global-state`
  * [expressions](https://maplibre.org/maplibre-style-spec/expressions/) read.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Completes with:
  * - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
  *
@@ -410,9 +407,6 @@ MLN_API mln_status mln_map_set_global_state_property(
 /**
  * Reads the global state of the map's style as a JSON object.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_buffer_view`,
  * which stays valid, with what it points to, until the callback returns.
@@ -429,7 +423,6 @@ MLN_API mln_status mln_map_get_global_state(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -455,7 +448,6 @@ MLN_API mln_status mln_map_add_style_source_json(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -484,7 +476,6 @@ MLN_API mln_status mln_map_remove_style_source(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * The library uses `source_id` only until the function returns.
@@ -505,7 +496,6 @@ MLN_API mln_status mln_map_get_style_source(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -526,9 +516,6 @@ MLN_API mln_status mln_map_set_style_source_volatile(
 
 /**
  * Lists the sources of the map's style.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to `value_count`
@@ -553,7 +540,6 @@ MLN_API mln_status mln_map_list_style_sources(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or a GeoJSON source
  *   option is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -581,7 +567,6 @@ MLN_API mln_status mln_map_add_geo_json_source(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -616,7 +601,6 @@ MLN_API mln_status mln_map_set_geo_json_source_url(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `data` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -651,7 +635,6 @@ MLN_API mln_status mln_map_set_geo_json_source_data(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -681,7 +664,6 @@ MLN_API mln_status mln_map_set_geo_json_source_synchronous_tiling(
  *   or an option is invalid: a pixel ratio that isn't finite and positive,
  *   stretches that aren't finite, increasing and apart, or content insets that
  *   aren't finite or run backwards.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_STATE while the map's style isn't loaded.
@@ -706,7 +688,6 @@ MLN_API mln_status mln_map_set_style_image(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no image named `image_id`.
@@ -731,7 +712,6 @@ MLN_API mln_status mln_map_remove_style_image(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `image_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * The library uses `image_id` only until the function returns.
@@ -755,7 +735,6 @@ MLN_API mln_status mln_map_get_style_image(
  *   coordinates, a coordinate is off the globe, they all match, or the image
  *   has no pixels, a stride shorter than its rows or fewer pixels than its rows
  *   need.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_ALREADY_EXISTS when the style already has a source named
@@ -782,7 +761,6 @@ MLN_API mln_status mln_map_add_image_source_image(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` or `url` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -809,7 +787,6 @@ MLN_API mln_status mln_map_set_image_source_url(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, or the image has no
  *   pixels, a stride shorter than its rows or fewer pixels than its rows need.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -839,7 +816,6 @@ MLN_API mln_status mln_map_set_image_source_image(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty, there aren't four
  *   coordinates, a coordinate is off the globe, or they all match.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -867,7 +843,6 @@ MLN_API mln_status mln_map_set_image_source_coordinates(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `source_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no source named `source_id`.
@@ -892,9 +867,6 @@ MLN_API mln_status mln_map_get_image_source_coordinates(
  * `layer_json` is a [layer](https://maplibre.org/maplibre-style-spec/layers/)
  * object. The layer goes below the layer named `before_layer_id`, or above
  * every layer without one.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no layer named `before_layer_id`,
@@ -922,7 +894,6 @@ MLN_API mln_status mln_map_add_style_layer_json(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -947,7 +918,6 @@ MLN_API mln_status mln_map_remove_style_layer(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * The library uses `layer_id` only until the function returns.
@@ -964,9 +934,6 @@ MLN_API mln_status mln_map_get_style_layer(
 /**
  * Lists the layers of the map's style, from bottom to top.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to `value_count`
  * `mln_style_layer_info` items, each `value_size` bytes apart, which stay
@@ -982,7 +949,6 @@ MLN_API mln_status mln_map_list_style_layers(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id` or
@@ -1010,7 +976,6 @@ MLN_API mln_status mln_map_move_style_layer(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * The library uses `layer_id` only until the function returns.
@@ -1036,7 +1001,6 @@ MLN_API mln_status mln_map_get_style_layer_json(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, is
@@ -1069,7 +1033,6 @@ MLN_API mln_status mln_map_set_style_root_property(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `property_name` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when `property_name` isn't a root property, or
@@ -1090,9 +1053,6 @@ MLN_API mln_status mln_map_get_style_root_property(
 /**
  * Sets the default transition of the map's style.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the duration or delay is negative or not
  *   finite, or the easing has a value that isn't finite or an x outside [0, 1].
@@ -1111,9 +1071,6 @@ MLN_API mln_status mln_map_set_style_transition_options(
 
 /**
  * Reads the default transition of the map's style.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one
@@ -1134,7 +1091,6 @@ MLN_API mln_status mln_map_get_style_transition_options(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -1166,7 +1122,6 @@ MLN_API mln_status mln_map_set_style_layer_property(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `layer_id` or `property_name` is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the style has no layer named `layer_id`.
@@ -1192,7 +1147,6 @@ MLN_API mln_status mln_map_get_style_layer_property(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a name is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * The library uses `function_names` only until the function returns.

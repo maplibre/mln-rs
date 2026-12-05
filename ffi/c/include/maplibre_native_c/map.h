@@ -727,7 +727,6 @@ typedef struct mln_feature_state_selector {
  *   whose corners are off the globe or out of order, a geometry that isn't a
  *   GeoJSON geometry with a coordinate, a negative or reversed zoom range, or a
  *   negative or infinite pixel ratio.
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Lifetimes:
@@ -748,7 +747,6 @@ MLN_API mln_status mln_runtime_create_offline_region(
  * region with that ID.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Lifetimes:
@@ -765,7 +763,6 @@ MLN_API mln_status mln_runtime_get_offline_region(
  * Lists the offline regions in the runtime's cache database.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Lifetimes:
@@ -789,7 +786,6 @@ MLN_API mln_status mln_runtime_list_offline_regions(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `side_database_path` isn't a readable
  *   database file.
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Lifetimes:
@@ -808,7 +804,6 @@ MLN_API mln_status mln_runtime_merge_offline_regions(
  * Replaces the metadata of the offline region `region_id`.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -836,7 +831,6 @@ MLN_API mln_status mln_runtime_update_offline_region_metadata(
  * the required counts.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -855,7 +849,6 @@ MLN_API mln_status mln_runtime_get_offline_region_status(
  * Reads how long the resources of the offline region `region_id` stay usable.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -880,7 +873,6 @@ MLN_API mln_status mln_runtime_get_offline_region_expiry(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `events` holds a map's event.
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -901,7 +893,6 @@ MLN_API mln_status mln_runtime_set_offline_region_observed(
  * download stops when the runtime closes.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -925,7 +916,6 @@ MLN_API mln_status mln_runtime_set_offline_region_download_state(
  * current style no longer lists stay in the region until it's deleted.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -940,7 +930,6 @@ MLN_API mln_status mln_runtime_invalidate_offline_region(
  * Deletes the offline region `region_id` from the runtime's cache database.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database.
  *
  * Completes with:
@@ -961,7 +950,6 @@ MLN_API mln_status mln_runtime_delete_offline_region(
  * - MLN_STATUS_INVALID_ARGUMENT when the initial extent has no area or a scale
  *   factor that isn't finite and positive, or the fallback font faces aren't a
  *   list of font files.
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * On success, `out_map` holds the new handle when the function returns, and the
@@ -1037,9 +1025,6 @@ MLN_API mln_status mln_map_resize(
 /**
  * Renders a new frame of a continuous map, even when nothing changed.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
  * which stays valid until the callback returns.
@@ -1056,9 +1041,6 @@ MLN_API mln_status mln_map_request_repaint(
  *
  * Groups nest, and the changes render when the outermost group ends.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
  * which stays valid until the callback returns.
@@ -1071,9 +1053,6 @@ MLN_API mln_status mln_map_begin_command_group(
 
 /**
  * Ends the group that mln_map_begin_command_group() began.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -1102,7 +1081,6 @@ MLN_API mln_status mln_map_end_command_group(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the selector has no source ID or feature
  *   ID, or the state isn't a JSON object.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -1125,7 +1103,6 @@ MLN_API mln_status mln_map_set_feature_state(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the selector has no source ID or feature
  *   ID.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_buffer_view`,
@@ -1142,7 +1119,6 @@ MLN_API mln_status mln_map_get_feature_state(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the selector has no source ID, or a state
  *   key without a feature ID.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -1200,7 +1176,6 @@ MLN_API mln_status mln_map_request_still_image(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the URL is empty.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_NATIVE_ERROR when the style document fails to load or isn't a
@@ -1228,9 +1203,6 @@ MLN_API mln_status mln_map_set_style_url(
  * loaded, as mln_map_set_style_url() describes. The style's sources, sprites,
  * and glyphs load in the background.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the JSON isn't a valid style. The map
  *   keeps its current style.
@@ -1251,9 +1223,6 @@ MLN_API mln_status mln_map_set_style_json(
  *
  * The JSON doesn't include the changes made to the style since it loaded.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_buffer_view`,
  * which stays valid, with what it points to, until the callback returns.
@@ -1266,9 +1235,6 @@ MLN_API mln_status mln_map_get_loaded_style_json(
  * Reads the URL of the map's style, which is empty when the style came from
  * mln_map_set_style_json().
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_buffer_view`,
  * which stays valid, with what it points to, until the callback returns.
@@ -1279,9 +1245,6 @@ MLN_API mln_status mln_map_get_style_url(
 
 /**
  * Selects the events that the map reports.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,

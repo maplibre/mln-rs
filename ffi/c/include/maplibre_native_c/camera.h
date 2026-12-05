@@ -434,9 +434,6 @@ typedef struct mln_camera_query_result {
 /**
  * Logs debugging information about the map's style and sources.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
  * which stays valid until the callback returns.
@@ -455,7 +452,6 @@ MLN_API mln_status mln_map_dump_debug_logs(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the frustum offset isn't finite and at
  *   least 0.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -476,7 +472,6 @@ MLN_API mln_status mln_map_set_viewport_options(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the prefetch zoom delta is above 255, or a
  *   number isn't finite.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -500,7 +495,6 @@ MLN_API mln_status mln_map_set_tile_options(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a part of the camera or the animation is
  *   out of range, such as a number that isn't finite.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one
@@ -529,7 +523,6 @@ MLN_API mln_status mln_map_update_camera(
  * - MLN_STATUS_INVALID_ARGUMENT when a part of the delta or the animation is
  *   out of range, or an anchor has no scale, bearing, or pitch to hold in
  *   place.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one
@@ -548,9 +541,6 @@ MLN_API mln_status mln_map_apply_camera_delta(
  *
  * Each stopped change ends as cancelled.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
  * which stays valid until the callback returns.
@@ -566,9 +556,6 @@ MLN_API mln_status mln_map_cancel_camera_transitions(
  *
  * Other animations keep running. Each stopped change ends as cancelled.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
- *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
  * which stays valid until the callback returns.
@@ -582,9 +569,6 @@ MLN_API mln_status mln_map_cancel_camera_transitions_with_id(
 
 /**
  * Reads the map's camera, after the map applies the commands sent before.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one
@@ -604,7 +588,6 @@ MLN_API mln_status mln_map_get_camera(
  * - MLN_STATUS_INVALID_ARGUMENT when the bounds aren't on the globe or their
  *   southwest isn't south and west of their northeast, or a part of the fit is
  *   out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -627,7 +610,6 @@ MLN_API mln_status mln_map_camera_for_lat_lng_bounds(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when there are no coordinates, one isn't on the
  *   globe, or a part of the fit is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -655,7 +637,6 @@ MLN_API mln_status mln_map_camera_for_lat_lngs(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the geometry isn't a GeoJSON geometry with
  *   a coordinate, or a part of the fit is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -684,7 +665,6 @@ MLN_API mln_status mln_map_camera_for_geometry(
  * - MLN_STATUS_INVALID_ARGUMENT when the bounds aren't on the globe or their
  *   southwest isn't south and west of their northeast, or a part of the fit or
  *   the animation is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -710,7 +690,6 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lng_bounds(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when there are no coordinates, one isn't on the
  *   globe, or a part of the fit or the animation is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -741,7 +720,6 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lngs(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the geometry isn't a GeoJSON geometry with
  *   a coordinate, or a part of the fit or the animation is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
@@ -769,7 +747,6 @@ MLN_API mln_status mln_map_fit_camera_to_geometry(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a part of the camera is out of range.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one
@@ -789,7 +766,6 @@ MLN_API mln_status mln_map_lat_lng_bounds_for_camera(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the options both set and remove the
  *   bounds, a number isn't finite, or a minimum is above its maximum.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT , changing nothing, when the minimum zoom would
@@ -816,7 +792,6 @@ MLN_API mln_status mln_map_set_bounds(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the position isn't finite, or the
  *   orientation isn't finite or has no length.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,
@@ -837,7 +812,6 @@ MLN_API mln_status mln_map_set_free_camera_options(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a skew isn't finite.
- * - MLN_STATUS_INVALID_STATE when the map was released.
  *
  * Lifetimes:
  * On success, the completion result's `value` points to one `mln_map_update`,

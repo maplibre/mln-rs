@@ -517,7 +517,6 @@ impl Runtime {
     ///
     /// - [`ErrorKind::InvalidArgument`] when a route's URL holds a NUL, or is
     ///   a glob of more than 4096 tokens.
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(stream = "resource_requests", execution = command)]
     pub fn set_resource_provider(&self, provider: ResourceProvider) -> Result<Completion<()>, Error> {
         let routes = provider
@@ -531,10 +530,6 @@ impl Runtime {
 
     /// Removes the runtime's resource provider, so the library loads every
     /// request itself.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = command)]
     pub fn clear_resource_provider(&self) -> Result<Completion<()>, Error> {
         self.inner().clear_resource_provider()

@@ -1140,8 +1140,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     fn request_repaint<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -1156,8 +1154,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     fn begin_command_group<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -1169,8 +1165,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     fn end_command_group<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -1194,7 +1188,6 @@ impl PyMap {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID or feature ID, or
     ///     the state isn't a JSON object.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (selector, state))]
     fn set_feature_state<'py>(
         &self,
@@ -1218,7 +1211,6 @@ impl PyMap {
     /// or a style loads, as :meth:`~mln.maps.Map.set_feature_state` describes.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID or feature ID.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (selector))]
     async fn get_feature_state(&self, selector: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -1244,7 +1236,6 @@ impl PyMap {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the selector has no source ID, or a :attr:`state
     ///     key <mln.maps.FeatureStateSelector.state_key>` without a feature ID.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (selector))]
     fn remove_feature_state<'py>(
         &self,
@@ -1307,7 +1298,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when the URL is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.FailedError: when the style document fails to load or isn't a valid style.
     /// :raises ~mln.errors.OperationCancelledError: when the map is released, or another style load
     ///     begins, before the style document parses.
@@ -1332,7 +1322,6 @@ impl PyMap {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the JSON isn't a valid style. The map keeps its
     ///     current style.
     #[pyo3(signature = (json))]
@@ -1350,8 +1339,6 @@ impl PyMap {
     /// Reads the JSON of the style that the map loaded.
     ///
     /// The JSON doesn't include the changes made to the style since it loaded.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn get_loaded_style_json(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -1367,8 +1354,6 @@ impl PyMap {
 
     /// Reads the URL of the map's style, which is empty when the style came from
     /// :meth:`~mln.maps.Map.set_style_json`.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn get_style_url(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -1386,8 +1371,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (mask))]
     fn set_event_mask<'py>(
         &self,
@@ -1407,8 +1390,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     fn dump_debug_logs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -1429,7 +1410,6 @@ impl PyMap {
     ///     planet's orientation, which lets a drag carry the camera over a pole. Off at first.
     /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`frustum offset
     ///     <mln.maps.Map.set_viewport_options>` isn't finite and at least 0.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(
         signature = (
             *,
@@ -1501,7 +1481,6 @@ impl PyMap {
     ///     <mln.maps.Map.set_tile_options>`.
     /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`prefetch zoom delta
     ///     <mln.maps.Map.set_tile_options>` is above 255, or a number isn't finite.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(
         signature = (
             *,
@@ -1594,7 +1573,6 @@ impl PyMap {
     ///     the change by. Several changes can share one.
     /// :raises ~mln.errors.InvalidArgumentError: when a part of the camera or the animation is out of
     ///     range, such as a number that isn't finite.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(
         signature = (
             mode,
@@ -1768,7 +1746,6 @@ impl PyMap {
     ///     range, or an anchor has no :meth:`scale <mln.maps.Map.apply_camera_delta>`, :meth:`bearing
     ///     <mln.maps.Map.apply_camera_delta>`, or :meth:`pitch <mln.maps.Map.apply_camera_delta>` to
     ///     hold in place.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(
         signature = (
             *,
@@ -1881,8 +1858,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     fn cancel_camera_transitions<'py>(
         &self,
@@ -1900,8 +1875,6 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (transition_id))]
     fn cancel_camera_transitions_with_id<'py>(
         &self,
@@ -1921,8 +1894,6 @@ impl PyMap {
     }
 
     /// Reads the map's camera, after the map applies the commands sent before.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn get_camera(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -1951,7 +1922,6 @@ impl PyMap {
     ///     view. Without it, the map's maximum zoom.
     /// :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the globe or their southwest
     ///     isn't south and west of their northeast, or a part of the fit is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area.
     #[pyo3(
@@ -2035,7 +2005,6 @@ impl PyMap {
     ///     view. Without it, the map's maximum zoom.
     /// :raises ~mln.errors.InvalidArgumentError: when there are no coordinates, one isn't on the globe,
     ///     or a part of the fit is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area.
     #[pyo3(
@@ -2125,7 +2094,6 @@ impl PyMap {
     ///     view. Without it, the map's maximum zoom.
     /// :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a GeoJSON geometry with a
     ///     coordinate, or a part of the fit is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area.
     #[pyo3(
@@ -2229,7 +2197,6 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when the bounds aren't on the globe or their southwest
     ///     isn't south and west of their northeast, or a part of the fit or the animation is out of
     ///     range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area. The camera doesn't move.
     #[pyo3(
@@ -2379,7 +2346,6 @@ impl PyMap {
     ///     the change by. Several changes can share one.
     /// :raises ~mln.errors.InvalidArgumentError: when there are no coordinates, one isn't on the globe,
     ///     or a part of the fit or the animation is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area. The camera doesn't move.
     #[pyo3(
@@ -2535,7 +2501,6 @@ impl PyMap {
     ///     the change by. Several changes can share one.
     /// :raises ~mln.errors.InvalidArgumentError: when the geometry isn't a GeoJSON geometry with a
     ///     coordinate, or a part of the fit or the animation is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the padding and margin leave no room for the
     ///     area. The camera doesn't move.
     #[pyo3(
@@ -2672,7 +2637,6 @@ impl PyMap {
     /// :param roll: The roll, in degrees.
     /// :param field_of_view: The vertical field of view, in degrees.
     /// :raises ~mln.errors.InvalidArgumentError: when a part of the camera is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(
         signature = (
             *,
@@ -2785,7 +2749,6 @@ impl PyMap {
     ///     combined with :meth:`bounds <mln.maps.Map.set_bounds>`. False changes nothing.
     /// :raises ~mln.errors.InvalidArgumentError: when the options both set and remove the bounds, a
     ///     number isn't finite, or a minimum is above its maximum.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: , changing nothing, when the minimum zoom would be
     ///     above the maximum zoom, the minimum pitch above the maximum pitch, or the maximum zoom below
     ///     the lowest zoom that the map can show at its size.
@@ -2869,7 +2832,6 @@ impl PyMap {
     ///     the screen.
     /// :raises ~mln.errors.InvalidArgumentError: when the position isn't finite, or the orientation
     ///     isn't finite or has no length.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (*, position = None, orientation = None))]
     fn set_free_camera_options<'py>(
         &self,
@@ -2907,7 +2869,6 @@ impl PyMap {
     ///
     /// :param axonometric: Whether the map draws without perspective.
     /// :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (*, axonometric = None, x_skew = None, y_skew = None))]
     fn set_projection_mode<'py>(
         &self,
@@ -2994,7 +2955,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when ``tile_id`` is out of range or the source named
     ///     ``source_id`` isn't a plugin source.
@@ -3024,7 +2984,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when ``bounds`` is invalid or the source named
     ///     ``source_id`` isn't a plugin source.
@@ -3051,7 +3010,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a plugin
     ///     source.
@@ -3073,7 +3031,6 @@ impl PyMap {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (property_name, property_value))]
     fn set_global_state_property<'py>(
@@ -3099,8 +3056,6 @@ impl PyMap {
     }
 
     /// Reads the global state of the map's style as a JSON object.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn get_global_state(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3122,7 +3077,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_json`` isn't a valid source.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3149,7 +3103,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.StateError: when a layer still uses the source, or while the map's style
     ///     isn't loaded.
@@ -3171,7 +3124,6 @@ impl PyMap {
     /// :attr:`~mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED` event.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (source_id))]
     async fn get_style_source(&self, source_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3205,7 +3157,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (source_id, is_volatile))]
@@ -3229,8 +3180,6 @@ impl PyMap {
     }
 
     /// Lists the sources of the map's style.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn list_style_sources(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3275,7 +3224,6 @@ impl PyMap {
     /// :param cluster: Whether points gather into clusters.
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or a GeoJSON source
     ///     option is out of range.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3394,7 +3342,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
     ///     source.
@@ -3430,7 +3377,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``data`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
     ///     source, when ``data`` isn't valid GeoJSON, or when the source clusters and ``data`` isn't a
@@ -3466,7 +3412,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
     ///     source.
@@ -3504,7 +3449,6 @@ impl PyMap {
     ///     stride shorter than its rows or fewer pixels than its rows need, or an option is invalid: a
     ///     pixel ratio that isn't finite and positive, stretches that aren't finite, increasing and
     ///     apart, or content insets that aren't finite or run backwards.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(
         signature = (
@@ -3611,7 +3555,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no image named ``image_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (image_id))]
@@ -3629,7 +3572,6 @@ impl PyMap {
     /// Reads an image of the map's style, or none when the style has no image named ``image_id``.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (image_id))]
     async fn get_style_image(&self, image_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3662,7 +3604,6 @@ impl PyMap {
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, there aren't four
     ///     coordinates, a coordinate is off the globe, they all match, or the image has no pixels, a
     ///     stride shorter than its rows or fewer pixels than its rows need.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (source_id, coordinates, image))]
@@ -3697,7 +3638,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
     ///     source.
@@ -3726,7 +3666,6 @@ impl PyMap {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or the image has no
     ///     pixels, a stride shorter than its rows or fewer pixels than its rows need.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
     ///     source.
@@ -3760,7 +3699,6 @@ impl PyMap {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, there aren't four
     ///     coordinates, a coordinate is off the globe, or they all match.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
     ///     source.
@@ -3789,7 +3727,6 @@ impl PyMap {
     /// Reads the corners of an image source's image, clockwise from the top left.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
     ///     source.
@@ -3822,7 +3759,6 @@ impl PyMap {
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
     ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``before_layer_id``, or no
     ///     source with the ID that the layer uses.
     /// :raises ~mln.errors.AlreadyExistsError: when the style already has a layer with the new layer's
@@ -3855,7 +3791,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
     #[pyo3(signature = (layer_id))]
@@ -3873,7 +3808,6 @@ impl PyMap {
     /// Reads a layer of the map's style, or none when the style has no layer named ``layer_id``.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (layer_id))]
     async fn get_style_layer(&self, layer_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3897,8 +3831,6 @@ impl PyMap {
     }
 
     /// Lists the layers of the map's style, from bottom to top.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn list_style_layers(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3926,7 +3858,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id`` or
     ///     ``before_layer_id``.
     /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
@@ -3955,7 +3886,6 @@ impl PyMap {
     /// no layer named ``layer_id``.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (layer_id))]
     async fn get_style_layer_json(&self, layer_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -3989,7 +3919,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a root property, is
     ///     ``sources`` or ``layers``, or when ``property_value`` isn't a valid value for it.
     /// :raises ~mln.errors.UnsupportedError: when the library can't change the property while the style
@@ -4026,7 +3955,6 @@ impl PyMap {
     /// back as ``"rgba(255,0,0,1)"``.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a root property, or is
     ///     ``sources`` or ``layers``.
     #[pyo3(signature = (property_name))]
@@ -4067,7 +3995,6 @@ impl PyMap {
     /// :param easing: The share of the change that a transition shows over the share of its duration.
     ///     Without it, transitions ease in and out with (0.65, 0, 0.35, 1). A style can't set it, so
     ///     loading a style clears it.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`duration
     ///     <mln.maps.Map.set_style_transition_options>` or :meth:`delay
     ///     <mln.maps.Map.set_style_transition_options>` is negative or not finite, or the :meth:`easing
@@ -4125,8 +4052,6 @@ impl PyMap {
     }
 
     /// Reads the default transition of the map's style.
-    ///
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = ())]
     async fn get_style_transition_options(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
@@ -4155,7 +4080,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or ``property_name`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
     /// :raises ~mln.errors.InvalidArgumentError: when ``property_value`` isn't a valid value of the
     ///     property.
@@ -4194,7 +4118,6 @@ impl PyMap {
     /// back as ``"rgba(255,0,0,1)"``.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or ``property_name`` is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
     #[pyo3(signature = (layer_id, property_name))]
     async fn get_style_layer_property(
@@ -4239,7 +4162,6 @@ impl PyMap {
     /// whether it failed.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when a name is empty.
-    /// :raises ~mln.errors.StateError: when the map was released.
     #[pyo3(signature = (function_names))]
     fn invalidate_expression_functions<'py>(
         &self,

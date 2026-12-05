@@ -85,9 +85,9 @@ pub struct mln_buffer_view {
 /** Frees the `user_data` of a callback registration.
 
  Lifetimes:
- Native calls it once, after the last call to the registration's callback.
- When the function that takes the registration fails, native never calls it,
- and the caller still owns `user_data`.*/
+ The library calls it once, after the last call to the registration's
+ callback. When the function that takes the registration fails, the library
+ never calls it, and the caller still owns `user_data`.*/
 pub type mln_user_data_release = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
 >;
@@ -98,9 +98,9 @@ pub type mln_request_question = u64;
 
  Lifetimes:
  `diagnostic` and `value` stay valid until the callback returns. `value`
- points at `value_count` results of the type that the function's annotation
- names, each `value_size` bytes apart, so read them with MLN_STRIDED_AT().
- `value` is null when there is no result.*/
+ points at `value_count` results of the type that the `Lifetimes:` section of
+ the function that took the completion names, each `value_size` bytes apart,
+ so read them with MLN_STRIDED_AT(). `value` is null when there is no result.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_completion_result {

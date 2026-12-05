@@ -1033,8 +1033,6 @@ impl PyRuntime {
     ///
     /// At most 1024 items wait: a stream that would hold more raises
     /// :class:`~mln.errors.StreamOverflowError` once you have the items that wait, which ends it.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn events<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let (sender, stream) = runtime::stream::channel(
@@ -1077,7 +1075,6 @@ impl PyRuntime {
     ///     request.
     /// :raises ~mln.errors.InvalidArgumentError: when a route's URL holds a NUL, or is a glob of more
     ///     than 4096 tokens.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = (*, routes = None))]
     fn resource_requests<'py>(
         &self,
@@ -1117,8 +1114,6 @@ impl PyRuntime {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn clear_resource_provider<'py>(
         &self,
@@ -1141,7 +1136,6 @@ impl PyRuntime {
     ///     host's own code can't. The first rule that matches a request adds its parameters, and no
     ///     other. A request that no rule matches keeps its URL. A rule whose URL holds a NUL, or is a
     ///     glob of more than 4096 tokens, matches no request.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = (rules))]
     fn set_resource_transform<'py>(
         &self,
@@ -1164,8 +1158,6 @@ impl PyRuntime {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn clear_resource_transform<'py>(
         &self,
@@ -1187,7 +1179,6 @@ impl PyRuntime {
     ///     :meth:`HttpHeaderTransformCallback <mln.runtime.Runtime.set_http_header_transform>` where a
     ///     host's own code can't. The first rule that matches a request adds its headers, and no other.
     ///     A rule whose URL holds a NUL, or is a glob of more than 4096 tokens, matches no request.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = (rules))]
     fn set_http_header_transform<'py>(
         &self,
@@ -1210,8 +1201,6 @@ impl PyRuntime {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn clear_http_header_transform<'py>(
         &self,
@@ -1284,7 +1273,6 @@ impl PyRuntime {
 
     /// Runs a maintenance action on the runtime's cache database.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database: in a browser, or in a build
     ///     without SQLite.
     #[pyo3(signature = (operation))]
@@ -1313,7 +1301,6 @@ impl PyRuntime {
     /// ``size`` is in bytes. Offline regions don't count toward it. It defaults to 50 MB, or to 0 in a
     /// browser when the runtime has no cache file.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without an ambient cache: in a browser, or in a build
     ///     without one.
     #[pyo3(signature = (size))]
@@ -1338,8 +1325,6 @@ impl PyRuntime {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(signature = ())]
     fn clear_event_handler<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
@@ -1388,7 +1373,6 @@ impl PyRuntime {
     /// :raises ~mln.errors.InvalidArgumentError: when the definition has no style URL, bounds whose
     ///     corners are off the globe or out of order, a geometry that isn't a GeoJSON geometry with a
     ///     coordinate, a negative or reversed zoom range, or a negative or infinite pixel ratio.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = (definition, metadata))]
     async fn create_offline_region(
@@ -1420,7 +1404,6 @@ impl PyRuntime {
     /// Reads the offline region ``region_id``, or none when the cache database has no region with that
     /// ID.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = (region_id))]
     async fn get_offline_region(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
@@ -1446,7 +1429,6 @@ impl PyRuntime {
 
     /// Lists the offline regions in the runtime's cache database.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = ())]
     async fn list_offline_regions(&self) -> PyResult<Py<PyAny>> {
@@ -1475,7 +1457,6 @@ impl PyRuntime {
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``side_database_path`` isn't a readable database
     ///     file.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     #[pyo3(signature = (side_database_path))]
     async fn merge_offline_regions(
@@ -1507,7 +1488,6 @@ impl PyRuntime {
 
     /// Replaces the metadata of the offline region ``region_id``.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, metadata))]
@@ -1540,7 +1520,6 @@ impl PyRuntime {
     /// cover every resource the region holds, including those that only earlier versions of its style
     /// listed, so the completed counts can exceed the required counts.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
@@ -1563,7 +1542,6 @@ impl PyRuntime {
 
     /// Reads how long the resources of the offline region ``region_id`` stay usable.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
@@ -1591,7 +1569,6 @@ impl PyRuntime {
     /// the region's previous selection. No events stops the region's events.
     ///
     /// :raises ~mln.errors.InvalidArgumentError: when ``events`` holds a map's event.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, events))]
@@ -1624,7 +1601,6 @@ impl PyRuntime {
     /// server, keeping each stored copy until its refresh arrives. Setting the state that the download
     /// already has does nothing. A download stops when the runtime closes.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id, state))]
@@ -1660,7 +1636,6 @@ impl PyRuntime {
     /// an offline region response error and goes on from the stored copy. Resources that the current
     /// style no longer lists stay in the region until it's deleted.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
@@ -1683,7 +1658,6 @@ impl PyRuntime {
 
     /// Deletes the offline region ``region_id`` from the runtime's cache database.
     ///
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     /// :raises ~mln.errors.UnsupportedError: without a cache database.
     /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
     #[pyo3(signature = (region_id))]
@@ -1740,7 +1714,6 @@ impl PyRuntime {
     ///     <mln.runtime.Runtime.create_map>` has no area or a scale factor that isn't finite and
     ///     positive, or the :meth:`fallback font faces <mln.runtime.Runtime.create_map>` aren't a list
     ///     of font files.
-    /// :raises ~mln.errors.StateError: when the runtime was released.
     #[pyo3(
         signature = (
             *,

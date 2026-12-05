@@ -573,7 +573,6 @@ impl Runtime {
     ///   factor that isn't finite and positive, or the
     ///   [fallback font faces](MapOptions::fallback_font_faces) aren't a list
     ///   of font files.
-    /// - [`ErrorKind::InvalidState`] when the runtime was released.
     #[ffi(execution = operation)]
     pub fn create_map(&self, options: MapOptions) -> Result<Started<Map>, Error> {
         let initial_scale_factor = options.initial_extent.scale_factor;
@@ -799,10 +798,6 @@ impl Map {
     }
 
     /// Renders a new frame of a continuous map, even when nothing changed.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn request_repaint(&self) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().request_repaint()?.map(MapUpdate::from))
@@ -813,10 +808,6 @@ impl Map {
     /// same frame.
     ///
     /// Groups nest, and the changes render when the outermost group ends.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn begin_command_group(&self) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().begin_command_group()?.map(MapUpdate::from))
@@ -824,10 +815,6 @@ impl Map {
 
     /// Ends the group that [`begin_command_group`](Self::begin_command_group)
     /// began.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn end_command_group(&self) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().end_command_group()?.map(MapUpdate::from))
@@ -851,7 +838,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID or
     ///   feature ID, or the state isn't a JSON object.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_feature_state(
         &self,
@@ -874,7 +860,6 @@ impl Map {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID or
     ///   feature ID.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_feature_state(&self, selector: FeatureStateSelector) -> Result<Completion<Json>, Error> {
         let selector = selector.try_into()?;
@@ -888,7 +873,6 @@ impl Map {
     /// - [`ErrorKind::InvalidArgument`] when the selector has no source ID,
     ///   or a [state key](FeatureStateSelector::state_key) without a feature
     ///   ID.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn remove_feature_state(&self, selector: FeatureStateSelector) -> Result<Completion<MapUpdate>, Error> {
         let selector = selector.try_into()?;
@@ -946,7 +930,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the URL is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -965,10 +948,6 @@ impl Map {
     /// is then loaded, as [`set_style_url`](Self::set_style_url) describes.
     /// The style's sources, sprites, and glyphs load in the background.
     ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
-    ///
     /// # Completion errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the JSON isn't a valid style.
@@ -982,10 +961,6 @@ impl Map {
     ///
     /// The JSON doesn't include the changes made to the style since it
     /// loaded.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_loaded_style_json(&self) -> Result<Completion<Json>, Error> {
         Ok(self.inner().loaded_style_json()?.map(Json))
@@ -993,20 +968,12 @@ impl Map {
 
     /// Reads the URL of the map's style, which is empty when the style came
     /// from [`set_style_json`](Self::set_style_json).
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = query)]
     pub fn get_style_url(&self) -> Result<Completion<String>, Error> {
         Ok(self.inner().style_url()?.map(Option::unwrap_or_default))
     }
 
     /// Selects the events that the map reports.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     #[ffi(execution = command)]
     pub fn set_event_mask(&self, mask: RuntimeEvents) -> Result<Completion<MapUpdate>, Error> {
         Ok(self.inner().set_event_mask(mask.into())?.map(MapUpdate::from))

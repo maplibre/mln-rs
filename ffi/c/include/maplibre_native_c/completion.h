@@ -20,9 +20,9 @@ extern "C" {
  *
  * Lifetimes:
  * `diagnostic` and `value` stay valid until the callback returns. `value`
- * points at `value_count` results of the type that the function's annotation
- * names, each `value_size` bytes apart, so read them with MLN_STRIDED_AT().
- * `value` is null when there is no result.
+ * points at `value_count` results of the type that the `Lifetimes:` section of
+ * the function that took the completion names, each `value_size` bytes apart,
+ * so read them with MLN_STRIDED_AT(). `value` is null when there is no result.
  */
 typedef struct mln_completion_result {
   uint32_t size;

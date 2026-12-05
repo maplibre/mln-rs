@@ -237,9 +237,6 @@ typedef struct mln_render_session_snapshot {
  * your graphics objects, and you can attach another session to the map. Release
  * the session afterward.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the session was released.
- *
  * Completes with:
  * - MLN_STATUS_TARGET_LOST when the session loses its target before the detach
  *   runs.
@@ -311,23 +308,13 @@ MLN_API mln_status mln_render_session_abandon(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/**
- * Reads what the session supports.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the session was released or disposed.
- */
+/** Reads what the session supports. */
 MLN_API mln_status mln_render_session_get_capabilities(
   mln_render_session session, mln_render_session_capabilities* out_capabilities,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/**
- * Reads the session's current state.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the session was released or disposed.
- */
+/** Reads the session's current state. */
 MLN_API mln_status mln_render_session_get_snapshot(
   mln_render_session session, mln_render_session_snapshot* out_snapshot,
   mln_diagnostic* out_diagnostic
@@ -338,9 +325,6 @@ MLN_API mln_status mln_render_session_get_snapshot(
  *
  * mln_render_session_snapshot.failure reports the error's kind. The message is
  * empty while the session hasn't failed, and doesn't change once it fails.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the session was released or disposed.
  *
  * Lifetimes:
  * The function writes the result and a terminating NUL to `out_text` only when

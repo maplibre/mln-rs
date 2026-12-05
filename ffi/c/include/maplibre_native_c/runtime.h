@@ -998,9 +998,6 @@ typedef struct mln_runtime_options {
  *
  * The callback replaces the one set before.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
- *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
  */
@@ -1098,7 +1095,6 @@ MLN_API mln_status mln_resource_request_cancellation(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a route's URL holds a NUL, or is a glob of
  *   more than 4096 tokens.
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
@@ -1111,9 +1107,6 @@ MLN_API mln_status mln_runtime_set_resource_provider(
 /**
  * Removes the runtime's resource provider, so the library loads every request
  * itself.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
@@ -1128,9 +1121,6 @@ MLN_API mln_status mln_runtime_clear_resource_provider(
  *
  * The transform replaces the one set before.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
- *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
  */
@@ -1141,9 +1131,6 @@ MLN_API mln_status mln_runtime_set_resource_transform(
 
 /**
  * Stops rewriting the URLs of the runtime's network requests.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
@@ -1163,9 +1150,6 @@ MLN_API mln_status mln_runtime_clear_resource_transform(
  * A request with added headers fails if the server redirects it, and a
  * cross-origin one needs the server's CORS preflight to allow the headers.
  *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
- *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
  */
@@ -1176,9 +1160,6 @@ MLN_API mln_status mln_runtime_set_http_header_transform(
 
 /**
  * Stops adding headers to the runtime's HTTP requests.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.
@@ -1220,7 +1201,6 @@ MLN_API mln_status mln_runtime_create(
  * Runs a maintenance action on the runtime's cache database.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without a cache database: in a browser, or in a
  *   build without SQLite.
  */
@@ -1236,7 +1216,6 @@ MLN_API mln_status mln_runtime_run_cache_database_operation(
  * MB, or to 0 in a browser when the runtime has no cache file.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  * - MLN_STATUS_UNSUPPORTED without an ambient cache: in a browser, or in a
  *   build without one.
  */
@@ -1247,9 +1226,6 @@ MLN_API mln_status mln_runtime_set_maximum_ambient_cache_size(
 
 /**
  * Stops sending the events of the runtime and its maps to a callback.
- *
- * Returns:
- * - MLN_STATUS_INVALID_STATE when the runtime was released.
  *
  * Lifetimes:
  * `completion` may be null when the caller doesn't need the result.

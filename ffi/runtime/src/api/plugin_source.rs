@@ -419,7 +419,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -442,7 +441,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
@@ -465,7 +463,6 @@ impl Map {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when `source_id` is empty.
-    /// - [`ErrorKind::InvalidState`] when the map was released.
     ///
     /// # Completion errors
     ///
