@@ -2,10 +2,12 @@
 //! surface; `binding-gen generate` writes every committed generated file
 //! and removes the ones it no longer writes (`mise run generate:bindings`);
 //! `binding-gen emit python --out <dir>` writes the Python package's modules
-//! and stubs under `<dir>/mln`, and removes the ones it no longer writes; and
+//! and stubs under `<dir>/mln`, and removes the ones it no longer writes;
 //! `binding-gen emit zig --out <dir>` writes the Zig binding's generated
-//! source and API dump to `<dir>`, from api.json or from the model that
-//! `--model <path>` names.
+//! source and API dump to `<dir>`; and `binding-gen emit cpp --out <dir>`
+//! writes the C++ binding's generated headers and API dump to `<dir>`,
+//! formatted with dprint where it runs. Both read api.json, or the model
+//! that `--model <path>` names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -13,8 +15,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str =
-    "usage: binding-gen extract | generate | emit python --out <dir> | emit zig --out <dir> [--model <api.json>]";
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp) --out <dir> \
+                     [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -42,6 +44,8 @@ fn main() -> ExitCode {
         }
         ["emit", "zig", "--out", dir] => (emit_zig(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
         ["emit", "zig", "--out", dir, "--model", model] => (emit_zig(&repo, Path::new(model)), PathBuf::from(dir)),
+        ["emit", "cpp", "--out", dir] => (emit_cpp(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
+        ["emit", "cpp", "--out", dir, "--model", model] => (emit_cpp(&repo, Path::new(model)), PathBuf::from(dir)),
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
             if let Ok(outputs) = &outputs
@@ -83,6 +87,23 @@ fn emit_zig(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
     let support = std::fs::read_to_string(&support).map_err(|error| format!("{}: {error}", support.display()))?;
     let api = read_api(model)?;
     binding_gen::emit::zig::emit(&api, &support)
+}
+
+/// The C++ binding of the model at `model`, with the repository's
+/// handwritten runtime in its API dump, its headers formatted with dprint,
+/// or as the emitter writes them where dprint doesn't run.
+#[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
+fn emit_cpp(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
+    let support = repo.join(binding_gen::emit::cpp::SUPPORT);
+    let support = std::fs::read_to_string(&support).map_err(|error| format!("{}: {error}", support.display()))?;
+    let api = read_api(model)?;
+    let mut outputs = binding_gen::emit::cpp::emit(&api, &support)?;
+    match binding_gen::cppfmt::format(repo, &mut outputs) {
+        Ok(()) => {}
+        Err(binding_gen::cppfmt::Error::Missing(error)) => eprintln!("leaving the headers unformatted: {error}"),
+        Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
+    }
+    Ok(outputs)
 }
 
 /// Removes the Python files under `dir` that `outputs` no longer has, such

@@ -23,6 +23,13 @@ pub(crate) fn zig_support() -> String {
     std::fs::read_to_string(repo.join(crate::emit::zig::SUPPORT)).unwrap()
 }
 
+/// The C++ binding's handwritten runtime, whose declarations its API dump
+/// lists.
+pub(crate) fn cpp_support() -> String {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    std::fs::read_to_string(repo.join(crate::emit::cpp::SUPPORT)).unwrap()
+}
+
 fn blessing() -> bool {
     std::env::var_os("BINDING_GEN_BLESS").is_some()
 }
@@ -43,7 +50,9 @@ pub(crate) fn check_file(path: &Path, contents: &str) {
 /// Checks that directory `dir` holds `outputs`, by their paths relative to
 /// it, and no other file. Rust files are formatted as the generator formats
 /// them, or without the pinned rustfmt compared as
-/// [`rustfmt::normalized`](crate::rustfmt::normalized) prints them.
+/// [`rustfmt::normalized`](crate::rustfmt::normalized) prints them, and C++
+/// headers likewise with dprint, or without it as
+/// [`cppfmt::normalized`](crate::cppfmt::normalized) leaves them.
 pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
     let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let mut formatted: Vec<crate::Output> = outputs
@@ -54,6 +63,14 @@ pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
         Ok(()) => true,
         Err(crate::rustfmt::Error::Missing(error)) if !blessing() => {
             eprintln!("comparing the snapshot's Rust without its formatting: {error}");
+            false
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let exact_cpp = match crate::cppfmt::format(&repo, &mut formatted) {
+        Ok(()) => true,
+        Err(crate::cppfmt::Error::Missing(error)) if !blessing() => {
+            eprintln!("comparing the snapshot's C++ without its formatting: {error}");
             false
         }
         Err(error) => panic!("{error}"),
@@ -83,6 +100,14 @@ pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
             let normalized = crate::rustfmt::normalized;
             assert!(
                 normalized(&snapshot).is_some() && normalized(&snapshot) == normalized(contents),
+                "{} differs from what the test writes; rewrite it with BINDING_GEN_BLESS=1 and review the diff:\n{contents}",
+                dir.join(path).display()
+            );
+        } else if !exact_cpp && path.extension().is_some_and(|extension| extension == "hpp") {
+            let snapshot = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+            let normalized = crate::cppfmt::normalized;
+            assert!(
+                normalized(&snapshot) == normalized(contents),
                 "{} differs from what the test writes; rewrite it with BINDING_GEN_BLESS=1 and review the diff:\n{contents}",
                 dir.join(path).display()
             );

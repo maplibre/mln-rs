@@ -6,11 +6,13 @@
 //! emitters ([`emit`]) that are committed: the C library's headers of the
 //! model's modules in `ffi/c/include` and its exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
-//! `bindings/python/src/generated`, and the Python and Zig bindings' public
-//! API dumps. Emitters read only that model, never the Rust sources. The
-//! generated Rust is formatted with the nightly rustfmt that dprint runs
-//! ([`rustfmt`]).
+//! `bindings/python/src/generated`, and the Python, Zig and C++ bindings'
+//! public API dumps. Emitters read only that model, never the Rust sources.
+//! The generated Rust is formatted with the nightly rustfmt that dprint runs
+//! ([`rustfmt`]), and the generated C++ with dprint's clang-format
+//! ([`cppfmt`]).
 
+pub mod cppfmt;
 pub mod emit;
 pub mod extract;
 pub mod rustfmt;
@@ -73,8 +75,11 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
 /// Rust as the emitters write it, before rustfmt.
 fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
-    let support = std::fs::read_to_string(repo.join(emit::zig::SUPPORT))
-        .map_err(|error| extract::Errors(vec![format!("{}: {error}", emit::zig::SUPPORT)]))?;
+    let read = |path: &str| {
+        std::fs::read_to_string(repo.join(path)).map_err(|error| extract::Errors(vec![format!("{path}: {error}")]))
+    };
+    let support = read(emit::zig::SUPPORT)?;
+    let cpp_support = read(emit::cpp::SUPPORT)?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
         let mut outputs: Vec<Output> = emit::c::headers(&api)?
@@ -85,6 +90,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
         outputs.extend(emit::python::adapter(&api)?);
         outputs.push(emit::python::api_dump(&api)?);
         outputs.push(emit::zig::api_dump(&api, &support)?);
+        outputs.push(emit::cpp::api_dump(&api, &cpp_support)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);
