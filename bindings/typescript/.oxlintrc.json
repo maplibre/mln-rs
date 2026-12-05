@@ -19,15 +19,23 @@
         "test/run.ts",
         "test/suites.ts",
         "test/web/worker.ts",
-        "test/hermes/run.ts"
+        "test/hermes/run.ts",
+        "test/arkts/TestRunner.ts"
       ],
       "rules": { "import/no-unassigned-import": "off" }
     },
     {
       // The entries of engines without `Symbol.asyncDispose` define it
-      // before the package's classes name it.
-      "files": ["src/hermes.ts", "src/arkts.ts"],
+      // before the package's classes name it, and React Native's package
+      // loads its TurboModule before the binding's entry binds it.
+      "files": ["src/hermes.ts", "src/arkts.ts", "react-native/src/index.ts"],
       "rules": { "import/no-unassigned-import": "off" }
+    },
+    {
+      // A system module's declaration, whose class the runner's ability
+      // extends.
+      "files": ["test/arkts/ohos.d.ts"],
+      "rules": { "typescript/no-extraneous-class": "off" }
     }
   ]
 }

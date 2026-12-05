@@ -1,6 +1,7 @@
-// The web globals that the suite uses and Hermes lacks, which React Native
-// adds to it: AbortController and AbortSignal, and TextEncoder where the
-// engine has none. Minimal, as far as the suite uses them.
+// The web globals that the suite uses and that Hermes and ArkTS lack, which
+// React Native adds to Hermes: AbortController and AbortSignal, and
+// TextEncoder where the engine has none. Minimal, as far as the suite uses
+// them; a runner of those engines imports it first.
 
 interface Listener {
   readonly callback: () => void;

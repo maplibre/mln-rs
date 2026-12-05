@@ -5,7 +5,7 @@
 //
 //     mln-hermes-host suite.hbc exit.hbc [pattern]
 
-import "./globals.ts";
+import "../polyfills.ts";
 import "../../src/hermes.ts";
 import "../suites.ts";
 import "./exit.ts";
