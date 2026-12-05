@@ -20,8 +20,9 @@ The iOS task runs the app in the simulator that devices-cli gives this checkout.
 builds for arm64 only.
 
 To work on the app in Xcode, build it once with the task, which writes
-`MapLibreExample.xcodeproj` with [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-from `project.yml`, and open the project with the variables that the task sets:
+`MapLibreExample.xcodeproj` with
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) from `project.yml`, and open
+the project with the variables that the task sets:
 
 ```sh
 native=target/swiftui-native/maplibre-native-c-<version>-macos-arm64
@@ -46,10 +47,10 @@ library in its bundle.
   its frame results are ready.
 - `MapSurface.swift` hosts the `CAMetalLayer`-backed view, and reports itself,
   its size and its scale factor.
-- `MapGestures.swift` passes the view's touches, mouse, trackpad and keys to
-  the map's `GestureRecognizer`, which pans, zooms, rotates and pitches the
-  camera, and ticks it with a display link or a timer when it asks.
+- `MapGestures.swift` passes the view's touches, mouse, trackpad and keys to the
+  map's `GestureRecognizer`, which pans, zooms, rotates and pitches the camera,
+  and ticks it with a display link or a timer when it asks.
 - `StyleCatalog.swift` reads `styles.json`, which the app bundles. The picker
   remembers its style for the next launch; `-style <key>` as a launch argument
-  picks one. The catalog's terrain styles, which the Rust apps draw by adding
-  terrain to another style, are left out.
+  picks one. The styles that only the Rust apps draw, which add terrain or use a
+  projection that a plugin of theirs registers, are left out.

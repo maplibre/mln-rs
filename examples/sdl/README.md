@@ -17,11 +17,11 @@ mise run sdl:run --style dark
 
 `[` and `]` switch to the previous and next style of
 [`examples/styles.json`](../styles.json), and `--style <key>` picks the one to
-start with. A drag pans, a right or Ctrl drag rotates and pitches, the wheel
-and a touchpad pinch zoom about the pointer, a double click zooms in, or out
-with Shift, two fingers on a touch screen pan, zoom, rotate and pitch, the arrow
-keys pan, and plus and minus zoom. The window's title names the style, and says
-while it loads or after the map fails.
+start with. A drag pans, a right or Ctrl drag rotates and pitches, the wheel and
+a touchpad pinch zoom about the pointer, a double click zooms in, or out with
+Shift, two fingers on a touch screen pan, zoom, rotate and pitch, the arrow keys
+pan, and plus and minus zoom. The window's title names the style, and says while
+it loads or after the map fails.
 
 `mise run sdl:build` builds the app into `examples/sdl/zig-out` without running
 it, and passes its arguments to `zig build`.
@@ -51,6 +51,6 @@ SDL loads the system's Wayland or X11 libraries at run time.
   map's `GestureRecognizer`, and an SDL timer wakes the loop when the recognizer
   asks for a tick. SDL can't tell a touchpad's scrolling from a wheel's, so both
   zoom.
-- `src/StyleCatalog.zig` reads `styles.json`, which the build embeds. The
-  styles that only the Rust apps draw, which add terrain or use a projection
-  that a plugin of theirs registers, are left out.
+- `src/StyleCatalog.zig` reads `styles.json`, which the build embeds. The styles
+  that only the Rust apps draw, which add terrain or use a projection that a
+  plugin of theirs registers, are left out.

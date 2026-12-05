@@ -53,4 +53,5 @@ targets:
         # The script above reads the archive, outside the project.
         ENABLE_USER_SCRIPT_SANDBOXING: false
         "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
-        "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks"
+        "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]":
+          "$(inherited) @executable_path/../Frameworks"
