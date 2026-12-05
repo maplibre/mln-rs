@@ -31,7 +31,7 @@ typedef enum MLN_BINDING("kind=bitmask") mln_camera_option_field : uint32_t {
   MLN_CAMERA_OPTION_PADDING = 1U << 5U,
   MLN_CAMERA_OPTION_ANCHOR = 1U << 6U,
   MLN_CAMERA_OPTION_ROLL = 1U << 7U,
-  MLN_CAMERA_OPTION_FOV = 1U << 8U,
+  MLN_CAMERA_OPTION_FIELD_OF_VIEW = 1U << 8U,
 } mln_camera_option_field;
 
 /** A set of mln_camera_option_field bits. */
@@ -314,7 +314,8 @@ typedef struct mln_camera_options {
   /** The roll, in degrees. */
   double roll MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ROLL");
   /** The vertical field of view, in degrees. */
-  double field_of_view MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_FOV");
+  double field_of_view
+    MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_FIELD_OF_VIEW");
 } mln_camera_options;
 
 /** A map's whole camera. */
@@ -351,7 +352,7 @@ static inline mln_camera_options mln_camera_to_options(mln_camera camera) {
                    MLN_CAMERA_OPTION_CENTER_ALTITUDE |
                    MLN_CAMERA_OPTION_PADDING | MLN_CAMERA_OPTION_ZOOM |
                    MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                   MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FOV;
+                   MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_FIELD_OF_VIEW;
   options.center = camera.center;
   options.center_altitude = camera.center_altitude;
   options.padding = camera.padding;

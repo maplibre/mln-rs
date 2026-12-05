@@ -38,8 +38,8 @@ use crate::generated::types::{
     MLN_CAMERA_DELTA_OFFSET, MLN_CAMERA_DELTA_PITCH, MLN_CAMERA_DELTA_SCALE, MLN_CAMERA_FIT_OPTION_BEARING,
     MLN_CAMERA_FIT_OPTION_MARGIN, MLN_CAMERA_FIT_OPTION_MAX_ZOOM, MLN_CAMERA_FIT_OPTION_PADDING,
     MLN_CAMERA_FIT_OPTION_PITCH, MLN_CAMERA_OPTION_ANCHOR, MLN_CAMERA_OPTION_BEARING, MLN_CAMERA_OPTION_CENTER,
-    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FOV, MLN_CAMERA_OPTION_PADDING, MLN_CAMERA_OPTION_PITCH,
-    MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
+    MLN_CAMERA_OPTION_CENTER_ALTITUDE, MLN_CAMERA_OPTION_FIELD_OF_VIEW, MLN_CAMERA_OPTION_PADDING,
+    MLN_CAMERA_OPTION_PITCH, MLN_CAMERA_OPTION_ROLL, MLN_CAMERA_OPTION_ZOOM, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
     MLN_CAMERA_TRANSITION_OUTCOME_CLOSED, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED,
     MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, MLN_CAMERA_UPDATE_MODE_EASE, MLN_CAMERA_UPDATE_MODE_FLY,
     MLN_CAMERA_UPDATE_MODE_JUMP, MLN_CONSTRAIN_MODE_HEIGHT_ONLY, MLN_CONSTRAIN_MODE_NONE, MLN_CONSTRAIN_MODE_SCREEN,
@@ -77,7 +77,7 @@ pub(crate) fn camera_options(camera: &mln_camera_options) -> Result<CameraOption
         bearing: number(MLN_CAMERA_OPTION_BEARING, camera.bearing)?,
         pitch: number(MLN_CAMERA_OPTION_PITCH, camera.pitch)?,
         roll: number(MLN_CAMERA_OPTION_ROLL, camera.roll)?,
-        fov: number(MLN_CAMERA_OPTION_FOV, camera.field_of_view)?,
+        fov: number(MLN_CAMERA_OPTION_FIELD_OF_VIEW, camera.field_of_view)?,
         padding: fields
             .get(MLN_CAMERA_OPTION_PADDING, camera.padding)
             .map(|padding| geo::edge_insets(padding, "padding"))
@@ -107,7 +107,7 @@ fn from_camera_options(camera: &CameraOptions) -> mln_camera_options {
         (MLN_CAMERA_OPTION_BEARING, camera.bearing.is_some()),
         (MLN_CAMERA_OPTION_PITCH, camera.pitch.is_some()),
         (MLN_CAMERA_OPTION_ROLL, camera.roll.is_some()),
-        (MLN_CAMERA_OPTION_FOV, camera.fov.is_some()),
+        (MLN_CAMERA_OPTION_FIELD_OF_VIEW, camera.fov.is_some()),
     ];
     mln_camera_options {
         size: size_of::<mln_camera_options>() as u32,
@@ -1055,7 +1055,7 @@ mod tests {
         assert_eq!(camera.zoom, Some(3.0));
         assert_eq!((camera.padding, camera.fov), (None, None));
 
-        let error = camera_options(&options(MLN_CAMERA_OPTION_FOV)).unwrap_err();
+        let error = camera_options(&options(MLN_CAMERA_OPTION_FIELD_OF_VIEW)).unwrap_err();
         assert_eq!(error.message(), "enabled camera numeric fields must be finite");
         assert!(camera_options(&options(1 << 9)).unwrap_err().message().contains("unknown bits"));
         let mut past_the_pole = options(MLN_CAMERA_OPTION_CENTER);

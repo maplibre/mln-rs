@@ -922,7 +922,7 @@ pub const MLN_CAMERA_OPTION_CENTER_ALTITUDE: mln_camera_option_field = 16;
 pub const MLN_CAMERA_OPTION_PADDING: mln_camera_option_field = 32;
 pub const MLN_CAMERA_OPTION_ANCHOR: mln_camera_option_field = 64;
 pub const MLN_CAMERA_OPTION_ROLL: mln_camera_option_field = 128;
-pub const MLN_CAMERA_OPTION_FOV: mln_camera_option_field = 256;
+pub const MLN_CAMERA_OPTION_FIELD_OF_VIEW: mln_camera_option_field = 256;
 /// The fields that mln_camera_options sets.
 pub type mln_camera_option_field = u32;
 /// A set of mln_camera_option_field bits.

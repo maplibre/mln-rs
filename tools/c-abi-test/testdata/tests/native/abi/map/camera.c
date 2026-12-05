@@ -262,7 +262,7 @@ static const camera_row camera_rows[] = {
     .roll = 15.0}},
   {"field of view",
    {.size = sizeof(mln_camera_options),
-    .fields = MLN_CAMERA_OPTION_FOV,
+    .fields = MLN_CAMERA_OPTION_FIELD_OF_VIEW,
     .field_of_view = 45.0}},
 };
 
@@ -303,7 +303,7 @@ static void assert_camera_field(
   if ((sent->fields & MLN_CAMERA_OPTION_ROLL) != 0U) {
     TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(1e-9, sent->roll, got->roll, label);
   }
-  if ((sent->fields & MLN_CAMERA_OPTION_FOV) != 0U) {
+  if ((sent->fields & MLN_CAMERA_OPTION_FIELD_OF_VIEW) != 0U) {
     TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
       1e-9, sent->field_of_view, got->field_of_view, label
     );
