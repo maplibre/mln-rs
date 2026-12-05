@@ -2052,7 +2052,11 @@ struct TestSourceState {
     saw_color_tag: AtomicBool,
 }
 
-unsafe extern "C" fn test_source_fetch(ud: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request) {
+unsafe extern "C" fn test_source_fetch(
+    ud: *mut c_void,
+    info: *const mln_plugin_tile_fetch_info,
+    request: mln_tile_request,
+) {
     // SAFETY: `ud` is `&TestSourceState`, `info` is valid for this call.
     unsafe {
         let state = &*ud.cast::<TestSourceState>();
@@ -2968,7 +2972,11 @@ fn plugin_source_raster_delivers_encoded_image() {
 // 8. Restyling a plugin source with changed custom JSON properties
 // ---------------------------------------------------------------------------
 
-unsafe extern "C" fn custom_json_fetch(_ud: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request) {
+unsafe extern "C" fn custom_json_fetch(
+    _ud: *mut c_void,
+    info: *const mln_plugin_tile_fetch_info,
+    request: mln_tile_request,
+) {
     // SAFETY: `info` is valid for this call.
     unsafe {
         let info = &*info;

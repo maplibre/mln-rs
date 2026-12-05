@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::schema::{Api, Constant, Doc, EnumValue, Field, FlagBit, FlagConstant, Function, TypeDef, TypeKind, Variant};
+use crate::schema::{
+    Api, Constant, Doc, EnumValue, Field, FlagBit, FlagConstant, Function, TypeDef, TypeKind, Variant,
+};
 
 /// The items of a model, by id.
 pub struct Index<'a> {
