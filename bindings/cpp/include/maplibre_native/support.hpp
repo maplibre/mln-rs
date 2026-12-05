@@ -469,6 +469,11 @@ inline mln_wake wake_to_c(const Wake& wake, Arena& arena) {
 /// calls that wait in it, and any that its registrations would add later,
 /// whose callbacks never run.
 ///
+/// The queue releases the user data of a registration that it abandons as
+/// this binding's own. A C registration that a host makes itself and that
+/// names the queue must carry user data that the binding made, such as
+/// `to_c`'s.
+///
 /// C: `mln_delivery_queue`
 class DeliveryQueue {
  public:
