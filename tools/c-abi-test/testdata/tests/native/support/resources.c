@@ -128,11 +128,11 @@ static bool style_settled(const mln_runtime_event* event, void* context) {
   if (event->source != outcome->map) {
     return false;
   }
-  if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED) {
+  if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED) {
     outcome->loaded = true;
     return true;
   }
-  if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED) {
+  if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED) {
     const size_t size = event->message.size < sizeof(outcome->message)
                           ? event->message.size
                           : sizeof(outcome->message) - 1;

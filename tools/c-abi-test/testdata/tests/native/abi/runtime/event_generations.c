@@ -63,12 +63,12 @@ static void record_event(const mln_runtime_event* event) {
   recorded_event* record = &recorder.events[recorder.count];
   recorder.count += 1;
   *record = (recorded_event){
-    .type = event->type,
+    .type = event->event_type,
     .source = event->source,
     .generation = event->generation,
     .camera_mode =
-      event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE
-        ? event->payload.camera_change.mode
+      event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE
+        ? event->payload.data.camera_change.mode
         : 0,
   };
   const uint64_t map = atomic_load(&recorder.map);
@@ -109,13 +109,13 @@ static void recorder_drain(void) {
 }
 
 static void record_callback_events(
-  void* user_data, const mln_event_batch_view* events
+  void* user_data, const mln_runtime_event_list* events
 ) {
   (void)user_data;
   recorder_lock();
-  for (size_t index = 0; index < events->event_count; index += 1) {
+  for (size_t index = 0; index < events->count; index += 1) {
     record_event(MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     ));
   }
   recorder_unlock();

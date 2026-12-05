@@ -64,10 +64,6 @@ const _: () = assert!(core::mem::offset_of!(mln_dxgi_shared_texture_frame, size)
 unsafe impl crate::abi::Versioned for mln_dxgi_shared_texture_frame {
     const NAME: &'static str = "mln_dxgi_shared_texture_frame";
 }
-const _: () = assert!(core::mem::offset_of!(mln_event_batch_view, size) == 0);
-unsafe impl crate::abi::Versioned for mln_event_batch_view {
-    const NAME: &'static str = "mln_event_batch_view";
-}
 const _: () = assert!(core::mem::offset_of!(mln_feature_state_selector, size) == 0);
 unsafe impl crate::abi::Versioned for mln_feature_state_selector {
     const NAME: &'static str = "mln_feature_state_selector";
@@ -427,6 +423,10 @@ unsafe impl crate::abi::Versioned for mln_resource_transform_rule {
 const _: () = assert!(core::mem::offset_of!(mln_runtime_event_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
     const NAME: &'static str = "mln_runtime_event_handler";
+}
+const _: () = assert!(core::mem::offset_of!(mln_runtime_event_list, size) == 0);
+unsafe impl crate::abi::Versioned for mln_runtime_event_list {
+    const NAME: &'static str = "mln_runtime_event_list";
 }
 const _: () = assert!(core::mem::offset_of!(mln_runtime_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_options {

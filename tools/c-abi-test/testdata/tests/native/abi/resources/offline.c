@@ -723,12 +723,12 @@ typedef struct download_watch {
 static bool download_completed(const mln_runtime_event* event, void* context) {
   download_watch* watch = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED ||
-    event->payload.offline_region_status.region_id != watch->region
+    event->event_type != MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED ||
+    event->payload.data.offline_region_status.region_id != watch->region
   ) {
     return false;
   }
-  watch->status = event->payload.offline_region_status.status;
+  watch->status = event->payload.data.offline_region_status.status;
   watch->complete =
     watch->status.complete &&
     watch->status.download_state == MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE;
@@ -962,14 +962,14 @@ static void count_region_event(const mln_runtime_event* event, void* context) {
   for (size_t index = 0; index < 2; index += 1) {
     region_events* counts = &downloads->regions[index];
     if (
-      event->type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED &&
-      event->payload.offline_region_status.region_id == counts->region
+      event->event_type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED &&
+      event->payload.data.offline_region_status.region_id == counts->region
     ) {
       counts->status_changes += 1;
     }
     if (
-      event->type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR &&
-      event->payload.offline_region_response_error.region_id == counts->region
+      event->event_type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR &&
+      event->payload.data.offline_region_response_error.region_id == counts->region
     ) {
       counts->response_errors += 1;
     }

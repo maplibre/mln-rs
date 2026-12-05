@@ -90,8 +90,8 @@ static void taps_and_box_zooms_come_back_in_results(void) {
 static bool is_gesture_change(const mln_runtime_event* event, void* context) {
   mln_runtime_event* out = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE ||
-    event->payload.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
+    event->event_type != MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE ||
+    event->payload.data.camera_change.source != MLN_CAMERA_CHANGE_SOURCE_GESTURE
   ) {
     return false;
   }
@@ -113,7 +113,7 @@ static void a_drag_reports_that_it_pans(void) {
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.data.camera_change.parts
   );
 
   mln_gesture_recognizer_release(recognizer);
@@ -260,7 +260,7 @@ static void deferred_drag_waits_for_a_decision(void) {
     runtime, is_gesture_change, &change, mln_test_deadline_default()
   ));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.camera_change.parts
+    MLN_CAMERA_CHANGE_PART_FLAG_PAN, change.payload.data.camera_change.parts
   );
   TEST_ASSERT_FALSE(
     handle(recognizer, pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 60, 20), 40)

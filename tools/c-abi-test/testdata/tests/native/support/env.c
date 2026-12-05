@@ -77,11 +77,11 @@ static MLN_TEST_THREAD_LOCAL void* current_visit_context;
 static MLN_TEST_THREAD_LOCAL bool unterminated_message;
 
 // Every queued event's message is lent text, so every dispatch checks it.
-static void visit_events(void* user_data, const mln_event_batch_view* events) {
+static void visit_events(void* user_data, const mln_runtime_event_list* events) {
   (void)user_data;
-  for (size_t index = 0; index < events->event_count; index += 1) {
+  for (size_t index = 0; index < events->count; index += 1) {
     const mln_runtime_event* event = MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     );
     if (!mln_test_lent_text_is_terminated(event->message)) {
       unterminated_message = true;
@@ -619,7 +619,7 @@ typedef struct type_count {
 
 static void count_type(const mln_runtime_event* event, void* context) {
   type_count* count = context;
-  if (count->type == 0 || event->type == count->type) count->total += 1;
+  if (count->type == 0 || event->event_type == count->type) count->total += 1;
 }
 
 size_t mln_test_drain_counting(mln_runtime runtime, uint32_t type) {
@@ -698,7 +698,7 @@ typedef struct event_copy {
 static bool copy_matching_event(const mln_runtime_event* event, void* context) {
   event_copy* copy = context;
   if (
-    event->type != copy->type ||
+    event->event_type != copy->type ||
     (copy->source != MLN_HANDLE_NULL && event->source != copy->source)
   ) {
     return false;

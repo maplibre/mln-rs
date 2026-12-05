@@ -46,10 +46,6 @@ impl Memory {
     /// The handle of `object` that a lent value holds, which stays valid
     /// while the memory does: the handle that names the object already, or
     /// a new one that the memory retires as it drops.
-    #[expect(
-        dead_code,
-        reason = "the generated exports of values that hold objects call it, as the surface's functions migrate"
-    )]
     pub(crate) fn handle<T: CObject + PartialEq>(&mut self, object: &T) -> u64 {
         let lent = handles::lend(object);
         let handle = lent.get();
@@ -96,10 +92,6 @@ pub(crate) fn encode<T>(encode: impl FnOnce(&mut Memory) -> T) -> (T, Memory) {
 
 /// A list that the library lends a callback, with the memory that its items
 /// point to: valid while the `LentList` is, however it moves.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate")
-)]
 pub(crate) struct LentList<T> {
     items: *const T,
     count: usize,
@@ -109,10 +101,6 @@ pub(crate) struct LentList<T> {
 // SAFETY: as for `Memory`, which owns the items and what they point to.
 unsafe impl<T> Send for LentList<T> {}
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the generated callbacks that take a list call it, as the surface's callbacks migrate")
-)]
 impl<T: 'static> LentList<T> {
     /// The items that `encode` turns `values` into, as [`Memory::list`].
     pub(crate) fn new<V>(values: Vec<V>, encode: impl FnMut(V, &mut Memory) -> T) -> Self {

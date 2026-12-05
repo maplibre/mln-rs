@@ -9,6 +9,387 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
+/// The class `mln.runtime.CameraChangeMode`.
+pub(crate) fn camera_change_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "CameraChangeMode")
+}
+
+/// The class `mln.runtime.CameraChangeSource`.
+pub(crate) fn camera_change_source_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "CameraChangeSource")
+}
+
+/// The class `mln.runtime.CameraChangeParts`.
+pub(crate) fn camera_change_parts_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "CameraChangeParts")
+}
+
+/// The class `mln.runtime.MapLoadError`.
+pub(crate) fn map_load_error_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "MapLoadError")
+}
+
+/// The class `mln.runtime.TileOperation`.
+pub(crate) fn tile_operation_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "TileOperation")
+}
+
+/// The class `mln.runtime.RenderingStats`.
+pub(crate) fn rendering_stats_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RenderingStats")
+}
+
+/// `value` as an instance of `RenderingStats`.
+pub(crate) fn encode_rendering_stats(
+    py: Python<'_>,
+    value: api::runtime::RenderingStats,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.encoding_time_ms)?,
+        runtime::value::encode(py, value.rendering_time_ms)?,
+        runtime::value::encode(py, value.frame_count)?,
+        runtime::value::encode(py, value.draw_call_count)?,
+        runtime::value::encode(py, value.total_draw_call_count)?,
+    ];
+    rendering_stats_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventRenderFrame`.
+pub(crate) fn runtime_event_render_frame_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventRenderFrame")
+}
+
+/// `value` as an instance of `RuntimeEventRenderFrame`.
+pub(crate) fn encode_runtime_event_render_frame(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventRenderFrame,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(render_mode_class(py)?, value.mode)?,
+        runtime::value::encode(py, value.needs_repaint)?,
+        runtime::value::encode(py, value.placement_changed)?,
+        encode_rendering_stats(py, value.stats)?,
+    ];
+    runtime_event_render_frame_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventCameraChange`.
+pub(crate) fn runtime_event_camera_change_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventCameraChange")
+}
+
+/// `value` as an instance of `RuntimeEventCameraChange`.
+pub(crate) fn encode_runtime_event_camera_change(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventCameraChange,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(camera_change_mode_class(py)?, value.mode)?,
+        runtime::value::encode_enumeration(
+            camera_change_source_class(py)?,
+            value.source,
+        )?,
+        camera_change_parts_class(py)?.call1((value.parts.bits(),))?,
+    ];
+    runtime_event_camera_change_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventLoadingFailed`.
+pub(crate) fn runtime_event_loading_failed_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventLoadingFailed")
+}
+
+/// `value` as an instance of `RuntimeEventLoadingFailed`.
+pub(crate) fn encode_runtime_event_loading_failed(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventLoadingFailed,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(map_load_error_class(py)?, value.error)?,
+    ];
+    runtime_event_loading_failed_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventStyleImage`.
+pub(crate) fn runtime_event_style_image_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventStyleImage")
+}
+
+/// `value` as an instance of `RuntimeEventStyleImage`.
+pub(crate) fn encode_runtime_event_style_image(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventStyleImage,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.image_id)?];
+    runtime_event_style_image_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventSourceChanged`.
+pub(crate) fn runtime_event_source_changed_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventSourceChanged")
+}
+
+/// `value` as an instance of `RuntimeEventSourceChanged`.
+pub(crate) fn encode_runtime_event_source_changed(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventSourceChanged,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [runtime::value::encode(py, value.source_id)?];
+    runtime_event_source_changed_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.TileId`.
+pub(crate) fn tile_id_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "TileId")
+}
+
+/// `value` as an instance of `TileId`.
+pub(crate) fn encode_tile_id(
+    py: Python<'_>,
+    value: api::runtime::TileId,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.overscaled_z)?,
+        runtime::value::encode(py, value.wrap)?,
+        runtime::value::encode(py, value.canonical_z)?,
+        runtime::value::encode(py, value.canonical_x)?,
+        runtime::value::encode(py, value.canonical_y)?,
+    ];
+    tile_id_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventTileAction`.
+pub(crate) fn runtime_event_tile_action_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventTileAction")
+}
+
+/// `value` as an instance of `RuntimeEventTileAction`.
+pub(crate) fn encode_runtime_event_tile_action(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventTileAction,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.source_id)?,
+        runtime::value::encode_enumeration(tile_operation_class(py)?, value.operation)?,
+        encode_tile_id(py, value.tile_id)?,
+    ];
+    runtime_event_tile_action_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventGlyphs`.
+pub(crate) fn runtime_event_glyphs_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventGlyphs")
+}
+
+/// `value` as an instance of `RuntimeEventGlyphs`.
+pub(crate) fn encode_runtime_event_glyphs(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventGlyphs,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_list(py, value.font_stack, runtime::value::encode)?,
+        runtime::value::encode(py, value.first)?,
+        runtime::value::encode(py, value.last)?,
+        runtime::value::encode(py, value.font_face)?,
+    ];
+    runtime_event_glyphs_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventSprite`.
+pub(crate) fn runtime_event_sprite_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventSprite")
+}
+
+/// `value` as an instance of `RuntimeEventSprite`.
+pub(crate) fn encode_runtime_event_sprite(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventSprite,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.id)?,
+        runtime::value::encode(py, value.url)?,
+    ];
+    runtime_event_sprite_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventOfflineRegionStatus`.
+pub(crate) fn runtime_event_offline_region_status_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventOfflineRegionStatus")
+}
+
+/// `value` as an instance of `RuntimeEventOfflineRegionStatus`.
+pub(crate) fn encode_runtime_event_offline_region_status(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventOfflineRegionStatus,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_offline_region_id(py, value.region_id)?,
+        encode_offline_region_status(py, value.status)?,
+    ];
+    runtime_event_offline_region_status_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.RuntimeEventOfflineRegionResponseError`.
+pub(crate) fn runtime_event_offline_region_response_error_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventOfflineRegionResponseError")
+}
+
+/// `value` as an instance of `RuntimeEventOfflineRegionResponseError`.
+pub(crate) fn encode_runtime_event_offline_region_response_error(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventOfflineRegionResponseError,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_offline_region_id(py, value.region_id)?,
+        runtime::value::encode_enumeration(
+            resource_error_reason_class(py)?,
+            value.reason,
+        )?,
+    ];
+    runtime_event_offline_region_response_error_class(py)?
+        .call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.None_RuntimeEventPayload`.
+pub(crate) fn none_runtime_event_payload_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "None_RuntimeEventPayload")
+}
+
+/// `value` as an instance of its `RuntimeEventPayload` class.
+pub(crate) fn encode_runtime_event_payload(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEventPayload,
+) -> PyResult<Bound<'_, PyAny>> {
+    match value {
+        api::runtime::RuntimeEventPayload::None => {
+            none_runtime_event_payload_class(py)?.call0()
+        }
+
+        api::runtime::RuntimeEventPayload::CameraChange(payload) => {
+            encode_runtime_event_camera_change(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::LoadingFailed(payload) => {
+            encode_runtime_event_loading_failed(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::RenderFrame(payload) => {
+            encode_runtime_event_render_frame(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::StyleImage(payload) => {
+            encode_runtime_event_style_image(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::TileAction(payload) => {
+            encode_runtime_event_tile_action(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::SourceChanged(payload) => {
+            encode_runtime_event_source_changed(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::OfflineRegionStatus(payload) => {
+            encode_runtime_event_offline_region_status(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::OfflineRegionResponseError(payload) => {
+            encode_runtime_event_offline_region_response_error(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::Glyphs(payload) => {
+            encode_runtime_event_glyphs(py, payload)
+        }
+
+        api::runtime::RuntimeEventPayload::Sprite(payload) => {
+            encode_runtime_event_sprite(py, payload)
+        }
+    }
+}
+
+/// The class `mln.runtime.RuntimeEvent`.
+pub(crate) fn runtime_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEvent")
+}
+
+/// `value` as an instance of `RuntimeEvent`.
+pub(crate) fn encode_runtime_event(
+    py: Python<'_>,
+    value: api::runtime::RuntimeEvent,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(
+            runtime_event_type_class(py)?,
+            value.event_type,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.source,
+            crate::generated::map::encode_map,
+        )?,
+        runtime::value::encode(py, value.generation)?,
+        runtime::value::encode_optional(py, value.message, runtime::value::encode)?,
+        encode_runtime_event_payload(py, value.payload)?,
+    ];
+    runtime_event_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// A `RuntimeEventCallback` that queues each item of a call as a `RuntimeEvent` of its stream.
+pub(crate) struct RuntimeEventCallbackStream(runtime::stream::Sender);
+
+impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
+    fn events(&self, events: &[api::runtime::RuntimeEvent]) {
+        if self.0.is_open() {
+            for item in events {
+                self.0.send(item.clone(), encode_runtime_event);
+            }
+        }
+    }
+}
+
 /// The class `mln.runtime.NetworkStatus`.
 pub(crate) fn network_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -123,6 +504,14 @@ pub(crate) fn resource_storage_policy_class(
 ) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.runtime", "ResourceStoragePolicy")
+}
+
+/// The class `mln.runtime.ResourceErrorReason`.
+pub(crate) fn resource_error_reason_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceErrorReason")
 }
 
 /// The class `mln.runtime.ResourceRange`.
@@ -572,6 +961,12 @@ pub(crate) fn decode_http_header_rules(
     })
 }
 
+/// The class `mln.runtime.RuntimeEventType`.
+pub(crate) fn runtime_event_type_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RuntimeEventType")
+}
+
 /// The class `mln.runtime.RuntimeEvents`.
 pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -587,6 +982,12 @@ pub(crate) fn decode_runtime_events(
     let known = api::runtime::RuntimeEvents::from_bits_truncate(u32::MAX).bits();
     runtime::value::flags(value.py(), bits, known, name)
         .map(api::runtime::RuntimeEvents::from_bits_truncate)
+}
+
+/// The class `mln.runtime.RenderMode`.
+pub(crate) fn render_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "RenderMode")
 }
 
 /// A runtime: maps, and the resource loading, cache, and offline regions that they share.
@@ -614,6 +1015,43 @@ static RUNTIME_OBJECTS: runtime::object::Identity<api::runtime::Runtime> = runti
 
 #[pymethods]
 impl PyRuntime {
+    /// Sends the events of the runtime and its maps to a callback.
+    ///
+    /// The callback replaces the one set before.
+    ///
+    /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent` items, which ends when the
+    /// library stops sending them, as when another call takes its place.
+    ///
+    /// Sends the command that registers the stream before it returns: when the command fails, the
+    /// stream raises its error after the items that wait.
+    ///
+    /// Closing the stream, or dropping it, ends it too, and calls
+    /// :meth:`~mln.runtime.Runtime.clear_event_handler` unless it ended already.
+    ///
+    /// At most 1024 items wait: a stream that would hold more raises
+    /// :class:`~mln.errors.StreamOverflowError` once you have the items that wait, which ends it.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = ())]
+    fn events<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let (sender, stream) = runtime::stream::channel(
+            1024,
+            runtime::stream::Overflow::Fail,
+        );
+        let param_handler = api::runtime::RuntimeEventHandler {
+            callback: Box::new(RuntimeEventCallbackStream(sender)),
+        };
+        let object = self.0.get(py)?;
+        let revoked = object.clone();
+        let sent = runtime::call(
+            py,
+            move || runtime::stream::register(|| object.set_event_handler(param_handler)),
+        )?;
+        let stream = stream.registered_by(sent);
+        let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
+        Ok(Bound::new(py, stream)?.into_any())
+    }
+
     /// Serves the runtime's network requests through a callback.
     ///
     /// The provider receives the network requests that its routes match, and the library loads the rest

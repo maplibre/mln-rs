@@ -5251,6 +5251,845 @@
       ]
     },
     {
+      "id": "camera_change_mode",
+      "module": "runtime",
+      "rust": "runtime::CameraChangeMode",
+      "remote": "mln_engine::map::CameraChangeMode",
+      "c": {
+        "name": "mln_camera_change_mode"
+      },
+      "doc": {
+        "summary": "Whether a camera change jumps or animates."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "immediate",
+          "value": 0,
+          "c": "MLN_CAMERA_CHANGE_MODE_IMMEDIATE"
+        },
+        {
+          "name": "animated",
+          "value": 1,
+          "c": "MLN_CAMERA_CHANGE_MODE_ANIMATED"
+        }
+      ]
+    },
+    {
+      "id": "camera_change_source",
+      "module": "runtime",
+      "rust": "runtime::CameraChangeSource",
+      "remote": "mln_engine::map::CameraChangeSource",
+      "c": {
+        "name": "mln_camera_change_source"
+      },
+      "doc": {
+        "summary": "What moved the camera."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "command",
+          "value": 0,
+          "c": "MLN_CAMERA_CHANGE_SOURCE_COMMAND",
+          "doc": {
+            "summary": "A camera command outside a gesture, or the map itself, as when a resize keeps the camera within its bounds."
+          }
+        },
+        {
+          "name": "gesture",
+          "value": 1,
+          "c": "MLN_CAMERA_CHANGE_SOURCE_GESTURE",
+          "doc": {
+            "summary": "A gesture that a gesture recognizer recognized."
+          }
+        },
+        {
+          "name": "momentum",
+          "value": 2,
+          "c": "MLN_CAMERA_CHANGE_SOURCE_MOMENTUM",
+          "doc": {
+            "summary": "The glide and snap after a gesture recognizer's gesture."
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera_change_parts",
+      "module": "runtime",
+      "rust": "runtime::CameraChangeParts",
+      "c": {
+        "name": "mln_camera_change_part_flags",
+        "flag": "mln_camera_change_part_flag",
+        "bits": {
+          "pan": "MLN_CAMERA_CHANGE_PART_FLAG_PAN",
+          "zoom": "MLN_CAMERA_CHANGE_PART_FLAG_ZOOM",
+          "bearing": "MLN_CAMERA_CHANGE_PART_FLAG_BEARING",
+          "pitch": "MLN_CAMERA_CHANGE_PART_FLAG_PITCH"
+        }
+      },
+      "doc": {
+        "summary": "The parts of the camera that a gesture moves.",
+        "body": "A part that a limit holds, such as the zoom at its maximum, still reports\nthat the gesture moves it. A zoom, a rotation, or a tilt about a screen\npoint also moves the center to keep the point in place, but reports only\nits own part."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "pan",
+          "bit": 0,
+          "doc": {
+            "summary": "The center moves with the map's content, as a drag moves it."
+          }
+        },
+        {
+          "name": "zoom",
+          "bit": 1
+        },
+        {
+          "name": "bearing",
+          "bit": 2
+        },
+        {
+          "name": "pitch",
+          "bit": 3
+        }
+      ],
+      "constants": []
+    },
+    {
+      "id": "map_load_error",
+      "module": "runtime",
+      "rust": "runtime::MapLoadError",
+      "c": {
+        "name": "mln_map_load_error"
+      },
+      "doc": {
+        "summary": "Why a map failed to load a style."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "unknown",
+          "value": 0,
+          "c": "MLN_MAP_LOAD_ERROR_UNKNOWN"
+        },
+        {
+          "name": "style_parse",
+          "value": 1,
+          "c": "MLN_MAP_LOAD_ERROR_STYLE_PARSE",
+          "doc": {
+            "summary": "The style document isn't a valid style."
+          }
+        },
+        {
+          "name": "style_load",
+          "value": 2,
+          "c": "MLN_MAP_LOAD_ERROR_STYLE_LOAD",
+          "doc": {
+            "summary": "The style's request failed, such as with a 404 or a missing file."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile_operation",
+      "module": "runtime",
+      "rust": "runtime::TileOperation",
+      "remote": "mln_engine::TileOperation",
+      "c": {
+        "name": "mln_tile_operation"
+      },
+      "doc": {
+        "summary": "A step in loading a tile."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "requested_from_cache",
+          "value": 0,
+          "c": "MLN_TILE_OPERATION_REQUESTED_FROM_CACHE"
+        },
+        {
+          "name": "requested_from_network",
+          "value": 1,
+          "c": "MLN_TILE_OPERATION_REQUESTED_FROM_NETWORK"
+        },
+        {
+          "name": "load_from_network",
+          "value": 2,
+          "c": "MLN_TILE_OPERATION_LOAD_FROM_NETWORK"
+        },
+        {
+          "name": "load_from_cache",
+          "value": 3,
+          "c": "MLN_TILE_OPERATION_LOAD_FROM_CACHE"
+        },
+        {
+          "name": "start_parse",
+          "value": 4,
+          "c": "MLN_TILE_OPERATION_START_PARSE"
+        },
+        {
+          "name": "end_parse",
+          "value": 5,
+          "c": "MLN_TILE_OPERATION_END_PARSE"
+        },
+        {
+          "name": "error",
+          "value": 6,
+          "c": "MLN_TILE_OPERATION_ERROR"
+        },
+        {
+          "name": "cancelled",
+          "value": 7,
+          "c": "MLN_TILE_OPERATION_CANCELLED"
+        },
+        {
+          "name": "null_op",
+          "value": 8,
+          "c": "MLN_TILE_OPERATION_NULL_OP"
+        }
+      ]
+    },
+    {
+      "id": "rendering_stats",
+      "module": "runtime",
+      "rust": "runtime::RenderingStats",
+      "c": {
+        "name": "mln_rendering_stats",
+        "receiver": "stats"
+      },
+      "doc": {
+        "summary": "Statistics about the frames that a map renders."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "encoding_time_ms",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The time that the frame took to encode, in milliseconds."
+          }
+        },
+        {
+          "name": "rendering_time_ms",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The time that the frame took to render, in milliseconds."
+          }
+        },
+        {
+          "name": "frame_count",
+          "type": {
+            "prim": "i64"
+          },
+          "doc": {
+            "summary": "The frames rendered so far."
+          }
+        },
+        {
+          "name": "draw_call_count",
+          "type": {
+            "prim": "i64"
+          },
+          "doc": {
+            "summary": "The draw calls in the frame."
+          }
+        },
+        {
+          "name": "total_draw_call_count",
+          "type": {
+            "prim": "i64"
+          },
+          "doc": {
+            "summary": "The draw calls in every frame so far."
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_render_frame",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventRenderFrame",
+      "c": {
+        "name": "mln_runtime_event_render_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_render_frame_finished]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "mode",
+          "type": {
+            "ref": "render_mode"
+          }
+        },
+        {
+          "name": "needs_repaint",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "placement_changed",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "stats",
+          "type": {
+            "ref": "rendering_stats"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_camera_change",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventCameraChange",
+      "c": {
+        "name": "mln_runtime_event_camera_change",
+        "receiver": "change"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_camera_will_change]] and [[runtime_event_type.map_camera_did_change]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "mode",
+          "type": {
+            "ref": "camera_change_mode"
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "ref": "camera_change_source"
+          }
+        },
+        {
+          "name": "parts",
+          "type": {
+            "ref": "camera_change_parts"
+          },
+          "doc": {
+            "summary": "The parts of the camera that a gesture or its momentum moves. Empty for [[camera_change_source.command]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_loading_failed",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventLoadingFailed",
+      "c": {
+        "name": "mln_runtime_event_loading_failed",
+        "receiver": "failed"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_loading_failed]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "error",
+          "type": {
+            "ref": "map_load_error"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_style_image",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventStyleImage",
+      "c": {
+        "name": "mln_runtime_event_style_image",
+        "receiver": "image"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_style_image_missing]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "image_id",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_source_changed",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventSourceChanged",
+      "c": {
+        "name": "mln_runtime_event_source_changed",
+        "receiver": "changed"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_source_changed]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "tile_id",
+      "module": "runtime",
+      "rust": "runtime::TileId",
+      "c": {
+        "name": "mln_tile_id",
+        "receiver": "id"
+      },
+      "doc": {
+        "summary": "The ID of a tile.",
+        "body": "[[tile_id.canonical_x|`canonical_x`]] and\n[[tile_id.canonical_y|`canonical_y`]] place the tile in the source's grid at\nzoom [[tile_id.canonical_z|`canonical_z`]].\n[[tile_id.overscaled_z|`overscaled_z`]] is the zoom that the map draws the\ntile at, and is greater when the source has no tiles that deep.\n[[tile_id.wrap|`wrap`]] says which copy of the world holds the tile: zero for\nthe main one, negative to the west, and positive to the east."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "overscaled_z",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "wrap",
+          "type": {
+            "prim": "i32"
+          }
+        },
+        {
+          "name": "canonical_z",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "canonical_x",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "canonical_y",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_tile_action",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventTileAction",
+      "c": {
+        "name": "mln_runtime_event_tile_action",
+        "receiver": "action"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.map_tile_action]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "doc": {
+            "summary": "The source that the tile belongs to."
+          }
+        },
+        {
+          "name": "operation",
+          "type": {
+            "ref": "tile_operation"
+          }
+        },
+        {
+          "name": "tile_id",
+          "type": {
+            "ref": "tile_id"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_glyphs",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventGlyphs",
+      "c": {
+        "name": "mln_runtime_event_glyphs",
+        "receiver": "glyphs"
+      },
+      "doc": {
+        "summary": "The details of a glyph event.",
+        "body": "The event covers the glyphs from [[runtime_event_glyphs.first|`first`]] to\n[[runtime_event_glyphs.last|`last`]], both included."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "font_stack",
+          "type": {
+            "list": "string"
+          },
+          "c": {
+            "count": "font_count"
+          },
+          "doc": {
+            "summary": "The fonts that the glyphs come from, in order of preference."
+          }
+        },
+        {
+          "name": "first",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "last",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "font_face",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_sprite",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventSprite",
+      "c": {
+        "name": "mln_runtime_event_sprite",
+        "receiver": "sprite"
+      },
+      "doc": {
+        "summary": "The details of a sprite event.",
+        "body": "[[runtime_event_sprite.id|`id`]] and [[runtime_event_sprite.url|`url`]] are both empty when the style has\nno sprite."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "url",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_offline_region_status",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventOfflineRegionStatus",
+      "c": {
+        "name": "mln_runtime_event_offline_region_status",
+        "receiver": "status"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.offline_region_status_changed]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "status",
+          "type": {
+            "ref": "offline_region_status"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_offline_region_response_error",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventOfflineRegionResponseError",
+      "c": {
+        "name": "mln_runtime_event_offline_region_response_error",
+        "receiver": "error"
+      },
+      "doc": {
+        "summary": "The details of [[runtime_event_type.offline_region_response_error]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "reason",
+          "type": {
+            "ref": "resource_error_reason"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_payload",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventPayload",
+      "c": {
+        "name": "mln_runtime_event_payload",
+        "receiver": "payload",
+        "kind": "mln_runtime_event_payload_kind",
+        "data": "mln_runtime_event_payload_data"
+      },
+      "doc": {
+        "summary": "The details of an event, which its type selects."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": false,
+      "variants": [
+        {
+          "name": "none",
+          "value": 0,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE",
+          "doc": {
+            "summary": "An event without details."
+          }
+        },
+        {
+          "name": "camera_change",
+          "value": 1,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE",
+          "payload": {
+            "ref": "runtime_event_camera_change"
+          }
+        },
+        {
+          "name": "loading_failed",
+          "value": 2,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED",
+          "payload": {
+            "ref": "runtime_event_loading_failed"
+          }
+        },
+        {
+          "name": "render_frame",
+          "value": 3,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME",
+          "payload": {
+            "ref": "runtime_event_render_frame"
+          }
+        },
+        {
+          "name": "style_image",
+          "value": 4,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE",
+          "payload": {
+            "ref": "runtime_event_style_image"
+          }
+        },
+        {
+          "name": "tile_action",
+          "value": 5,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION",
+          "payload": {
+            "ref": "runtime_event_tile_action"
+          }
+        },
+        {
+          "name": "source_changed",
+          "value": 6,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED",
+          "payload": {
+            "ref": "runtime_event_source_changed"
+          }
+        },
+        {
+          "name": "offline_region_status",
+          "value": 7,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS",
+          "payload": {
+            "ref": "runtime_event_offline_region_status"
+          }
+        },
+        {
+          "name": "offline_region_response_error",
+          "value": 8,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR",
+          "payload": {
+            "ref": "runtime_event_offline_region_response_error"
+          }
+        },
+        {
+          "name": "glyphs",
+          "value": 9,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS",
+          "payload": {
+            "ref": "runtime_event_glyphs"
+          }
+        },
+        {
+          "name": "sprite",
+          "value": 10,
+          "c": "MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE",
+          "payload": {
+            "ref": "runtime_event_sprite"
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEvent",
+      "c": {
+        "name": "mln_runtime_event",
+        "receiver": "event",
+        "list": "mln_runtime_event_list"
+      },
+      "doc": {
+        "summary": "An event that a runtime or one of its maps raised."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "event_type",
+          "type": {
+            "ref": "runtime_event_type"
+          }
+        },
+        {
+          "name": "source",
+          "type": {
+            "optional": {
+              "ref": "map"
+            }
+          },
+          "doc": {
+            "summary": "The map that raised the event, or none for an event of the runtime's own, one of [[runtime_events.all_runtime_events]]. A map that nothing holds any more, such as one whose release completed, is none too."
+          }
+        },
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "For a map event, a snapshot of the map with this generation or a later one includes what the event reports. Zero for a runtime event."
+          }
+        },
+        {
+          "name": "message",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The error's text for an event that reports a failure, or none."
+          }
+        },
+        {
+          "name": "payload",
+          "type": {
+            "ref": "runtime_event_payload"
+          },
+          "doc": {
+            "summary": "The event's details."
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime_event_callback",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventCallback",
+      "c": {
+        "name": "mln_runtime_event_callback"
+      },
+      "doc": {
+        "summary": "Receives a runtime's events, in the order that they happened.",
+        "sections": {
+          "threads": "Runs on the runtime's thread unless its registration names a delivery\nqueue."
+        }
+      },
+      "kind": "callback",
+      "method": "events",
+      "method_doc": {
+        "summary": "A batch of events, oldest first."
+      },
+      "params": [
+        {
+          "name": "events",
+          "type": {
+            "list": {
+              "ref": "runtime_event"
+            }
+          },
+          "pass": "lent",
+          "c_count": "event_count"
+        }
+      ],
+      "reentrant": true,
+      "synchronous": false,
+      "stream": {
+        "capacity": 1024,
+        "overflow": "fail",
+        "item": "runtime_event",
+        "batch": true
+      }
+    },
+    {
+      "id": "runtime_event_handler",
+      "module": "runtime",
+      "rust": "runtime::RuntimeEventHandler",
+      "c": {
+        "name": "mln_runtime_event_handler",
+        "receiver": "handler"
+      },
+      "doc": {
+        "summary": "An event callback, for [[runtime.set_event_handler]]."
+      },
+      "kind": "registration",
+      "callback": "runtime_event_callback",
+      "fields": [],
+      "revoke": "runtime.clear_event_handler"
+    },
+    {
       "id": "network_status",
       "module": "runtime",
       "rust": "runtime::NetworkStatus",
@@ -11148,6 +11987,39 @@
       "doc": {
         "summary": "Releases the session in any state, and finishes in the background.",
         "body": "Use it from destructors and finalizers, and [[render_session.release|`release`]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
+      }
+    },
+    {
+      "id": "runtime.set_event_handler",
+      "name": "set_event_handler",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_event_handler",
+      "c": "mln_runtime_set_event_handler",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "handler",
+          "type": {
+            "ref": "runtime_event_handler"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        }
+      ],
+      "stream_name": "events",
+      "doc": {
+        "summary": "Sends the events of the runtime and its maps to a callback.",
+        "body": "The callback replaces the one set before."
       }
     },
     {

@@ -22,7 +22,7 @@ unsafe extern "C" fn mln_completion_callback(
 /// `mln_runtime_event_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_runtime_event_callback(
     user_data: *mut ::core::ffi::c_void,
-    events: *const mln_event_batch_view,
+    events: *const mln_runtime_event_list,
 ) {
     let _ = dispatch(
         "mln_runtime_event_callback",

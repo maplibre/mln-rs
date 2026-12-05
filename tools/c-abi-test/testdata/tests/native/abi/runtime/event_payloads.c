@@ -141,8 +141,8 @@ static void record_payload_text(
   recorded_event* record, const mln_runtime_event* event
 ) {
   record->string_count = 0;
-  if (event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS) {
-    const mln_runtime_event_glyphs* glyphs = &event->payload.glyphs;
+  if (event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS) {
+    const mln_runtime_event_glyphs* glyphs = &event->payload.data.glyphs;
     record->string_count = glyphs->font_count;
     for (size_t index = 0; index < glyphs->font_count && index < 2;
          index += 1) {
@@ -151,31 +151,31 @@ static void record_payload_text(
         glyphs->font_stack[index]
       );
     }
-  } else if (event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_SPRITE) {
+  } else if (event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE) {
     record->string_count = 2;
     copy_view(
-      record->strings[0], sizeof(record->strings[0]), event->payload.sprite.id
+      record->strings[0], sizeof(record->strings[0]), event->payload.data.sprite.id
     );
     copy_view(
-      record->strings[1], sizeof(record->strings[1]), event->payload.sprite.url
+      record->strings[1], sizeof(record->strings[1]), event->payload.data.sprite.url
     );
-  } else if (event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE) {
+  } else if (event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE) {
     record->string_count = 1;
     copy_view(
       record->strings[0], sizeof(record->strings[0]),
-      event->payload.style_image.image_id
+      event->payload.data.style_image.image_id
     );
-  } else if (event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION) {
+  } else if (event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION) {
     record->string_count = 1;
     copy_view(
       record->strings[0], sizeof(record->strings[0]),
-      event->payload.tile_action.source_id
+      event->payload.data.tile_action.source_id
     );
-  } else if (event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED) {
+  } else if (event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED) {
     record->string_count = 1;
     copy_view(
       record->strings[0], sizeof(record->strings[0]),
-      event->payload.source_changed.source_id
+      event->payload.data.source_changed.source_id
     );
   }
 }
@@ -190,7 +190,7 @@ static void log_reset(event_log* log) {
 static void log_event(const mln_runtime_event* event, void* context) {
   event_log* log = context;
   if (log->overflowed) return;
-  const size_t type_slot = event->type % 64U;
+  const size_t type_slot = event->event_type % 64U;
   log->seen_per_type[type_slot] += 1;
   if (log->seen_per_type[type_slot] > MLN_TEST_EVENTS_KEPT_PER_TYPE) {
     return;
@@ -227,7 +227,7 @@ static const recorded_event* log_find(
 ) {
   for (size_t index = 0; index < log->count; index += 1) {
     const mln_runtime_event* event = &log->events[index].event;
-    if (event->type == type && event->source == source) {
+    if (event->event_type == type && event->source == source) {
       return &log->events[index];
     }
   }
@@ -260,13 +260,17 @@ typedef enum message_rule {
   MESSAGE_TEXT,
 } message_rule;
 
+// What raised an event: the runtime itself, whose events name no map, or the
+// scenario's map.
+typedef enum event_source { RUNTIME_SOURCE, MAP_SOURCE } event_source;
+
 typedef struct payload_row {
   uint32_t type;
   scenario scenario;
-  uint32_t source_type;
-  uint32_t payload_type;
-  // Bytes of the payload union the active member covers. Every later byte
-  // must be zero.
+  event_source source;
+  uint32_t payload_kind;
+  // Bytes of the payload's data that the active member covers. Every later
+  // byte must be zero.
   size_t payload_size;
   message_rule message;
   // The exact message, or null to accept any nonempty one.
@@ -281,7 +285,7 @@ static void check_render_frame(
 ) {
   (void)context;
   const mln_runtime_event_render_frame* frame =
-    &record->event.payload.render_frame;
+    &record->event.payload.data.render_frame;
   TEST_ASSERT_TRUE(
     frame->mode == MLN_RENDER_MODE_PARTIAL ||
     frame->mode == MLN_RENDER_MODE_FULL
@@ -292,16 +296,16 @@ static void check_camera_change(
   const recorded_event* record, const scenario_context* context
 ) {
   (void)context;
-  const uint32_t mode = record->event.payload.camera_change.mode;
+  const uint32_t mode = record->event.payload.data.camera_change.mode;
   TEST_ASSERT_TRUE(
     mode == MLN_CAMERA_CHANGE_MODE_IMMEDIATE ||
     mode == MLN_CAMERA_CHANGE_MODE_ANIMATED
   );
   // The scenario's changes are commands, which report no parts.
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_SOURCE_COMMAND, record->event.payload.camera_change.source
+    MLN_CAMERA_CHANGE_SOURCE_COMMAND, record->event.payload.data.camera_change.source
   );
-  TEST_ASSERT_EQUAL_UINT32(0, record->event.payload.camera_change.parts);
+  TEST_ASSERT_EQUAL_UINT32(0, record->event.payload.data.camera_change.parts);
 }
 
 // The scenario's only failed load is a style JSON that doesn't parse.
@@ -310,7 +314,7 @@ static void check_loading_failed(
 ) {
   (void)context;
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_MAP_LOAD_ERROR_STYLE_PARSE, record->event.payload.loading_failed.error
+    MLN_MAP_LOAD_ERROR_STYLE_PARSE, record->event.payload.data.loading_failed.error
   );
 }
 
@@ -337,7 +341,7 @@ static void check_tile_action(
   TEST_ASSERT_EQUAL_size_t(1, record->string_count);
   TEST_ASSERT_EQUAL_STRING(geojson_source_id, record->strings[0]);
   const mln_runtime_event_tile_action* action =
-    &record->event.payload.tile_action;
+    &record->event.payload.data.tile_action;
   TEST_ASSERT_LESS_OR_EQUAL_UINT32(MLN_TILE_OPERATION_NULL_OP, action->operation);
   const mln_tile_id* tile = &action->tile_id;
   TEST_ASSERT_LESS_OR_EQUAL_UINT32(tile->overscaled_z, tile->canonical_z);
@@ -354,7 +358,7 @@ static void check_offline_status(
   const recorded_event* record, const scenario_context* context
 ) {
   const mln_runtime_event_offline_region_status* status =
-    &record->event.payload.offline_region_status;
+    &record->event.payload.data.offline_region_status;
   TEST_ASSERT_EQUAL_INT64(context->region_id, status->region_id);
   TEST_ASSERT_LESS_OR_EQUAL_UINT32(
     MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, status->status.download_state
@@ -365,7 +369,7 @@ static void check_offline_response_error(
   const recorded_event* record, const scenario_context* context
 ) {
   const mln_runtime_event_offline_region_response_error* error =
-    &record->event.payload.offline_region_response_error;
+    &record->event.payload.data.offline_region_response_error;
   TEST_ASSERT_EQUAL_INT64(context->region_id, error->region_id);
   TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_ERROR_REASON_NOT_FOUND, error->reason);
 }
@@ -376,14 +380,14 @@ static void check_glyphs(
   const recorded_event* record, const scenario_context* context
 ) {
   (void)context;
-  const mln_runtime_event_glyphs* glyphs = &record->event.payload.glyphs;
+  const mln_runtime_event_glyphs* glyphs = &record->event.payload.data.glyphs;
   TEST_ASSERT_EQUAL_UINT32(0, glyphs->first);
   TEST_ASSERT_EQUAL_UINT32(255, glyphs->last);
   TEST_ASSERT_FALSE(glyphs->font_face);
   const bool good = strcmp(record->strings[0], "GoodFont") == 0;
-  if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED) {
+  if (record->event.event_type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED) {
     TEST_ASSERT_TRUE(good);
-  } else if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR) {
+  } else if (record->event.event_type == MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR) {
     TEST_ASSERT_FALSE(good);
   }
   if (good) {
@@ -400,9 +404,9 @@ static void check_sprite(
 ) {
   (void)context;
   const bool good = strcmp(record->strings[0], "good") == 0;
-  if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED) {
+  if (record->event.event_type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED) {
     TEST_ASSERT_TRUE(good);
-  } else if (record->event.type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR) {
+  } else if (record->event.event_type == MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR) {
     TEST_ASSERT_FALSE(good);
   }
   if (!good) {
@@ -413,23 +417,23 @@ static void check_sprite(
   );
 }
 
-enum { MAP = MLN_RUNTIME_EVENT_SOURCE_MAP };
+enum { MAP = MAP_SOURCE };
 
 // A row that names only its type, scenario, and source has no payload or
 // message.
 static const payload_row payload_rows[] = {
   {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE, SCENARIO_CAMERA, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE,
    sizeof(mln_runtime_event_camera_change), .check = check_camera_change},
   {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, SCENARIO_CAMERA, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE,
    sizeof(mln_runtime_event_camera_change), .check = check_camera_change},
   {MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_STARTED, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, SCENARIO_STILL_IMAGE_FAILURE, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED,
    sizeof(mln_runtime_event_loading_failed), .message = MESSAGE_TEXT,
    .check = check_loading_failed},
   {MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, SCENARIO_RENDER, MAP},
@@ -441,49 +445,49 @@ static const payload_row payload_rows[] = {
      "provokes"},
   {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_STARTED, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED, SCENARIO_RENDER, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
    sizeof(mln_runtime_event_render_frame), .check = check_render_frame},
   {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_STARTED, SCENARIO_RENDER, MAP},
   // MapLibre always reports the full mode here, so the event carries none.
   {MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_FINISHED, SCENARIO_RENDER, MAP},
   {MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING, SCENARIO_RENDER, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE, sizeof(mln_runtime_event_style_image),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE, sizeof(mln_runtime_event_style_image),
    .check = check_style_image},
   {MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION, SCENARIO_RENDER, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION, sizeof(mln_runtime_event_tile_action),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION, sizeof(mln_runtime_event_tile_action),
    .check = check_tile_action},
   {MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED, SCENARIO_SOURCE_DESCRIPTION, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED,
    sizeof(mln_runtime_event_source_changed), .check = check_source_changed},
   {MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED, SCENARIO_OFFLINE,
-   MLN_RUNTIME_EVENT_SOURCE_RUNTIME,
-   MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS,
+   RUNTIME_SOURCE,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS,
    sizeof(mln_runtime_event_offline_region_status),
    .check = check_offline_status},
   {MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR, SCENARIO_OFFLINE,
-   MLN_RUNTIME_EVENT_SOURCE_RUNTIME,
-   MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR,
+   RUNTIME_SOURCE,
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
    sizeof(mln_runtime_event_offline_region_response_error),
    .message = MESSAGE_TEXT, .expected_message = denied_message,
    .check = check_offline_response_error},
   {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .check = check_glyphs},
   {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .check = check_glyphs},
   {MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS, sizeof(mln_runtime_event_glyphs),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS, sizeof(mln_runtime_event_glyphs),
    .message = MESSAGE_TEXT, .expected_message = unrouted_message,
    .check = check_glyphs},
   {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE, sizeof(mln_runtime_event_sprite),
    .check = check_sprite},
   {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE, sizeof(mln_runtime_event_sprite),
    .check = check_sprite},
   {MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR, SCENARIO_SPRITES_AND_GLYPHS, MAP,
-   MLN_RUNTIME_EVENT_PAYLOAD_SPRITE, sizeof(mln_runtime_event_sprite),
+   MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE, sizeof(mln_runtime_event_sprite),
    .message = MESSAGE_TEXT, .expected_message = unrouted_message,
    .check = check_sprite},
 };
@@ -496,8 +500,7 @@ static void check_event_against_row(
   const scenario_context* context
 ) {
   const mln_runtime_event* event = &record->event;
-  TEST_ASSERT_EQUAL_UINT32(row->source_type, event->source_type);
-  TEST_ASSERT_EQUAL_UINT32(row->payload_type, event->payload_type);
+  TEST_ASSERT_EQUAL_UINT32(row->payload_kind, event->payload.kind);
   if (row->message == MESSAGE_NONE) {
     TEST_ASSERT_EQUAL_UINT32(0, event->message.size);
   } else {
@@ -506,9 +509,9 @@ static void check_event_against_row(
       TEST_ASSERT_EQUAL_STRING(row->expected_message, record->message);
     }
   }
-  const unsigned char* payload = (const unsigned char*)&event->payload;
-  for (size_t offset = row->payload_size; offset < sizeof(event->payload);
-       offset += 1) {
+  const unsigned char* payload = (const unsigned char*)&event->payload.data;
+  for (size_t offset = row->payload_size;
+       offset < sizeof(event->payload.data); offset += 1) {
     TEST_ASSERT_EQUAL_HEX8_MESSAGE(
       0, payload[offset], "a payload byte past the active member is not zero"
     );
@@ -528,13 +531,12 @@ static void check_scenario_rows(
     if (row->scenario != which) {
       continue;
     }
-    const uint64_t source = row->source_type == MLN_RUNTIME_EVENT_SOURCE_MAP
-                              ? context->map
-                              : context->runtime;
+    const mln_map source =
+      row->source == MAP_SOURCE ? context->map : MLN_HANDLE_NULL;
     size_t matched = 0;
     for (size_t index = 0; index < log->count; index += 1) {
       const recorded_event* record = &log->events[index];
-      if (record->event.type != row->type || record->event.source != source) {
+      if (record->event.event_type != row->type || record->event.source != source) {
         continue;
       }
       check_event_against_row(row, record, context);
@@ -591,7 +593,7 @@ static size_t log_next(
 ) {
   for (size_t index = start; index < log->count; index += 1) {
     if (
-      log->events[index].event.type == type &&
+      log->events[index].event.event_type == type &&
       log->events[index].event.source == source
     ) {
       return index;
@@ -615,13 +617,13 @@ static void camera_events_carry_their_change_mode(void) {
   TEST_ASSERT_NOT_NULL(jump_will);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_IMMEDIATE,
-    jump_will->event.payload.camera_change.mode
+    jump_will->event.payload.data.camera_change.mode
   );
   const recorded_event* jump_did =
     log_find(log, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, map);
   TEST_ASSERT_NOT_NULL(jump_did);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_CAMERA_CHANGE_MODE_IMMEDIATE, jump_did->event.payload.camera_change.mode
+    MLN_CAMERA_CHANGE_MODE_IMMEDIATE, jump_did->event.payload.data.camera_change.mode
   );
 
   const size_t ease_start = log->count;
@@ -635,7 +637,7 @@ static void camera_events_carry_their_change_mode(void) {
   TEST_ASSERT_LESS_THAN_size_t(log->count, ease_will);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_ANIMATED,
-    log->events[ease_will].event.payload.camera_change.mode
+    log->events[ease_will].event.payload.data.camera_change.mode
   );
   // Stopping the animation ends it with an animated change.
   MLN_TEST_AWAIT_OK(
@@ -647,7 +649,7 @@ static void camera_events_carry_their_change_mode(void) {
   TEST_ASSERT_LESS_THAN_size_t(log->count, ease_did);
   TEST_ASSERT_EQUAL_UINT32(
     MLN_CAMERA_CHANGE_MODE_ANIMATED,
-    log->events[ease_did].event.payload.camera_change.mode
+    log->events[ease_did].event.payload.data.camera_change.mode
   );
 
   check_scenario_rows(SCENARIO_CAMERA, log, &context);
@@ -712,11 +714,11 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   int64_t frame_count = -1;
   for (size_t index = 0; index < log->count; index += 1) {
     const mln_runtime_event* event = &log->events[index].event;
-    if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED) {
+    if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED) {
       TEST_ASSERT_GREATER_THAN_INT64(
-        frame_count, event->payload.render_frame.stats.frame_count
+        frame_count, event->payload.data.render_frame.stats.frame_count
       );
-      frame_count = event->payload.render_frame.stats.frame_count;
+      frame_count = event->payload.data.render_frame.stats.frame_count;
     }
   }
   TEST_ASSERT_GREATER_THAN_INT64(0, frame_count);
@@ -787,11 +789,11 @@ static bool offline_events_logged(void* context) {
   return scenario_log.drain_failed || scenario_log.overflowed ||
          (log_contains(
             &scenario_log, MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR,
-            scenario->runtime
+            MLN_HANDLE_NULL
           ) &&
           log_contains(
             &scenario_log, MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED,
-            scenario->runtime
+            MLN_HANDLE_NULL
           ));
 }
 
@@ -877,10 +879,10 @@ static void expect_style_url_failure(
     log_find(&scenario_log, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, map);
   TEST_ASSERT_NOT_NULL_MESSAGE(failed, url);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED, failed->event.payload_type
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED, failed->event.payload.kind
   );
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(
-    expected, failed->event.payload.loading_failed.error, url
+    expected, failed->event.payload.data.loading_failed.error, url
   );
   TEST_ASSERT_GREATER_THAN_UINT32(0, failed->event.message.size);
 }
@@ -936,27 +938,27 @@ static bool view_equals(mln_buffer_view view, const char* text) {
          (view.size == 0 || memcmp(view.data, text, view.size) == 0);
 }
 
-static void find_lent_ids(void* user_data, const mln_event_batch_view* events) {
+static void find_lent_ids(void* user_data, const mln_runtime_event_list* events) {
   lent_ids* found = user_data;
-  for (size_t index = 0; index < events->event_count; index += 1) {
+  for (size_t index = 0; index < events->count; index += 1) {
     const mln_runtime_event* event = MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     );
-    switch (event->payload_type) {
-      case MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE:
-        if (view_equals(event->payload.style_image.image_id, missing_image_id))
+    switch (event->payload.kind) {
+      case MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE:
+        if (view_equals(event->payload.data.style_image.image_id, missing_image_id))
           mln_test_flag_set(&found->image_id);
         break;
-      case MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION:
+      case MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION:
         if (
-          view_equals(event->payload.tile_action.source_id, geojson_source_id)
+          view_equals(event->payload.data.tile_action.source_id, geojson_source_id)
         )
           mln_test_flag_set(&found->tile_source_id);
         break;
-      case MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED:
+      case MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED:
         if (
           view_equals(
-            event->payload.source_changed.source_id, tilejson_source_id
+            event->payload.data.source_changed.source_id, tilejson_source_id
           )
         )
           mln_test_flag_set(&found->changed_source_id);

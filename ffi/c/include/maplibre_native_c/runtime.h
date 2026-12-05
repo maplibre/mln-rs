@@ -227,26 +227,21 @@ typedef enum MLN_BINDING("kind=bitmask") mln_runtime_event_flag : uint32_t {
 /** A set of mln_runtime_event_flag bits. */
 typedef uint32_t mln_runtime_event_flags;
 
-/** The kind of handle that raised an event. */
-typedef enum mln_runtime_event_source_type : uint32_t {
-  MLN_RUNTIME_EVENT_SOURCE_RUNTIME = 0,
-  MLN_RUNTIME_EVENT_SOURCE_MAP = 1,
-} mln_runtime_event_source_type;
-
-/** The member of mln_runtime_event_payload that an event carries. */
-typedef enum mln_runtime_event_payload_type : uint32_t {
-  MLN_RUNTIME_EVENT_PAYLOAD_NONE = 0,
-  MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE = 1,
-  MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED = 2,
-  MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME = 3,
-  MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE = 4,
-  MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION = 5,
-  MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED = 6,
-  MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS = 7,
-  MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR = 8,
-  MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS = 9,
-  MLN_RUNTIME_EVENT_PAYLOAD_SPRITE = 10,
-} mln_runtime_event_payload_type;
+/** The kind of a mln_runtime_event_payload. */
+typedef enum mln_runtime_event_payload_kind : uint32_t {
+  /** An event without details. */
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE = 0,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE = 1,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED = 2,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME = 3,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE = 4,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION = 5,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED = 6,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS = 7,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR = 8,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS = 9,
+  MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE = 10,
+} mln_runtime_event_payload_kind;
 
 /** Whether a camera change jumps or animates. */
 typedef enum mln_camera_change_mode : uint32_t {
@@ -533,75 +528,83 @@ typedef struct mln_runtime_event_offline_region_response_error {
   mln_resource_error_reason reason;
 } mln_runtime_event_offline_region_response_error;
 
-/** The details of an event, in the member that its `payload_type` names. */
-typedef union mln_runtime_event_payload {
+/** The data of a mln_runtime_event_payload, which its kind selects. */
+typedef union mln_runtime_event_payload_data {
   mln_runtime_event_camera_change camera_change
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE");
   mln_runtime_event_loading_failed loading_failed
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED");
   mln_runtime_event_render_frame render_frame
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME");
   mln_runtime_event_style_image style_image
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE");
   mln_runtime_event_tile_action tile_action
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION");
   mln_runtime_event_source_changed source_changed
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED");
   mln_runtime_event_offline_region_status offline_region_status
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS");
   mln_runtime_event_offline_region_response_error offline_region_response_error
     MLN_BINDING(
-      "variant=MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR"
+      "variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR"
     );
   mln_runtime_event_glyphs glyphs
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS");
   mln_runtime_event_sprite sprite
-    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_SPRITE");
+    MLN_BINDING("variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE");
+} mln_runtime_event_payload_data;
+
+/** The details of an event, which its type selects. */
+typedef struct mln_runtime_event_payload {
+  mln_runtime_event_payload_kind kind;
+  mln_runtime_event_payload_data data
+    MLN_BINDING("tag=kind;empty_variant=MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE");
 } mln_runtime_event_payload;
 
 /** An event that a runtime or one of its maps raised. */
 typedef struct mln_runtime_event {
-  mln_runtime_event_type type;
-  mln_runtime_event_source_type source_type;
-  /** The runtime or map that raised the event, as `source_type` says. */
-  uint64_t source;
+  mln_runtime_event_type event_type;
   /**
-   * For a map event, a map snapshot with this generation or a later one
+   * The map that raised the event, or none for an event of the runtime's own,
+   * one of MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS. A map that nothing holds
+   * any more, such as one whose release completed, is none too.
+   */
+  mln_map source MLN_BINDING("nullable=true");
+  /**
+   * For a map event, a snapshot of the map with this generation or a later one
    * includes what the event reports. Zero for a runtime event.
    */
   uint64_t generation;
-  mln_runtime_event_payload_type payload_type;
-  /** The error's text for an event that reports a failure, or empty. */
+  /** The error's text for an event that reports a failure, or none. */
   mln_buffer_view message;
-  mln_runtime_event_payload payload MLN_BINDING(
-    "tag=payload_type;empty_variant=MLN_RUNTIME_EVENT_PAYLOAD_NONE"
-  );
+  mln_runtime_event_payload payload;
 } mln_runtime_event;
 
 /**
- * A batch of events.
+ * A list of mln_runtime_event that the library lends.
  *
- * Lifetimes:
- * Step through `events` by `event_size` bytes. A newer library's events can be
- * larger than the mln_runtime_event in these headers.
+ * Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ * library's items can be larger than the mln_runtime_event in these headers.
  */
-typedef struct mln_event_batch_view {
+typedef struct mln_runtime_event_list {
   uint32_t size;
-  uint32_t event_size;
-  const mln_runtime_event* events
-    MLN_BINDING("length=event_count;stride=event_size");
-  size_t event_count;
-} mln_event_batch_view MLN_BINDING("kind=slice");
+  uint32_t item_size;
+  const mln_runtime_event* items MLN_BINDING("length=count;stride=item_size");
+  size_t count;
+} mln_runtime_event_list MLN_BINDING("kind=slice");
 
 /**
- * Receives a batch of events.
+ * Receives a runtime's events, in the order that they happened.
+ *
+ * Threads:
+ * Runs on the runtime's thread unless its registration names a delivery queue.
  *
  * Lifetimes:
- * `events` and the data it points to stay valid until the callback returns.
+ * `events` stays valid until the callback returns.
  */
 MLN_BINDING("capture=manual")
 typedef void (*mln_runtime_event_callback)(
-  void* user_data, const mln_event_batch_view* events
+  void* user_data, const mln_runtime_event_list* events
 );
 
 /** An event callback, for mln_runtime_set_event_handler(). */
@@ -1215,6 +1218,9 @@ MLN_API mln_status mln_runtime_dispose(
  * Sends the events of the runtime and its maps to a callback.
  *
  * The callback replaces the one set before.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when the runtime was released.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_event_handler(

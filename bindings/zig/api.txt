@@ -962,6 +962,121 @@ pub const ExportedRingTarget = struct {
     android_hardware_buffer_usage: u64,
     pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
 };
+pub const CameraChangeMode = enum(u32) {
+    immediate = 0,
+    animated = 1,
+    _,
+};
+pub const CameraChangeSource = enum(u32) {
+    command = 0,
+    gesture = 1,
+    momentum = 2,
+    _,
+};
+pub const CameraChangeParts = packed struct(u32) {
+    pan: bool = false, // bit 0
+    zoom: bool = false, // bit 1
+    bearing: bool = false, // bit 2
+    pitch: bool = false, // bit 3
+};
+pub const MapLoadError = enum(u32) {
+    unknown = 0,
+    style_parse = 1,
+    style_load = 2,
+    _,
+};
+pub const TileOperation = enum(u32) {
+    requested_from_cache = 0,
+    requested_from_network = 1,
+    load_from_network = 2,
+    load_from_cache = 3,
+    start_parse = 4,
+    end_parse = 5,
+    @"error" = 6,
+    cancelled = 7,
+    null_op = 8,
+    _,
+};
+pub const RenderingStats = struct {
+    encoding_time_ms: f64,
+    rendering_time_ms: f64,
+    frame_count: i64,
+    draw_call_count: i64,
+    total_draw_call_count: i64,
+    pub fn toC(self: RenderingStats) c.mln_rendering_stats;
+    pub fn fromC(raw: c.mln_rendering_stats) RenderingStats;
+};
+pub const RuntimeEventRenderFrame = struct {
+    mode: RenderMode,
+    needs_repaint: bool,
+    placement_changed: bool,
+    stats: RenderingStats,
+    pub fn toC(self: RuntimeEventRenderFrame) c.mln_runtime_event_render_frame;
+    pub fn fromC(raw: c.mln_runtime_event_render_frame) RuntimeEventRenderFrame;
+};
+pub const RuntimeEventCameraChange = struct {
+    mode: CameraChangeMode,
+    source: CameraChangeSource,
+    parts: CameraChangeParts,
+    pub fn toC(self: RuntimeEventCameraChange) c.mln_runtime_event_camera_change;
+    pub fn fromC(raw: c.mln_runtime_event_camera_change) RuntimeEventCameraChange;
+};
+pub const RuntimeEventLoadingFailed = struct {
+    @"error": MapLoadError,
+    pub fn toC(self: RuntimeEventLoadingFailed) c.mln_runtime_event_loading_failed;
+    pub fn fromC(raw: c.mln_runtime_event_loading_failed) RuntimeEventLoadingFailed;
+};
+pub const RuntimeEventStyleImage = struct {
+    image_id: []const u8,
+    pub fn toC(self: RuntimeEventStyleImage) c.mln_runtime_event_style_image;
+    pub fn fromC(raw: c.mln_runtime_event_style_image) RuntimeEventStyleImage;
+};
+pub const RuntimeEventSourceChanged = struct {
+    source_id: []const u8,
+    pub fn toC(self: RuntimeEventSourceChanged) c.mln_runtime_event_source_changed;
+    pub fn fromC(raw: c.mln_runtime_event_source_changed) RuntimeEventSourceChanged;
+};
+pub const TileId = struct {
+    overscaled_z: u32,
+    wrap: i32,
+    canonical_z: u32,
+    canonical_x: u32,
+    canonical_y: u32,
+    pub fn toC(self: TileId) c.mln_tile_id;
+    pub fn fromC(raw: c.mln_tile_id) TileId;
+};
+pub const RuntimeEventTileAction = struct {
+    source_id: []const u8,
+    operation: TileOperation,
+    tile_id: TileId,
+    pub fn toC(self: RuntimeEventTileAction) c.mln_runtime_event_tile_action;
+    pub fn fromC(raw: c.mln_runtime_event_tile_action) RuntimeEventTileAction;
+};
+pub const RuntimeEventGlyphs = struct {
+    font_stack: support.Strided([]const u8),
+    first: u32,
+    last: u32,
+    font_face: bool,
+    pub fn fromC(raw: c.mln_runtime_event_glyphs) RuntimeEventGlyphs;
+};
+pub const RuntimeEventSprite = struct {
+    id: []const u8,
+    url: []const u8,
+    pub fn toC(self: RuntimeEventSprite) c.mln_runtime_event_sprite;
+    pub fn fromC(raw: c.mln_runtime_event_sprite) RuntimeEventSprite;
+};
+pub const RuntimeEventOfflineRegionStatus = struct {
+    region_id: OfflineRegionId,
+    status: OfflineRegionStatus,
+    pub fn toC(self: RuntimeEventOfflineRegionStatus) c.mln_runtime_event_offline_region_status;
+    pub fn fromC(raw: c.mln_runtime_event_offline_region_status) RuntimeEventOfflineRegionStatus;
+};
+pub const RuntimeEventOfflineRegionResponseError = struct {
+    region_id: OfflineRegionId,
+    reason: ResourceErrorReason,
+    pub fn toC(self: RuntimeEventOfflineRegionResponseError) c.mln_runtime_event_offline_region_response_error;
+    pub fn fromC(raw: c.mln_runtime_event_offline_region_response_error) RuntimeEventOfflineRegionResponseError;
+};
 pub const NetworkStatus = enum(u32) {
     online = 1,
     offline = 2,
@@ -1467,6 +1582,10 @@ pub const StyleExpression = struct {
 
 // Left out: the model's items that this binding has no form for yet, and why.
 // map_options: the Zig emitter has no default for an options field of Ref("logical_extent")
+// runtime_event: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_callback: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_handler: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
+// runtime_event_payload: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
 // style_source_info: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
 // map.get_style_source: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
 // map.list_style_sources: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
@@ -1474,3 +1593,4 @@ pub const StyleExpression = struct {
 // map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet
 // runtime.create_map: `map_options` is left out: the Zig emitter has no default for an options field of Ref("logical_extent")
+// runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists

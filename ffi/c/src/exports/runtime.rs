@@ -5,16 +5,22 @@
 
 use core::ffi::c_void;
 use core::mem::zeroed;
+use core::ptr::from_ref;
 use std::sync::Arc;
 
 use mln_ffi_runtime::api::registry::Registry;
 use mln_ffi_runtime::api::runtime::{
     self, HttpHeader, HttpHeaderRule, HttpHeaderRules, HttpHeaderTransform,
-    HttpHeaderTransformCallback, ResourceKind, ResourceKinds, ResourceProvider,
-    ResourceProviderCallback, ResourceRange, ResourceRequest, ResourceRequestInfo,
-    ResourceResponse, ResourceRoute, ResourceTransform, ResourceTransformCallback,
-    ResourceTransformRule, ResourceTransformRules, Runtime, RuntimeOptions,
-    UrlMatchFlags, UrlQueryParameter,
+    HttpHeaderTransformCallback, OfflineRegionStatus, RenderingStats, ResourceKind,
+    ResourceKinds, ResourceProvider, ResourceProviderCallback, ResourceRange,
+    ResourceRequest, ResourceRequestInfo, ResourceResponse, ResourceRoute,
+    ResourceTransform, ResourceTransformCallback, ResourceTransformRule,
+    ResourceTransformRules, Runtime, RuntimeEvent, RuntimeEventCallback,
+    RuntimeEventCameraChange, RuntimeEventGlyphs, RuntimeEventHandler,
+    RuntimeEventLoadingFailed, RuntimeEventOfflineRegionResponseError,
+    RuntimeEventOfflineRegionStatus, RuntimeEventPayload, RuntimeEventRenderFrame,
+    RuntimeEventSourceChanged, RuntimeEventSprite, RuntimeEventStyleImage,
+    RuntimeEventTileAction, RuntimeOptions, TileId, UrlMatchFlags, UrlQueryParameter,
 };
 use mln_ffi_runtime::vocab::Enumeration;
 
@@ -28,15 +34,31 @@ use crate::generated::types::{
     MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS,
     MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_RANGE,
     MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
-    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, MLN_STATUS_OK, mln_buffer_view,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE, MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED, MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED, MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE,
+    MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION, MLN_STATUS_OK, mln_buffer_view,
     mln_cache_database_operation, mln_completion, mln_diagnostic, mln_http_header,
     mln_http_header_rule, mln_http_header_transform,
-    mln_http_header_transform_callback_response, mln_network_status, mln_resource_kind,
+    mln_http_header_transform_callback_response, mln_network_status,
+    mln_offline_region_status, mln_rendering_stats, mln_resource_kind,
     mln_resource_provider, mln_resource_range, mln_resource_request,
     mln_resource_request_info, mln_resource_response, mln_resource_response_fields,
     mln_resource_route, mln_resource_transform, mln_resource_transform_callback_response,
-    mln_resource_transform_rule, mln_runtime, mln_runtime_options, mln_status,
-    mln_url_query_parameter,
+    mln_resource_transform_rule, mln_runtime, mln_runtime_event,
+    mln_runtime_event_camera_change, mln_runtime_event_glyphs, mln_runtime_event_handler,
+    mln_runtime_event_list, mln_runtime_event_loading_failed,
+    mln_runtime_event_offline_region_response_error,
+    mln_runtime_event_offline_region_status, mln_runtime_event_payload,
+    mln_runtime_event_payload_data, mln_runtime_event_render_frame,
+    mln_runtime_event_source_changed, mln_runtime_event_sprite,
+    mln_runtime_event_style_image, mln_runtime_event_tile_action, mln_runtime_options,
+    mln_status, mln_tile_id, mln_url_query_parameter,
 };
 use crate::handles;
 use crate::lend::{LentList, Memory};
@@ -44,6 +66,64 @@ use crate::lend::{LentList, Memory};
 /// The bits of `mln_resource_response_fields` that name a field.
 const KNOWN_RESOURCE_RESPONSE_FIELDS: mln_resource_response_fields = MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS
     | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS | MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS;
+
+/// A host's `mln_runtime_event_callback`, with its user data and queue.
+struct CRuntimeEventCallback {
+    callback: unsafe extern "C" fn(*mut c_void, *const mln_runtime_event_list),
+    registration: Arc<Registration>,
+}
+
+impl RuntimeEventCallback for CRuntimeEventCallback {
+    fn events(&self, events: &[RuntimeEvent]) {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let events = LentList::new(events.to_vec(), encode_runtime_event);
+        // A call that the registration's released queue refuses is dropped.
+        let _ = registration
+            .deliver(move |user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe {
+                    callback(
+                        user_data.get(),
+                        from_ref(
+                            &mln_runtime_event_list {
+                                size: size_of::<mln_runtime_event_list>() as u32,
+                                item_size: size_of::<mln_runtime_event>() as u32,
+                                items: events.items(),
+                                count: events.count(),
+                            },
+                        ),
+                    );
+                }
+            });
+    }
+}
+
+/// Reads a caller's `mln_runtime_event_handler`, and the registration of its user data, which stays
+/// the caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `handler` is null or points to a readable `mln_runtime_event_handler` of the size it declares.
+unsafe fn read_runtime_event_handler(
+    handler: *const mln_runtime_event_handler,
+) -> Result<(RuntimeEventHandler, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let handler = unsafe { abi::read_sized(handler) }?;
+    let Some(callback) = handler.callback else {
+        return Err(Error::invalid_argument("runtime event handler requires a callback"));
+    };
+    let registration = Arc::new(
+        Registration::new(handler.user_data, handler.release_user_data, handler.queue)?,
+    );
+    let callback = Box::new(CRuntimeEventCallback {
+        callback,
+        registration: Arc::clone(&registration),
+    });
+    let handler = RuntimeEventHandler { callback };
+    Ok((handler, registration))
+}
 
 /// A host's `mln_resource_provider_callback`, with its user data and queue.
 struct CResourceProviderCallback {
@@ -598,6 +678,22 @@ unsafe fn decode_url_query_parameter(
     Ok(UrlQueryParameter { name, value })
 }
 
+/// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
+fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
+    let RuntimeEvent { event_type, source, generation, message, payload } = value;
+    mln_runtime_event {
+        event_type: event_type.value(),
+        source: if let Some(value) = source {
+            memory.handle(&value)
+        } else {
+            handles::NULL
+        },
+        generation,
+        message: memory.optional_text(message.as_deref()),
+        payload: encode_runtime_event_payload(payload, memory),
+    }
+}
+
 /// Encodes a `mln_resource_request_info` for the caller, copying what it points to into `memory`.
 /// Its `size` stays the caller's, as `abi::write_sized` writes it.
 fn encode_resource_request_info(
@@ -655,12 +751,343 @@ fn encode_resource_request_info(
     }
 }
 
+/// Encodes a `mln_runtime_event_payload` for the caller, copying what it points to into `memory`.
+fn encode_runtime_event_payload(
+    value: RuntimeEventPayload,
+    memory: &mut Memory,
+) -> mln_runtime_event_payload {
+    match value {
+        RuntimeEventPayload::None => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    unsafe { zeroed() }
+                },
+            }
+        }
+        RuntimeEventPayload::CameraChange(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.camera_change = encode_runtime_event_camera_change(payload);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::LoadingFailed(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.loading_failed = encode_runtime_event_loading_failed(payload);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::RenderFrame(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.render_frame = encode_runtime_event_render_frame(payload);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::StyleImage(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.style_image = encode_runtime_event_style_image(payload, memory);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::TileAction(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.tile_action = encode_runtime_event_tile_action(payload, memory);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::SourceChanged(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.source_changed = encode_runtime_event_source_changed(
+                        payload,
+                        memory,
+                    );
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::OfflineRegionStatus(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.offline_region_status = encode_runtime_event_offline_region_status(
+                        payload,
+                    );
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::OfflineRegionResponseError(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.offline_region_response_error = encode_runtime_event_offline_region_response_error(
+                        payload,
+                    );
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::Glyphs(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.glyphs = encode_runtime_event_glyphs(payload, memory);
+                    data
+                },
+            }
+        }
+        RuntimeEventPayload::Sprite(payload) => {
+            mln_runtime_event_payload {
+                kind: MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE,
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_runtime_event_payload_data = unsafe { zeroed() };
+                    data.sprite = encode_runtime_event_sprite(payload, memory);
+                    data
+                },
+            }
+        }
+    }
+}
+
 /// Encodes a `mln_resource_range` for the caller.
 fn encode_resource_range(value: ResourceRange) -> mln_resource_range {
     mln_resource_range {
         start: value.start,
         end: value.end,
     }
+}
+
+/// Encodes a `mln_runtime_event_camera_change` for the caller.
+fn encode_runtime_event_camera_change(
+    value: RuntimeEventCameraChange,
+) -> mln_runtime_event_camera_change {
+    mln_runtime_event_camera_change {
+        mode: value.mode.value(),
+        source: value.source.value(),
+        parts: value.parts.bits(),
+    }
+}
+
+/// Encodes a `mln_runtime_event_loading_failed` for the caller.
+fn encode_runtime_event_loading_failed(
+    value: RuntimeEventLoadingFailed,
+) -> mln_runtime_event_loading_failed {
+    mln_runtime_event_loading_failed {
+        error: value.error.value(),
+    }
+}
+
+/// Encodes a `mln_runtime_event_render_frame` for the caller.
+fn encode_runtime_event_render_frame(
+    value: RuntimeEventRenderFrame,
+) -> mln_runtime_event_render_frame {
+    mln_runtime_event_render_frame {
+        mode: value.mode.value(),
+        needs_repaint: value.needs_repaint,
+        placement_changed: value.placement_changed,
+        stats: encode_rendering_stats(value.stats),
+    }
+}
+
+/// Encodes a `mln_runtime_event_style_image` for the caller, copying what it points to into
+/// `memory`.
+fn encode_runtime_event_style_image(
+    value: RuntimeEventStyleImage,
+    memory: &mut Memory,
+) -> mln_runtime_event_style_image {
+    let RuntimeEventStyleImage { image_id } = value;
+    mln_runtime_event_style_image {
+        image_id: memory.text(&image_id),
+    }
+}
+
+/// Encodes a `mln_runtime_event_tile_action` for the caller, copying what it points to into
+/// `memory`.
+fn encode_runtime_event_tile_action(
+    value: RuntimeEventTileAction,
+    memory: &mut Memory,
+) -> mln_runtime_event_tile_action {
+    let RuntimeEventTileAction { source_id, operation, tile_id } = value;
+    mln_runtime_event_tile_action {
+        source_id: memory.text(&source_id),
+        operation: operation.value(),
+        tile_id: encode_tile_id(tile_id),
+    }
+}
+
+/// Encodes a `mln_runtime_event_source_changed` for the caller, copying what it points to into
+/// `memory`.
+fn encode_runtime_event_source_changed(
+    value: RuntimeEventSourceChanged,
+    memory: &mut Memory,
+) -> mln_runtime_event_source_changed {
+    let RuntimeEventSourceChanged { source_id } = value;
+    mln_runtime_event_source_changed {
+        source_id: memory.text(&source_id),
+    }
+}
+
+/// Encodes a `mln_runtime_event_offline_region_status` for the caller.
+fn encode_runtime_event_offline_region_status(
+    value: RuntimeEventOfflineRegionStatus,
+) -> mln_runtime_event_offline_region_status {
+    mln_runtime_event_offline_region_status {
+        region_id: value.region_id.0,
+        status: encode_offline_region_status(value.status),
+    }
+}
+
+/// Encodes a `mln_runtime_event_offline_region_response_error` for the caller.
+fn encode_runtime_event_offline_region_response_error(
+    value: RuntimeEventOfflineRegionResponseError,
+) -> mln_runtime_event_offline_region_response_error {
+    mln_runtime_event_offline_region_response_error {
+        region_id: value.region_id.0,
+        reason: value.reason.value(),
+    }
+}
+
+/// Encodes a `mln_runtime_event_glyphs` for the caller, copying what it points to into `memory`.
+fn encode_runtime_event_glyphs(
+    value: RuntimeEventGlyphs,
+    memory: &mut Memory,
+) -> mln_runtime_event_glyphs {
+    let RuntimeEventGlyphs { font_stack, first, last, font_face } = value;
+    let (font_stack, font_count) = memory
+        .list(font_stack, |value, memory| memory.text(&value));
+    mln_runtime_event_glyphs {
+        font_stack,
+        font_count,
+        first,
+        last,
+        font_face,
+    }
+}
+
+/// Encodes a `mln_runtime_event_sprite` for the caller, copying what it points to into `memory`.
+fn encode_runtime_event_sprite(
+    value: RuntimeEventSprite,
+    memory: &mut Memory,
+) -> mln_runtime_event_sprite {
+    let RuntimeEventSprite { id, url } = value;
+    mln_runtime_event_sprite {
+        id: memory.text(&id),
+        url: memory.text(&url),
+    }
+}
+
+/// Encodes a `mln_rendering_stats` for the caller.
+fn encode_rendering_stats(value: RenderingStats) -> mln_rendering_stats {
+    mln_rendering_stats {
+        encoding_time_ms: value.encoding_time_ms,
+        rendering_time_ms: value.rendering_time_ms,
+        frame_count: value.frame_count,
+        draw_call_count: value.draw_call_count,
+        total_draw_call_count: value.total_draw_call_count,
+    }
+}
+
+/// Encodes a `mln_tile_id` for the caller.
+fn encode_tile_id(value: TileId) -> mln_tile_id {
+    mln_tile_id {
+        overscaled_z: value.overscaled_z,
+        wrap: value.wrap,
+        canonical_z: value.canonical_z,
+        canonical_x: value.canonical_x,
+        canonical_y: value.canonical_y,
+    }
+}
+
+/// Encodes a `mln_offline_region_status` for the caller.
+fn encode_offline_region_status(
+    value: OfflineRegionStatus,
+) -> mln_offline_region_status {
+    mln_offline_region_status {
+        download_state: value.download_state.value(),
+        completed_resource_count: value.completed_resource_count,
+        completed_resource_size: value.completed_resource_size,
+        completed_tile_count: value.completed_tile_count,
+        required_tile_count: value.required_tile_count,
+        completed_tile_size: value.completed_tile_size,
+        required_resource_count: value.required_resource_count,
+        required_resource_count_is_precise: value.required_resource_count_is_precise,
+        complete: value.complete,
+    }
+}
+
+/// Sends the events of the runtime and its maps to a callback.
+///
+/// The callback replaces the one set before.
+///
+/// # Safety
+///
+/// `handler`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
+    runtime: mln_runtime,
+    handler: *const mln_runtime_event_handler,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (handler, registration) = unsafe { read_runtime_event_handler(handler) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_event_handler(handler);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        let started = result?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
 }
 
 /// Reads whether the library may use the network.

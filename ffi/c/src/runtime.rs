@@ -1,16 +1,9 @@
-//! `runtime.h`: runtimes and their event handlers.
+//! `runtime.h`: the handle table of runtimes.
 
-use std::sync::Arc;
-
-use ::mln_runtime::RuntimeEvent;
 use mln_ffi_runtime::api::runtime::Runtime;
 
-use crate::abi;
-use crate::callback::Registration;
-use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
-use crate::events::EventBatch;
-use crate::generated::types::{mln_completion, mln_diagnostic, mln_runtime, mln_runtime_event_handler, mln_status};
+use crate::generated::types::mln_runtime;
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
 static RUNTIMES: HandleTable<Runtime> = HandleTable::new(HandleKind::Runtime);
@@ -31,11 +24,6 @@ impl CObject for Runtime {
     }
 }
 
-/// The runtime that `runtime` names.
-pub(crate) fn resolve(runtime: mln_runtime) -> Result<Runtime, Error> {
-    handles::resolve(runtime)
-}
-
 /// Releases `runtime` without waiting, as `mln_runtime_dispose()` does.
 pub(crate) fn dispose(runtime: mln_runtime) -> Result<(), Error> {
     if let Some(object) = handles::retire::<Runtime>(runtime)? {
@@ -44,79 +32,13 @@ pub(crate) fn dispose(runtime: mln_runtime) -> Result<(), Error> {
     Ok(())
 }
 
-/// Sends a runtime command's result to its optional completion.
-pub(crate) fn complete_command(
-    command: Result<::mln_runtime::Completion<()>, mln_style::error::Error>,
-    pending: Option<PendingCompletion>,
-) -> Result<(), Error> {
-    let command = command?;
-    completion::forward(command, pending.map(PendingCompletion::accept), |result| result.map_err(Error::from));
-    Ok(())
-}
-
-/// `mln_runtime_set_event_handler()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
-    runtime: mln_runtime,
-    handler: *const mln_runtime_event_handler,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let handler = unsafe { abi::read_sized(handler) }?;
-        let Some(callback) = handler.callback else {
-            return Err(Error::invalid_argument("event handler requires a callback"));
-        };
-        let registration = Arc::new(Registration::new(handler.user_data, handler.release_user_data, handler.queue)?);
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let maps = object.maps();
-        let delivery = Arc::clone(&registration);
-        // The registration owns the user data from before the command goes
-        // out, since the runtime may replace the handler, and drop it, before
-        // this call returns.
-        registration.accept();
-        let command = object.inner().set_event_handler(move |events: &[RuntimeEvent]| {
-            // A map event names the map by its handle, or by one that the
-            // batch lends the host until its delivery when the map has none,
-            // as while its release is pending.
-            let mut lent = Vec::new();
-            let batch = EventBatch::new(events, runtime, |id| {
-                let Some(map) = maps.get(id) else { return handles::NULL };
-                let handle = handles::lend(&map);
-                let raw = handle.get();
-                lent.push(handle);
-                raw
-            });
-            delivery.deliver(move |user_data| {
-                let _lent = &lent;
-                batch.lend(|view| {
-                    // SAFETY: the host's event callback, with its user data
-                    // and a batch that stays valid until it returns.
-                    unsafe { callback(user_data.get(), view) }
-                });
-            });
-        });
-        if command.is_err() {
-            registration.revoke();
-        }
-        complete_command(command, pending)
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use core::ffi::c_void;
 
     use super::*;
     use crate::exports::runtime::{mln_runtime_create, mln_runtime_release};
-    use crate::generated::types::{MLN_STATUS_OK, mln_completion_result};
+    use crate::generated::types::{MLN_STATUS_OK, mln_completion, mln_completion_result, mln_diagnostic, mln_status};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 

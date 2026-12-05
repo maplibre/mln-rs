@@ -31,7 +31,7 @@ static void record_request(
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
 
-static void record_events(void* user_data, const mln_event_batch_view* events) {
+static void record_events(void* user_data, const mln_runtime_event_list* events) {
   (void)events;
   mln_test_record_call('e', user_data, MLN_STATUS_OK, 0);
 }

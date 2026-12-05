@@ -132,7 +132,7 @@ typedef struct did_change_search {
 static void find_did_change(const mln_runtime_event* event, void* context) {
   did_change_search* search = context;
   if (
-    event->type == MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE &&
+    event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE &&
     event->generation == search->generation
   ) {
     search->observation->did_change_queued = true;
@@ -339,8 +339,8 @@ static const immediate_case immediate_cases[] = {
 };
 
 static bool is_immediate_change(const mln_runtime_event* event, void* context) {
-  return event->type == MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE &&
-         event->payload.camera_change.mode ==
+  return event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE &&
+         event->payload.data.camera_change.mode ==
            MLN_CAMERA_CHANGE_MODE_IMMEDIATE &&
          event->generation == *(const uint64_t*)context;
 }

@@ -104,10 +104,10 @@ static void dispatch_reports_its_status(void) {
   MLN_TEST_INVALID_STATE(mln_delivery_queue_dispatch(queue.handle, NULL));
 }
 
-static void record_events(void* user_data, const mln_event_batch_view* events) {
-  for (size_t index = 0; index < events->event_count; index += 1) {
+static void record_events(void* user_data, const mln_runtime_event_list* events) {
+  for (size_t index = 0; index < events->count; index += 1) {
     const mln_runtime_event* event = MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     );
     record(user_data, 'E', event->generation);
   }

@@ -63,9 +63,9 @@ static bool note_settlement(const mln_runtime_event* event, void* context) {
   replacement_wait* wait = context;
   if (event->generation < wait->generation) return false;
   TEST_ASSERT_NOT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, event->type
+    MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, event->event_type
   );
-  if (event->type == MLN_RUNTIME_EVENT_TYPE_MAP_IDLE) wait->idle = true;
+  if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_IDLE) wait->idle = true;
   return false;
 }
 

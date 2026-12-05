@@ -3748,14 +3748,20 @@ from mln.registry import Registry
 
 __all__ = [
     "CacheDatabaseOperation",
+    "CameraChangeMode",
+    "CameraChangeParts",
+    "CameraChangeSource",
     "HttpHeader",
     "HttpHeaderRule",
     "HttpHeaderRules",
+    "MapLoadError",
     "NetworkStatus",
+    "None_RuntimeEventPayload",
     "OfflineRegionDownloadState",
     "OfflineRegionId",
     "OfflineRegionStatus",
     "RenderMode",
+    "RenderingStats",
     "ResourceErrorReason",
     "ResourceKind",
     "ResourceKinds",
@@ -3773,13 +3779,263 @@ __all__ = [
     "ResourceTransformRules",
     "ResourceUsage",
     "Runtime",
+    "RuntimeEvent",
+    "RuntimeEventCameraChange",
+    "RuntimeEventGlyphs",
+    "RuntimeEventLoadingFailed",
+    "RuntimeEventOfflineRegionResponseError",
+    "RuntimeEventOfflineRegionStatus",
+    "RuntimeEventPayload",
+    "RuntimeEventRenderFrame",
+    "RuntimeEventSourceChanged",
+    "RuntimeEventSprite",
+    "RuntimeEventStyleImage",
+    "RuntimeEventTileAction",
     "RuntimeEventType",
     "RuntimeEvents",
+    "TileId",
+    "TileOperation",
     "UrlMatchFlags",
     "UrlQueryParameter",
     "get_network_status",
     "set_network_status",
 ]
+
+class CameraChangeMode(enum.IntEnum):
+    """Whether a camera change jumps or animates."""
+
+    IMMEDIATE = 0
+    ANIMATED = 1
+
+class CameraChangeSource(enum.IntEnum):
+    """What moved the camera."""
+
+    COMMAND = 0
+    """A camera command outside a gesture, or the map itself, as when a resize keeps
+    the camera within its bounds.
+    """
+    GESTURE = 1
+    """A gesture that a gesture recognizer recognized."""
+    MOMENTUM = 2
+    """The glide and snap after a gesture recognizer's gesture."""
+
+class CameraChangeParts(enum.IntFlag):
+    """The parts of the camera that a gesture moves.
+
+    A part that a limit holds, such as the zoom at its maximum, still reports that
+    the gesture moves it. A zoom, a rotation, or a tilt about a screen point also
+    moves the center to keep the point in place, but reports only its own part.
+    """
+
+    PAN = 1
+    """The center moves with the map's content, as a drag moves it."""
+    ZOOM = 2
+    BEARING = 4
+    PITCH = 8
+
+class MapLoadError(enum.IntEnum):
+    """Why a map failed to load a style."""
+
+    UNKNOWN = 0
+    STYLE_PARSE = 1
+    """The style document isn't a valid style."""
+    STYLE_LOAD = 2
+    """The style's request failed, such as with a 404 or a missing file."""
+
+class TileOperation(enum.IntEnum):
+    """A step in loading a tile."""
+
+    REQUESTED_FROM_CACHE = 0
+    REQUESTED_FROM_NETWORK = 1
+    LOAD_FROM_NETWORK = 2
+    LOAD_FROM_CACHE = 3
+    START_PARSE = 4
+    END_PARSE = 5
+    ERROR = 6
+    CANCELLED = 7
+    NULL_OP = 8
+
+@dataclass(frozen=True, slots=True)
+class RenderingStats:
+    """Statistics about the frames that a map renders."""
+
+    encoding_time_ms: float
+    """The time that the frame took to encode, in milliseconds."""
+    rendering_time_ms: float
+    """The time that the frame took to render, in milliseconds."""
+    frame_count: int
+    """The frames rendered so far."""
+    draw_call_count: int
+    """The draw calls in the frame."""
+    total_draw_call_count: int
+    """The draw calls in every frame so far."""
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventRenderFrame:
+    """The details of
+    :attr:`~mln.runtime.RuntimeEventType.MAP_RENDER_FRAME_FINISHED`.
+    """
+
+    mode: RenderMode
+    needs_repaint: bool
+    placement_changed: bool
+    stats: RenderingStats
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventCameraChange:
+    """The details of :attr:`~mln.runtime.RuntimeEventType.MAP_CAMERA_WILL_CHANGE`
+    and :attr:`~mln.runtime.RuntimeEventType.MAP_CAMERA_DID_CHANGE`.
+    """
+
+    mode: CameraChangeMode
+    source: CameraChangeSource
+    parts: CameraChangeParts
+    """The parts of the camera that a gesture or its momentum moves. Empty for
+    :attr:`~mln.runtime.CameraChangeSource.COMMAND`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventLoadingFailed:
+    """The details of :attr:`~mln.runtime.RuntimeEventType.MAP_LOADING_FAILED`."""
+
+    error: MapLoadError
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventStyleImage:
+    """The details of :attr:`~mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING`."""
+
+    image_id: str
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventSourceChanged:
+    """The details of :attr:`~mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED`."""
+
+    source_id: str
+
+@dataclass(frozen=True, slots=True)
+class TileId:
+    """The ID of a tile.
+
+    :attr:``canonical_x` <mln.runtime.TileId.canonical_x>` and
+    :attr:``canonical_y` <mln.runtime.TileId.canonical_y>` place the tile in the
+    source's grid at zoom :attr:``canonical_z` <mln.runtime.TileId.canonical_z>`.
+    :attr:``overscaled_z` <mln.runtime.TileId.overscaled_z>` is the zoom that the
+    map draws the tile at, and is greater when the source has no tiles that deep.
+    :attr:``wrap` <mln.runtime.TileId.wrap>` says which copy of the world holds
+    the tile: zero for the main one, negative to the west, and positive to the
+    east.
+    """
+
+    overscaled_z: int
+    wrap: int
+    canonical_z: int
+    canonical_x: int
+    canonical_y: int
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventTileAction:
+    """The details of :attr:`~mln.runtime.RuntimeEventType.MAP_TILE_ACTION`."""
+
+    source_id: str
+    """The source that the tile belongs to."""
+    operation: TileOperation
+    tile_id: TileId
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventGlyphs:
+    """The details of a glyph event.
+
+    The event covers the glyphs from
+    :attr:``first` <mln.runtime.RuntimeEventGlyphs.first>` to
+    :attr:``last` <mln.runtime.RuntimeEventGlyphs.last>`, both included.
+    """
+
+    font_stack: Sequence[str]
+    """The fonts that the glyphs come from, in order of preference."""
+    first: int
+    last: int
+    font_face: bool
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventSprite:
+    """The details of a sprite event.
+
+    :attr:``id` <mln.runtime.RuntimeEventSprite.id>` and
+    :attr:``url` <mln.runtime.RuntimeEventSprite.url>` are both empty when the
+    style has no sprite.
+    """
+
+    id: str
+    url: str
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventOfflineRegionStatus:
+    """The details of
+    :attr:`~mln.runtime.RuntimeEventType.OFFLINE_REGION_STATUS_CHANGED`.
+    """
+
+    region_id: OfflineRegionId
+    status: OfflineRegionStatus
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEventOfflineRegionResponseError:
+    """The details of
+    :attr:`~mln.runtime.RuntimeEventType.OFFLINE_REGION_RESPONSE_ERROR`.
+    """
+
+    region_id: OfflineRegionId
+    reason: ResourceErrorReason
+
+@dataclass(frozen=True, slots=True)
+class None_RuntimeEventPayload:
+    """An event without details."""
+
+type RuntimeEventPayload = (
+    None_RuntimeEventPayload
+    | RuntimeEventCameraChange
+    | RuntimeEventLoadingFailed
+    | RuntimeEventRenderFrame
+    | RuntimeEventStyleImage
+    | RuntimeEventTileAction
+    | RuntimeEventSourceChanged
+    | RuntimeEventOfflineRegionStatus
+    | RuntimeEventOfflineRegionResponseError
+    | RuntimeEventGlyphs
+    | RuntimeEventSprite
+)
+"""The details of an event, which its type selects.
+
+- :class:`None_RuntimeEventPayload`: An event without details.
+- :class:`RuntimeEventCameraChange`:
+- :class:`RuntimeEventLoadingFailed`:
+- :class:`RuntimeEventRenderFrame`:
+- :class:`RuntimeEventStyleImage`:
+- :class:`RuntimeEventTileAction`:
+- :class:`RuntimeEventSourceChanged`:
+- :class:`RuntimeEventOfflineRegionStatus`:
+- :class:`RuntimeEventOfflineRegionResponseError`:
+- :class:`RuntimeEventGlyphs`:
+- :class:`RuntimeEventSprite`:
+"""
+
+@dataclass(frozen=True, slots=True)
+class RuntimeEvent:
+    """An event that a runtime or one of its maps raised."""
+
+    event_type: RuntimeEventType
+    source: Map | None
+    """The map that raised the event, or none for an event of the runtime's own, one
+    of :attr:`~mln.runtime.RuntimeEvents.ALL_RUNTIME_EVENTS`. A map that nothing
+    holds any more, such as one whose release completed, is none too.
+    """
+    generation: int
+    """For a map event, a snapshot of the map with this generation or a later one
+    includes what the event reports. Zero for a runtime event.
+    """
+    message: str | None
+    """The error's text for an event that reports a failure, or none."""
+    payload: RuntimeEventPayload
+    """The event's details."""
 
 class NetworkStatus(enum.IntEnum):
     """Whether the library may use the network."""
@@ -4272,6 +4528,28 @@ class Runtime:
     """A runtime: maps, and the resource loading, cache, and offline regions that
     they share.
     """
+
+    def events(self) -> Stream[RuntimeEvent]:
+        """Sends the events of the runtime and its maps to a callback.
+
+        The callback replaces the one set before.
+
+        Returns a :class:`~mln.Stream` of :class:`~mln.runtime.RuntimeEvent`
+        items, which ends when the library stops sending them, as when another
+        call takes its place.
+
+        Sends the command that registers the stream before it returns: when the
+        command fails, the stream raises its error after the items that wait.
+
+        Closing the stream, or dropping it, ends it too, and calls
+        :meth:`~mln.runtime.Runtime.clear_event_handler` unless it ended already.
+
+        At most 1024 items wait: a stream that would hold more raises
+        :class:`~mln.errors.StreamOverflowError` once you have the items that
+        wait, which ends it.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
 
     def resource_requests(
         self,

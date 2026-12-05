@@ -289,23 +289,30 @@ pub const MLN_RUNTIME_EVENT_FLAG_ALL: mln_runtime_event_flag = 33554430;
 pub type mln_runtime_event_flag = u32;
 /// A set of mln_runtime_event_flag bits.
 pub type mln_runtime_event_flags = u32;
-pub const MLN_RUNTIME_EVENT_SOURCE_RUNTIME: mln_runtime_event_source_type = 0;
-pub const MLN_RUNTIME_EVENT_SOURCE_MAP: mln_runtime_event_source_type = 1;
-/// The kind of handle that raised an event.
-pub type mln_runtime_event_source_type = u32;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_NONE: mln_runtime_event_payload_type = 0;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE: mln_runtime_event_payload_type = 1;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_LOADING_FAILED: mln_runtime_event_payload_type = 2;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_RENDER_FRAME: mln_runtime_event_payload_type = 3;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_STYLE_IMAGE: mln_runtime_event_payload_type = 4;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_TILE_ACTION: mln_runtime_event_payload_type = 5;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_SOURCE_CHANGED: mln_runtime_event_payload_type = 6;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_STATUS: mln_runtime_event_payload_type = 7;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_OFFLINE_REGION_RESPONSE_ERROR: mln_runtime_event_payload_type = 8;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_GLYPHS: mln_runtime_event_payload_type = 9;
-pub const MLN_RUNTIME_EVENT_PAYLOAD_SPRITE: mln_runtime_event_payload_type = 10;
-/// The member of mln_runtime_event_payload that an event carries.
-pub type mln_runtime_event_payload_type = u32;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE: mln_runtime_event_payload_kind = 0;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE: mln_runtime_event_payload_kind = 1;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED: mln_runtime_event_payload_kind = 2;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME: mln_runtime_event_payload_kind = 3;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE: mln_runtime_event_payload_kind = 4;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION: mln_runtime_event_payload_kind = 5;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED: mln_runtime_event_payload_kind = 6;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS: mln_runtime_event_payload_kind = 7;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR: mln_runtime_event_payload_kind = 8;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS: mln_runtime_event_payload_kind = 9;
+/// An event without details.
+pub const MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE: mln_runtime_event_payload_kind = 10;
+/// The kind of a mln_runtime_event_payload.
+pub type mln_runtime_event_payload_kind = u32;
 pub const MLN_CAMERA_CHANGE_MODE_IMMEDIATE: mln_camera_change_mode = 0;
 pub const MLN_CAMERA_CHANGE_MODE_ANIMATED: mln_camera_change_mode = 1;
 /// Whether a camera change jumps or animates.
@@ -543,10 +550,10 @@ pub struct mln_runtime_event_offline_region_response_error {
     pub region_id: mln_offline_region_id,
     pub reason: mln_resource_error_reason,
 }
-/// The details of an event, in the member that its `payload_type` names.
+/// The data of a mln_runtime_event_payload, which its kind selects.
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub union mln_runtime_event_payload {
+pub union mln_runtime_event_payload_data {
     pub camera_change: mln_runtime_event_camera_change,
     pub loading_failed: mln_runtime_event_loading_failed,
     pub render_frame: mln_runtime_event_render_frame,
@@ -558,43 +565,52 @@ pub union mln_runtime_event_payload {
     pub glyphs: mln_runtime_event_glyphs,
     pub sprite: mln_runtime_event_sprite,
 }
+/// The details of an event, which its type selects.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_runtime_event_payload {
+    pub kind: mln_runtime_event_payload_kind,
+    pub data: mln_runtime_event_payload_data,
+}
 /// An event that a runtime or one of its maps raised.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_runtime_event {
-    pub type_: mln_runtime_event_type,
-    pub source_type: mln_runtime_event_source_type,
-    /// The runtime or map that raised the event, as `source_type` says.
-    pub source: u64,
-    /** For a map event, a map snapshot with this generation or a later one
+    pub event_type: mln_runtime_event_type,
+    /** The map that raised the event, or none for an event of the runtime's own,
+ one of MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS. A map that nothing holds
+ any more, such as one whose release completed, is none too.*/
+    pub source: mln_map,
+    /** For a map event, a snapshot of the map with this generation or a later one
  includes what the event reports. Zero for a runtime event.*/
     pub generation: u64,
-    pub payload_type: mln_runtime_event_payload_type,
-    /// The error's text for an event that reports a failure, or empty.
+    /// The error's text for an event that reports a failure, or none.
     pub message: mln_buffer_view,
     pub payload: mln_runtime_event_payload,
 }
-/** A batch of events.
+/** A list of mln_runtime_event that the library lends.
 
- Lifetimes:
- Step through `events` by `event_size` bytes. A newer library's events can be
- larger than the mln_runtime_event in these headers.*/
+ Step through `items` by `item_size` bytes, as MLN_STRIDED_AT() does: a newer
+ library's items can be larger than the mln_runtime_event in these headers.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_event_batch_view {
+pub struct mln_runtime_event_list {
     pub size: u32,
-    pub event_size: u32,
-    pub events: *const mln_runtime_event,
-    pub event_count: usize,
+    pub item_size: u32,
+    pub items: *const mln_runtime_event,
+    pub count: usize,
 }
-/** Receives a batch of events.
+/** Receives a runtime's events, in the order that they happened.
+
+ Threads:
+ Runs on the runtime's thread unless its registration names a delivery queue.
 
  Lifetimes:
- `events` and the data it points to stay valid until the callback returns.*/
+ `events` stays valid until the callback returns.*/
 pub type mln_runtime_event_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
-        events: *const mln_event_batch_view,
+        events: *const mln_runtime_event_list,
     ),
 >;
 /// An event callback, for mln_runtime_set_event_handler().

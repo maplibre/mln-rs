@@ -14,11 +14,13 @@ use crate::api::registry::Registry;
 use crate::vocab::Completion;
 use crate::{ffi, network, process_exit};
 
+mod events;
 mod network_status;
 mod offline;
 mod resources;
 mod transforms;
 
+pub use events::*;
 pub use network_status::*;
 pub use offline::*;
 pub use resources::*;

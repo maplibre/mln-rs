@@ -19,8 +19,9 @@
 //! modules the headers share hold the C-only rules: `export!` bodies,
 //! `handles`, struct versioning (`abi`), `buffer`s, the memory that a returned
 //! value points to (`lend`), `callback` registrations,
-//! `delivery` queues and `completion`s, the event batches that handlers
-//! receive (`events`), and the headers' geometry values (`geo`).
+//! `delivery` queues and `completion`s, the event masks and render modes of
+//! the handwritten exports (`events`), and the headers' geometry values
+//! (`geo`).
 //!
 //! The rules that every language binding shares live in `mln_ffi_runtime`
 //! (ffi/runtime): resource routes' and transforms' URL rules, the log bridge,

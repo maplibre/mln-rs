@@ -109,7 +109,7 @@ typedef struct map_sourced_count {
 static void count_map_sourced(const mln_runtime_event* event, void* context) {
   map_sourced_count* count = context;
   count->events += 1;
-  if (event->source_type == MLN_RUNTIME_EVENT_SOURCE_MAP) {
+  if (event->source != MLN_HANDLE_NULL) {
     if (event->source != count->map) count->wrong_source += 1;
     count->map_sourced += 1;
   }
@@ -175,7 +175,7 @@ static void order_event(const mln_runtime_event* event, void* context) {
   event_completion_order* order = context;
   if (order->completed) order->events_after_completion += 1;
   if (event->source != order->map) order->foreign_events += 1;
-  if (event->type != MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED) return;
+  if (event->event_type != MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED) return;
   order->style_loaded = true;
   order->event_generation = event->generation;
   mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
@@ -242,12 +242,12 @@ typedef struct callback_events {
 } callback_events;
 
 static void receive_style_event(
-  void* context, const mln_event_batch_view* events
+  void* context, const mln_runtime_event_list* events
 ) {
   callback_events* received = context;
-  received->calls += events->event_count;
-  if (events->event_count != 0) {
-    received->event = events->events[0];
+  received->calls += events->count;
+  if (events->count != 0) {
+    received->event = events->items[0];
     mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
     received->snapshot_status =
       mln_map_get_snapshot(received->event.source, &snapshot, NULL);
@@ -291,7 +291,7 @@ static void callback_event_state_retires_after_its_last_event(void) {
   MLN_TEST_OK(received.snapshot_status);
   TEST_ASSERT_EQUAL_UINT64(map, received.event.source);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED, received.event.type
+    MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED, received.event.event_type
   );
   TEST_ASSERT_GREATER_OR_EQUAL_UINT64(
     received.event.generation, received.snapshot_generation
