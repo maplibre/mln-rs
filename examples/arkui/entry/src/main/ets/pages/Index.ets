@@ -1,6 +1,7 @@
 // The app's page: a full-screen map on an XComponent, a menu of the styles in
 // examples/styles.json, and the map's status.
 
+import { SymbolGlyphModifier } from '@ohos.arkui.modifier';
 import { MapGestures } from '../map/gestures';
 import { MapController, Status } from '../map/MapController';
 import { Style, Styles } from '../map/styles';
@@ -71,6 +72,7 @@ struct Index {
         .value(this.style.name)
         .font({ size: 16, weight: FontWeight.Medium })
         .fontColor(this.style.dark ? '#e7eaf0' : '#1d2430')
+        .arrowModifier(new SymbolGlyphModifier().fontColor([this.style.dark ? '#e7eaf0' : '#1d2430']))
         .backgroundColor(this.style.dark ? '#eb181b21' : '#f0ffffff')
         .borderRadius(10)
         .margin({ left: 12, top: 48 })
