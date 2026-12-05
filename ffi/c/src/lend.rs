@@ -39,13 +39,6 @@ impl Memory {
     }
 
     /// A view of a copy of `text`, or of empty text for none.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the generated exports of values that hold memory call it, as the surface's functions migrate"
-        )
-    )]
     pub(crate) fn optional_text(&mut self, text: Option<&str>) -> mln_buffer_view {
         text.map_or(LentText::empty_view(), |text| self.text(text))
     }
@@ -76,13 +69,6 @@ impl Memory {
 
     /// The items that `encode` turns `values` into, copying what each points
     /// to into the memory it's given, and their count, as [`Memory::items`].
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the generated exports of values that hold memory call it, as the surface's functions migrate"
-        )
-    )]
     pub(crate) fn list<V, T: 'static>(
         &mut self,
         values: Vec<V>,

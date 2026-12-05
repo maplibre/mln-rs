@@ -402,14 +402,13 @@ static void style_transition_options_reject_unsafe_raw_input(void) {
   read = read_transition_options(map);
   TEST_ASSERT_BITS_HIGH(placement.fields, read.fields);
   TEST_ASSERT_FALSE(read.enable_placement_transitions);
+  // Null options are the defaults.
+  set_transition_options(map, NULL);
+  read = read_transition_options(map);
+  TEST_ASSERT_BITS_LOW(timing, read.fields);
+  TEST_ASSERT_TRUE(read.enable_placement_transitions);
   set_transition_options(map, &applied);
 
-  MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "options must not be null",
-    mln_map_set_style_transition_options(
-      map, NULL, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-    )
-  );
   mln_style_transition_options rejected = applied;
   rejected.size = sizeof(mln_style_transition_options) - 1;
   MLN_TEST_EXPECT_COMMAND_REJECTED(
@@ -421,11 +420,11 @@ static void style_transition_options_reject_unsafe_raw_input(void) {
 
   rejected = applied;
   rejected.fields |= UINT32_C(1) << 31;
-  MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "unknown bits",
-    mln_map_set_style_transition_options(
-      map, &rejected, &completion.descriptor, NULL
-    )
+  MLN_TEST_EXPECT_COMMAND_REJECTED(
+    "unknown bits", mln_map_set_style_transition_options(
+                      map, &rejected, &completion.descriptor,
+                      MLN_TEST_DIAGNOSTIC
+                    )
   );
   rejected = applied;
   rejected.duration_ms = -1.0;

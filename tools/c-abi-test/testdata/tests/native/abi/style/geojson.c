@@ -276,7 +276,6 @@ typedef struct geojson_data_case {
 // else up front, naming the feature and the constraint.
 static const geojson_data_case geojson_data_cases[] = {
   {"bytes after the document", "plain", trailing_bytes, 0, {"not valid JSON"}},
-  {"an embedded NUL", "plain", embedded_nul, sizeof(embedded_nul) - 1, {NULL}},
   {"a clustered line string",
    "clustered",
    "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
@@ -359,6 +358,14 @@ static void a_source_validates_data_with_its_options(void) {
   MLN_TEST_EXPECT_COMMAND_REJECTED(
     "data", mln_map_set_geo_json_source_data(
               map, MLN_BUFFER_LITERAL("plain"), MLN_BUFFER_LITERAL(""),
+              &completion.descriptor, MLN_TEST_DIAGNOSTIC
+            )
+  );
+  // Text can't hold a NUL, as base.h says.
+  MLN_TEST_EXPECT_COMMAND_REJECTED(
+    "data", mln_map_set_geo_json_source_data(
+              map, MLN_BUFFER_LITERAL("plain"),
+              mln_test_buffer_view(embedded_nul, sizeof(embedded_nul) - 1),
               &completion.descriptor, MLN_TEST_DIAGNOSTIC
             )
   );

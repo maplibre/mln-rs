@@ -13,6 +13,7 @@ use crate::exports::registry::{
     mln_registry_builder_release, mln_registry_release,
 };
 use crate::exports::runtime::mln_runtime_create;
+use crate::exports::style::mln_map_remove_style_layer;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
     MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT, MLN_PLUGIN_BLOCK_MEMBER_MAT4,
@@ -111,7 +112,6 @@ use crate::render_session::tests::{
 };
 use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, channel_completion, release as release_runtime};
-use crate::style::mln_map_remove_style_layer;
 
 const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 

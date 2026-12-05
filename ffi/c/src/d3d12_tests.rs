@@ -42,6 +42,7 @@ use crate::exports::registry::{
     mln_registry_builder_release, mln_registry_release,
 };
 use crate::exports::runtime::mln_runtime_create;
+use crate::exports::style::mln_map_add_style_layer_json;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
@@ -75,7 +76,6 @@ use crate::render_session::tests::{
 };
 use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, create, release};
-use crate::style::mln_map_add_style_layer_json;
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 const RED: [u8; 4] = [255, 0, 0, 255];

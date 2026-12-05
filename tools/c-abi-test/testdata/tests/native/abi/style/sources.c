@@ -543,7 +543,7 @@ static void image_sources_take_corners_images_and_urls(void) {
     map, inline_image, moved, 3, &discard, NULL
   ));
   MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "must be 4", mln_map_add_image_source_image(
+    "4 coordinates", mln_map_add_image_source_image(
                    map, MLN_BUFFER_LITERAL("one-corner"), moved, 1, &image,
                    &completion.descriptor, MLN_TEST_DIAGNOSTIC
                  )
