@@ -109,6 +109,15 @@ unsafe extern "C" {
     fn mln_map_set_window(map: mln_map, window: *const mln_native_window, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_window(map: mln_map, out: *mut mln_native_window, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_leader(map: mln_map, out: *mut mln_map, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_acquire_frame(
+        map: mln_map,
+        images: *const mln_frame_images,
+        out: *mut mln_frame,
+        d: *mut mln_diagnostic,
+    ) -> mln_status;
+    fn mln_frame_get_images(frame: mln_frame, out: *mut mln_frame_images, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_frame_present(frame: mln_frame, times: u32, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_frame_discard(frame: mln_frame, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_release(map: mln_map);
     fn mln_map_get_surface(map: mln_map, out: *mut mln_surface, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_camera(map: mln_map, out: *mut mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
@@ -764,6 +773,72 @@ fn a_platform_objects_none_is_null_or_zero_and_a_required_one_is_never() {
     assert_eq!(unsafe { mln_map_set_window(map, &raw const without, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
     // SAFETY: the host's handle.
     unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn a_platform_objects_newtype_holds_none_as_zero_and_requires_an_object_otherwise() {
+    let map = new_map(Some(mln_lat_lng { latitude: 1.0, longitude: 2.0 }));
+    let images = |color, depth| mln_frame_images { size: size_of::<mln_frame_images>() as u32, color, depth };
+    for (color, depth) in [(3, 0), (3, 4)] {
+        let mut frame = 0;
+        let given = images(color, depth);
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_map_acquire_frame(map, &raw const given, &raw mut frame, null_mut()) }, MLN_STATUS_OK);
+        let mut read = images(0, 0);
+        // SAFETY: the live frame, and a local out record.
+        assert_eq!(unsafe { mln_frame_get_images(frame, &raw mut read, null_mut()) }, MLN_STATUS_OK);
+        assert_eq!((read.color, read.depth), (color, depth));
+        // SAFETY: the host's frame, which the discard ends.
+        assert_eq!(unsafe { mln_frame_discard(frame, null_mut()) }, MLN_STATUS_OK);
+    }
+    let (mut frame, without) = (0, images(0, 4));
+    // SAFETY: zeros are a valid `mln_diagnostic`.
+    let mut diagnostic: mln_diagnostic = unsafe { core::mem::zeroed() };
+    diagnostic.size = size_of::<mln_diagnostic>() as u32;
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_map_acquire_frame(map, &raw const without, &raw mut frame, &raw mut diagnostic) };
+    assert_eq!((status, frame), (MLN_STATUS_INVALID_ARGUMENT, 0));
+    // SAFETY: the export wrote a NUL-terminated message.
+    let message = unsafe { core::ffi::CStr::from_ptr(diagnostic.message.as_ptr()) }.to_string_lossy();
+    assert!(message.contains("mln_frame_images.color"), "{message}");
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn a_method_that_retires_its_object_retires_the_handle_only_once_it_succeeds() {
+    let map = new_map(Some(mln_lat_lng { latitude: 1.0, longitude: 2.0 }));
+    let images = mln_frame_images { size: size_of::<mln_frame_images>() as u32, color: 3, depth: 0 };
+    let acquire = || {
+        let mut frame = 0;
+        // SAFETY: valid arguments.
+        assert_eq!(unsafe { mln_map_acquire_frame(map, &raw const images, &raw mut frame, null_mut()) }, MLN_STATUS_OK);
+        frame
+    };
+    let frame = acquire();
+    // A failure leaves the handle to call again.
+    // SAFETY: the live frame.
+    assert_eq!(unsafe { mln_frame_present(frame, 0, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
+    // SAFETY: the live frame, which the call ends.
+    assert_eq!(unsafe { mln_frame_present(frame, 2, null_mut()) }, MLN_STATUS_OK);
+    // SAFETY: a retired handle, which the exports reject.
+    assert_eq!(unsafe { mln_frame_discard(frame, null_mut()) }, MLN_STATUS_INVALID_STATE);
+    // SAFETY: the live frame, which the call ends.
+    assert_eq!(unsafe { mln_frame_discard(acquire(), null_mut()) }, MLN_STATUS_OK);
+    let ends = testing::map(map).unwrap().frame_ends();
+    assert_eq!(ends, ["presented", "discarded"]);
+
+    // A map without a surface lends no frame: the null handle.
+    let detached = new_map(None);
+    let mut frame = 0;
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_map_acquire_frame(detached, &raw const images, &raw mut frame, null_mut()) };
+    assert_eq!((status, frame), (MLN_STATUS_OK, 0));
+    // SAFETY: the host's handles.
+    unsafe {
+        mln_map_release(detached);
+        mln_map_release(map);
+    }
 }
 
 fn new_map(anchor: Option<mln_lat_lng>) -> mln_map {

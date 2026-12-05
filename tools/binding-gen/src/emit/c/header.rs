@@ -234,15 +234,25 @@ fn c_name<'a>(name: Option<&'a String>, def: &TypeDef, what: &str) -> Result<&'a
     name.map(String::as_str).ok_or_else(|| format!("`{}` has no C {what}", def.id))
 }
 
-/// The function that releases a handle of `ty`, when `ty` is an object.
+/// How the host ends a handle of `ty` that it owns, when `ty` is an object:
+/// "releases with" its release or dispose, or, for an object that methods of
+/// its retire, "ends with" those.
 fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String> {
     let TypeRef::Ref(id) = ty else { return Ok(None) };
     let object = model.ty(id)?;
+    let retiring: Vec<String> = model
+        .api
+        .functions
+        .iter()
+        .filter(|function| function.retires && function.owner.as_deref() == Some(id.as_str()))
+        .map(|function| format!("{}()", function.c))
+        .collect();
     Ok(match object.kind {
+        TypeKind::Object { .. } if !retiring.is_empty() => Some(format!("ends with {}", retiring.join(" or "))),
         TypeKind::Object { phases: Phases::One } => {
-            Some(c_name(object.c.release.as_ref(), object, "release")?.to_owned())
+            Some(format!("releases with {}()", c_name(object.c.release.as_ref(), object, "release")?))
         }
-        TypeKind::Object { phases: Phases::Two } => Some(format!("{}_dispose", object.c.name)),
+        TypeKind::Object { phases: Phases::Two } => Some(format!("releases with {}_dispose()", object.c.name)),
         _ => None,
     })
 }
@@ -434,10 +444,8 @@ impl<'a> Header<'a> {
                 // An object given by value is the host's, until it releases it.
                 for param in params.iter().filter(|param| param.pass == Pass::Owned) {
                     if let Some(release) = release_of(self.model, &param.ty)? {
-                        lifetimes.push(format!(
-                            "`{}` is a new handle, which the callback owns and releases with {release}().",
-                            param.name
-                        ));
+                        lifetimes
+                            .push(format!("`{}` is a new handle, which the callback owns and {release}.", param.name));
                     }
                 }
                 let mut params = c_abi::callback_params(self.model, params)?;
@@ -584,9 +592,8 @@ impl<'a> Header<'a> {
             if let Some(release) = release_of(self.model, object)? {
                 let word = c_abi::result_word(self.model, function)?;
                 let unless = if optional { ", unless 0 for none," } else { "" };
-                lifetimes.push(format!(
-                    "On success, `out_{word}`{unless} is a new handle, which the caller releases with {release}()."
-                ));
+                lifetimes
+                    .push(format!("On success, `out_{word}`{unless} is a new handle, which the caller {release}."));
             }
         }
         if c_abi::completion_nullable(function) {

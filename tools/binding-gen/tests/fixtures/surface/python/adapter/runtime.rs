@@ -133,6 +133,24 @@ pub(crate) fn encode_cache_view(py: Python<'_>, object: api::runtime::CacheView)
     Ok(python.into_any())
 }
 
+#[pymethods]
+impl PyCacheView {
+    /// Ends the cache view now, rather than once it's collected. A later call on it raises `StateError`, and closing it again does nothing.
+    fn close(&self) {
+        self.0.release();
+    }
+
+    /// Returns the cache view.
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Ends the cache view, as `close` does.
+    fn __exit__(&self, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) {
+        self.0.release();
+    }
+}
+
 /// A runtime, which owns maps and their resources.
 ///
 /// Creates a runtime.

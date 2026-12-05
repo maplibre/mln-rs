@@ -92,7 +92,8 @@ pub fn union(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Union, args.into(), item.into()).into()
 }
 
-/// A tuple struct of one primitive.
+/// A tuple struct of one primitive, or of one platform object, which holds
+/// none as the object does.
 #[proc_macro_attribute]
 pub fn newtype(args: TokenStream, item: TokenStream) -> TokenStream {
     expand(ItemKind::Newtype, args.into(), item.into()).into()
@@ -245,7 +246,11 @@ fn generate(kind: ItemKind, args: TokenStream2, item: &Item) -> TokenStream2 {
             quote!(#ffi_type #checks)
         }
         (ItemKind::Newtype, Item::Struct(item)) => {
-            let ffi_type = ffi_type(&item.ident, false);
+            // A newtype of a platform object holds none as its object does.
+            let inner = item.fields.iter().next().map(|field| &field.ty);
+            let nullable =
+                inner.map_or_else(|| quote!(false), |inner| quote!(<#inner as crate::vocab::FfiType>::NULLABLE));
+            let ffi_type = ffi_type(&item.ident, nullable);
             let checks = assert_types(item.fields.iter().map(|field| field.ty.clone()));
             quote!(#ffi_type #checks)
         }
@@ -332,7 +337,7 @@ fn option_args(ty: &Type) -> Option<syn::PathArguments> {
 
 /// `impl FfiType for ty`, whose `NULLABLE` says whether `Option<ty>` can be
 /// encoded without a presence bit.
-fn ffi_type(ty: impl ToTokens, nullable: bool) -> TokenStream2 {
+fn ffi_type(ty: impl ToTokens, nullable: impl ToTokens) -> TokenStream2 {
     quote! {
         impl crate::vocab::sealed::Sealed for #ty {}
         impl crate::vocab::FfiType for #ty {

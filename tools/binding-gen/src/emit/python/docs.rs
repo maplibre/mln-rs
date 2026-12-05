@@ -116,6 +116,14 @@ pub(crate) fn function(plan: &Plan<'_>, function: &PyFunction<'_>, width: usize)
             exception(ErrorKind::InvalidState)
         ));
     }
+    if let Some(owner) = model.owner.as_deref().filter(|_| model.retires) {
+        extra.push(format!(
+            "A call that succeeds ends the {}: a later call on it raises :class:`~{PACKAGE}.errors.{}`. After a \
+             failure, you can call it again.",
+            words(owner),
+            exception(ErrorKind::InvalidState)
+        ));
+    }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.thread_bound) {
         extra.push(format!(
             "The {} belongs to the first thread that calls one of its thread-bound methods, until it's released: a \

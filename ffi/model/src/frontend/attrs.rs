@@ -24,10 +24,11 @@ pub(crate) enum Key {
     Stream,
     ThreadBound,
     AfterRelease,
+    Retires,
 }
 
 impl Key {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Bit,
         Self::Platforms,
         Self::Execution,
@@ -39,6 +40,7 @@ impl Key {
         Self::Stream,
         Self::ThreadBound,
         Self::AfterRelease,
+        Self::Retires,
     ];
 
     fn name(self) -> &'static str {
@@ -54,6 +56,7 @@ impl Key {
             Self::Stream => "stream",
             Self::ThreadBound => "thread_bound",
             Self::AfterRelease => "after_release",
+            Self::Retires => "retires",
         }
     }
 }
@@ -92,6 +95,8 @@ pub(crate) struct Helpers {
     /// `after_release`: a method that its object takes while its release
     /// is pending.
     pub(crate) after_release: bool,
+    /// `retires`: a method that ends its object once it succeeds.
+    pub(crate) retires: bool,
 }
 
 /// Parses the helpers among `attrs`, rejecting the keys that `allowed`
@@ -103,7 +108,7 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
             let key = Key::ALL.into_iter().find(|key| meta.path.is_ident(key.name())).ok_or_else(|| {
                 meta.error(
                     "unknown helper: use bit, platforms, execution, c_name, c_count, c_result, capacity, result_len, \
-                     stream, thread_bound or after_release",
+                     stream, thread_bound, after_release or retires",
                 )
             })?;
             if !allowed.contains(&key) {
@@ -186,6 +191,7 @@ pub(crate) fn helpers(attrs: &[Attribute], allowed: &[Key], what: &str, errors: 
                 }
                 Key::ThreadBound => flag(&mut helpers.thread_bound, &meta)?,
                 Key::AfterRelease => flag(&mut helpers.after_release, &meta)?,
+                Key::Retires => flag(&mut helpers.retires, &meta)?,
             }
             Ok(())
         });

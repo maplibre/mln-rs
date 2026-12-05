@@ -6,8 +6,8 @@ use core::mem::zeroed;
 use core::ptr::null_mut;
 
 use mln_ffi_runtime::api::values::{
-    self, CameraOptions, DebugOverlays, Edges, LatLng, Map, MapStatus, NativeWindow, PaddingOptions, SourceState,
-    Surface,
+    self, CameraOptions, DebugOverlays, Edges, Frame, FrameImages, ImageId, LatLng, Map, MapStatus, NativeWindow,
+    PaddingOptions, SourceState, Surface,
 };
 use mln_ffi_runtime::vocab::{NativeId, NativePointer, WebObject};
 
@@ -19,9 +19,9 @@ use crate::generated::types::{
     MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_SURFACE, MLN_EDGE_BOTTOM, MLN_EDGE_TOP, MLN_PADDING_OPTION_EDGES,
     MLN_PADDING_OPTION_ZOOMS, MLN_SOURCE_STATE_ZOOM, MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED,
     MLN_SURFACE_KIND_DETACHED, mln_buffer_view, mln_camera_option_fields, mln_camera_options, mln_completion,
-    mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status,
-    mln_native_window, mln_padding_option_fields, mln_padding_options, mln_source_state, mln_status, mln_surface,
-    mln_surface_data,
+    mln_debug_overlay_flags, mln_diagnostic, mln_edge_fields, mln_edges, mln_frame, mln_frame_images, mln_image_id,
+    mln_lat_lng, mln_map, mln_map_status, mln_native_window, mln_padding_option_fields, mln_padding_options,
+    mln_source_state, mln_status, mln_surface, mln_surface_data,
 };
 use crate::lend::{self, Memory};
 use crate::{buffer, handles};
@@ -162,6 +162,27 @@ fn decode_native_window(value: mln_native_window) -> Result<NativeWindow, Error>
     })
 }
 
+/// Decodes a caller's `mln_frame_images`.
+fn decode_frame_images(value: mln_frame_images) -> Result<FrameImages, Error> {
+    let color = decode_image_id(value.color, "mln_frame_images.color")?;
+    Ok(FrameImages { color, depth: NativeId::new(value.depth).map(ImageId) })
+}
+
+/// Decodes a caller's `mln_image_id`, which names an object.
+fn decode_image_id(value: mln_image_id, name: &str) -> Result<ImageId, Error> {
+    abi::native_id(value, name).map(ImageId)
+}
+
+/// Encodes a `mln_frame_images` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_frame_images(value: FrameImages) -> mln_frame_images {
+    mln_frame_images {
+        size: 0,
+        color: value.color.0.get(),
+        depth: if let Some(value) = value.depth { value.0.get() } else { 0 },
+    }
+}
+
 /// Encodes a `mln_lat_lng` for the caller.
 fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
@@ -256,6 +277,64 @@ fn encode_edges(value: Edges) -> mln_edges {
         top: value.top.unwrap_or_default(),
         bottom: value.bottom.unwrap_or_default(),
     }
+}
+
+/// Reads the images that the frame draws into.
+///
+/// # Safety
+///
+/// `out_images` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_frame_get_images(
+    frame: mln_frame,
+    out_images: *mut mln_frame_images,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_images) }?;
+        let frame = handles::resolve::<Frame>(frame)?;
+        let images = frame.get_images()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_images, &encode_frame_images(images)) }?;
+        Ok(())
+    })
+}
+
+/// Gives the frame back once the host has shown it `times` times.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_frame_present(
+    frame: mln_frame,
+    times: u32,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let object = handles::resolve::<Frame>(frame)?;
+        object.present(times)?;
+        // The call ended the object, so its handle names nothing from here on.
+        drop(handles::remove::<Frame>(frame));
+        Ok(())
+    })
+}
+
+/// Gives the frame back without showing it.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_frame_discard(frame: mln_frame, out_diagnostic: *mut mln_diagnostic) -> mln_status {
+    export!(out_diagnostic, {
+        let object = handles::resolve::<Frame>(frame)?;
+        object.discard()?;
+        // The call ended the object, so its handle names nothing from here on.
+        drop(handles::remove::<Frame>(frame));
+        Ok(())
+    })
 }
 
 /// Creates a map.
@@ -677,6 +756,35 @@ pub(crate) unsafe extern "C" fn mln_map_get_window(
         let window = map.get_window()?;
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_window, &encode_native_window(window)) }?;
+        Ok(())
+    })
+}
+
+/// Lends the map's next frame, drawn into `images`, or none while the map has no surface to draw.
+///
+/// # Safety
+///
+/// `images`, `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_acquire_frame(
+    map: mln_map,
+    images: *const mln_frame_images,
+    out_frame: *mut mln_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_frame = unsafe { handles::out_handle(out_frame, "out_frame") }?;
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let images = unsafe { abi::read_sized(images) }?;
+        let images = decode_frame_images(images)?;
+        let reservation = handles::reserve::<Frame>()?;
+        let frame = map.acquire_frame(images)?;
+        *out_frame = match frame {
+            Some(object) => reservation.fill(object),
+            None => handles::NULL,
+        };
         Ok(())
     })
 }

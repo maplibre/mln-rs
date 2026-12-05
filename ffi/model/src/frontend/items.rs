@@ -275,8 +275,13 @@ pub(super) fn newtype(cx: &Context<'_>, args: TokenStream, item: &Item, errors: 
         }
         _ => None,
     };
-    let Some(inner @ TypeRef::Prim(_)) = inner else {
-        errors.at(&item.fields, "a newtype is a tuple struct of one primitive: `pub struct X(pub u64);`");
+    // A newtype of a platform object holds none as its object does.
+    let Some(inner @ (TypeRef::Prim(_) | TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject)) = inner
+    else {
+        errors.at(
+            &item.fields,
+            "a newtype is a tuple struct of one primitive or platform object: `pub struct X(pub u64);`",
+        );
         return None;
     };
     Some(one(cx.type_def(&item.ident, doc, TypeKind::Newtype { inner })))

@@ -174,6 +174,92 @@ pub(crate) fn encode_native_window(py: Python<'_>, value: api::values::NativeWin
     native_window_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// `value` as a `ImageId`.
+pub(crate) fn decode_image_id(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::ImageId> {
+    runtime::value::native_id(value, name).map(api::values::ImageId)
+}
+
+/// `value` as its `ImageId`'s integer.
+pub(crate) fn encode_image_id(py: Python<'_>, value: api::values::ImageId) -> PyResult<Bound<'_, PyAny>> {
+    runtime::value::encode_native_id(py, value.0)
+}
+
+/// The class `mln.values.FrameImages`.
+pub(crate) fn frame_images_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.values", "FrameImages")
+}
+
+/// `value`, an instance of `FrameImages`.
+pub(crate) fn decode_frame_images(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::values::FrameImages> {
+    runtime::value::instance(value, frame_images_class(value.py())?, name)?;
+    Ok(api::values::FrameImages {
+        color: decode_image_id(&runtime::value::field(value, "color")?, name.field("color"))?,
+        depth: runtime::value::optional(&runtime::value::field(value, "depth")?, |value| {
+            decode_image_id(value, name.field("depth"))
+        })?,
+    })
+}
+
+/// `value` as an instance of `FrameImages`.
+pub(crate) fn encode_frame_images(py: Python<'_>, value: api::values::FrameImages) -> PyResult<Bound<'_, PyAny>> {
+    let fields =
+        [encode_image_id(py, value.color)?, runtime::value::encode_optional(py, value.depth, encode_image_id)?];
+    frame_images_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// A frame that a map lends its host until one of its methods ends it. Dropping it discards it.
+#[pyclass(frozen, weakref, module = "mln.values", name = "Frame")]
+pub(crate) struct PyFrame(runtime::object::Handle<api::values::Frame>);
+
+/// The Python object of each frame.
+static FRAME_OBJECTS: runtime::object::Identity<api::values::Frame> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `Frame` that holds it, or a new one.
+pub(crate) fn encode_frame(py: Python<'_>, object: api::values::Frame) -> PyResult<Bound<'_, PyAny>> {
+    let python = FRAME_OBJECTS.wrap(py, object, |object| PyFrame(runtime::object::Handle::new(object, "frame")))?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyFrame {
+    /// Reads the images that the frame draws into.
+    #[pyo3(signature = ())]
+    fn get_images<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_images())?;
+        encode_frame_images(py, result)
+    }
+
+    /// Gives the frame back once the host has shown it ``times`` times.
+    ///
+    /// A call that succeeds ends the frame: a later call on it raises :class:`~mln.errors.StateError`.
+    /// After a failure, you can call it again.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``times`` is 0, which leaves the frame to give
+    ///     back again.
+    #[pyo3(signature = (times))]
+    fn present<'py>(&self, py: Python<'py>, times: &Bound<'py, PyAny>) -> PyResult<()> {
+        let times = runtime::value::extract(times, Name::Arg("times"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.present(times))?;
+        self.0.consume();
+        Ok(())
+    }
+
+    /// Gives the frame back without showing it.
+    ///
+    /// A call that succeeds ends the frame: a later call on it raises :class:`~mln.errors.StateError`.
+    /// After a failure, you can call it again.
+    #[pyo3(signature = ())]
+    fn discard(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.discard())?;
+        self.0.consume();
+        Ok(())
+    }
+}
+
 /// A map.
 ///
 /// Creates a map.
@@ -383,6 +469,15 @@ impl PyMap {
         let result = runtime::call(py, move || object.get_window())?;
         encode_native_window(py, result)
     }
+
+    /// Lends the map's next frame, drawn into ``images``, or none while the map has no surface to draw.
+    #[pyo3(signature = (images))]
+    fn acquire_frame<'py>(&self, py: Python<'py>, images: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let images = decode_frame_images(images, Name::Arg("images"))?;
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.acquire_frame(images))?;
+        runtime::value::encode_optional(py, result, encode_frame)
+    }
 }
 
 /// The most maps at once.
@@ -396,6 +491,7 @@ fn max_maps(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.values")?;
+    module.add_class::<PyFrame>()?;
     module.add_class::<PyMap>()?;
     module.add_function(wrap_pyfunction!(max_maps, &module)?)?;
     parent.add("values", module)

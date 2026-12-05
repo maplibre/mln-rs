@@ -114,6 +114,24 @@ pub(super) fn resolve(
             two_phase.insert(owner.clone());
         }
     }
+    // A method that retires its object ends it in place of a release, which
+    // a two-phase object has, and returns no value that lends memory, as
+    // nothing names the object to lend it from afterward.
+    for (at, function) in &functions {
+        let Some(owner) = function.owner.as_ref().filter(|_| function.retires) else { continue };
+        if two_phase.contains(owner) {
+            errors.push(format!(
+                "{at}: `{owner}` has a release and a dispose, so no method retires it: `{}` ends it in place of a \
+                 release",
+                function.id
+            ));
+        }
+        let kind = |id: &str| kinds.get(id);
+        if function.result.as_ref().is_some_and(|result| result.holds_memory(&kind)) {
+            errors
+                .push(format!("{at}: `{}` retires its object, so it returns no value that lends memory", function.id));
+        }
+    }
     // The dispose of an object with methods that take it after a release
     // returns the completion of the teardown, which the binding keeps the
     // handle for those methods until; any other dispose returns nothing.
@@ -541,6 +559,7 @@ impl Check<'_> {
                     .kinds
                     .get(id)
                     .is_some_and(|kind| !matches!(kind, TypeKind::Object { .. } | TypeKind::Registration { .. }))
+                && !self.kinds.get(id).is_some_and(TypeKind::is_platform_newtype)
             {
                 let fix = if bits {
                     "give it `#[ffi(bit = n)]`"

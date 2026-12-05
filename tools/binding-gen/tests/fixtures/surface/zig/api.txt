@@ -391,6 +391,19 @@ pub const NativeWindow = struct {
     pub fn toC(self: NativeWindow) c.mln_native_window;
     pub fn fromC(raw: c.mln_native_window) NativeWindow;
 };
+pub const ImageId = enum(u64) { _ };
+pub const FrameImages = struct {
+    color: ImageId,
+    depth: ?ImageId = null,
+    pub fn toC(self: FrameImages) c.mln_frame_images;
+    pub fn fromC(raw: c.mln_frame_images) FrameImages;
+};
+pub const Frame = struct {
+    handle: c.mln_frame,
+    pub fn getImages(self: Frame, diagnostic: ?*Diagnostic) Error!FrameImages;
+    pub fn present(self: Frame, times: u32, diagnostic: ?*Diagnostic) Error!void;
+    pub fn discard(self: Frame, diagnostic: ?*Diagnostic) Error!void;
+};
 pub const Map = struct {
     handle: c.mln_map,
     pub fn new(surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
@@ -410,6 +423,7 @@ pub const Map = struct {
     pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;
     pub fn setWindow(self: Map, window: NativeWindow, diagnostic: ?*Diagnostic) Error!void;
     pub fn getWindow(self: Map, diagnostic: ?*Diagnostic) Error!NativeWindow;
+    pub fn acquireFrame(self: Map, images: FrameImages, diagnostic: ?*Diagnostic) Error!?Frame;
 };
 pub const values = struct {
     pub fn maxMaps() u32;

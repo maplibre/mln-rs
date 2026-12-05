@@ -60,6 +60,8 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                  `Result<Completion<()>, Error>`",
                 "a.rs:54:6: `job` has no methods that take it after a release, so its dispose returns `Result<(), \
                  Error>`",
+                "a.rs:67:6: `ticket` has a release and a dispose, so no method retires it",
+                "a.rs:67:6: `ticket.redeem` retires its object, so it returns no value that lends memory",
             ]),
         ),
         (

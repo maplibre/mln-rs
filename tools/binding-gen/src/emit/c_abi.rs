@@ -259,8 +259,8 @@ sized: false, .. }, Place::Field) |
 }
 
 /// Whether a value of `ty` can hold none itself in C: text and JSON as
-/// empty text, a platform object as null or 0, and an object as the null
-/// handle.
+/// empty text, a platform object, or a newtype of one, as null or 0, and an
+/// object as the null handle.
 ///
 /// # Errors
 ///
@@ -268,7 +268,10 @@ sized: false, .. }, Place::Field) |
 pub(crate) fn holds_none(model: &Model<'_>, ty: &TypeRef) -> Result<bool, String> {
     Ok(match ty {
         TypeRef::String | TypeRef::Json | TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject => true,
-        TypeRef::Ref(id) => matches!(model.ty(id)?.kind, TypeKind::Object { .. }),
+        TypeRef::Ref(id) => {
+            let kind = &model.ty(id)?.kind;
+            matches!(kind, TypeKind::Object { .. }) || kind.is_platform_newtype()
+        }
         _ => false,
     })
 }
@@ -805,6 +808,9 @@ pub(crate) fn signature(model: &Model<'_>, function: &Function) -> Result<Signat
     if function.consumes && lent_result(model, function) {
         return Err(format!("`{}` consumes its receiver, so it has no handle to lend its result from", function.id));
     }
+    if function.retires && lent_result(model, function) {
+        return Err(format!("`{}` retires its receiver, so it has no handle to lend its result from", function.id));
+    }
     let mut params = Vec::new();
     if let Some(owner) = &function.owner
         && function.role != Role::Constructor
@@ -1050,14 +1056,19 @@ pub(crate) fn flattened_only(model: &Model<'_>, def: &TypeDef) -> bool {
 
 /// The functions of `module` in source order, with each single-phase
 /// object's release after its last constructor, or after the module's
-/// functions for an object that has none.
+/// functions for an object that has none. An object that its methods retire
+/// has no release.
 pub(crate) fn module_functions<'a>(model: &Model<'a>, module: &str) -> Vec<ModuleFunction<'a>> {
     let functions: Vec<&Function> = model.api.functions.iter().filter(|function| function.module == module).collect();
     let mut releases: Vec<&TypeDef> = model
         .api
         .types
         .iter()
-        .filter(|def| def.module == module && matches!(def.kind, TypeKind::Object { phases: Phases::One }))
+        .filter(|def| {
+            def.module == module
+                && matches!(def.kind, TypeKind::Object { phases: Phases::One })
+                && def.c.release.is_some()
+        })
         .collect();
     let mut out = Vec::new();
     for (index, function) in functions.iter().enumerate() {
@@ -1214,6 +1225,7 @@ mod tests {
             stream_name: None,
             thread_bound: false,
             after_release: false,
+            retires: false,
             doc: Doc::default(),
         }
     }

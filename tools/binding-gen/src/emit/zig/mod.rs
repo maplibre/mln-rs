@@ -629,13 +629,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
 
     fn newtype(&self, def: &TypeDef, inner: &TypeRef) -> Result<Item, String> {
         let name = names::ty(&def.id);
-        let TypeRef::Prim(inner) = inner else {
-            return Err(format!("`{}`: the Zig emitter has no form for a newtype of {inner:?}", def.id));
+        // An integer that names a platform object is an enum of it too, whose
+        // 0 an optional one holds as null.
+        let ty = match inner {
+            TypeRef::Prim(inner) if inner.range().is_some() => prim(*inner),
+            TypeRef::NativeId(IdWidth::U32) | TypeRef::WebObject => "u32",
+            TypeRef::NativeId(IdWidth::U64) => "u64",
+            _ => return Err(format!("`{}`: the Zig emitter has no form for a newtype of {inner:?}", def.id)),
         };
-        if inner.range().is_none() {
-            return Err(format!("`{}`: the Zig emitter has no form for a newtype of {inner:?}", def.id));
-        }
-        let ty = prim(*inner);
         let mut source = self.doc(&def.doc, &def.c.name, 0);
         let _ = writeln!(source, "pub const {name} = enum({ty}) {{\n    _,\n}};");
         Ok(Item { source, dump: vec![format!("pub const {name} = enum({ty}) {{ _ }};")] })
@@ -840,6 +841,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     inner @ (TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject) => {
                         optional_platform_object_to_c(inner, &value)
                     }
+                    // A newtype of a platform object is an enum of its integer.
+                    TypeRef::Ref(id) if self.model.ty(id)?.kind.is_platform_newtype() => {
+                        format!("if ({value}) |value| @backingInt(value) else 0")
+                    }
                     other => {
                         return Err(format!(
                             "`{}.{}`: the Zig emitter has no form for an optional {other:?} without a bit",
@@ -968,6 +973,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 TypeRef::NativePointer => value.to_owned(),
                 TypeRef::NativeId(_) => format!("if ({value} == 0) null else {value}"),
                 TypeRef::WebObject => format!("if ({value} == 0) null else @as(WebObject, @fromBackingInt({value}))"),
+                TypeRef::Ref(id) if self.model.ty(id)?.kind.is_platform_newtype() => {
+                    format!("if ({value} == 0) null else @as({}, @fromBackingInt({value}))", names::ty(id))
+                }
                 other => return Err(format!("the Zig emitter decodes no optional {other:?} without a bit")),
             },
             TypeRef::Ref(id) => {
@@ -1807,6 +1815,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                     inner @ (TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject) => {
                         args.push(optional_platform_object_to_c(inner, &ident));
                     }
+                    TypeRef::Ref(id) if self.model.ty(id)?.kind.is_platform_newtype() => {
+                        args.push(format!("if ({ident}) |value| @backingInt(value) else 0"));
+                    }
                     inner => {
                         // A pointer to the C value, null for none.
                         if self.needs_arena(inner) {
@@ -1840,6 +1851,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
         if let Some((last, others)) = retired.split_last() {
             let names = if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) };
             notes.push(format!("The call retires {names} whatever it returns."));
+        }
+        if function.retires {
+            notes.push(
+                "The call retires `self` once it succeeds, and leaves it to call again after a failure.".to_owned(),
+            );
         }
         match &function.result {
             None => {}
@@ -2024,7 +2040,27 @@ impl<'m, 'a> Emitter<'m, 'a> {
         if text {
             notes.push("The caller frees the result with `allocator`.".to_owned());
         }
+        // An object that its methods retire has no deinit: one of them ends
+        // it.
+        let result_object = match &function.result {
+            Some(TypeRef::Optional(inner)) => Some(&**inner),
+            result => result.as_ref(),
+        };
+        let retiring: Vec<String> = match result_object {
+            Some(TypeRef::Ref(id)) if new_object.is_some() => self
+                .model
+                .api
+                .functions
+                .iter()
+                .filter(|method| method.retires && method.owner.as_ref() == Some(id))
+                .map(|method| format!("`{}`", names::function(&method.name)))
+                .collect(),
+            _ => Vec::new(),
+        };
         match new_object {
+            Some(_) if !retiring.is_empty() => {
+                notes.push(format!("The caller ends the result with {}.", retiring.join(" or ")));
+            }
             Some(Phases::One) => notes.push("The caller deinits the result.".to_owned()),
             Some(Phases::Two) => notes.push("The caller disposes of the result.".to_owned()),
             None => {}

@@ -5,7 +5,7 @@
 import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import final
+from typing import NewType, final
 
 from mln.errors import ErrorKind
 
@@ -14,6 +14,9 @@ __all__ = [
     "DebugOverlays",
     "DetachedSurface",
     "Edges",
+    "Frame",
+    "FrameImages",
+    "ImageId",
     "LatLng",
     "Map",
     "MapStatus",
@@ -102,6 +105,44 @@ class NativeWindow:
     canvas: int | None
     """The canvas of the window's page, or none."""
 
+ImageId = NewType("ImageId", int)
+"""An image of the host's swapchain, by its platform's nonzero integer."""
+
+@dataclass(frozen=True, slots=True)
+class FrameImages:
+    """The images that a frame draws into."""
+
+    color: ImageId
+    """The image of the frame's colors."""
+    depth: ImageId | None
+    """The image of its depth, or none."""
+
+@final
+class Frame:
+    """A frame that a map lends its host until one of its methods ends it. Dropping
+    it discards it.
+    """
+
+    def get_images(self) -> FrameImages:
+        """Reads the images that the frame draws into."""
+
+    def present(self, times: int) -> None:
+        """Gives the frame back once the host has shown it ``times`` times.
+
+        A call that succeeds ends the frame: a later call on it raises
+        :class:`~mln.errors.StateError`. After a failure, you can call it again.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``times`` is 0, which
+            leaves the frame to give back again.
+        """
+
+    def discard(self) -> None:
+        """Gives the frame back without showing it.
+
+        A call that succeeds ends the frame: a later call on it raises
+        :class:`~mln.errors.StateError`. After a failure, you can call it again.
+        """
+
 @final
 class Map:
     """A map."""
@@ -188,6 +229,11 @@ class Map:
         """Reads the window that the map draws into.
 
         :raises ~mln.errors.NotFoundError: when the map has no window.
+        """
+
+    def acquire_frame(self, images: FrameImages) -> Frame | None:
+        """Lends the map's next frame, drawn into ``images``, or none while the map
+        has no surface to draw.
         """
 
 def max_maps() -> int:

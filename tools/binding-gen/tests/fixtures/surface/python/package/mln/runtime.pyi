@@ -90,6 +90,23 @@ class Registry:
 class CacheView:
     """A view of a runtime's cache database, which stays open while the view lives."""
 
+    def close(self) -> None:
+        """Ends the cache view now, rather than once it's collected. A later call on
+        it raises :class:`~mln.errors.StateError`, and closing it again does
+        nothing.
+        """
+
+    def __enter__(self) -> Self:
+        """Returns the cache view."""
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the cache view, as :meth:`close` does."""
+
 @final
 class Runtime:
     """A runtime, which owns maps and their resources."""

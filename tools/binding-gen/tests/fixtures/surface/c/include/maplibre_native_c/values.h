@@ -169,6 +169,38 @@ typedef struct mln_native_window {
   mln_web_object canvas;
 } mln_native_window;
 
+/** An image of the host's swapchain, by its platform's nonzero integer. */
+typedef uint64_t mln_image_id;
+
+/** The images that a frame draws into. */
+typedef struct mln_frame_images {
+  uint32_t size;
+  /** The image of the frame's colors. */
+  mln_image_id color;
+  /** The image of its depth, or none. */
+  mln_image_id depth;
+} mln_frame_images;
+
+/** Reads the images that the frame draws into. */
+MLN_API mln_status mln_frame_get_images(
+  mln_frame frame, mln_frame_images* out_images, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Gives the frame back once the host has shown it `times` times.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when `times` is 0, which leaves the frame to
+ *   give back again.
+ */
+MLN_API mln_status mln_frame_present(
+  mln_frame frame, uint32_t times, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/** Gives the frame back without showing it. */
+MLN_API mln_status
+mln_frame_discard(mln_frame frame, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
+
 /** Creates a map. */
 MLN_API mln_status mln_map_new(
   const mln_surface* surface, mln_map* out_map, mln_diagnostic* out_diagnostic
@@ -294,6 +326,19 @@ MLN_API mln_status mln_map_set_window(
  */
 MLN_API mln_status mln_map_get_window(
   mln_map map, mln_native_window* out_window, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Lends the map's next frame, drawn into `images`, or none while the map has no
+ * surface to draw.
+ *
+ * Lifetimes:
+ * On success, `out_frame`, unless 0 for none, is a new handle, which the caller
+ * ends with mln_frame_present() or mln_frame_discard().
+ */
+MLN_API mln_status mln_map_acquire_frame(
+  mln_map map, const mln_frame_images* images, mln_frame* out_frame,
+  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /** The most maps at once. */

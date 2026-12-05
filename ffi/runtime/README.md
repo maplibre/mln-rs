@@ -32,7 +32,7 @@ each item as the crate compiles, with the rules that the extractor reads it by
 | `#[ffi::flags(of, offset, constants)]`        | `pub struct Xs(u32);`, a set of an enumeration's values        |
 | `#[ffi::flags(bits(..), constants)]`          | `pub struct Xs(u32);` or `(u64)`, a set of bits of its own     |
 | `#[ffi::union]`, `#[ffi::union(sized)]`       | A `#[repr(u32)]` enum whose variants hold one payload, or none |
-| `#[ffi::newtype]`                             | A tuple struct of one primitive                                |
+| `#[ffi::newtype]`                             | A tuple struct of one primitive or platform object             |
 | `#[ffi::callback(..)]`                        | A `Send + Sync` trait of one `&self` method                    |
 | `#[ffi::registration(revoke)]`                | A struct of a `Box<dyn Callback>` and its settings             |
 | `#[ffi::remote(path)]`                        | A mirror of another crate's enum or struct                     |
@@ -45,7 +45,8 @@ field, `#[ffi(capacity = CONSTANT)]` on a record's list field,
 `#[ffi(result_len = param)]` on a function that returns a list as long as a list
 parameter, `#[ffi(stream = "name")]` on a function that takes a stream
 callback's registration, `#[ffi(thread_bound)]` and `#[ffi(after_release)]` on a
-method that returns a `Result`, and the C names below.
+method that returns a `Result`, `#[ffi(retires)]` on a `&self` method that
+returns a `Result`, and the C names below.
 
 ## Names
 
@@ -77,7 +78,9 @@ they can't or shouldn't:
 - `#[ffi::object(c_release = "..")]` gives a single-phase object's release its C
   symbol without `mln_`, instead of `mln_<object>_release`: an object that a
   scope holds, such as a view that a method begins, is released by the call that
-  ends the scope. A two-phase object has no such release to name.
+  ends the scope, which Python's `close()` and `with` block make too. A
+  two-phase object, and one that its methods retire, have no such release to
+  name.
 - `#[ffi(c_result = "..")]` on a function names the out-parameter of its result
   when the result has no type to take a name from: a primitive, or a list of
   primitives.
@@ -100,7 +103,8 @@ The rest comes from types and names:
   `WebObject`, `Option`, `Vec`, the surface's items, and `Result<_, Error>`,
   `Completion` and `Started` in a returned result. A platform object is never
   null or 0, which is an `Option`'s none of it: the adapter checks that as it
-  decodes one, and vouches for what it points to.
+  decodes one, and vouches for what it points to. A newtype of a platform
+  object, such as a Vulkan handle, is one too, under a name of its own.
 - A `Wake` is what the library calls when it has work ready for the host, or
   off, and only an options field of its own. C reads it as an `mln_wake`, which
   the function that takes the options accepts or revokes as it does a
@@ -160,7 +164,13 @@ own terms:
   takes the value and documents what it retires, and Python marks its object
   consumed, so that a later call raises `StateError` and dropping the object
   tears nothing down. A method that consumes its receiver has no receiver to
-  lend its result from (below), so it returns no value that lends memory. A
+  lend its result from (below), so it returns no value that lends memory.
+  `#[ffi(retires)]` on a `&self` method ends its object only once the call
+  succeeds, as an acquired frame's release does, which a host may retry after it
+  fails: C retires the handle once the call succeeds, Python marks its object
+  consumed then, and Zig documents it. An object with such methods has no
+  release of its own: the host ends it with one of them, and dropping it ends it
+  as its doc says. Such a method returns no value that lends memory either. A
   callback lends its text, lists, bytes and `&Object`s, which stay valid until
   it returns, and gives its records as values: C passes an unsized one by value
   and a sized one behind a pointer, valid until the callback returns, as a

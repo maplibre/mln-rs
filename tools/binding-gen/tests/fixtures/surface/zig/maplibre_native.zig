@@ -1699,6 +1699,83 @@ pub const NativeWindow = struct {
     }
 };
 
+/// An image of the host's swapchain, by its platform's nonzero integer.
+///
+/// C: `mln_image_id`
+pub const ImageId = enum(u64) {
+    _,
+};
+
+/// The images that a frame draws into.
+///
+/// C: `mln_frame_images`
+pub const FrameImages = struct {
+    /// The image of the frame's colors.
+    color: ImageId,
+    /// The image of its depth, or none.
+    depth: ?ImageId = null,
+
+    /// The C value of `self`.
+    pub fn toC(self: FrameImages) c.mln_frame_images {
+        var raw = std.mem.zeroes(c.mln_frame_images);
+        raw.size = @sizeOf(c.mln_frame_images);
+        raw.color = @backingInt(self.color);
+        raw.depth = if (self.depth) |value| @backingInt(value) else 0;
+        return raw;
+    }
+
+    /// The value of `raw`, whose text, lists and handles stay the library's.
+    pub fn fromC(raw: c.mln_frame_images) FrameImages {
+        return .{
+            .color = @fromBackingInt(raw.color),
+            .depth = if (raw.depth == 0) null else @as(ImageId, @fromBackingInt(raw.depth)),
+        };
+    }
+};
+
+/// A frame that a map lends its host until one of its methods ends it. Dropping
+/// it discards it.
+///
+/// C: `mln_frame`
+pub const Frame = struct {
+    /// The C API's handle.
+    handle: c.mln_frame,
+
+    /// Reads the images that the frame draws into.
+    ///
+    /// C: `mln_frame_get_images`
+    pub fn getImages(self: Frame, diagnostic: ?*Diagnostic) Error!FrameImages {
+        var out = std.mem.zeroes(c.mln_frame_images);
+        out.size = @sizeOf(c.mln_frame_images);
+        try support.call(c.mln_frame_get_images, .{ self.handle, &out }, diagnostic);
+        return FrameImages.fromC(out);
+    }
+
+    /// Gives the frame back once the host has shown it `times` times.
+    ///
+    /// Errors:
+    /// - `error.InvalidArgument` when `times` is 0, which leaves the frame to
+    ///   give back again.
+    ///
+    /// The call retires `self` once it succeeds, and leaves it to call again
+    /// after a failure.
+    ///
+    /// C: `mln_frame_present`
+    pub fn present(self: Frame, times: u32, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_frame_present, .{ self.handle, times }, diagnostic);
+    }
+
+    /// Gives the frame back without showing it.
+    ///
+    /// The call retires `self` once it succeeds, and leaves it to call again
+    /// after a failure.
+    ///
+    /// C: `mln_frame_discard`
+    pub fn discard(self: Frame, diagnostic: ?*Diagnostic) Error!void {
+        try support.call(c.mln_frame_discard, .{self.handle}, diagnostic);
+    }
+};
+
 /// A map.
 ///
 /// C: `mln_map`
@@ -1880,6 +1957,19 @@ pub const Map = struct {
         out.size = @sizeOf(c.mln_native_window);
         try support.call(c.mln_map_get_window, .{ self.handle, &out }, diagnostic);
         return NativeWindow.fromC(out);
+    }
+
+    /// Lends the map's next frame, drawn into `images`, or none while the map
+    /// has no surface to draw.
+    ///
+    /// The caller ends the result with `present` or `discard`.
+    ///
+    /// C: `mln_map_acquire_frame`
+    pub fn acquireFrame(self: Map, images: FrameImages, diagnostic: ?*Diagnostic) Error!?Frame {
+        const raw_images = images.toC();
+        var out: c.mln_frame = 0;
+        try support.call(c.mln_map_acquire_frame, .{ self.handle, &raw_images, &out }, diagnostic);
+        return if (out == 0) null else .{ .handle = out };
     }
 };
 

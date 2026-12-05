@@ -1553,6 +1553,71 @@
       ]
     },
     {
+      "id": "image_id",
+      "module": "values",
+      "rust": "values::ImageId",
+      "c": {
+        "name": "mln_image_id"
+      },
+      "doc": {
+        "summary": "An image of the host's swapchain, by its platform's nonzero integer."
+      },
+      "kind": "newtype",
+      "inner": {
+        "native_id": "u64"
+      }
+    },
+    {
+      "id": "frame_images",
+      "module": "values",
+      "rust": "values::FrameImages",
+      "c": {
+        "name": "mln_frame_images",
+        "receiver": "images"
+      },
+      "doc": {
+        "summary": "The images that a frame draws into."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "color",
+          "type": {
+            "ref": "image_id"
+          },
+          "doc": {
+            "summary": "The image of the frame's colors."
+          }
+        },
+        {
+          "name": "depth",
+          "type": {
+            "optional": {
+              "ref": "image_id"
+            }
+          },
+          "doc": {
+            "summary": "The image of its depth, or none."
+          }
+        }
+      ]
+    },
+    {
+      "id": "frame",
+      "module": "values",
+      "rust": "values::Frame",
+      "c": {
+        "name": "mln_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "A frame that a map lends its host until one of its methods ends it. Dropping it discards it."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
       "id": "map",
       "module": "values",
       "rust": "values::Map",
@@ -2565,6 +2630,72 @@
       }
     },
     {
+      "id": "frame.get_images",
+      "name": "get_images",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::get_images",
+      "c": "mln_frame_get_images",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "frame_images"
+      },
+      "fallible": true,
+      "c_result": "images",
+      "doc": {
+        "summary": "Reads the images that the frame draws into."
+      }
+    },
+    {
+      "id": "frame.present",
+      "name": "present",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::present",
+      "c": "mln_frame_present",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "times",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `times` is 0, which leaves the frame to give back again."
+        }
+      ],
+      "retires": true,
+      "doc": {
+        "summary": "Gives the frame back once the host has shown it `times` times."
+      }
+    },
+    {
+      "id": "frame.discard",
+      "name": "discard",
+      "module": "values",
+      "owner": "frame",
+      "rust": "values::Frame::discard",
+      "c": "mln_frame_discard",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "retires": true,
+      "doc": {
+        "summary": "Gives the frame back without showing it."
+      }
+    },
+    {
       "id": "map.new",
       "name": "new",
       "module": "values",
@@ -2933,6 +3064,34 @@
       ],
       "doc": {
         "summary": "Reads the window that the map draws into."
+      }
+    },
+    {
+      "id": "map.acquire_frame",
+      "name": "acquire_frame",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::acquire_frame",
+      "c": "mln_map_acquire_frame",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "images",
+          "type": {
+            "ref": "frame_images"
+          }
+        }
+      ],
+      "result": {
+        "optional": {
+          "ref": "frame"
+        }
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "doc": {
+        "summary": "Lends the map's next frame, drawn into `images`, or none while the map has no surface to draw."
       }
     },
     {

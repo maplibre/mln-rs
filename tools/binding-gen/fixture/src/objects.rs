@@ -4,7 +4,7 @@
 //! which names them only in errors.
 
 use mln_ffi_runtime::api::runtime::{CacheView, HostWork, Registry, RequestQuestion, Runtime};
-use mln_ffi_runtime::api::values::Map;
+use mln_ffi_runtime::api::values::{Frame, Map};
 
 use crate::handles::{CObject, HandleKind, HandleTable};
 
@@ -38,4 +38,5 @@ objects! {
     CacheView => MapProjection,
     RequestQuestion => ResourceRequest,
     HostWork => RenderSession,
+    Frame => AcquiredFrame,
 }

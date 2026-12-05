@@ -8,7 +8,8 @@
 //! with `after_release` methods returns `Result<Completion<()>, Error>`
 //! instead, which the extractor checks across the object's impls. A function that takes
 //! `&self` is a method, and one that takes `self` a method that consumes
-//! its receiver.
+//! its receiver. A `&self` method with `#[ffi(retires)]` ends its object
+//! once it succeeds.
 
 use proc_macro2::TokenStream;
 use syn::ext::IdentExt as _;
@@ -115,6 +116,7 @@ fn lower_fn(
             Key::Stream,
             Key::ThreadBound,
             Key::AfterRelease,
+            Key::Retires,
         ],
         "a function",
         errors,
@@ -162,13 +164,15 @@ fn lower_fn(
     let owner_id = owner.map(|owner| snake(&owner.to_string()));
     let role = match (&owner_id, receiver) {
         (None, _) => Role::Free,
-        (Some(_), true) if name == "release" => {
+        // A method that retires its object may be named for how it ends it,
+        // as a frame's `release` is.
+        (Some(_), true) if name == "release" && !helpers.retires => {
             if consumes || !params.is_empty() || result != Some(TypeRef::Completion(None)) || !fallible {
                 errors.at(sig, "`release` is `pub fn release(&self) -> Result<Completion<()>, Error>`");
             }
             Role::Release
         }
-        (Some(_), true) if name == "dispose" => {
+        (Some(_), true) if name == "dispose" && !helpers.retires => {
             let ends = matches!(result, None | Some(TypeRef::Completion(None)));
             if consumes || !params.is_empty() || !ends || !fallible {
                 errors.at(
@@ -229,6 +233,14 @@ fn lower_fn(
     // through its error.
     if (helpers.thread_bound || helpers.after_release) && (role != Role::Method || !fallible) {
         errors.at(&sig.ident, "only a method that returns a `Result` is `thread_bound` or `after_release`");
+    }
+    // A method that ends its object retires the handle only once it
+    // succeeds, which a failure tells it.
+    if helpers.retires && (role != Role::Method || consumes || !fallible || completes) {
+        errors.at(
+            &sig.ident,
+            "only a `&self` method that returns a `Result` of no `Completion` or `Started` `retires` its object",
+        );
     }
     if !fallible && !doc.errors.is_empty() {
         errors.at(&sig.ident, "an infallible function has no `# Errors`");
@@ -310,6 +322,7 @@ fn lower_fn(
         stream_name: helpers.stream.map(|(name, _)| name),
         thread_bound: helpers.thread_bound,
         after_release: helpers.after_release,
+        retires: helpers.retires,
         doc: doc.doc,
     })
 }

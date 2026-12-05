@@ -58,3 +58,20 @@ impl Job {
     /// Ends the job in the background, with an end that no method waits for.
     pub fn dispose(&self) -> Result<Completion<()>, Error> {}
 }
+
+/// A ticket that a release or a redemption ends.
+#[ffi::object]
+pub struct Ticket(Arc<Inner>);
+
+#[ffi::export]
+impl Ticket {
+    /// Ends the ticket.
+    pub fn release(&self) -> Result<Completion<()>, Error> {}
+
+    /// Ends the ticket in the background.
+    pub fn dispose(&self) -> Result<(), Error> {}
+
+    /// Redeems the ticket for its code, which ends it.
+    #[ffi(retires)]
+    pub fn redeem(&self) -> Result<String, Error> {}
+}

@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use mln_ffi_macros as ffi;
-use vocab::{Completion, Error, ErrorKind, Json, Started, Wake};
+use vocab::{Completion, Error, ErrorKind, Json, NativeId, Started, Wake};
 
 mod external {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +118,18 @@ pub enum Target {
 #[ffi::newtype]
 pub struct Handle(pub u64);
 
+/// A platform object's ID, which holds none as 0.
+#[ffi::newtype]
+pub struct ObjectId(pub NativeId<u64>);
+
+/// What a session's surface names.
+#[ffi::record]
+pub struct SurfaceIds {
+    pub surface: ObjectId,
+    /// The depth surface, if there is one.
+    pub depth: Option<ObjectId>,
+}
+
 /// The most sessions at once.
 #[ffi::constant]
 pub const MAX_SESSIONS: u32 = 8;
@@ -194,6 +206,15 @@ impl Session {
     /// Reads the session's zoom levels.
     pub fn levels(&self) -> Levels {
         Levels { zooms: Vec::new() }
+    }
+}
+
+#[ffi::export]
+impl SessionView {
+    /// Ends the view's session, once the view's work is done.
+    #[ffi(retires)]
+    pub fn finish(&self, surface: SurfaceIds) -> Result<(), Error> {
+        Ok(())
     }
 }
 

@@ -114,6 +114,86 @@ pub struct NativeWindow {
     pub canvas: Option<WebObject>,
 }
 
+/// An image of the host's swapchain, by its platform's nonzero integer.
+#[ffi::newtype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageId(pub NativeId<u64>);
+
+/// The images that a frame draws into.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameImages {
+    /// The image of the frame's colors.
+    pub color: ImageId,
+    /// The image of its depth, or none.
+    pub depth: Option<ImageId>,
+}
+
+/// A frame that a map lends its host until one of its methods ends it.
+/// Dropping it discards it.
+#[ffi::object]
+#[derive(Clone)]
+pub struct Frame(Arc<FrameState>);
+
+/// What a [`Frame`] holds.
+pub struct FrameState {
+    images: FrameImages,
+    /// How the frame ended, once it did.
+    ended: Mutex<Option<&'static str>>,
+    /// Where the frame reports how it ended.
+    ends: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Drop for FrameState {
+    fn drop(&mut self) {
+        let end = self.ended.lock().unwrap_or("dropped");
+        self.ends.lock().push(end);
+    }
+}
+
+#[ffi::export]
+impl Frame {
+    /// Reads the images that the frame draws into.
+    pub fn get_images(&self) -> Result<FrameImages, Error> {
+        self.live()?;
+        Ok(self.0.images)
+    }
+
+    /// Gives the frame back once the host has shown it `times` times.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when `times` is 0, which leaves the
+    ///   frame to give back again.
+    #[ffi(retires)]
+    pub fn present(&self, times: u32) -> Result<(), Error> {
+        self.live()?;
+        if times == 0 {
+            return Err(Error::invalid_argument("a presented frame was shown at least once"));
+        }
+        *self.0.ended.lock() = Some("presented");
+        Ok(())
+    }
+
+    /// Gives the frame back without showing it.
+    #[ffi(retires)]
+    pub fn discard(&self) -> Result<(), Error> {
+        self.live()?;
+        *self.0.ended.lock() = Some("discarded");
+        Ok(())
+    }
+}
+
+impl Frame {
+    /// Fails once a method ended the frame.
+    fn live(&self) -> Result<(), Error> {
+        match *self.0.ended.lock() {
+            Some(_) => Err(Error::new(ErrorKind::InvalidState, "the frame ended")),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A map.
 #[ffi::object]
 #[derive(Clone)]
@@ -129,6 +209,8 @@ pub struct MapState {
     padding: Mutex<(Option<f64>, Option<f64>)>,
     leader: Mutex<Option<Map>>,
     window: Mutex<Option<NativeWindow>>,
+    /// How each of the map's frames ended, in order.
+    frame_ends: Arc<Mutex<Vec<&'static str>>>,
 }
 
 #[ffi::export]
@@ -265,6 +347,24 @@ impl Map {
     /// - [`ErrorKind::NotFound`] when the map has no window.
     pub fn get_window(&self) -> Result<NativeWindow, Error> {
         self.0.window.lock().ok_or_else(|| Error::new(ErrorKind::NotFound, "the map has no window"))
+    }
+    /// Lends the map's next frame, drawn into `images`, or none while the
+    /// map has no surface to draw.
+    pub fn acquire_frame(&self, images: FrameImages) -> Result<Option<Frame>, Error> {
+        if self.0.surface.lock().is_none() {
+            return Ok(None);
+        }
+        let ends = Arc::clone(&self.0.frame_ends);
+        Ok(Some(Frame(Arc::new(FrameState { images, ended: Mutex::new(None), ends }))))
+    }
+}
+
+/// What tests of the bindings read beside the surface.
+impl Map {
+    /// How each of the map's frames ended, in order: presented, discarded or
+    /// dropped.
+    pub fn frame_ends(&self) -> Vec<&'static str> {
+        self.0.frame_ends.lock().clone()
     }
 }
 

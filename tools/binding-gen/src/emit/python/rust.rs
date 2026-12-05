@@ -20,7 +20,8 @@
 //!   registration's revocation.
 //! - A release or dispose that succeeds retires the object's handle, so
 //!   that leaving a two-phase object's `async with` block after one does
-//!   nothing.
+//!   nothing, and so does a method that retires its object once it
+//!   succeeds.
 //! - Each type that crosses gets `decode_<id>` from a Python value, which
 //!   names the value in its errors, and `encode_<id>` into one, as
 //!   [`Plan::decoded`] and [`Plan::encoded`] list. A record, item or variant
@@ -39,7 +40,9 @@ use quote::{format_ident, quote};
 
 use super::docs::{self, PACKAGE};
 use super::names;
-use super::plan::{Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, supplied, two_phase};
+use super::plan::{
+    Default, Delivery, ParamPlan, Plan, PyFunction, Returns, Shape, field_default, scoped, supplied, two_phase,
+};
 use crate::emit::text;
 
 /// The first line of every generated file.
@@ -703,6 +706,30 @@ impl Generator<'_, '_> {
                 }
             });
         }
+        if scoped(def) {
+            let close = doc_attrs(&format!(
+                "Ends the {words} now, rather than once it's collected. A later call on it raises `StateError`, and \
+                 closing it again does nothing."
+            ));
+            let enter = doc_attrs(&format!("Returns the {words}."));
+            let exit = doc_attrs(&format!("Ends the {words}, as `close` does."));
+            methods.push(quote! {
+                #close
+                fn close(&self) {
+                    self.0.release();
+                }
+
+                #enter
+                fn __enter__(slf: Py<Self>) -> Py<Self> {
+                    slf
+                }
+
+                #exit
+                fn __exit__(&self, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) {
+                    self.0.release();
+                }
+            });
+        }
         if !methods.is_empty() {
             self.items.push(quote! {
                 #[pymethods]
@@ -841,6 +868,24 @@ impl Generator<'_, '_> {
                 runtime::call(py, move || #call)?;
                 self.0.release();
                 Ok(())
+            };
+        } else if function.model.retires {
+            // A call that fails leaves the object to call again.
+            finish = match function.returns {
+                Returns::Nothing => quote! {
+                    runtime::call(py, move || #call)?;
+                    self.0.consume();
+                    Ok(())
+                },
+                Returns::Value(ty) => {
+                    let encode = self.encode(ty, &quote!(result));
+                    quote! {
+                        let result = runtime::call(py, move || #call)?;
+                        self.0.consume();
+                        #encode
+                    }
+                }
+                _ => return Err(format!("`{}` retires its object, so it returns a value or nothing", function.name)),
             };
         }
         let (generics, py) = lifetime(function);

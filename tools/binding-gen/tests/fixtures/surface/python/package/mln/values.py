@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NewType
 
 from mln import _native
 
@@ -18,6 +18,9 @@ __all__ = [
     "DebugOverlays",
     "DetachedSurface",
     "Edges",
+    "Frame",
+    "FrameImages",
+    "ImageId",
     "LatLng",
     "Map",
     "MapStatus",
@@ -114,6 +117,23 @@ class NativeWindow:
     """The texture that the window shows, or none."""
     canvas: int | None
     """The canvas of the window's page, or none."""
+
+
+ImageId = NewType("ImageId", int)
+"""An image of the host's swapchain, by its platform's nonzero integer."""
+
+
+@dataclass(frozen=True, slots=True)
+class FrameImages:
+    """The images that a frame draws into."""
+
+    color: ImageId
+    """The image of the frame's colors."""
+    depth: ImageId | None
+    """The image of its depth, or none."""
+
+
+Frame = _native.values.Frame
 
 
 Map = _native.values.Map

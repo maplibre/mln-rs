@@ -31,7 +31,8 @@
 //!   `mln_<module>_<name>`, and either is `mln_<c_name>` with
 //!   `#[ffi(c_name = "c_name")]`. A single-phase object gains the release
 //!   `mln_<id>_release`, or `mln_<c_release>` by
-//!   `#[ffi::object(c_release = "c_release")]`.
+//!   `#[ffi::object(c_release = "c_release")]`, unless a method of its
+//!   retires it, which ends it in place of a release.
 //! - A value of an object, record, options, union or registration, the
 //!   types whose values cross by themselves, is named by the last word of the
 //!   type's id, its [`receiver`], or by `#[ffi::object(c_receiver = "word")]`
@@ -365,8 +366,29 @@ pub struct Error {
 pub fn project(api: &mut Api, overrides: &Overrides) -> Result<(), Vec<Error>> {
     let mut errors = Vec::new();
     let mut receivers = BTreeMap::new();
+    // An object that a method retires has no release of its own: the host
+    // ends it with one of those methods.
+    let retired: Vec<String> = api
+        .functions
+        .iter()
+        .filter(|function| function.retires)
+        .filter_map(|function| function.owner.clone())
+        .collect();
     for def in &mut api.types {
         def.c = type_names(def, overrides, &mut errors);
+        if retired.contains(&def.id) {
+            if overrides.releases.contains_key(&def.id) {
+                errors.push(Error {
+                    id: def.id.clone(),
+                    message: format!(
+                        "`{}` has methods that retire it, which end it in place of a release, so `c_release` names \
+                         no release",
+                        def.id
+                    ),
+                });
+            }
+            def.c.release = None;
+        }
         if let Some(receiver) = &def.c.receiver {
             receivers.insert(def.id.clone(), receiver.clone());
         }

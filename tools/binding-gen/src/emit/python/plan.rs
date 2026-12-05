@@ -582,6 +582,15 @@ pub(crate) fn two_phase(def: &TypeDef) -> bool {
     matches!(def.kind, TypeKind::Object { phases: Phases::Two })
 }
 
+/// Whether `def` is an object that a scope holds, such as a view that a
+/// method begins: a single-phase object whose release ends the scope, which
+/// `#[ffi::object(c_release = "..")]` names. Python closes it, or leaves its
+/// `with` block, to end the scope before the object is collected.
+pub(crate) fn scoped(def: &TypeDef) -> bool {
+    matches!(def.kind, TypeKind::Object { phases: Phases::One })
+        && def.c.release.as_ref().is_some_and(|release| *release != mln_ffi_model::c::release(&def.id))
+}
+
 /// The kind's name in messages.
 pub(crate) fn kind_name(kind: &TypeKind) -> &'static str {
     match kind {

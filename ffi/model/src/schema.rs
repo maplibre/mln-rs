@@ -276,7 +276,8 @@ pub struct CNames {
     /// parameter of a struct's reader.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receiver: Option<String>,
-    /// A single-phase object's release, `mln_<id>_release`.
+    /// A single-phase object's release, `mln_<id>_release`, which an
+    /// object that its methods retire doesn't have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
     /// A union's kind enum, `mln_<id>_kind`, or `mln_<c_kind>`.
@@ -389,7 +390,7 @@ pub enum TypeKind {
     /// sized union begins with a size in ABIs that version structs by their
     /// size.
     Union { repr: Repr, sized: bool, variants: Vec<Variant> },
-    /// A primitive with a name of its own.
+    /// A primitive, or a platform object, with a name of its own.
     Newtype { inner: TypeRef },
     /// A host's code that the library calls.
     Callback {
@@ -716,6 +717,12 @@ pub struct Function {
     /// while its release is pending, until the release completes.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub after_release: bool,
+    /// Whether the method is `#[ffi(retires)]`: a call that succeeds ends
+    /// the object, and the binding retires the host's handle to it then,
+    /// keeping it after a failure so that the host can call again. An object
+    /// with such methods has no release of its own.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub retires: bool,
     pub doc: Doc,
 }
 
@@ -794,6 +801,15 @@ impl Pass {
     #[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
     pub fn is_owned(&self) -> bool {
         matches!(self, Self::Owned)
+    }
+}
+
+impl TypeKind {
+    /// Whether the type is a newtype of a platform object, which holds none
+    /// as its object does: null or 0.
+    #[must_use]
+    pub const fn is_platform_newtype(&self) -> bool {
+        matches!(self, Self::Newtype { inner: TypeRef::NativePointer | TypeRef::NativeId(_) | TypeRef::WebObject })
     }
 }
 
@@ -1077,6 +1093,7 @@ mod tests {
             stream_name: None,
             thread_bound: false,
             after_release: false,
+            retires: false,
             doc: Doc { summary: "Sets.".to_owned(), ..Doc::default() },
         };
         let json = serde_json::to_string(&function).unwrap();

@@ -434,3 +434,15 @@ const _: () = assert!(core::mem::offset_of!(mln_native_window, size) == 0);
 unsafe impl crate::abi::Versioned for mln_native_window {
     const NAME: &'static str = "mln_native_window";
 }
+pub type mln_image_id = u64;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_frame_images {
+    pub size: u32,
+    pub color: mln_image_id,
+    pub depth: mln_image_id,
+}
+const _: () = assert!(core::mem::offset_of!(mln_frame_images, size) == 0);
+unsafe impl crate::abi::Versioned for mln_frame_images {
+    const NAME: &'static str = "mln_frame_images";
+}

@@ -16,7 +16,7 @@ use mln_ffi_model::schema::{Constant, Doc, ErrorKind, Module, TypeDef, TypeKind,
 
 use super::docs::{self, PACKAGE, WIDTH};
 use super::names;
-use super::plan::{Default, Plan, PyFunction, Returns, Shape, field_default, two_phase};
+use super::plan::{Default, Plan, PyFunction, Returns, Shape, field_default, scoped, two_phase};
 use crate::emit::text;
 
 /// The first line of every generated Python file.
@@ -583,6 +583,28 @@ impl Writer<'_, '_> {
                  propagates."
             );
             docstring(&mut self.body, 2, &wrap_plain(&doc, doc_width(2)));
+        }
+        if scoped(def) {
+            let words = text::words(&def.id);
+            self.imports.typing.insert("Self");
+            self.imports.types.insert("TracebackType");
+            let _ = writeln!(self.body, "\n    def close(self) -> None:");
+            let doc = format!(
+                "Ends the {words} now, rather than once it's collected. A later call on it raises \
+                 :class:`~{PACKAGE}.errors.StateError`, and closing it again does nothing."
+            );
+            docstring(&mut self.body, 2, &wrap_plain(&doc, doc_width(2)));
+            let _ = writeln!(self.body, "\n    def __enter__(self) -> Self:");
+            docstring(&mut self.body, 2, &[format!("Returns the {words}.")]);
+            self.body.push('\n');
+            let params = [
+                "self".to_owned(),
+                "exc_type: type[BaseException] | None".to_owned(),
+                "exc: BaseException | None".to_owned(),
+                "traceback: TracebackType | None".to_owned(),
+            ];
+            signature(&mut self.body, 1, "def __exit__", &params, "None");
+            docstring(&mut self.body, 2, &[format!("Ends the {words}, as :meth:`close` does.")]);
         }
         Ok(())
     }

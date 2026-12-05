@@ -3,8 +3,8 @@ use syn::parse_quote;
 
 use super::*;
 use crate::schema::{
-    Bit, EnumValue, Execution, Field, FlagBit, FlagConstant, Overflow, Param, Pass, Phases, Platform, Prim, Repr, Role,
-    Stream, TypeRef, Variant,
+    Bit, EnumValue, Execution, Field, FlagBit, FlagConstant, IdWidth, Overflow, Param, Pass, Phases, Platform, Prim,
+    Repr, Role, Stream, TypeRef, Variant,
 };
 
 fn lowered(kind: ItemKind, args: TokenStream, item: &Item) -> Lowered {
@@ -288,6 +288,15 @@ fn data_items_lower_to_their_kinds() {
             TypeKind::Newtype { inner: TypeRef::Prim(Prim::U64) },
         ),
         (
+            ItemKind::Newtype,
+            quote!(),
+            parse_quote! {
+                /// A Vulkan handle, never 0.
+                pub struct VulkanNonDispatchableHandle(pub NativeId<u64>);
+            },
+            TypeKind::Newtype { inner: TypeRef::NativeId(IdWidth::U64) },
+        ),
+        (
             ItemKind::Object,
             quote!(),
             parse_quote! {
@@ -483,8 +492,19 @@ fn exported_functions_take_their_roles_from_their_shapes() {
     };
     let function = lowered(ItemKind::Export, quote!(), &item).functions.remove(0);
     assert_eq!((function.role, function.consumes), (Role::Method, true));
+
     let passes: Vec<_> = function.params.iter().map(|param| (param.ty.clone(), param.pass)).collect();
     assert_eq!(passes, [(r("session"), Pass::Lent), (TypeRef::String, Pass::Lent)]);
+
+    let item: Item = parse_quote! {
+        impl Frame {
+            /// Ends the frame once the host is done with it.
+            #[ffi(retires)]
+            pub fn release(&self, sync: u64) -> Result<(), Error> {}
+        }
+    };
+    let function = lowered(ItemKind::Export, quote!(), &item).functions.remove(0);
+    assert_eq!((function.role, function.consumes, function.retires), (Role::Method, false, true));
 
     let item: Item = parse_quote! {
         /// Sends log messages to a handler.
@@ -1106,6 +1126,33 @@ fn items_that_break_a_rule_are_errors() {
             parse_quote! { /// O.
             pub struct O(Box<X>); },
             "a newtype of an `Arc`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl Frame {
+                /// Ends the frame.
+                #[ffi(retires)]
+                pub fn end(self) -> Result<(), Error> {}
+            } },
+            "only a `&self` method that returns a `Result`",
+        ),
+        (
+            ItemKind::Export,
+            quote!(),
+            parse_quote! { impl Frame {
+                /// Ends the frame.
+                #[ffi(retires)]
+                pub fn end(&self) {}
+            } },
+            "only a `&self` method that returns a `Result`",
+        ),
+        (
+            ItemKind::Newtype,
+            quote!(),
+            parse_quote! { /// N.
+            pub struct N(pub String); },
+            "one primitive or platform object",
         ),
     ];
     for (kind, args, item, message) in cases {

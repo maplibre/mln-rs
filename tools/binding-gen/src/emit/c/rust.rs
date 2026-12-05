@@ -55,6 +55,9 @@
 //! items and their memory. `Started` gives its object a handle, and its
 //! readiness to the completion.
 //!
+//! A method that retires its object retires the handle once it succeeds,
+//! and keeps it after a failure, so that the host can call again.
+//!
 //! A two-phase object's release retires the handle once the object's release
 //! succeeds, and its table entry lives until the completion runs. Its
 //! dispose retires the handle first, so the handle is gone even when the
@@ -570,7 +573,7 @@ impl<'a> Generator<'a> {
                 // A release retires the handle once the object agrees, so it
                 // keeps the handle's name for it.
                 let lends = c_abi::lent_result(self.model, function);
-                let keeps_handle = function.role == Role::Release || lends;
+                let keeps_handle = function.role == Role::Release || lends || function.retires;
                 let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
                 if function.consumes {
                     body.push(quote!(let #receiver = #handle?;));
@@ -724,6 +727,16 @@ impl<'a> Generator<'a> {
                 body.extend(self.forward(function, &ready)?);
             }
             None => body.push(quote!(#call;)),
+        }
+        if function.retires
+            && let Some(owner) = &function.owner
+        {
+            let def = self.model.ty(owner)?;
+            let ty = self.api(&def.rust);
+            let handles = self.krate_module("handles");
+            let handle = format_ident!("{}", c_abi::receiver(def)?);
+            let comment = self.comment("The call ended the object, so its handle names nothing from here on.");
+            body.push(quote! { #comment drop(#handles::remove::<#ty>(#handle)); });
         }
         Ok(self.export_fn(function, &signature, &params, &body))
     }
@@ -1229,7 +1242,10 @@ impl<'a> Generator<'a> {
                     Ok(quote!(#value.value()))
                 }
                 TypeKind::Flags { .. } => Ok(quote!(#value.bits())),
-                TypeKind::Newtype { .. } => Ok(quote!(#value.0)),
+                TypeKind::Newtype { inner } => {
+                    let inner = inner.clone();
+                    self.encode(&inner, &quote!(#value.0), name)
+                }
                 TypeKind::Record { .. } | TypeKind::Options { .. } | TypeKind::Union { .. } => {
                     self.request(Helper::Encode(id.clone()));
                     let encode = format_ident!("encode_{id}");
@@ -1437,6 +1453,12 @@ impl<'a> Generator<'a> {
                         let handles = self.krate_module("handles");
                         Ok(Decode::call(quote!(#handles::resolve::<#ty>), Vec::new(), true))
                     }
+                    // A platform object's newtype checks that it names one.
+                    TypeKind::Newtype { .. } if def.kind.is_platform_newtype() => {
+                        self.request(Helper::Decode(id.clone()));
+                        let decode = format_ident!("decode_{id}");
+                        Ok(Decode::call(quote!(#decode), vec![quote!(#name)], true))
+                    }
                     TypeKind::Newtype { .. } => {
                         let ty = self.api(&def.rust);
                         Ok(Decode::call(ty, Vec::new(), false))
@@ -1498,7 +1520,7 @@ impl<'a> Generator<'a> {
                     }
                     fallible
                 }
-                TypeKind::Newtype { .. } => false,
+                kind @ TypeKind::Newtype { .. } => kind.is_platform_newtype(),
                 _ => true,
             },
             _ => true,
@@ -1751,6 +1773,22 @@ impl<'a> Generator<'a> {
                         let mut statements = Vec::new();
                         let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
                         Ok(Binding { statements, value: Some(quote!(#ty::new(#raw))) })
+                    }
+                    // A newtype of one holds none as the object does.
+                    TypeRef::Ref(id) if self.model.ty(id)?.kind.is_platform_newtype() => {
+                        let def = self.model.ty(id)?;
+                        let TypeKind::Newtype { inner: platform } = &def.kind else {
+                            return Err(format!("`{id}` is no newtype"));
+                        };
+                        let platform = self.vocab(match platform {
+                            TypeRef::NativePointer => "NativePointer",
+                            TypeRef::NativeId(_) => "NativeId",
+                            _ => "WebObject",
+                        });
+                        let ty = self.api(&def.rust);
+                        let mut statements = Vec::new();
+                        let raw = self.raw(var, &read, unsafe_read, member_comment, &mut statements);
+                        Ok(Binding { statements, value: Some(quote!(#platform::new(#raw).map(#ty))) })
                     }
                     other => Err(format!("`{name}`: an optional {other:?} without a bit has no C form")),
                 }
@@ -2012,6 +2050,9 @@ impl<'a> Generator<'a> {
     /// a field can fail to decode.
     fn record_decoder(&mut self, id: &str) -> Result<TokenStream, String> {
         let def = self.model.ty(id)?;
+        if let TypeKind::Newtype { inner } = &def.kind {
+            return self.newtype_decoder(def, inner);
+        }
         let TypeKind::Record { fields, .. } = &def.kind else { return Err(format!("`{id}` is no record")) };
         let c_name = def.c.name.as_str();
         let c_type = self.c(c_name);
@@ -2071,6 +2112,31 @@ impl<'a> Generator<'a> {
                 }
             })
         }
+    }
+
+    /// The decoder of a caller's newtype `def` of platform object `inner`,
+    /// which checks that the value names an object, as the platform object
+    /// itself does.
+    fn newtype_decoder(&mut self, def: &TypeDef, inner: &TypeRef) -> Result<TokenStream, String> {
+        let check = match inner {
+            TypeRef::NativePointer => "native_pointer",
+            TypeRef::NativeId(_) => "native_id",
+            TypeRef::WebObject => "web_object",
+            _ => return Err(format!("`{}` is no newtype of a platform object", def.id)),
+        };
+        let abi = self.krate_module("abi");
+        let check = format_ident!("{check}");
+        let c_type = self.c(&def.c.name);
+        let rust_type = self.api(&def.rust);
+        let error = self.error();
+        let decode = format_ident!("decode_{}", def.id);
+        let doc = doc_attrs(&format!("Decodes a caller's `{}`, which names an object.", def.c.name));
+        Ok(quote! {
+            #doc
+            fn #decode(value: #c_type, name: &str) -> Result<#rust_type, #error> {
+                #abi::#check(value, name).map(#rust_type)
+            }
+        })
     }
 
     /// The reader of a caller's union `id`: the variant that its kind names,
@@ -2504,6 +2570,10 @@ impl<'a> Generator<'a> {
                 TypeKind::Object { .. } => {
                     let handles = self.krate_module("handles");
                     Ok(quote!(#handles::NULL))
+                }
+                TypeKind::Newtype { inner } => {
+                    let inner = inner.clone();
+                    self.none(&inner, name)
                 }
                 _ => Err(format!("`{name}`: the C emitter doesn't encode an optional `{id}` yet")),
             },
