@@ -407,7 +407,8 @@ ci:
               - bindings/typescript/**
               - tools/binding-gen/**
               - ffi/model/**
-              - ffi/runtime/api.json
+              # The native module calls the FFI runtime directly.
+              - ffi/runtime/**
               - tools/hermes-build.sh
               - .config/mise/tasks/typescript/**
           then: apply
@@ -473,7 +474,8 @@ ci:
               - bindings/kotlin/**
               - tools/binding-gen/**
               - ffi/model/**
-              - ffi/runtime/api.json
+              # The C library that the JVM and Kotlin/Native call.
+              - ffi/runtime/**
               - ffi/c/**
               - .config/mise/tasks/kotlin/**
           then: apply
