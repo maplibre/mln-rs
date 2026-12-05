@@ -13,10 +13,10 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 
 /**
  * The build of a project of the Kotlin binding over its JNI library (bindings/kotlin/android's
- * `mln_kotlin`), as Android's target and the desktop JVM's `:jni-host` are: Kotlin Multiplatform
- * over the common runtime and the generated Kotlin, a public API that names every visibility, and
- * warnings as errors. A project adds its targets, and gives the source set that calls the library
- * [jniSources].
+ * `mln_kotlin`) on the desktop's JVM, as `:jni-host` is, for the tests of Android's backend
+ * without a device: Kotlin Multiplatform over the common runtime and the generated Kotlin, a public
+ * API that names every visibility, and warnings as errors. A project adds its targets, and gives
+ * the source set that calls the library [jniSources].
  */
 public class JniBindingPlugin : Plugin<Project> {
     override fun apply(project: Project) {

@@ -13,6 +13,10 @@ gradlePlugin {
             id = "org.maplibre.mln.binding"
             implementationClass = "org.maplibre.mln.gradle.BindingPlugin"
         }
+        create("android") {
+            id = "org.maplibre.mln.android"
+            implementationClass = "org.maplibre.mln.gradle.AndroidTargetPlugin"
+        }
         create("jni") {
             id = "org.maplibre.mln.jni"
             implementationClass = "org.maplibre.mln.gradle.JniBindingPlugin"

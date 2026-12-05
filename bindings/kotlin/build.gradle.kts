@@ -36,6 +36,12 @@ mapLibreBinding {
     runtime.set(layout.projectDirectory.dir("src"))
 }
 
+// The Android target, over the JNI library that android/'s Cargo package builds with the NDK that
+// the target-android environment names (ANDROID_NDK_HOME), as `mise -E target-android` sets it.
+if (providers.environmentVariable("ANDROID_NDK_HOME").isPresent) {
+    apply(plugin = "org.maplibre.mln.android")
+}
+
 kotlin {
     // The desktops' tests, which start processes of their own, as an iPhone's can't.
     @OptIn(ExperimentalKotlinGradlePluginApi::class)

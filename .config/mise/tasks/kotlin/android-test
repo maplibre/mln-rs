@@ -20,4 +20,4 @@ arm64 | aarch64) abi=arm64-v8a ;;
 esac
 serial=$(devices-cli get android --api "${MLN_ANDROID_DEVICE_API:-36}" --abi "$abi")
 cd bindings/kotlin
-ANDROID_SERIAL=$serial gradle :android:connectedAndroidDeviceTest -Pmaplibre.mln.abis="$abi" "$@"
+ANDROID_SERIAL=$serial gradle :connectedAndroidDeviceTest -Pmaplibre.mln.abis="$abi" "$@"

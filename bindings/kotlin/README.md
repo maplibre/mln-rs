@@ -31,15 +31,16 @@ browser package (bindings/typescript).
   `jni-host` share: the bytes that a call's values cross as, the objects that
   the library calls back, and the handles of the library's objects.
   `src/androidMain` holds `MapLibre.init`.
-- `android` is the Android target: the Cargo package of its JNI library,
-  `libmln_kotlin`, whose generated exports (`src/generated`) are committed, and
-  the Gradle project that builds the library for each ABI and packages it.
-  `jni-host` builds the same backend for the desktop's JVM, so that the common
-  tests run over the JNI library without a device.
+- `android` is the Cargo package of the Android target's JNI library,
+  `libmln_kotlin`, whose generated exports (`src/generated`) are committed,
+  which the build compiles for each ABI and packages. `jni-host` builds the same
+  backend for the desktop's JVM, so that the common tests run over the JNI
+  library without a device.
 - `build-logic` is the build's Gradle plugins, with the tasks that run
-  binding-gen and jextract, and the targets: the JVM, Kotlin/Native's
-  `linuxX64`, `linuxArm64`, `macosArm64`, `iosArm64` and `iosSimulatorArm64`,
-  and the browser's `js` and `wasmJs`; and the JNI backend's projects.
+  binding-gen, jextract and Cargo, and the targets: the JVM, Android,
+  Kotlin/Native's `linuxX64`, `linuxArm64`, `macosArm64`, `iosArm64` and
+  `iosSimulatorArm64`, and the browser's `js` and `wasmJs`; and the JNI
+  backend's desktop project.
 
 ```kotlin
 import org.maplibre.mln.LogicalExtent
@@ -53,9 +54,11 @@ MapLibreRuntime().use { runtime ->
 }
 ```
 
-The binding's targets are the JVM, Android, Kotlin/Native, and in a browser
-Kotlin/JS and Kotlin/Wasm. Examples of a Kotlin app, such as one with Compose,
-are still to come.
+The binding is one Kotlin Multiplatform library, whose targets are the JVM,
+Android, Kotlin/Native, and in a browser Kotlin/JS and Kotlin/Wasm. The build
+has the Android target in the target-android environment, whose NDK builds its
+JNI library (`ANDROID_NDK_HOME`). Examples of a Kotlin app, such as one with
+Compose, are still to come.
 
 ## How the library looks in Kotlin
 

@@ -26,9 +26,3 @@ include(":fixture-jni")
 // The binding over its JNI library on the desktop's JVM, whose tests run Android's backend without
 // a device.
 include(":jni-host")
-
-// The Android target, over the JNI library that its Cargo package (android/) builds, where an
-// Android SDK is installed: ANDROID_HOME names it, as the target-android environment sets it.
-if (providers.environmentVariable("ANDROID_HOME").isPresent) {
-    include(":android")
-}

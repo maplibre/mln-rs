@@ -129,11 +129,12 @@ public class BindingPlugin : Plugin<Project> {
             sourceSets.getByName("jsMain") { kotlin.srcDir(binding.runtime.dir("jsMain/kotlin")) }
             sourceSets.getByName("wasmJsMain") { kotlin.srcDir(binding.runtime.dir("wasmJsMain/kotlin")) }
             val web = listOf("web", "js", "wasmJs")
+            val managed = listOf("common", "jvm", "android")
             sourceSets.configureEach {
                 if (web.any { name.startsWith(it) }) {
                     // JavaScript's types, which Kotlin/JS and Kotlin/Wasm share.
                     languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
-                } else if (!name.startsWith("common") && !name.startsWith("jvm")) {
+                } else if (managed.none { name.startsWith(it) }) {
                     // Kotlin/Native's: cinterop's API, and the native runtime's cleaners, weak
                     // references and GC.
                     languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
