@@ -75,6 +75,26 @@ extension MapLibreNativeTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func aTransformsClosureRewritesTheURLsThatReachTheNetwork() async throws {
+      let server = try StyleServer()
+      let runtime = try Runtime()
+      let transform = ResourceTransform(callback: { kind, url in
+        kind == .style && url == "test://style.json" ? "\(server.url)/moved.json" : nil
+      })
+      _ = try await runtime.setResourceTransform(transform).value
+      let map = try await runtime.createMap(
+        MapOptions(
+          initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
+          mapMode: .static
+        )
+      ).value
+      let styled = try map.setStyleURL("test://style.json")
+      #expect(try await server.request.value.hasPrefix("GET /moved.json "))
+      _ = try await styled.value
+      try await release(runtime, map)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func aReplacedOrClearedTransformReleasesItsClosure() async throws {
       let runtime = try Runtime()
       for clear in [false, true] {
@@ -128,6 +148,68 @@ extension MapLibreNativeTests {
       #expect(locks.value == 0)
       probe = nil
       try await dropped.value
+    }
+
+    /// A red background with a fill from a source of the plugin source type
+    /// test.swift-source, in the color of its features' property.
+    static let pluginStyle = """
+      {"version":8,
+       "sources":{"plugin":{"type":"test.swift-source"}},
+       "layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}},
+         {"id":"fill","type":"fill","source":"plugin",
+          "paint":{"fill-color":["get","color"],"fill-antialias":false}}]}
+      """
+
+    /// A tile's GeoJSON that covers it with a blue feature.
+    static let blueTile = """
+      {"type":"FeatureCollection","features":[{"type":"Feature",
+       "properties":{"color":"blue"},
+       "geometry":{"type":"Polygon","coordinates":[[[-179,-85],[179,-85],[179,85],[-179,85],[-179,-85]]]}}]}
+      """
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSourceTypeServesTheTilesThatAMapDraws() async throws {
+      let builder = RegistryBuilder()
+      try builder.registerBuiltins()
+      let requests = try builder.tileRequests(
+        PluginSourceTypeOptions(
+          name: "test.swift-source",
+          kind: .geometry(PluginGeometrySourceOptions())
+        )
+      )
+      let runtime = try Runtime(RuntimeOptions(registry: try builder.build()))
+      let map = try await runtime.createMap(
+        MapOptions(
+          initialExtent: LogicalExtent(width: 64, height: 32, scaleFactor: 1),
+          mapMode: .static
+        )
+      ).value
+      _ = try await map.setStyleJSON(Self.pluginStyle).value
+      let session = try await map.attach(
+        Rendering.offscreen,
+        options: RenderSessionAttachOptions(
+          driver: .coreWorker,
+          producerSyncKinds: [],
+          keepDepth: false
+        )
+      ).value
+
+      // The source answers each fetch, which the still image waits for.
+      let served = Task {
+        for try await requested in requests {
+          let tile = PluginTileJSON(json: Self.blueTile, times: PluginTileTimes())
+          try requested.request.deliver(
+            requested.info.sourceID == "plugin" ? .geoJSON(tile) : .missing
+          )
+        }
+      }
+      try await map.requestStillImage()
+      let image = try await session.readTexture()
+      #expect(pixel(image, x: 32, y: 16) == [0, 0, 255, 255])
+      requests.finish()
+      try await served.value
+      try await session.release()
+      try await release(runtime, map)
     }
 
     @Test func aSourceTypesStreamEndsOnceItsBuilderDropsIt() async throws {

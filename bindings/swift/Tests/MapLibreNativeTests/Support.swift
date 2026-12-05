@@ -102,3 +102,60 @@ func withSynchronousLogs<T>(_ body: () async throws -> T) async throws -> T {
   }
   return try await body()
 }
+
+/// A server on the loopback interface that answers one HTTP request with an
+/// empty style, so a test sees what reaches the network.
+final class StyleServer: Sendable {
+  /// The server's URL, without a path.
+  let url: String
+  /// Resolves with the request line of the request, such as
+  /// `GET /style.json HTTP/1.1`.
+  let request = Pending<String>()
+
+  init() throws {
+    let listener = socket(AF_INET, socketStream, 0)
+    guard listener >= 0 else { throw POSIXError(.EIO) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &address) { pointer in
+      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+        bind(listener, address, length) == 0 && listen(listener, 1) == 0
+          && getsockname(listener, address, &length) == 0
+      }
+    }
+    guard bound else {
+      close(listener)
+      throw POSIXError(.EIO)
+    }
+    url = "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))"
+    let request = request
+    Thread.detachNewThread {
+      defer { close(listener) }
+      let connection = accept(listener, nil, nil)
+      guard connection >= 0 else { return }
+      defer { close(connection) }
+      var received: [UInt8] = []
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while !received.suffix(4).elementsEqual("\r\n\r\n".utf8) {
+        let count = read(connection, &buffer, buffer.count)
+        guard count > 0 else { break }
+        received += buffer[..<count]
+      }
+      let style = #"{"version":8,"sources":{},"layers":[]}"#
+      let response =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(style.utf8.count)\r\n"
+        + "Connection: close\r\n\r\n\(style)"
+      _ = Array(response.utf8).withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
+      let line = String(decoding: received, as: UTF8.self).split(separator: "\r\n").first
+      request.resolve(.success(line.map(String.init) ?? ""))
+    }
+  }
+}
+
+#if os(Linux)
+  private let socketStream = Int32(SOCK_STREAM.rawValue)
+#else
+  private let socketStream = SOCK_STREAM
+#endif
