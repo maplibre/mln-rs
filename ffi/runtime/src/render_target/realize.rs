@@ -77,7 +77,7 @@ pub(crate) fn realize(target: RenderTarget) -> Result<Realized, Error> {
         D::WaylandSurface(target) => window(Ok(window::wayland(target.display, target.surface))),
         D::AndroidWindow(target) => window(window::android(target.window)),
         D::OhosWindow(target) => window(window::ohos(target.window)),
-        D::VulkanSurface(target) => vulkan_surface(target.surface.0).map(Realized::HostSurface),
+        D::VulkanSurface(target) => vulkan_surface(target.surface.0.get()).map(Realized::HostSurface),
         D::OpenGlSurface(target) => open_gl_surface(target.surface).map(Realized::HostSurface),
         D::MetalBorrowedTextures(ring) => metal_ring(&ring).map(Realized::Borrowed),
         D::VulkanBorrowedTextures(ring) => vulkan_ring(&ring).map(Realized::Borrowed),
@@ -179,8 +179,8 @@ fn vulkan_ring(ring: &VulkanBorrowedTexturesTarget) -> Result<BorrowedRing, Erro
             textures
                 .iter()
                 .map(|texture| mln_vulkan::BorrowedImage {
-                    image: vk::Image::from_raw(texture.image.0),
-                    view: vk::ImageView::from_raw(texture.image_view.0),
+                    image: vk::Image::from_raw(texture.image.0.get()),
+                    view: vk::ImageView::from_raw(texture.image_view.0.get()),
                 })
                 .collect::<Vec<_>>()
         };

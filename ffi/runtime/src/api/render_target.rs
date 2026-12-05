@@ -17,10 +17,12 @@ use crate::vocab::{NativeId, NativePointer, WebObject};
 #[ffi::constant]
 pub const TEXTURE_RING_MAX_DEPTH: u32 = 8;
 
-/// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
+/// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. It
+/// is never `VK_NULL_HANDLE` (0), which names none where a handle is
+/// optional.
 #[ffi::newtype]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct VulkanNonDispatchableHandle(pub u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VulkanNonDispatchableHandle(pub NativeId<u64>);
 
 /// A size in physical pixels.
 #[ffi::record]

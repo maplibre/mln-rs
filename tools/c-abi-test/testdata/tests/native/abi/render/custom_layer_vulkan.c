@@ -239,9 +239,7 @@ static void the_callbacks_get_the_frame_s_vulkan_commands(void) {
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&host.prerenders));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, host.prerender_backend);
   TEST_ASSERT_NOT_NULL(host.prerender_command_buffer);
-  TEST_ASSERT_NOT_EQUAL_UINT64(
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL, host.pass.render_pass
-  );
+  TEST_ASSERT_NOT_EQUAL_UINT64(0, host.pass.render_pass);
   TEST_ASSERT_EQUAL_UINT32(0, host.pass.subpass);
   TEST_ASSERT_EQUAL_UINT32(VK_SAMPLE_COUNT_1_BIT, host.pass.sample_count);
   TEST_ASSERT_NOT_EQUAL_UINT32(VK_FORMAT_UNDEFINED, host.pass.color_format);

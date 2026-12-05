@@ -34,10 +34,10 @@ use crate::generated::types::{
     mln_ohos_window_target, mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target,
     mln_open_gl_context_descriptor, mln_open_gl_context_provider_flags, mln_open_gl_surface_target, mln_physical_size,
     mln_render_backend_flags, mln_render_target, mln_status, mln_vulkan_borrowed_texture,
-    mln_vulkan_borrowed_textures_target, mln_vulkan_surface_target, mln_wayland_surface_target, mln_web_canvas_target,
-    mln_web_gl_borrowed_texture, mln_web_gl_borrowed_textures_target, mln_web_gl_context_descriptor,
-    mln_web_gpu_borrowed_texture, mln_web_gpu_borrowed_textures_target, mln_wgl_context_descriptor,
-    mln_win32_window_target, mln_xlib_window_target,
+    mln_vulkan_borrowed_textures_target, mln_vulkan_non_dispatchable_handle, mln_vulkan_surface_target,
+    mln_wayland_surface_target, mln_web_canvas_target, mln_web_gl_borrowed_texture,
+    mln_web_gl_borrowed_textures_target, mln_web_gl_context_descriptor, mln_web_gpu_borrowed_texture,
+    mln_web_gpu_borrowed_textures_target, mln_wgl_context_descriptor, mln_win32_window_target, mln_xlib_window_target,
 };
 use crate::{abi, buffer};
 
@@ -134,7 +134,8 @@ pub(crate) unsafe fn read_render_target(target: *const mln_render_target) -> Res
         MLN_RENDER_TARGET_KIND_VULKAN_SURFACE => {
             // SAFETY: `kind` names the member of `data` that the caller initialized.
             let data = unsafe { target.data.vulkan_surface };
-            Ok(RenderTarget::VulkanSurface(decode_vulkan_surface_target(data)))
+            let data = decode_vulkan_surface_target(data)?;
+            Ok(RenderTarget::VulkanSurface(data))
         }
         MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE => {
             // SAFETY: `kind` names the member of `data` that the caller initialized.
@@ -287,11 +288,9 @@ fn decode_ohos_window_target(value: mln_ohos_window_target) -> Result<OhosWindow
 }
 
 /// Decodes a caller's `mln_vulkan_surface_target`.
-fn decode_vulkan_surface_target(value: mln_vulkan_surface_target) -> VulkanSurfaceTarget {
-    VulkanSurfaceTarget {
-        logical_size: decode_logical_size(value.logical_size),
-        surface: VulkanNonDispatchableHandle(value.surface),
-    }
+fn decode_vulkan_surface_target(value: mln_vulkan_surface_target) -> Result<VulkanSurfaceTarget, Error> {
+    let surface = decode_vulkan_non_dispatchable_handle(value.surface, "mln_vulkan_surface_target.surface")?;
+    Ok(VulkanSurfaceTarget { logical_size: decode_logical_size(value.logical_size), surface })
 }
 
 /// Decodes a caller's `mln_open_gl_surface_target`.
@@ -371,7 +370,7 @@ unsafe fn decode_vulkan_borrowed_textures_target(
         }?;
         let mut list = Vec::with_capacity(items.len());
         for item in items {
-            let item = decode_vulkan_borrowed_texture(*item);
+            let item = decode_vulkan_borrowed_texture(*item)?;
             list.push(item);
         }
         list
@@ -391,7 +390,7 @@ unsafe fn decode_vulkan_borrowed_textures_target(
         }?;
         let mut list = Vec::with_capacity(items.len());
         for item in items {
-            let item = decode_vulkan_borrowed_texture(*item);
+            let item = decode_vulkan_borrowed_texture(*item)?;
             list.push(item);
         }
         list
@@ -688,6 +687,14 @@ fn decode_logical_size(value: mln_logical_size) -> LogicalSize {
     LogicalSize { width: value.width, height: value.height }
 }
 
+/// Decodes a caller's `mln_vulkan_non_dispatchable_handle`, which names an object.
+fn decode_vulkan_non_dispatchable_handle(
+    value: mln_vulkan_non_dispatchable_handle,
+    name: &str,
+) -> Result<VulkanNonDispatchableHandle, Error> {
+    abi::native_id(value, name).map(VulkanNonDispatchableHandle)
+}
+
 /// Decodes a caller's `mln_metal_borrowed_texture`.
 fn decode_metal_borrowed_texture(value: mln_metal_borrowed_texture) -> Result<MetalBorrowedTexture, Error> {
     let texture = abi::native_pointer(value.texture, "mln_metal_borrowed_texture.texture")?;
@@ -695,11 +702,10 @@ fn decode_metal_borrowed_texture(value: mln_metal_borrowed_texture) -> Result<Me
 }
 
 /// Decodes a caller's `mln_vulkan_borrowed_texture`.
-fn decode_vulkan_borrowed_texture(value: mln_vulkan_borrowed_texture) -> VulkanBorrowedTexture {
-    VulkanBorrowedTexture {
-        image: VulkanNonDispatchableHandle(value.image),
-        image_view: VulkanNonDispatchableHandle(value.image_view),
-    }
+fn decode_vulkan_borrowed_texture(value: mln_vulkan_borrowed_texture) -> Result<VulkanBorrowedTexture, Error> {
+    let image = decode_vulkan_non_dispatchable_handle(value.image, "mln_vulkan_borrowed_texture.image")?;
+    let image_view = decode_vulkan_non_dispatchable_handle(value.image_view, "mln_vulkan_borrowed_texture.image_view")?;
+    Ok(VulkanBorrowedTexture { image, image_view })
 }
 
 /// Decodes a caller's `mln_open_gl_borrowed_texture`.

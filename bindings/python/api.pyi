@@ -5083,7 +5083,9 @@ __all__ = [
 ]
 
 VulkanNonDispatchableHandle = NewType("VulkanNonDispatchableHandle", int)
-"""A Vulkan non-dispatchable handle, such as a ``VkImage``, as an integer."""
+"""A Vulkan non-dispatchable handle, such as a ``VkImage``, as an integer. It is
+never ``VK_NULL_HANDLE`` (0), which names none where a handle is optional.
+"""
 
 @dataclass(frozen=True, slots=True)
 class PhysicalSize:

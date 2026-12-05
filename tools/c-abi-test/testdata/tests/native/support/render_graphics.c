@@ -434,7 +434,7 @@ static bool describe_surface(
     return false;
   }
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN) && defined(__APPLE__)
-  if (info.vulkan_surface != MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL) {
+  if (info.vulkan_surface != 0) {
     out->kind = MLN_RENDER_TARGET_KIND_VULKAN_SURFACE;
     out->data.vulkan_surface = (mln_vulkan_surface_target){
       .logical_size = logical_size, .surface = info.vulkan_surface

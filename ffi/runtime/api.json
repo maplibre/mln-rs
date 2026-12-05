@@ -7395,11 +7395,11 @@
         "name": "mln_vulkan_non_dispatchable_handle"
       },
       "doc": {
-        "summary": "A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer."
+        "summary": "A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. It is never `VK_NULL_HANDLE` (0), which names none where a handle is optional."
       },
       "kind": "newtype",
       "inner": {
-        "prim": "u64"
+        "native_id": "u64"
       }
     },
     {

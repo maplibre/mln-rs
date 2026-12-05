@@ -707,7 +707,8 @@ pub struct mln_style_transition_options {
  right after the call. Handles given by the library stay valid until their
  owner is released or the callback returns; don't release them.*/
 pub type mln_web_object = u32;
-/// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
+/** A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. It is
+ never `VK_NULL_HANDLE` (0), which names none where a handle is optional.*/
 pub type mln_vulkan_non_dispatchable_handle = u64;
 pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
 pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;

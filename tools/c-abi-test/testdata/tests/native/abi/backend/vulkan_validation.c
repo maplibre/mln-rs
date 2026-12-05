@@ -19,14 +19,13 @@ MLN_TEST_BORROWED_EDITS(vulkan_borrowed_textures, vulkan)
 
 static void ring_without_image(void* call) {
   mln_test_target_call* edited = call;
-  edited->textures.vulkan[0].image = MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL;
+  edited->textures.vulkan[0].image = 0;
   edited->descriptor.target.data.vulkan_borrowed_textures.textures =
     edited->textures.vulkan;
 }
 static void ring_without_image_view(void* call) {
   mln_test_target_call* edited = call;
-  edited->textures.vulkan[0].image_view =
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL;
+  edited->textures.vulkan[0].image_view = 0;
   edited->descriptor.target.data.vulkan_borrowed_textures.textures =
     edited->textures.vulkan;
 }
@@ -45,7 +44,7 @@ static void ring_with_unknown_owner(void* call) {
 }
 static void surface_without_surface(void* call) {
   ((mln_test_target_call*)call)->descriptor.target.data.vulkan_surface.surface =
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL;
+    0;
 }
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN)
 // A replacement that names two images for a session's ring of one.
@@ -101,9 +100,9 @@ static void vulkan_attach_rejects_malformed_calls(void) {
   static const mln_test_validation_case ring_rows[] = {
     MLN_TEST_BORROWED_CASES(vulkan_borrowed_textures),
     {"null image", ring_without_image, MLN_STATUS_INVALID_ARGUMENT,
-     "image and an image view"},
+     "image must not be null"},
     {"null image view", ring_without_image_view, MLN_STATUS_INVALID_ARGUMENT,
-     "image and an image view"},
+     "image_view must not be null"},
     {"zero format", ring_without_format, MLN_STATUS_INVALID_ARGUMENT,
      "format and final_layout"},
     {"zero final layout", ring_without_final_layout,

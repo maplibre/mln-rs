@@ -66,7 +66,7 @@ TARGET_NULL_EDIT(open_gl_surface, surface)
 
 static void vulkan_surface_without_surface(void* call) {
   ((mln_test_target_call*)call)->descriptor.target.data.vulkan_surface.surface =
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL;
+    0;
 }
 
 static void xlib_window_without_window(void* call) {

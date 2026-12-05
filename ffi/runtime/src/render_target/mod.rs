@@ -19,8 +19,7 @@ use crate::api::map::LogicalExtent;
 use crate::api::render_target::{
     D3d12BorrowedTexturesTarget, ExportedRingTarget, GpuExportKind, GpuExportKinds, GpuSyncKinds,
     MetalBorrowedTexturesTarget, OpenGlBorrowedTexturesTarget, PhysicalSize, RenderTarget, TEXTURE_RING_MAX_DEPTH,
-    VulkanBorrowedTexture, VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget,
-    WebGpuBorrowedTexturesTarget,
+    VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget, WebGpuBorrowedTexturesTarget,
 };
 
 /// `GL_TEXTURE_2D`, the only target of a ring's OpenGL textures.
@@ -111,9 +110,6 @@ impl RenderTarget {
             return Err(Error::invalid_argument(format!("{name}'s logical_size dimensions must be positive")));
         }
         match self {
-            Self::VulkanSurface(target) if target.surface.0 == 0 => {
-                Err(Error::invalid_argument(format!("{name}'s surface must not be null")))
-            }
             Self::MetalBorrowedTextures(ring) => metal_ring(ring, &name),
             Self::VulkanBorrowedTextures(ring) => vulkan_ring(ring, &name),
             Self::OpenGlBorrowedTextures(ring) => open_gl_ring(ring, &name),
@@ -214,16 +210,9 @@ fn metal_ring(ring: &MetalBorrowedTexturesTarget, name: &str) -> Result<(), Erro
 fn vulkan_ring(ring: &VulkanBorrowedTexturesTarget, name: &str) -> Result<(), Error> {
     let size = (ring.physical_width, ring.physical_height);
     self::ring(&ring.textures, &ring.depth_textures, size, name, |texture| texture.image)?;
-    let named = |texture: &VulkanBorrowedTexture| texture.image.0 != 0 && texture.image_view.0 != 0;
-    if !ring.textures.iter().all(named) {
-        return Err(Error::invalid_argument(format!("{name}'s textures need an image and an image view")));
-    }
     let leaves = |layout: u32| layout != 0 && layout != VK_IMAGE_LAYOUT_PREINITIALIZED;
     if ring.format == 0 || !leaves(ring.final_layout) {
         return Err(Error::invalid_argument(format!("{name} needs a format and final_layout")));
-    }
-    if !ring.depth_textures.iter().all(named) {
-        return Err(Error::invalid_argument(format!("{name}'s depth textures need an image and an image view")));
     }
     if !ring.depth_textures.is_empty() && (ring.depth_format == 0 || !leaves(ring.depth_final_layout)) {
         return Err(Error::invalid_argument(format!("{name} needs a depth_format and depth_final_layout")));
@@ -300,16 +289,17 @@ fn canvas_format(target: &WebCanvasTarget, name: &str) -> Result<Option<CanvasFo
 mod tests {
     use super::*;
     use crate::api::render_target::{
-        DmaBufFormat, OffscreenTarget, VulkanImageOwner, VulkanNonDispatchableHandle, VulkanSurfaceTarget,
+        DmaBufFormat, OffscreenTarget, VulkanBorrowedTexture, VulkanImageOwner, VulkanNonDispatchableHandle,
     };
 
     const SIZE: Size = Size::new(8, 8);
 
+    fn handle(raw: u64) -> VulkanNonDispatchableHandle {
+        VulkanNonDispatchableHandle(crate::vocab::NativeId::new(raw).expect("a test's handle is nonzero"))
+    }
+
     fn vulkan_texture(image: u64, image_view: u64) -> VulkanBorrowedTexture {
-        VulkanBorrowedTexture {
-            image: VulkanNonDispatchableHandle(image),
-            image_view: VulkanNonDispatchableHandle(image_view),
-        }
+        VulkanBorrowedTexture { image: handle(image), image_view: handle(image_view) }
     }
 
     fn vulkan_ring(textures: Vec<VulkanBorrowedTexture>) -> VulkanBorrowedTexturesTarget {
@@ -347,18 +337,10 @@ mod tests {
                 RenderTarget::Offscreen(OffscreenTarget { logical_size: Size::new(0, 8) }),
                 Some("logical_size dimensions must be positive"),
             ),
-            (
-                RenderTarget::VulkanSurface(VulkanSurfaceTarget {
-                    logical_size: SIZE,
-                    surface: VulkanNonDispatchableHandle(0),
-                }),
-                Some("surface must not be null"),
-            ),
             (ring(vec![vulkan_texture(1, 2)]), None),
             (ring(Vec::new()), Some("at least one texture")),
             (ring(deep), Some("more textures than a ring holds (8)")),
             (ring(vec![vulkan_texture(1, 2), vulkan_texture(1, 3)]), Some("distinct textures")),
-            (ring(vec![vulkan_texture(1, 0)]), Some("an image and an image view")),
             (
                 RenderTarget::VulkanBorrowedTextures(VulkanBorrowedTexturesTarget {
                     final_layout: VK_IMAGE_LAYOUT_PREINITIALIZED,

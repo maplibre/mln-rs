@@ -25,7 +25,10 @@ extern "C" {
 /** The most textures that a borrowed or exported ring holds. */
 #define MLN_TEXTURE_RING_MAX_DEPTH 8u
 
-/** A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. */
+/**
+ * A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer. It is
+ * never `VK_NULL_HANDLE` (0), which names none where a handle is optional.
+ */
 typedef uint64_t mln_vulkan_non_dispatchable_handle;
 
 /** A size in physical pixels. */
@@ -1022,12 +1025,6 @@ mln_supported_render_backends(void) MLN_NOEXCEPT;
  */
 MLN_API mln_open_gl_context_provider_flags
 mln_open_gl_supported_context_providers(void) MLN_NOEXCEPT;
-
-// The declarations that follow are handwritten, in
-// ffi/c/handwritten/render_target.h, until the binding model holds them.
-
-/** The null Vulkan non-dispatchable handle. */
-#define MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL UINT64_C(0)
 
 #ifdef __cplusplus
 }

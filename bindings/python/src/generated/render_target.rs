@@ -14,7 +14,7 @@ pub(crate) fn decode_vulkan_non_dispatchable_handle(
     value: &Bound<'_, PyAny>,
     name: Name<'_>,
 ) -> PyResult<api::render_target::VulkanNonDispatchableHandle> {
-    runtime::value::extract(value, name).map(api::render_target::VulkanNonDispatchableHandle)
+    runtime::value::native_id(value, name).map(api::render_target::VulkanNonDispatchableHandle)
 }
 
 /// The class `mln.render_target.PhysicalSize`.
