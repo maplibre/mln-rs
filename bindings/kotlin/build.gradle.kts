@@ -1,3 +1,12 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTargetWithHostTests
+import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeHostTest
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
+import org.jetbrains.kotlin.konan.target.Family
+import org.jetbrains.kotlin.konan.target.HostManager
+import org.jetbrains.kotlin.konan.target.KonanTarget
 import org.maplibre.mln.gradle.GenerateBindingTask
 import org.maplibre.mln.gradle.LibraryArgument
 import java.time.Duration
@@ -20,11 +29,24 @@ val generateMapLibreKotlin =
 mapLibreBinding {
     generated.set(generateMapLibreKotlin.flatMap { it.outputDir })
     header.set(generateMapLibreKotlin.flatMap { it.outputDir.file("jextract/maplibre_native.h") })
+    definition.set(generateMapLibreKotlin.flatMap { it.outputDir.file("nativeInterop/maplibre_native.def") })
     includeDirs.from(repositoryDir.dir("ffi/c/include"))
     runtime.set(layout.projectDirectory.dir("src"))
 }
 
 kotlin {
+    // The desktops' tests, which start processes of their own, as an iPhone's can't.
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("native") {
+                group("desktop") {
+                    withLinux()
+                    withMacos()
+                }
+            }
+        }
+    }
     sourceSets {
         commonTest.dependencies {
             implementation(kotlin("test"))
@@ -33,11 +55,15 @@ kotlin {
     }
 }
 
+// Cargo's target directory, whose dev profile's C library the tests use.
+val cargoTarget: Provider<String> =
+    providers.environmentVariable("CARGO_TARGET_DIR").orElse(repositoryDir.dir("target").asFile.path)
+
 // The library that the JVM's tests load: the C library of Cargo's dev profile, which
 // `mise run kotlin:test` builds, unless -Pmaplibre.mln.library names another.
 val library: Provider<String> =
     providers.gradleProperty("maplibre.mln.library").orElse(
-        providers.environmentVariable("CARGO_TARGET_DIR").orElse(repositoryDir.dir("target").asFile.path).map { target ->
+        cargoTarget.map { target ->
             val os = System.getProperty("os.name").lowercase()
             val name =
                 when {
@@ -49,9 +75,68 @@ val library: Provider<String> =
         },
     )
 
+// Rust's name of each Kotlin/Native target, whose C library Cargo builds into its own
+// directory unless the target is the host's.
+val rustTargets: kotlin.collections.Map<KonanTarget, String> =
+    mapOf(
+        KonanTarget.LINUX_X64 to "x86_64-unknown-linux-gnu",
+        KonanTarget.LINUX_ARM64 to "aarch64-unknown-linux-gnu",
+        KonanTarget.MACOS_ARM64 to "aarch64-apple-darwin",
+        KonanTarget.IOS_ARM64 to "aarch64-apple-ios",
+        KonanTarget.IOS_SIMULATOR_ARM64 to "aarch64-apple-ios-sim",
+    )
+
+kotlin {
+    targets.withType<KotlinNativeTarget>().configureEach {
+        val target = konanTarget
+        val profile =
+            cargoTarget.map { dir ->
+                val triple = if (target == HostManager.host) "" else "${rustTargets.getValue(target)}/"
+                File(dir).resolve("${triple}debug")
+            }
+        // A desktop's programs link the shared C library, as the other bindings' do: on Linux,
+        // Kotlin/Native links against its own older glibc, which the library's C and C++
+        // dependencies, built for the host's, outgrow, so the system's loader resolves them.
+        // An iPhone's link the static library, with what the cinterop definition adds for it.
+        binaries.configureEach {
+            val dir = profile.get()
+            when (target.family) {
+                Family.LINUX -> linkerOpts(dir.resolve("libmaplibre_native_c.so").path, "--allow-shlib-undefined")
+                Family.OSX -> linkerOpts(dir.resolve("libmaplibre_native_c.dylib").path)
+                else -> linkerOpts(dir.resolve("libmaplibre_native_c.a").path)
+            }
+        }
+    }
+}
+
 tasks.named<Test>("jvmTest") {
     // A test that hangs fails the run rather than holding it.
     timeout.set(Duration.ofMinutes(10))
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     jvmArgumentProviders.add(LibraryArgument(library))
+}
+
+// The program that the native tests start to exit with the library live: ExitProbe.kt's `main`.
+// Only the host's target runs its tests, so only it links the program.
+kotlin {
+    targets.withType<KotlinNativeTargetWithHostTests>().matching { it.konanTarget == HostManager.host }.configureEach {
+        binaries.executable("exitProbe", listOf(NativeBuildType.DEBUG)) {
+            compilation = compilations.getByName("test")
+            entryPoint = "org.maplibre.mln.main"
+        }
+        val probe = binaries.getExecutable("exitProbe", NativeBuildType.DEBUG)
+        tasks.named<KotlinNativeHostTest>("${name}Test") {
+            dependsOn(probe.linkTaskProvider)
+            environment("MLN_KOTLIN_EXIT_PROBE", probe.outputFile.absolutePath)
+        }
+    }
+}
+
+// The simulator that `mise run kotlin:ios-test` runs the tests on, which devices-cli starts for
+// this checkout, in place of one that the test task would boot.
+providers.gradleProperty("maplibre.mln.simulator").orNull?.let { simulator ->
+    tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+        device.set(simulator)
+        standalone.set(false)
+    }
 }

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Run the Kotlin binding's tests (bindings/kotlin/src/commonTest) on this checkout's iPhone simulator, with mise -E target-apple"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#USAGE arg "[args]..." var=#true help="Arguments to Gradle's iosSimulatorArm64Test, such as `--tests '*StreamTest*'`"
+# Builds the C library of Cargo's dev profile for the simulator, which the
+# tests link statically, and runs them on the simulator that devices-cli
+# starts for this checkout.
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cargo build -q --locked -p mln-rs-c --target aarch64-apple-ios-sim
+device=$(devices-cli get ios)
+cd bindings/kotlin
+ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt'
+gradle :iosSimulatorArm64Test -Pmaplibre.mln.simulator="$device" "$@"

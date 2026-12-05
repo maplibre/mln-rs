@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Build the Kotlin binding for the JVM against this checkout's C library, with Gradle's arguments"
+#MISE description="Build the Kotlin binding for the JVM and Kotlin/Native against this checkout's C library, with Gradle's arguments"
 #MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
 #USAGE arg "[args]..." var=#true help="Arguments to Gradle, such as `--info`"
-# The build generates the binding's Kotlin with tools/binding-gen and its
-# JVM's Java bindings of the C headers with jextract (bindings/kotlin/README.md),
-# and its warnings are errors. The tests load the C library of Cargo's dev
-# profile, which this builds first.
+# The build generates the binding's Kotlin with tools/binding-gen, its JVM's
+# Java bindings of the C headers with jextract and Kotlin/Native's with
+# cinterop (bindings/kotlin/README.md), and its warnings are errors. The tests
+# use the C library of Cargo's dev profile, which this builds first.
 set -euo pipefail
 eval "set -- ${usage_args:-}"
 cargo build -q --locked -p mln-rs-c

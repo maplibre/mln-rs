@@ -1,5 +1,7 @@
 package org.maplibre.mln
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -24,11 +26,12 @@ internal object IgnoredCompletion : Completion<Any?> {
 /** A completion that resumes [continuation] once, which its cancellation leaves alone. */
 private class ContinuationCompletion<T>(
     private val continuation: CancellableContinuation<T>,
-) : Completion<T> {
+) : SynchronizedObject(),
+    Completion<T> {
     private var ended = false
 
     private fun end(): Boolean =
-        locked(this) {
+        synchronized(this) {
             val first = !ended
             ended = true
             first

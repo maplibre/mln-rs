@@ -116,11 +116,6 @@ internal object Objects {
     fun find(raw: Long): Any? = owned[raw]?.get()
 }
 
-internal actual inline fun <T> locked(
-    lock: Any,
-    block: () -> T,
-): T = synchronized(lock, block)
-
 internal actual fun reportCallbackFailure(error: Throwable) {
     System
         .getLogger("org.maplibre.mln")

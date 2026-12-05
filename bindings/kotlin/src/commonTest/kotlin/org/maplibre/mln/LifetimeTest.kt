@@ -2,15 +2,13 @@ package org.maplibre.mln
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** An object lives until its owner closes it or drops it, and the JVM can exit while any do. */
+/** An object lives until its owner closes it or drops it, and the process can exit while any do. */
 class LifetimeTest {
     // runBlocking, not runTest, whose scheduler can keep the last value that it resumed with.
     @Test
@@ -21,7 +19,7 @@ class LifetimeTest {
         // finds the dropped map and the binding disposes it, which finishes in the background.
         var released = false
         for (attempt in 1..1000) {
-            System.gc()
+            collectGarbage()
             released =
                 try {
                     runBlocking { runtime.release() }
@@ -45,30 +43,19 @@ class LifetimeTest {
         }
 
     @Test
-    fun theJvmExitsWithTheLibraryLive() {
-        val java = File(System.getProperty("java.home"), "bin/java").path
-        val library = System.getProperty("maplibre.mln.library").orEmpty()
+    fun theProcessExitsWithTheLibraryLive() {
         for (name in exits.keys) {
-            val cache = Files.createTempFile("mln-kotlin-exit", ".db").toFile()
+            val cache = temporaryFile("not a database".repeat(100))
             try {
-                cache.writeText("not a database".repeat(100))
-                val process =
-                    ProcessBuilder(
-                        java,
-                        "--enable-native-access=ALL-UNNAMED",
-                        "-Dmaplibre.mln.library=$library",
-                        "-cp",
-                        System.getProperty("java.class.path"),
-                        "org.maplibre.mln.ExitProbeKt",
-                        name,
-                        cache.path,
-                    ).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                        .start()
-                val errors = process.errorStream.bufferedReader().readText()
-                assertEquals(0, process.waitFor(), "$name: $errors")
+                val (status, errors) =
+                    runExitProbe(name, cache) ?: run {
+                        println("Skipped: this platform starts no process of its own.")
+                        return
+                    }
+                assertEquals(0, status, "$name: $errors")
                 assertFalse(errors.contains("Exception"), "$name: $errors")
             } finally {
-                cache.delete()
+                deleteFile(cache)
             }
         }
     }

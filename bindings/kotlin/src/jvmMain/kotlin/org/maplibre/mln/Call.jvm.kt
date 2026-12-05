@@ -213,11 +213,6 @@ private class PendingCall<T>(
     }
 }
 
-/** A user data that learns of the library's release of it. */
-internal interface Released {
-    fun released()
-}
-
 /**
  * The binding's objects that the library holds as user data, by the ids that it holds as their
  * pointers, and the C callbacks that find them.
@@ -325,12 +320,6 @@ internal fun completionItems(result: MemorySegment): List<MemorySegment> {
 internal fun completionBytes(result: MemorySegment): ByteArray =
     readBytes(mln_completion_result.value(result), mln_completion_result.value_count(result))
 
-/** The error of a value that the library gave and the binding doesn't know. */
-internal fun unknownValue(
-    type: String,
-    raw: Long,
-): FailedException = FailedException("The library gave a $type of a value that the binding doesn't know, $raw.")
-
 /** Hands the item that [build] makes to the stream sink of [userData], on a library thread. */
 internal inline fun <T> deliver(
     userData: MemorySegment,
@@ -387,6 +376,3 @@ internal inline fun <reified T : Any> callVoid(
         reportCallbackFailure(error)
     }
 }
-
-/** The status of a failure, which a callback that throws answers. */
-internal val FAILED: Int = statusOf(ErrorKind.FAILED)

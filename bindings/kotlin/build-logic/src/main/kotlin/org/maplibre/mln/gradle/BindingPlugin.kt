@@ -15,6 +15,7 @@ import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 
 /** Where a project of the binding finds its generated code. */
 public abstract class BindingExtension {
@@ -27,6 +28,9 @@ public abstract class BindingExtension {
     /** The header whose declarations jextract binds for the JVM. */
     public abstract val header: RegularFileProperty
 
+    /** The cinterop definition of the C library that Kotlin/Native binds. */
+    public abstract val definition: RegularFileProperty
+
     /** The directories that the header's includes resolve in. */
     public abstract val includeDirs: ConfigurableFileCollection
 
@@ -36,8 +40,8 @@ public abstract class BindingExtension {
 
 /**
  * The build of a project of the Kotlin binding: Kotlin Multiplatform over the handwritten runtime
- * and the generated code, with the JVM's Java bindings of the C headers, a public API that names
- * every visibility, and warnings as errors.
+ * and the generated code, with the JVM's Java bindings of the C headers and Kotlin/Native's
+ * cinterop of them, a public API that names every visibility, and warnings as errors.
  */
 public class BindingPlugin : Plugin<Project> {
     override fun apply(project: Project) {
@@ -72,18 +76,43 @@ public class BindingPlugin : Plugin<Project> {
             jvm {
                 compilerOptions { jvmTarget.set(JvmTarget.fromTarget(java)) }
             }
+            // Kotlin/Native's targets: those whose tests run on desktops, and Apple's phones.
+            linuxX64()
+            linuxArm64()
+            macosArm64()
+            iosArm64()
+            iosSimulatorArm64()
+            targets.withType<KotlinNativeTarget>().configureEach {
+                compilations.getByName("main").cinterops.create("maplibre") {
+                    definitionFile.set(binding.definition)
+                    includeDirs(binding.includeDirs)
+                }
+            }
             sourceSets.getByName("commonMain") {
                 kotlin.srcDir(binding.runtime.dir("commonMain/kotlin"))
                 kotlin.srcDir(binding.generated.dir("commonMain"))
                 dependencies {
                     api(libs.findLibrary("kotlinx-coroutines-core").get())
                     api(libs.findLibrary("kotlinx-serialization-json").get())
+                    implementation(libs.findLibrary("kotlinx-atomicfu").get())
                 }
             }
             sourceSets.getByName("jvmMain") {
                 kotlin.srcDir(binding.runtime.dir("jvmMain/kotlin"))
                 kotlin.srcDir(binding.generated.dir("jvmMain"))
                 dependencies { implementation(project.files(compileJextract)) }
+            }
+            // The default hierarchy makes nativeMain once the targets are known.
+            sourceSets.matching { it.name == "nativeMain" }.configureEach {
+                kotlin.srcDir(binding.runtime.dir("nativeMain/kotlin"))
+                kotlin.srcDir(binding.generated.dir("nativeMain"))
+            }
+            // Kotlin/Native's source sets: every one but the common and the JVM's.
+            sourceSets.matching { !it.name.startsWith("common") && !it.name.startsWith("jvm") }.configureEach {
+                // cinterop's API, and the native runtime's cleaners, weak references and GC.
+                languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+                languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
+                languageSettings.optIn("kotlin.native.runtime.NativeRuntimeApi")
             }
         }
         project.tasks.withType<Test>().configureEach {

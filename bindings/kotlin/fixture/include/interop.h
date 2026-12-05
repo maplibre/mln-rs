@@ -2,8 +2,8 @@
 #define MLN_KOTLIN_FIXTURE_H
 
 /*
- * The declarations that jextract binds for binding-gen's fixture binding: the
- * headers of its fixture surface, in place of the C library's.
+ * The declarations that jextract and cinterop bind for binding-gen's fixture
+ * binding: the headers of its fixture surface, in place of the C library's.
  */
 #include "fixture.h"
 

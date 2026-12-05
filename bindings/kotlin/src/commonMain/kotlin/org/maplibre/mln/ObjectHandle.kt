@@ -20,15 +20,3 @@ internal expect class ObjectHandle {
      */
     fun retire(): Boolean
 }
-
-/** Runs [block] holding [lock]'s monitor, which no other thread holds meanwhile. */
-internal expect inline fun <T> locked(
-    lock: Any,
-    block: () -> T,
-): T
-
-/**
- * Reports [error], which a callback of the caller's threw on a library thread, where nothing
- * else can catch it.
- */
-internal expect fun reportCallbackFailure(error: Throwable)

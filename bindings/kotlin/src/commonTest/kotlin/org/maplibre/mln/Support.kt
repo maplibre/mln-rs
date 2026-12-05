@@ -1,5 +1,7 @@
 package org.maplibre.mln
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
@@ -69,4 +71,17 @@ fun PremultipliedRgba8Image.pixel(
 ): List<Int> {
     val start = y * stride.toInt() + x * 4
     return (start until start + 4).map { pixels[it].toInt() and 0xff }
+}
+
+/** The items that threads add, in the order that they add them. */
+class Recorder<T> : SynchronizedObject() {
+    private val added = mutableListOf<T>()
+
+    /** The items so far. */
+    val items: List<T> get() = synchronized(this) { added.toList() }
+
+    /** Adds [item], from any thread. */
+    fun add(item: T) {
+        synchronized(this) { added += item }
+    }
 }

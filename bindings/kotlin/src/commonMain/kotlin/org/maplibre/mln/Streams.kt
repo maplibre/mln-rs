@@ -1,5 +1,7 @@
 package org.maplibre.mln
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -72,7 +74,7 @@ internal class Revocation(
 
     /** Notes a new registration, whose generation it returns. */
     fun begin(): Long =
-        locked(generations) {
+        synchronized(lock) {
             val generation = (generations[id] ?: 0L) + 1
             generations[id] = generation
             generation
@@ -81,7 +83,7 @@ internal class Revocation(
     /** Revokes the registration of [generation], unless a later one replaced it. */
     fun end(generation: Long) {
         val latest =
-            locked(generations) {
+            synchronized(lock) {
                 val latest = generations[id] == generation
                 if (latest) generations.remove(id)
                 latest
@@ -97,9 +99,13 @@ internal class Revocation(
     }
 
     private companion object {
+        private val lock = SynchronizedObject()
         private val generations = HashMap<Pair<String, Any?>, Long>()
     }
 }
+
+/** Held while a flow registers its callback, so that its generation is its registration's. */
+private val registrations = SynchronizedObject()
 
 /**
  * A cold flow of a stream callback's calls, each an item: collecting it registers the callback
@@ -128,7 +134,7 @@ internal fun <T> eventStream(
             )
         val sink = StreamSink(channel, capacity, overflow, discard)
         val generation =
-            locked(StreamSink::class) {
+            synchronized(registrations) {
                 val generation = revocation?.begin()
                 register(sink)
                 generation
