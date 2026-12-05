@@ -372,7 +372,7 @@ impl Probe for OpenNowProbe {
         self.playing
     }
 
-    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) {
+    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
         self.elapsed_ms += dt_ms;
         if self.elapsed_ms >= 300.0 {
             self.elapsed_ms = 0.0;
@@ -382,7 +382,9 @@ impl Probe for OpenNowProbe {
                 self.day_index = (self.day_index + 1) % 7;
             }
             self.sync_clock(cx);
+            return true;
         }
+        false
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {

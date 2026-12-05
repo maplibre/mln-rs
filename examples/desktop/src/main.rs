@@ -74,7 +74,7 @@ const USAGE: &str = "  mln-desktop {OPTIONS}
                                         3g or offline
       --disable-cache                   Don't keep what the map loads in the cache
       -s[STYLE], --style=[STYLE]        Map stylesheet (catalog key, URL, or file)
-      --probe=[ID]                      Open directly on a showcase (e.g. your-location)
+      --probe=[ID]                      Open directly on a showcase (e.g. live-location)
       -c[file], --cache=[file]          Cache database file name
       -x[degrees], --lon=[degrees]      Longitude
       -y[degrees], --lat=[degrees]      Latitude

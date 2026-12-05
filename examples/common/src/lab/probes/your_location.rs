@@ -1,19 +1,25 @@
-//! Showcase: "Your location" (`mln-rs-location-puck`).
+//! Showcase: "Live location" (`mln-rs-location-puck`).
 //!
-//! A simulated walk across the Brooklyn Bridge into Lower Manhattan, plus
-//! quick jumps to 3D Alps terrain and the Date Line.
+//! Smooth per-frame simulated walk across the Brooklyn Bridge into Lower
+//! Manhattan, plus quick jumps to 3D Alps terrain and the Date Line. While
+//! following the puck, zoom and rotate gestures stay anchored on the camera
+//! center and panning unlocks Follow back to Free.
 
 use std::time::Duration;
 
 use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
+use mln_engine::map::{CameraChange, CameraChangeSource};
 use mln_location_puck::LAYER_TYPE;
 use mln_style::geo::LatLng;
 
 use crate::lab::{Control, ControlValue, HostState, LabEffect, Probe, ProbeCx, ProbeMeta, SegmentOption, TapEvent};
 
-const PUCK_LAYER: &str = "lab-your-location-puck";
-const ROUTE_SOURCE: &str = "lab-your-location-route";
-const ROUTE_LAYER: &str = "lab-your-location-route-line";
+const PUCK_LAYER: &str = "lab-live-location-puck";
+const ROUTE_SOURCE: &str = "lab-live-location-route";
+const ROUTE_LAYER: &str = "lab-live-location-route-line";
+
+/// One-shot recenter ease duration when switching into Follow or Heading mode.
+const RECENTER_EASE_MS: f64 = 280.0;
 
 /// Brooklyn Bridge pedestrian promenade waypoints into City Hall Park.
 const BROOKLYN_WALK: &[[f64; 2]] = &[
@@ -27,6 +33,11 @@ const BROOKLYN_WALK: &[[f64; 2]] = &[
     [-74.0056, 40.7128],
 ];
 
+/// Shortest signed angular difference `target - current` in `(-180, 180]`.
+fn shortest_angle_delta(current_deg: f64, target_deg: f64) -> f64 {
+    (target_deg - current_deg + 540.0).rem_euclid(360.0) - 180.0
+}
+
 pub(crate) struct YourLocationProbe {
     place: String,
     follow: String,
@@ -35,7 +46,8 @@ pub(crate) struct YourLocationProbe {
     position: [f64; 2],
     bearing: f64,
     walk_progress: f64,
-    elapsed_ms: f64,
+    /// Remaining ms of a one-shot Ease onto the puck before per-frame Jump tracking takes over.
+    recenter_ms: f64,
 }
 
 impl Default for YourLocationProbe {
@@ -49,12 +61,16 @@ impl Default for YourLocationProbe {
             position: start,
             bearing: 318.0,
             walk_progress: 0.0,
-            elapsed_ms: 0.0,
+            recenter_ms: 0.0,
         }
     }
 }
 
 impl YourLocationProbe {
+    fn is_following(&self) -> bool {
+        self.follow != "free"
+    }
+
     fn accuracy_m(&self) -> f64 {
         if self.signal == "weak" { 110.0 } else { 36.0 }
     }
@@ -124,20 +140,28 @@ impl YourLocationProbe {
         cx.add_layer_json(&self.puck_layer_json(), None);
     }
 
-    fn sync_puck(&self, cx: &mut ProbeCx<'_>) {
+    fn sync_puck_layer(&self, cx: &ProbeCx<'_>) {
         cx.set_layer_property(PUCK_LAYER, "puck-position", &serde_json::json!(self.position).to_string());
-        cx.set_layer_property(PUCK_LAYER, "puck-bearing", &format!("{:.1}", self.bearing));
-        if self.follow != "free"
-            && let Ok(center) = LatLng::new(self.position[1], self.position[0])
-        {
+        cx.set_layer_property(PUCK_LAYER, "puck-bearing", &format!("{:.2}", self.bearing));
+    }
+
+    fn sync_follow_camera(&self, cx: &mut ProbeCx<'_>, ease: bool) {
+        if !self.is_following() {
+            return;
+        }
+        if let Ok(center) = LatLng::new(self.position[1], self.position[0]) {
             cx.camera(CameraUpdate {
-                mode: CameraUpdateMode::Ease,
+                mode: if ease { CameraUpdateMode::Ease } else { CameraUpdateMode::Jump },
                 camera: CameraOptions {
                     center: Some(center),
                     bearing: (self.follow == "heading").then_some(self.bearing),
                     ..Default::default()
                 },
-                animation: AnimationOptions::new(Duration::from_millis(260)),
+                animation: if ease {
+                    AnimationOptions::new(Duration::from_millis(RECENTER_EASE_MS as u64))
+                } else {
+                    AnimationOptions::default()
+                },
                 phase: GesturePhase::None,
             });
         }
@@ -162,6 +186,7 @@ impl YourLocationProbe {
         };
         self.position = [lon, lat];
         self.bearing = bearing;
+        self.recenter_ms = 0.0;
         self.attach(cx);
         if let Ok(center) = LatLng::new(lat, lon) {
             cx.camera(CameraUpdate {
@@ -183,8 +208,8 @@ impl YourLocationProbe {
 impl Probe for YourLocationProbe {
     fn meta(&self) -> ProbeMeta {
         ProbeMeta {
-            id: "your-location",
-            title: "Your location",
+            id: "live-location",
+            title: "Live location",
             icon: "navigation",
             description: "Simulated walk across the Brooklyn Bridge or tap anywhere.",
             needs_tap: true,
@@ -193,6 +218,11 @@ impl Probe for YourLocationProbe {
     }
 
     fn controls(&self, _host: &HostState) -> Vec<Control> {
+        let hint = if self.is_following() {
+            "Simulated walk · Zoom stays centered · Pan to unlock"
+        } else {
+            "Simulated GPS walk · Tap map to move puck"
+        };
         vec![
             Control::play("play", "Walk route", "Pause walk", self.playing),
             Control::segmented(
@@ -221,11 +251,12 @@ impl Probe for YourLocationProbe {
                     SegmentOption::new("dateline", "Date Line"),
                 ],
             ),
-            Control::stat("source", "Simulated GPS walk · Tap map to move puck"),
+            Control::stat("source", hint),
         ]
     }
 
     fn activate(&mut self, cx: &mut ProbeCx<'_>) {
+        cx.emit(LabEffect::SetCenterAnchoredZoom(self.is_following()));
         self.jump_to_place(cx);
     }
 
@@ -237,11 +268,17 @@ impl Probe for YourLocationProbe {
         match (id, value) {
             ("play", ControlValue::Trigger | ControlValue::Bool(_)) => {
                 self.playing = !self.playing;
-                self.elapsed_ms = 0.0;
             }
             ("follow", ControlValue::String(v)) => {
                 self.follow = v;
-                self.sync_puck(cx);
+                let following = self.is_following();
+                cx.emit(LabEffect::SetCenterAnchoredZoom(following));
+                if following {
+                    self.recenter_ms = RECENTER_EASE_MS;
+                    self.sync_follow_camera(cx, true);
+                } else {
+                    self.recenter_ms = 0.0;
+                }
             }
             ("signal", ControlValue::String(v)) => {
                 self.signal = v;
@@ -267,46 +304,83 @@ impl Probe for YourLocationProbe {
             }
             self.position = next;
             self.playing = false;
-            self.sync_puck(cx);
+            self.sync_puck_layer(cx);
+            if self.is_following() {
+                self.recenter_ms = RECENTER_EASE_MS;
+                self.sync_follow_camera(cx, true);
+            }
         }
+    }
+
+    fn on_camera_change(&mut self, change: CameraChange, cx: &mut ProbeCx<'_>) -> bool {
+        if change.source != CameraChangeSource::Gesture {
+            return false;
+        }
+        if change.parts.pan && self.is_following() {
+            self.follow = "free".to_owned();
+            self.recenter_ms = 0.0;
+            cx.emit(LabEffect::SetCenterAnchoredZoom(false));
+            return true;
+        }
+        if change.parts.bearing && self.follow == "heading" {
+            self.follow = "follow".to_owned();
+            self.recenter_ms = 0.0;
+            return true;
+        }
+        false
     }
 
     fn needs_tick(&self) -> bool {
         self.playing
     }
 
-    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) {
-        self.elapsed_ms += dt_ms;
-        if self.elapsed_ms < 220.0 {
-            return;
+    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
+        let dt_s = (dt_ms / 1000.0).max(0.0);
+        if dt_s == 0.0 {
+            return false;
         }
-        let step = (self.elapsed_ms / 1000.0) * 0.25;
-        self.elapsed_ms = 0.0;
+        if self.recenter_ms > 0.0 {
+            self.recenter_ms = (self.recenter_ms - dt_ms).max(0.0);
+        }
 
         if self.place == "dateline" {
-            let mut lon = self.position[0] + 0.025;
+            let mut lon = self.position[0] + dt_s * 0.08;
             if lon > 180.0 {
                 lon -= 360.0;
             }
             self.position[0] = lon;
             self.bearing = 90.0;
-            self.sync_puck(cx);
-            return;
+        } else {
+            let segments = (BROOKLYN_WALK.len() - 1) as f64;
+            let prev_progress = self.walk_progress;
+            self.walk_progress = (self.walk_progress + dt_s * 0.22) % segments;
+            let idx = (self.walk_progress.floor() as usize).min(BROOKLYN_WALK.len() - 2);
+            let t = self.walk_progress - idx as f64;
+            let a = BROOKLYN_WALK[idx];
+            let b = BROOKLYN_WALK[idx + 1];
+            self.position = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let target_bearing = (b[0] - a[0]).atan2(b[1] - a[1]).to_degrees().rem_euclid(360.0);
+            if self.walk_progress < prev_progress {
+                // Loop wrapped back to start of bridge: snap heading cleanly.
+                self.bearing = target_bearing;
+            } else {
+                let blend = 1.0 - (-dt_s * 6.0).exp();
+                self.bearing =
+                    (self.bearing + shortest_angle_delta(self.bearing, target_bearing) * blend).rem_euclid(360.0);
+            }
         }
 
-        let segments = (BROOKLYN_WALK.len() - 1) as f64;
-        self.walk_progress = (self.walk_progress + step) % segments;
-        let idx = (self.walk_progress.floor() as usize).min(BROOKLYN_WALK.len() - 2);
-        let t = self.walk_progress - idx as f64;
-        let a = BROOKLYN_WALK[idx];
-        let b = BROOKLYN_WALK[idx + 1];
-        self.position = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        self.bearing = (b[0] - a[0]).atan2(b[1] - a[1]).to_degrees().rem_euclid(360.0);
-        self.sync_puck(cx);
+        self.sync_puck_layer(cx);
+        if self.recenter_ms <= 0.0 {
+            self.sync_follow_camera(cx, false);
+        }
+        false
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
         self.playing = false;
+        self.recenter_ms = 0.0;
+        cx.emit(LabEffect::SetCenterAnchoredZoom(false));
         cx.remove_layer(PUCK_LAYER);
         cx.remove_layer(ROUTE_LAYER);
         cx.remove_source(ROUTE_SOURCE);

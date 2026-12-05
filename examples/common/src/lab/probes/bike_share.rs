@@ -359,13 +359,14 @@ impl Probe for BikeShareProbe {
         self.playing
     }
 
-    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) {
+    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
         self.elapsed_ms += dt_ms;
         if self.elapsed_ms >= 1200.0 {
             self.elapsed_ms = 0.0;
             self.step = self.step.wrapping_add(1);
             cx.set_geojson(SOURCE_ID, &self.geojson());
         }
+        false
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {

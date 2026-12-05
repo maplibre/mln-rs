@@ -49,6 +49,7 @@ use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
 use mln_example_common::lab::{
     HostCapabilities, HostState, Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent,
+    gesture_options_for_follow,
 };
 use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -177,7 +178,11 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
     let map_size = logical_size(size, pixel_ratio);
     let options = MapOptions {
         map: mln_engine::map::MapOptions { size: map_size, pixel_ratio: pixel_ratio as f32, ..Default::default() },
-        event_mask: EventMask::NONE | EventType::MapStyleLoaded | EventType::MapIdle | EventType::MapSourceChanged,
+        event_mask: EventMask::NONE
+            | EventType::MapStyleLoaded
+            | EventType::MapIdle
+            | EventType::MapSourceChanged
+            | EventType::MapCameraWillChange,
         system_fonts: !args.no_system_fonts && benchmark.is_none(),
         ..MapOptions::default()
     };
@@ -266,6 +271,7 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         gestures: GestureRecognizer::new(map),
         gestures_animating: false,
         gestures_deadline: None,
+        center_anchored_zoom: false,
         last_pointer_primary: true,
         box_zoom: None,
         ui,
@@ -434,6 +440,8 @@ struct View {
     gestures_animating: bool,
     /// When the recognizer next needs a tick, outside the frames it asks for.
     gestures_deadline: Option<Instant>,
+    /// Keep wheel/pinch/tap zoom anchored at the padded camera center (Follow mode).
+    center_anchored_zoom: bool,
     /// Whether the most recent `PointerDown` was a primary click/touch (vs right-click).
     last_pointer_primary: bool,
     /// The box a box-zoom drag draws, which the controls show.
@@ -584,7 +592,7 @@ impl View {
                     self.load_style(style);
                 }
                 LabEffect::Camera(update) => {
-                    self.gestures.step_to(&update);
+                    log_failure(self.map.update_camera(*update));
                 }
                 LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
                     let animation = duration_ms
@@ -606,6 +614,10 @@ impl View {
                     self.free_bearing = on;
                     log_failure(self.map.set_viewport_options(free_bearing_options(on)));
                     self.sync_lab_host_state();
+                }
+                LabEffect::SetCenterAnchoredZoom(on) => {
+                    self.center_anchored_zoom = on;
+                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);
@@ -842,6 +854,14 @@ impl View {
                 self.read_style(true);
             }
             Message::Map(MapEvent::SourceChanged { .. }) => self.read_style(false),
+            Message::Map(MapEvent::CameraWillChange(change)) => {
+                let prev_rev = self.lab.revision();
+                let effects = self.lab.on_camera_change(change, &self.map);
+                self.run_lab_effects(effects);
+                if self.lab.revision() != prev_rev {
+                    self.ui_repaint_at = Some(Instant::now());
+                }
+            }
             Message::Map(MapEvent::Idle) => self.idle = true,
             Message::Map(_) => {}
             Message::Style { info, loaded } => {
@@ -861,9 +881,14 @@ impl View {
 
     /// Feeds one input to the gesture recognizer, answers its events, and
     /// draws the controls again when a box zoom's box moved.
-    fn gesture(&mut self, input: Input, at: Instant) {
+    fn gesture(&mut self, mut input: Input, at: Instant) {
         if let Input::PointerDown { drag_action, .. } = input {
             self.last_pointer_primary = drag_action != DragAction::Rotate;
+        }
+        if self.center_anchored_zoom
+            && let Input::Delta { anchor, .. } = &mut input
+        {
+            *anchor = None;
         }
         let ms = self.ms(at);
         self.gestures.handle(input, ms);

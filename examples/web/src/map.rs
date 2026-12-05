@@ -21,11 +21,12 @@ use mln_engine::camera::{
 };
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, Modes, PointerFlags, PointerKind};
-use mln_engine::map::MapEvent;
+use mln_engine::map::{CameraChange, CameraChangeSource, MapEvent};
 use mln_engine::query::RenderedQueryOptions;
 use mln_example_common::catalog::ProjectionOverride;
 use mln_example_common::lab::{
     ControlValue, HostCapabilities, HostState, Lab, LabEffect, LiveCamera, QueryHit, TapEvent,
+    gesture_options_for_follow,
 };
 use mln_example_common::style::{Terrain, add_terrain, set_projection};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
@@ -90,6 +91,8 @@ struct Reports {
     style_name: String,
     /// A query of the style's attributions and name is on its way.
     querying: bool,
+    /// Gesture-driven `CameraWillChange` events awaiting delivery to `Lab`.
+    gesture_changes: Vec<CameraChange>,
 }
 
 impl Reports {
@@ -99,6 +102,9 @@ impl Reports {
             match event {
                 MapEvent::LoadingFinished => self.loaded = true,
                 MapEvent::StyleLoaded => self.style_loaded = true,
+                MapEvent::CameraWillChange(change) if change.source == CameraChangeSource::Gesture => {
+                    self.gesture_changes.push(*change);
+                }
                 MapEvent::LoadingFailed(error) => {
                     web_sys::console::error_1(&JsValue::from_str(&format!("map failed to load: {error:?}")));
                 }
@@ -156,6 +162,8 @@ pub struct WebMap {
     pixel_ratio: f64,
     /// The page's pointer, wheel and key input, turned into camera moves.
     gestures: GestureRecognizer<Map>,
+    /// Keep wheel/pinch/tap zoom anchored at the padded camera center (Follow mode).
+    center_anchored_zoom: bool,
     /// The pointers that went down on the map and haven't lifted.
     pointers: Vec<u32>,
     /// Whether the most recent `pointer_down` was a primary click/touch (vs right-click).
@@ -247,7 +255,8 @@ impl WebMap {
                 .with(EventType::MapStyleLoaded)
                 .with(EventType::MapLoadingFinished)
                 .with(EventType::MapLoadingFailed)
-                .with(EventType::MapRenderFrameFinished),
+                .with(EventType::MapRenderFrameFinished)
+                .with(EventType::MapCameraWillChange),
             fallback_font_faces,
             local_ideographs,
             ..Default::default()
@@ -293,6 +302,7 @@ impl WebMap {
             size,
             pixel_ratio,
             gestures: GestureRecognizer::new(map),
+            center_anchored_zoom: false,
             pointers: Vec::new(),
             last_pointer_primary: true,
             notched: false,
@@ -496,6 +506,11 @@ impl WebMap {
         // on each rather than at its deadlines.
         self.gestures.tick(now);
         self.answer_events();
+        let gesture_changes = std::mem::take(&mut self.reports.lock().gesture_changes);
+        for change in gesture_changes {
+            let effects = self.lab.on_camera_change(change, &self.map);
+            self.run_lab_effects(effects);
+        }
         let live_cam = self.live_camera();
         self.lab.set_live_camera(live_cam);
         let completed_queries = std::mem::take(&mut *self.pending_queries.lock());
@@ -932,7 +947,7 @@ impl WebMap {
                     self.lab_effects.push(WebLabHostEffect::RestoreCatalogStyle);
                 }
                 LabEffect::Camera(update) => {
-                    self.gestures.step_to(&update);
+                    sent(self.map.update_camera(*update));
                 }
                 LabEffect::FitBounds { bounds, padding, mode, duration_ms } => {
                     let animation = duration_ms
@@ -951,6 +966,10 @@ impl WebMap {
                 LabEffect::SetFreeBearing(on) => {
                     self.set_globe_free_bearing(on);
                     self.lab_effects.push(WebLabHostEffect::FreeBearing { on });
+                }
+                LabEffect::SetCenterAnchoredZoom(on) => {
+                    self.center_anchored_zoom = on;
+                    let _ = self.gestures.set_options(gesture_options_for_follow(on));
                 }
                 LabEffect::SyncOpeningHoursClock(unix_seconds) => {
                     self.handles.set_opening_hours_unix_seconds(unix_seconds);
@@ -976,7 +995,12 @@ impl WebMap {
 
     /// Feeds one input to the gesture recognizer, and answers its events.
     /// Returns whether the map used the input.
-    fn gesture(&mut self, input: Input, time: f64) -> bool {
+    fn gesture(&mut self, mut input: Input, time: f64) -> bool {
+        if self.center_anchored_zoom
+            && let Input::Delta { anchor, .. } = &mut input
+        {
+            *anchor = None;
+        }
         let used = self.gestures.handle(input, time);
         self.answer_events();
         used

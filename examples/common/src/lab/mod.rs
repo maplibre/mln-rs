@@ -13,6 +13,8 @@ use geo_types::Geometry;
 use mln_debug_overlays::{COLLISION_BOXES_LAYER_TYPE, TILE_BOUNDARIES_LAYER_TYPE, TILE_DEBUG_COLOR_EXPRESSION};
 use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
+use mln_engine::gestures::{GestureAnchor, GestureOptions};
+use mln_engine::map::CameraChange;
 use mln_engine::tile::feature::Feature;
 use mln_runtime::{FeatureState, FeatureStateSelector, Map};
 use mln_style::Edit;
@@ -542,6 +544,8 @@ pub enum LabEffect {
     SetProjection(Option<String>),
     /// Toggle globe free bearing.
     SetFreeBearing(bool),
+    /// Toggle center-anchored zoom/rotation gestures (used while following a live puck).
+    SetCenterAnchoredZoom(bool),
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
     SyncOpeningHoursClock(i64),
     /// Run `RenderSession::query_rendered_features` and feed results back to [`Lab::on_query_result`].
@@ -660,8 +664,16 @@ pub trait Probe: Send {
         false
     }
 
-    /// Periodic update for animated showcases.
-    fn tick(&mut self, _dt_ms: f64, _cx: &mut ProbeCx<'_>) {}
+    /// Periodic update for animated showcases. Returns `true` if UI controls changed.
+    fn tick(&mut self, _dt_ms: f64, _cx: &mut ProbeCx<'_>) -> bool {
+        false
+    }
+
+    /// Called when the map reports a camera change (e.g. a user pan gesture).
+    /// Returns `true` if UI controls changed.
+    fn on_camera_change(&mut self, _change: CameraChange, _cx: &mut ProbeCx<'_>) -> bool {
+        false
+    }
 
     /// Called when switching away from this showcase.
     fn deactivate(&mut self, _cx: &mut ProbeCx<'_>) {}
@@ -940,11 +952,45 @@ impl Lab {
             && probe.needs_tick()
         {
             let mut cx = ProbeCx { map, host: &self.host, effects: &mut effects, popup: &mut self.popup };
-            probe.tick(dt_ms, &mut cx);
-            self.revision += 1;
+            if probe.tick(dt_ms, &mut cx) {
+                self.revision += 1;
+            }
         }
         effects
     }
+
+    /// Forwards a map camera-change notification so active showcases can react
+    /// to user gestures (such as disengaging Follow mode on a pan).
+    pub fn on_camera_change(&mut self, change: CameraChange, map: &Map) -> Vec<LabEffect> {
+        let mut effects = Vec::new();
+        if let Some(idx) = self.active
+            && let Some(probe) = self.probes.get_mut(idx)
+        {
+            let mut cx = ProbeCx { map, host: &self.host, effects: &mut effects, popup: &mut self.popup };
+            if probe.on_camera_change(change, &mut cx) {
+                self.revision += 1;
+            }
+        }
+        effects
+    }
+}
+
+/// Builds [`GestureOptions`] for normal browsing (`center_anchored = false`)
+/// or live-location following (`center_anchored = true`), where zoom and
+/// rotation gestures hold the padded camera center instead of the cursor or
+/// pinch midpoint.
+#[must_use]
+pub fn gesture_options_for_follow(center_anchored: bool) -> GestureOptions {
+    let mut options = GestureOptions::default();
+    if center_anchored {
+        options.gestures.pinch.zoom_anchor = GestureAnchor::CameraCenter;
+        options.gestures.pinch.rotate_anchor = GestureAnchor::CameraCenter;
+        options.gestures.double_tap.anchor = GestureAnchor::CameraCenter;
+        options.gestures.two_finger_tap.anchor = GestureAnchor::CameraCenter;
+        options.gestures.tap_drag.anchor = GestureAnchor::CameraCenter;
+        options.gestures.drag.rotate_anchor = GestureAnchor::CameraCenter;
+    }
+    options
 }
 
 /// Applies the developer tool overlays (`org.maplibre.tile-boundaries` +

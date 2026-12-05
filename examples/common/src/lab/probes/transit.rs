@@ -538,13 +538,14 @@ impl Probe for TransitProbe {
         self.playing && self.modes.iter().any(|m| m == "ferry")
     }
 
-    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) {
+    fn tick(&mut self, dt_ms: f64, cx: &mut ProbeCx<'_>) -> bool {
         self.elapsed_ms += dt_ms;
         if self.elapsed_ms >= 180.0 {
             self.sim_time_s += self.elapsed_ms / 1000.0;
             self.elapsed_ms = 0.0;
             cx.set_geojson(FERRIES_SOURCE, &self.ferries_geojson());
         }
+        false
     }
 
     fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
