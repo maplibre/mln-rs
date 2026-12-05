@@ -15,10 +15,11 @@
 # modules gets the other's backend (mln_gl and its GL
 # bindings, mln_webgpu and wgpu), or if the browser build brings in ICU4X: it
 # takes its locale services from the browser's `Intl`. Then the FFI runtime
-# (ffi/runtime) and the C library over it (ffi/c, with mln_runtime) as its
-# browser package builds it, once per backend, with the same checks on what
-# the C library brings in, and neither backend's package may carry the
-# other's.
+# (ffi/runtime) and the C library over it (ffi/c, with mln_runtime), which a
+# browser app's own module links, and the TypeScript binding's native module
+# (bindings/typescript) as its browser package builds it, once per backend,
+# with the same checks on what each brings in, and neither backend's module
+# may carry the other's.
 set -euo pipefail
 source tools/dev-shell.sh
 
@@ -58,6 +59,12 @@ for backend in webgpu gl; do
     cargo clippy --target wasm32-unknown-unknown -p mln-rs-c --no-default-features --features "$backend"
     lacks '^(rusqlite|icu_) ' -p mln-rs-c --no-default-features --features "$backend" --edges normal
     lacks '^cc ' -p mln-rs-c --no-default-features --features "$backend" --edges normal,build
+    cargo clippy --target wasm32-unknown-unknown -p mln-rs-typescript --no-default-features --features "$backend"
+    lacks '^(rusqlite|icu_|tracing-subscriber) ' -p mln-rs-typescript --no-default-features --features "$backend" \
+        --edges normal
+    lacks '^cc ' -p mln-rs-typescript --no-default-features --features "$backend" --edges normal,build,no-proc-macro
 done
 lacks '^(mln-rs-gl|glow) ' -p mln-rs-c --no-default-features --features webgpu --edges normal
 lacks '^(mln-rs-webgpu|wgpu) ' -p mln-rs-c --no-default-features --features gl --edges normal
+lacks '^(mln-rs-gl|glow) ' -p mln-rs-typescript --no-default-features --features webgpu --edges normal
+lacks '^(mln-rs-webgpu|wgpu) ' -p mln-rs-typescript --no-default-features --features gl --edges normal

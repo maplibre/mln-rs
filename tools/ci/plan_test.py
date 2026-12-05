@@ -112,6 +112,7 @@ class PlanTest(unittest.TestCase):
             ["dotnet"],
             ["dart"],
             ["typescript"],
+            ["typescript-web"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

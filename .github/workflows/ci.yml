@@ -712,6 +712,42 @@ jobs:
       - name: Test
         run: mise run typescript:test
 
+  # The TypeScript binding's browser package (`mise run typescript:web-test`,
+  # bindings/typescript/README.md): its native module's WebGPU and WebGL2
+  # builds over wasm-bindgen, and its tests in a Web Worker of headless
+  # Chromium, once per build, after a Web Worker that the page terminates with
+  # the library live. The Chromium is Playwright's build that examples/web
+  # pins, which draws both on the SwiftShader it bundles.
+  typescript-web:
+    name: typescript-web
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'typescript-web') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 40
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # The Chromium that examples/web's playwright-core pins. The runner's own
+      # Chrome brings the system libraries it needs.
+      - name: Install Chromium
+        run: |
+          pnpm -C examples/web install --frozen-lockfile
+          pnpm -C examples/web exec playwright-core install --no-shell chromium
+
+      - name: Test
+        run: mise run typescript:web-test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1069,6 +1105,7 @@ jobs:
         dotnet,
         dart,
         typescript,
+        typescript-web,
         web,
         web-preview,
         bench,

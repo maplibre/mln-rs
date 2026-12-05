@@ -410,6 +410,29 @@ ci:
               - ffi/runtime/api.json
               - .config/mise/tasks/typescript/**
           then: apply
+    typescript-web:
+      covers: >-
+        Builds the TypeScript binding's browser package (bindings/typescript),
+        its native module over wasm-bindgen for WebGPU and for WebGL2, and runs
+        its tests in a Web Worker of headless Chromium with each (`mise run
+        typescript:web-test`): its promises, async iterators, objects, values,
+        errors, the web objects that a host lends, rendering into canvases and
+        WebGL2 textures, and a Web Worker that ends with the library live.
+        Catches breakage in the binding's wasm-bindgen backend, the browser
+        entry and tile workers' script, the FFI runtime's web support, and
+        binding surface changes in the browser.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - ffi/web-shaper/**
+              - crates/core/runtime/src/web/**
+              - tools/web-build.sh
+              - .config/mise/tasks/typescript/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
