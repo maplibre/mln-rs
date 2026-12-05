@@ -311,6 +311,27 @@ ci:
               - ffi/model/**
               - ffi/runtime/api.json
           then: apply
+    go:
+      covers: >-
+        Builds the Go binding (bindings/go), whose sources `go generate` writes
+        from the binding model, with cgo against the C library packed with
+        Cargo's dev profile on Linux x64, and runs gofmt, go vet, golangci-lint
+        and its tests (`mise run go:test`): its blocking calls, streams,
+        callbacks, objects, errors and values, offscreen renders, and the
+        process's exit with the library live, then builds the emitter's fixture
+        snapshot with the binding's runtime. Catches changes to the binding
+        model, its C names, the Go emitter, the binding's handwritten runtime or
+        the C headers that break the Go binding.
+      rules:
+        - if:
+            files:
+              - bindings/go/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/go/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all

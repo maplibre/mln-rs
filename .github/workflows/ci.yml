@@ -588,6 +588,32 @@ jobs:
       - name: Test
         run: mise run python:test
 
+  # The Go binding (`mise run go:test`, bindings/go/README.md): its sources,
+  # generated from the binding model by `go generate`, built with cgo against
+  # the C library's archive with Cargo's dev profile, gofmt, go vet,
+  # golangci-lint and its tests, which include the process's exit with the
+  # library live; then the emitter's fixture snapshot, built with the
+  # binding's runtime. Its tests render offscreen with Vulkan, on lavapipe.
+  go:
+    name: go
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'go') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          llvm-tools: "true"
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test the Go binding
+        run: mise run go:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -940,6 +966,7 @@ jobs:
         zig,
         cpp,
         python,
+        go,
         web,
         web-preview,
         bench,

@@ -245,6 +245,7 @@
   { "job": "zig", "unit": "zig" },
   { "job": "cpp", "unit": "cpp" },
   { "job": "python", "unit": "python" },
+  { "job": "go", "unit": "go" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]
