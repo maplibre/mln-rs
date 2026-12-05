@@ -1,0 +1,19 @@
+// The HAR's manifest, whose version and API level `typescript:ohpm` sets.
+{
+  name: "@maplibre/native",
+  version: "0.0.0",
+  description: "mln-rs's TypeScript binding for ArkTS: MapLibre maps on OpenHarmony and HarmonyOS",
+  main: "index.js",
+  types: "index.d.ts",
+  license: "BSD-2-Clause",
+  repository: "https://github.com/maplibre/mln-rs",
+  compatibleSdkType: "OpenHarmony",
+  compatibleSdkVersion: 23,
+  obfuscated: false,
+  nativeComponents: [
+    { name: "libmln_js.so", compatibleSdkType: "OpenHarmony" },
+  ],
+  dependencies: {
+    "libmln_js.so": "file:./src/main/cpp/types/libmln_js",
+  },
+}

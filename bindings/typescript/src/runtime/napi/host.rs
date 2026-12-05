@@ -327,6 +327,33 @@ pub unsafe extern "C" fn napi_register_module_v1(env: napi_env, exports: napi_va
     exports
 }
 
+/// Registers the module as the library loads, on OpenHarmony, whose `ArkTS`
+/// imports `libmln_js.so` by its name, `mln_js`, and finds the module that
+/// the library registered rather than its entry's symbol.
+#[cfg(target_env = "ohos")]
+#[used]
+#[unsafe(link_section = ".init_array")]
+static REGISTER: extern "C" fn() = register_ohos;
+
+#[cfg(target_env = "ohos")]
+extern "C" fn register_ohos() {
+    let _ = mln_engine::exec::panic::catch(|| {
+        // The module stays registered for the process's life.
+        let module = Box::leak(Box::new(napi_sys::napi_module {
+            nm_version: 1,
+            nm_flags: 0,
+            nm_filename: ptr::null(),
+            nm_register_func: Some(napi_register_module_v1),
+            nm_modname: c"mln_js".as_ptr(),
+            nm_priv: ptr::null_mut(),
+            reserved: [ptr::null_mut(); 4],
+        }));
+        // SAFETY: the module is static from here on, and its entry is the
+        // module's own.
+        unsafe { napi_sys::napi_module_register(module) };
+    });
+}
+
 /// Loads Node-API's symbols from the process, which Windows' modules don't
 /// link against, once.
 #[cfg(windows)]

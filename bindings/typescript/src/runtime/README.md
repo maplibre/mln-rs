@@ -68,3 +68,9 @@ only these functions:
 - The dispatcher: `napi_create_threadsafe_function`,
   `napi_call_threadsafe_function`, `napi_ref_threadsafe_function`,
   `napi_unref_threadsafe_function`, `napi_release_threadsafe_function`.
+
+On OpenHarmony, whose ArkTS finds a module that its library registered as it
+loaded rather than by its entry's symbol, the module also calls
+`napi_module_register`, from the library's initializer. React Native's Hermes
+has no Node-API: the React Native package's shim (`react-native/cpp`) implements
+the functions above, and no others, over JSI.
