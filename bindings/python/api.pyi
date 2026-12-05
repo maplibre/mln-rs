@@ -500,8 +500,7 @@ class OfflineGeometryRegionDefinition:
     include_ideographs: bool
 
 type OfflineRegionDefinition = (
-    OfflineTilePyramidRegionDefinition
-    | OfflineGeometryRegionDefinition
+    OfflineTilePyramidRegionDefinition | OfflineGeometryRegionDefinition
 )
 """The area, zoom range, and style that an offline region covers.
 

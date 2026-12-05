@@ -389,9 +389,12 @@ impl Writer<'_, '_> {
                     classes.push(class.name);
                 }
                 let lines = docs::lines(self.plan, &def.doc, &[list.join("\n")], &[], doc_width(0));
-                let line = format!("type {name} = {}", classes.join(" | "));
+                let union = classes.join(" | ");
+                let line = format!("type {name} = {union}");
                 if line.len() <= WIDTH {
                     let _ = writeln!(self.body, "{}{line}", self.gap());
+                } else if 4 + union.len() <= WIDTH {
+                    let _ = write!(self.body, "{}type {name} = (\n    {union}\n)\n", self.gap());
                 } else {
                     let _ = write!(self.body, "{}type {name} = (\n    {}\n)\n", self.gap(), classes.join("\n    | "));
                 }
