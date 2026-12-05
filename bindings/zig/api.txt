@@ -1,8 +1,8 @@
 // The public API of the Zig binding, from `binding-gen emit zig`: the
 // declarations of its handwritten runtime, which the generated source
-// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
-// and checkVersion, of its generated errors, and of its generated source,
-// without their bodies.
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject,
+// Strided and checkVersion, of its generated errors, and of its generated
+// source, without their bodies.
 
 // The handwritten runtime, src/support.zig.
 
@@ -878,7 +878,9 @@ pub const Map = struct {
     pub fn getGlobalState(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn addStyleSourceJson(self: Map, source_id: []const u8, source_json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn removeStyleSource(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleSource(self: Map, source_id: []const u8, completion: Completion(?StyleSourceInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setStyleSourceVolatile(self: Map, source_id: []const u8, is_volatile: bool, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listStyleSources(self: Map, completion: Completion([]const StyleSourceInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn addGeoJsonSource(self: Map, source_id: []const u8, options: GeoJsonSourceOptions, attribution: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setGeoJsonSourceUrl(self: Map, source_id: []const u8, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setGeoJsonSourceData(self: Map, source_id: []const u8, data: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1780,6 +1782,52 @@ pub const RuntimeEventOfflineRegionResponseError = struct {
     pub fn toC(self: RuntimeEventOfflineRegionResponseError) c.mln_runtime_event_offline_region_response_error;
     pub fn fromC(raw: c.mln_runtime_event_offline_region_response_error) RuntimeEventOfflineRegionResponseError;
 };
+pub const RuntimeEventPayload = union(RuntimeEventPayload.Kind) {
+    none: void,
+    camera_change: RuntimeEventCameraChange,
+    loading_failed: RuntimeEventLoadingFailed,
+    render_frame: RuntimeEventRenderFrame,
+    style_image: RuntimeEventStyleImage,
+    tile_action: RuntimeEventTileAction,
+    source_changed: RuntimeEventSourceChanged,
+    offline_region_status: RuntimeEventOfflineRegionStatus,
+    offline_region_response_error: RuntimeEventOfflineRegionResponseError,
+    glyphs: RuntimeEventGlyphs,
+    sprite: RuntimeEventSprite,
+    pub const Kind = enum(u32) {
+        none = 0,
+        camera_change = 1,
+        loading_failed = 2,
+        render_frame = 3,
+        style_image = 4,
+        tile_action = 5,
+        source_changed = 6,
+        offline_region_status = 7,
+        offline_region_response_error = 8,
+        glyphs = 9,
+        sprite = 10,
+    };
+    pub fn fromC(raw: c.mln_runtime_event_payload) error{Failed}!RuntimeEventPayload;
+};
+pub const RuntimeEvent = struct {
+    event_type: RuntimeEventType,
+    source: ?Map = null,
+    generation: u64,
+    message: ?[]const u8 = null,
+    payload: RuntimeEventPayload,
+    pub fn fromC(raw: c.mln_runtime_event) error{Failed}!RuntimeEvent;
+};
+pub const RuntimeEventCallback = struct {
+    context: ?*anyopaque,
+    events: *const fn (context: ?*anyopaque, events: support.Strided(RuntimeEvent)) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime events: fn (@TypeOf(context), support.Strided(RuntimeEvent)) void, comptime deinit: ?fn (@TypeOf(context)) void) RuntimeEventCallback;
+};
+pub const RuntimeEventHandler = struct {
+    callback: RuntimeEventCallback,
+    queue: ?DeliveryQueue = null,
+    pub fn intoC(self: RuntimeEventHandler) Allocator.Error!c.mln_runtime_event_handler;
+};
 pub const NetworkStatus = enum(u32) {
     online = 1,
     offline = 2,
@@ -2051,6 +2099,7 @@ pub const RuntimeOptions = struct {
 };
 pub const Runtime = struct {
     handle: c.mln_runtime,
+    pub fn setEventHandler(self: Runtime, handler: RuntimeEventHandler, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setResourceProvider(self: Runtime, allocator: Allocator, provider: ResourceProvider, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearResourceProvider(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setResourceTransform(self: Runtime, allocator: Allocator, transform: ResourceTransform, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -2170,6 +2219,20 @@ pub const GeoJsonSourceInfo = struct {
     cluster: bool,
     pub fn toC(self: GeoJsonSourceInfo) c.mln_geo_json_source_info;
     pub fn fromC(raw: c.mln_geo_json_source_info) GeoJsonSourceInfo;
+};
+pub const StyleSourceInfo = struct {
+    id: []const u8,
+    source_type: StyleSourceType,
+    is_volatile: bool,
+    attribution: ?[]const u8 = null,
+    url: ?[]const u8 = null,
+    tile_json: ?StyleSourceTileInfo = null,
+    bounds: ?LatLngBounds = null,
+    tile_size: ?u32 = null,
+    vector_encoding: ?StyleVectorTileEncoding = null,
+    raster_encoding: ?StyleRasterDemEncoding = null,
+    geo_json: ?GeoJsonSourceInfo = null,
+    pub fn fromC(raw: c.mln_style_source_info) StyleSourceInfo;
 };
 pub const StyleLayerInfo = struct {
     id: []const u8,
@@ -2435,14 +2498,6 @@ pub const OpaqueFdDepth = struct {
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.
-// runtime_event: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
-// runtime_event_callback: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
-// runtime_event_handler: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
-// runtime_event_payload: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists
-// style_source_info: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
-// map.get_style_source: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
-// map.list_style_sources: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
 // map_projection.lat_lngs_for_pixels: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet
-// runtime.set_event_handler: `runtime_event_handler` is left out: `runtime_event_callback` is left out: `runtime_event` is left out: `runtime_event_payload` is left out: the Zig emitter passes no `runtime_event_glyphs`, which it decodes with views of the library's lists

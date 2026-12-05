@@ -22,6 +22,7 @@ pub const DeliveryQueue = support.DeliveryQueue;
 pub const Wake = support.Wake;
 pub const Completion = support.Completion;
 pub const WebObject = support.WebObject;
+pub const Strided = support.Strided;
 pub const checkVersion = support.checkVersion;
 
 /// The most messages that wait for a `LogCallback`.

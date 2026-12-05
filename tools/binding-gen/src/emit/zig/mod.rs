@@ -1071,15 +1071,35 @@ impl<'m, 'a> Emitter<'m, 'a> {
         })
     }
 
-    /// Whether record or options `id` holds a list that the binding decodes
-    /// as a view, which leaves the type no C form of a caller's.
+    /// Whether record, options or union `id` holds a list that the binding
+    /// decodes as a view, itself or in a record or union that it holds,
+    /// which leaves the type no C form of a caller's.
     fn lends_views(&self, id: &str) -> Result<bool, String> {
         let def = self.model.ty(id)?;
-        let (TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. }) = &def.kind else { return Ok(false) };
-        for field in fields {
-            if self.strided(def, field)? {
-                return Ok(true);
+        let held = |ty: &TypeRef| match ty {
+            TypeRef::Optional(inner) => match &**inner {
+                TypeRef::Ref(id) => self.lends_views(id),
+                _ => Ok(false),
+            },
+            TypeRef::Ref(id) => self.lends_views(id),
+            _ => Ok(false),
+        };
+        match &def.kind {
+            TypeKind::Record { fields, .. } | TypeKind::Options { fields, .. } => {
+                for field in fields {
+                    if self.strided(def, field)? || held(&field.ty)? {
+                        return Ok(true);
+                    }
+                }
             }
+            TypeKind::Union { variants, .. } => {
+                for payload in variants.iter().filter_map(|variant| variant.payload.as_ref()) {
+                    if held(payload)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            _ => {}
         }
         Ok(false)
     }
@@ -1227,26 +1247,30 @@ impl<'m, 'a> Emitter<'m, 'a> {
         } else {
             (format!("self: {name}"), c_type.clone(), "The C value of `self`.")
         };
-        let _ = writeln!(source, "\n    /// {doc}\n    pub fn toC({params}) {returns} {{");
-        let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
-        if matches!(def.kind, TypeKind::Union { sized: true, .. }) {
-            let _ = writeln!(source, "        raw.size = @sizeOf({c_type});");
-        }
-        source.push_str("        raw.kind = @backingInt(std.meta.activeTag(self));\n        switch (self) {\n");
-        for variant in variants {
-            let ident = names::ident(&variant.name);
-            match &variant.payload {
-                Some(payload) => {
-                    let converted = self.to_c(payload, "payload")?;
-                    let _ = writeln!(source, "            .{ident} => |payload| raw.data.{ident} = {converted},");
-                }
-                None => {
-                    let _ = writeln!(source, "            .{ident} => {{}},");
+        // A union that the library lends lists of views into its memory,
+        // which a caller has no form of.
+        if !self.lends_views(&def.id)? {
+            let _ = writeln!(source, "\n    /// {doc}\n    pub fn toC({params}) {returns} {{");
+            let _ = writeln!(source, "        var raw = std.mem.zeroes({c_type});");
+            if matches!(def.kind, TypeKind::Union { sized: true, .. }) {
+                let _ = writeln!(source, "        raw.size = @sizeOf({c_type});");
+            }
+            source.push_str("        raw.kind = @backingInt(std.meta.activeTag(self));\n        switch (self) {\n");
+            for variant in variants {
+                let ident = names::ident(&variant.name);
+                match &variant.payload {
+                    Some(payload) => {
+                        let converted = self.to_c(payload, "payload")?;
+                        let _ = writeln!(source, "            .{ident} => |payload| raw.data.{ident} = {converted},");
+                    }
+                    None => {
+                        let _ = writeln!(source, "            .{ident} => {{}},");
+                    }
                 }
             }
+            source.push_str("        }\n        return raw;\n    }\n");
+            dump.push(format!("    pub fn toC({params}) {returns};"));
         }
-        source.push_str("        }\n        return raw;\n    }\n");
-        dump.push(format!("    pub fn toC({params}) {returns};"));
         if self.decoded.contains(&def.id) {
             source.push_str(
                 "\n    /// The value of `raw`, whose text, lists and handles stay the library's. A kind\n    /// that \
@@ -2228,6 +2252,7 @@ pub const DeliveryQueue = support.DeliveryQueue;
 pub const Wake = support.Wake;
 pub const Completion = support.Completion;
 pub const WebObject = support.WebObject;
+pub const Strided = support.Strided;
 pub const checkVersion = support.checkVersion;
 ";
 
@@ -2242,9 +2267,9 @@ const c = @import(\"c\");
 
 const DUMP_HEADER: &str = "// The public API of the Zig binding, from `binding-gen emit zig`: the
 // declarations of its handwritten runtime, which the generated source
-// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
-// and checkVersion, of its generated errors, and of its generated source,
-// without their bodies.
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject,
+// Strided and checkVersion, of its generated errors, and of its generated
+// source, without their bodies.
 ";
 
 #[cfg(test)]

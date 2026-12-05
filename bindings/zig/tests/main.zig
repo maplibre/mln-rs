@@ -439,6 +439,38 @@ test "a log callback receives the library's arguments as Zig values" {
     try testing.expectEqual(@as(u32, 1), seen.deinits);
 }
 
+test "a runtime's event handler receives its map's events as Zig values" {
+    const Events = struct {
+        event: std.Io.Event = .unset,
+        map: ?mln.Map = null,
+
+        fn receive(self: *@This(), events: mln.Strided(mln.RuntimeEvent)) void {
+            for (0..events.len) |index| {
+                const event = events.at(index) catch continue;
+                if (event.event_type != .map_style_loaded) continue;
+                self.map = event.source;
+                self.event.set(testing.io);
+            }
+        }
+    };
+    const runtime = try mln.Runtime.create(.{}, null);
+    var events: Events = .{};
+    var handled: Awaited(void) = .{};
+    try runtime.setEventHandler(.{ .callback = .init(&events, Events.receive, null) }, handled.completion(), null);
+    try handled.wait();
+    var created: Awaited(void) = .{};
+    const map = try runtime.createMap(.{
+        .initial_extent = .{ .width = 64, .height = 32, .scale_factor = 1 },
+        .map_mode = .continuous,
+        .event_mask = .{ .map_style_loaded = true },
+    }, created.completion(), null);
+    try created.wait();
+    try map.setStyleJson(red_style, null, null);
+    try events.event.wait(testing.io);
+    try testing.expectEqual(map.handle, events.map.?.handle);
+    try release(runtime, map);
+}
+
 test "a completion's value arrives as its Zig value, and a failure as its error" {
     const Seen = struct {
         info: ?mln.StyleExpressionInfo = null,

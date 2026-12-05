@@ -1,8 +1,8 @@
 // The public API of the Zig binding, from `binding-gen emit zig`: the
 // declarations of its handwritten runtime, which the generated source
-// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject
-// and checkVersion, of its generated errors, and of its generated source,
-// without their bodies.
+// re-exports as Error, Diagnostic, DeliveryQueue, Wake, Completion, WebObject,
+// Strided and checkVersion, of its generated errors, and of its generated
+// source, without their bodies.
 
 // The handwritten runtime, src/support.zig.
 
