@@ -727,7 +727,9 @@ fn imports(body: &str) -> String {
     // `whole`, after it.
     let has = |text: &str, whole: bool| {
         body.match_indices(text).any(|(at, _)| {
-            !word(body[..at].chars().next_back()) && !(whole && word(body[at + text.len()..].chars().next()))
+            let before = word(body[..at].chars().next_back());
+            let after = whole && word(body[at + text.len()..].chars().next());
+            !before && !after
         })
     };
     let names = |name: &str| has(name, true);
