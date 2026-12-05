@@ -6001,6 +6001,62 @@
       "phases": "two"
     },
     {
+      "id": "render_abandon_disposition",
+      "module": "render_session",
+      "rust": "render_session::RenderAbandonDisposition",
+      "c": {
+        "name": "mln_render_abandon_disposition"
+      },
+      "doc": {
+        "summary": "What an abandon of a render session did with its graphics objects."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "clean",
+          "value": 0,
+          "c": "MLN_RENDER_ABANDON_DISPOSITION_CLEAN"
+        },
+        {
+          "name": "quarantined",
+          "value": 1,
+          "c": "MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED",
+          "doc": {
+            "summary": "It kept some objects that it couldn't destroy safely. They stay allocated until the process exits."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_abandon_result",
+      "module": "render_session",
+      "rust": "render_session::RenderAbandonResult",
+      "c": {
+        "name": "mln_render_abandon_result",
+        "receiver": "result"
+      },
+      "doc": {
+        "summary": "The outcome of an abandon of a render session."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "disposition",
+          "type": {
+            "ref": "render_abandon_disposition"
+          }
+        },
+        {
+          "name": "quarantined_resource_count",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
       "id": "render_session_state",
       "module": "render_session",
       "rust": "render_session::RenderSessionState",
@@ -16046,6 +16102,36 @@
       "doc": {
         "summary": "Releases the session in any state, and finishes in the background.",
         "body": "Use it from destructors and finalizers, and [[render_session.release|`release`]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
+      }
+    },
+    {
+      "id": "render_session.abandon",
+      "name": "abandon",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::abandon",
+      "c": "mln_render_session_abandon",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "render_abandon_result"
+      },
+      "fallible": true,
+      "c_result": "result",
+      "errors": [
+        {
+          "kind": "busy",
+          "doc": "while a service of the session's driver work runs on another thread, or while a view of one of its acquired frames is open."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released, or disposed."
+        }
+      ],
+      "doc": {
+        "summary": "Stops the session right away, without running its pending graphics work.",
+        "body": "Use it when the target's graphics objects are going away and a detach\ncan't finish first. Pending work fails as the target being lost, and\npending frame demands finish as their target not being ready. Once the call returns, the library no longer\nuses your graphics objects, and you can attach another session to the\nmap. Release the session afterward.\n\nAbandon keeps the session's OpenGL and WebGPU objects until the\nprocess exits, and reports how many it kept. Detach the session\ninstead to free them.\n\nA session lets go of your graphics objects later when you call this on\nthe thread that runs its graphics work: from a callback that the\nsession runs there, once the callback returns, and for a session that\nyour graphics thread drives, at your next service of its driver work."
       }
     },
     {

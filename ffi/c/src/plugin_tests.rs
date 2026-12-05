@@ -108,7 +108,7 @@ use crate::plugin_layer::resources::{
 use crate::plugin_source::{
     mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
-use crate::render_session::mln_render_session_abandon;
+use crate::exports::render_session::mln_render_session_abandon;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
 };

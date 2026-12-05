@@ -3999,6 +3999,8 @@ __all__ = [
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
     "FrameDemand",
     "FrameDemandFlags",
+    "RenderAbandonDisposition",
+    "RenderAbandonResult",
     "RenderSession",
     "RenderSessionSnapshot",
     "RenderSessionState",
@@ -4047,6 +4049,31 @@ class RenderSession:
         whose frames you hold, which ends those frames. Keep servicing a session
         that your graphics thread drives until its driver work no longer accepts
         it. A session that was released or disposed already is left as it is.
+        """
+
+    def abandon(self) -> RenderAbandonResult:
+        """Stops the session right away, without running its pending graphics work.
+
+        Use it when the target's graphics objects are going away and a detach
+        can't finish first. Pending work fails as the target being lost, and
+        pending frame demands finish as their target not being ready. Once the
+        call returns, the library no longer uses your graphics objects, and you
+        can attach another session to the map. Release the session afterward.
+
+        Abandon keeps the session's OpenGL and WebGPU objects until the process
+        exits, and reports how many it kept. Detach the session instead to free
+        them.
+
+        A session lets go of your graphics objects later when you call this on the
+        thread that runs its graphics work: from a callback that the session runs
+        there, once the callback returns, and for a session that your graphics
+        thread drives, at your next service of its driver work.
+
+        :raises ~mln.errors.BusyError: while a service of the session's driver
+            work runs on another thread, or while a view of one of its acquired
+            frames is open.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released, or disposed.
         """
 
     def get_capabilities(self) -> RenderSessionCapabilities:
@@ -4336,6 +4363,22 @@ class RenderSession:
         released already. When the block raised, a release that fails disposes of
         the render session instead, so that the block's exception propagates.
         """
+
+class RenderAbandonDisposition(enum.IntEnum):
+    """What an abandon of a render session did with its graphics objects."""
+
+    CLEAN = 0
+    QUARANTINED = 1
+    """It kept some objects that it couldn't destroy safely. They stay allocated
+    until the process exits.
+    """
+
+@dataclass(frozen=True, slots=True)
+class RenderAbandonResult:
+    """The outcome of an abandon of a render session."""
+
+    disposition: RenderAbandonDisposition
+    quarantined_resource_count: int
 
 class RenderSessionState(enum.IntEnum):
     """Where a render session is in its life."""

@@ -25,7 +25,6 @@ use crate::generated::abi::{KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIN
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
     MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
     MLN_RENDER_RESULT_TARGET_NOT_READY,
@@ -506,39 +505,14 @@ fn ended_service(session: mln_render_session, error: Error) -> Result<(), Error>
 
 // MARK: - Lifecycle
 
-/// `mln_render_session_abandon()`: a session keeps its graphics objects
-/// only when it is driven by the caller's thread and abandoned on another.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_abandon(
-    session: mln_render_session,
-    out_result: *mut mln_render_abandon_result,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_result), {
-        // Checked before the abandon, which can't be undone.
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_result, &abandon_result(0)) }?;
-        let kept = resolve(session)?.inner().abandon()?;
-        // SAFETY: the caller's contract, checked above.
-        unsafe { abi::write_sized(out_result, &abandon_result(kept)) }
-    })
-}
-
 /// What an abandon reports when it kept `kept` graphics objects until the
-/// process exits.
+/// process exits, for the abandons of binding_support.h.
 pub(crate) fn abandon_result(kept: u32) -> mln_render_abandon_result {
+    let result = mln_ffi_runtime::api::render_session::RenderAbandonResult::kept(kept);
     mln_render_abandon_result {
         size: size_of::<mln_render_abandon_result>() as u32,
-        disposition: if kept == 0 {
-            MLN_RENDER_ABANDON_DISPOSITION_CLEAN
-        } else {
-            MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED
-        },
-        quarantined_resource_count: kept,
+        disposition: mln_ffi_runtime::vocab::Enumeration::value(result.disposition),
+        quarantined_resource_count: result.quarantined_resource_count,
     }
 }
 
@@ -921,11 +895,12 @@ mod driver_tests {
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::render_session::{
-        mln_render_session_detach, mln_render_session_dispose, mln_render_session_get_capabilities,
-        mln_render_session_release,
+        mln_render_session_abandon, mln_render_session_detach, mln_render_session_dispose,
+        mln_render_session_get_capabilities, mln_render_session_release,
     };
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_RENDER_SESSION_STATE_ATTACHING,
         MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map,
         mln_render_session_capabilities, mln_wake,
     };

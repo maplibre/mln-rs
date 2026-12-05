@@ -7,7 +7,8 @@ use core::ffi::c_char;
 
 use mln_ffi_runtime::api::map::{LogicalExtent, MapUpdate};
 use mln_ffi_runtime::api::render_session::{
-    FrameDemand, FrameDemandFlags, RenderSession, RenderSessionSnapshot,
+    FrameDemand, FrameDemandFlags, RenderAbandonResult, RenderSession,
+    RenderSessionSnapshot,
 };
 use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
@@ -18,7 +19,7 @@ use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::generated::types::{
     MLN_STATUS_OK, mln_completion, mln_diagnostic, mln_frame_demand, mln_gpu_sync,
-    mln_logical_extent, mln_map_update, mln_render_session,
+    mln_logical_extent, mln_map_update, mln_render_abandon_result, mln_render_session,
     mln_render_session_capabilities, mln_render_session_snapshot, mln_status,
 };
 use crate::handles;
@@ -38,6 +39,18 @@ fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
         width: value.width,
         height: value.height,
         scale_factor: value.scale_factor,
+    }
+}
+
+/// Encodes a `mln_render_abandon_result` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_render_abandon_result(
+    value: RenderAbandonResult,
+) -> mln_render_abandon_result {
+    mln_render_abandon_result {
+        size: 0,
+        disposition: value.disposition.value(),
+        quarantined_resource_count: value.quarantined_resource_count,
     }
 }
 
@@ -194,6 +207,40 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
         if let Some(object) = handles::retire::<RenderSession>(session)? {
             object.dispose()?;
         }
+        Ok(())
+    })
+}
+
+/// Stops the session right away, without running its pending graphics work.
+///
+/// Use it when the target's graphics objects are going away and a detach can't finish first.
+/// Pending work fails as the target being lost, and pending frame demands finish as their target
+/// not being ready. Once the call returns, the library no longer uses your graphics objects, and
+/// you can attach another session to the map. Release the session afterward.
+///
+/// Abandon keeps the session's OpenGL and WebGPU objects until the process exits, and reports how
+/// many it kept. Detach the session instead to free them.
+///
+/// A session lets go of your graphics objects later when you call this on the thread that runs its
+/// graphics work: from a callback that the session runs there, once the callback returns, and for a
+/// session that your graphics thread drives, at your next service of its driver work.
+///
+/// # Safety
+///
+/// `out_result` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_abandon(
+    session: mln_render_session,
+    out_result: *mut mln_render_abandon_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_result) }?;
+        let session = handles::resolve::<RenderSession>(session)?;
+        let result = session.abandon()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &encode_render_abandon_result(result)) }?;
         Ok(())
     })
 }

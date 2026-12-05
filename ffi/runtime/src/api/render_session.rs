@@ -101,6 +101,68 @@ impl RenderSession {
     }
 }
 
+#[ffi::export]
+impl RenderSession {
+    /// Stops the session right away, without running its pending graphics
+    /// work.
+    ///
+    /// Use it when the target's graphics objects are going away and a detach
+    /// can't finish first. Pending work fails as the target being lost, and
+    /// pending frame demands finish as their target not being ready. Once the call returns, the library no longer
+    /// uses your graphics objects, and you can attach another session to the
+    /// map. Release the session afterward.
+    ///
+    /// Abandon keeps the session's OpenGL and WebGPU objects until the
+    /// process exits, and reports how many it kept. Detach the session
+    /// instead to free them.
+    ///
+    /// A session lets go of your graphics objects later when you call this on
+    /// the thread that runs its graphics work: from a callback that the
+    /// session runs there, once the callback returns, and for a session that
+    /// your graphics thread drives, at your next service of its driver work.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Busy`] while a service of the session's driver work
+    ///   runs on another thread, or while a view of one of its acquired
+    ///   frames is open.
+    /// - [`ErrorKind::InvalidState`] when the session was detached,
+    ///   abandoned, released, or disposed.
+    pub fn abandon(&self) -> Result<RenderAbandonResult, Error> {
+        Ok(RenderAbandonResult::kept(self.inner().abandon()?))
+    }
+}
+
+/// What an abandon of a render session did with its graphics objects.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RenderAbandonDisposition {
+    Clean = 0,
+    /// It kept some objects that it couldn't destroy safely. They stay
+    /// allocated until the process exits.
+    Quarantined = 1,
+}
+
+/// The outcome of an abandon of a render session.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RenderAbandonResult {
+    pub disposition: RenderAbandonDisposition,
+    pub quarantined_resource_count: u32,
+}
+
+impl RenderAbandonResult {
+    /// The outcome of an abandon that kept `kept` graphics objects until the
+    /// process exits.
+    #[must_use]
+    pub const fn kept(kept: u32) -> Self {
+        let disposition =
+            if kept == 0 { RenderAbandonDisposition::Clean } else { RenderAbandonDisposition::Quarantined };
+        Self { disposition, quarantined_resource_count: kept }
+    }
+}
+
 impl RenderSession {
     /// The session of `session` on `map`, which keeps `keep_alive` alive
     /// while it lives, for adapter code that attaches sessions outside the

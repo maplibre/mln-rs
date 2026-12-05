@@ -80,6 +80,30 @@ impl PyRenderSession {
         Ok(())
     }
 
+    /// Stops the session right away, without running its pending graphics work.
+    ///
+    /// Use it when the target's graphics objects are going away and a detach can't finish first.
+    /// Pending work fails as the target being lost, and pending frame demands finish as their target
+    /// not being ready. Once the call returns, the library no longer uses your graphics objects, and
+    /// you can attach another session to the map. Release the session afterward.
+    ///
+    /// Abandon keeps the session's OpenGL and WebGPU objects until the process exits, and reports how
+    /// many it kept. Detach the session instead to free them.
+    ///
+    /// A session lets go of your graphics objects later when you call this on the thread that runs its
+    /// graphics work: from a callback that the session runs there, once the callback returns, and for a
+    /// session that your graphics thread drives, at your next service of its driver work.
+    ///
+    /// :raises ~mln.errors.BusyError: while a service of the session's driver work runs on another
+    ///     thread, or while a view of one of its acquired frames is open.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released, or disposed.
+    #[pyo3(signature = ())]
+    fn abandon<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.abandon())?;
+        encode_render_abandon_result(py, result)
+    }
+
     /// Reads what the session supports.
     ///
     /// :raises ~mln.errors.StateError: when the session was released or disposed.
@@ -602,6 +626,37 @@ impl PyRenderSession {
             released => released,
         })
     }
+}
+
+/// The class `mln.render_session.RenderAbandonDisposition`.
+pub(crate) fn render_abandon_disposition_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderAbandonDisposition")
+}
+
+/// The class `mln.render_session.RenderAbandonResult`.
+pub(crate) fn render_abandon_result_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderAbandonResult")
+}
+
+/// `value` as an instance of `RenderAbandonResult`.
+pub(crate) fn encode_render_abandon_result(
+    py: Python<'_>,
+    value: api::render_session::RenderAbandonResult,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(
+            render_abandon_disposition_class(py)?,
+            value.disposition,
+        )?,
+        runtime::value::encode(py, value.quarantined_resource_count)?,
+    ];
+    render_abandon_result_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.render_session.RenderSessionState`.

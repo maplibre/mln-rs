@@ -1020,6 +1020,7 @@ pub const RenderSession = struct {
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn abandon(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderAbandonResult;
     pub fn getCapabilities(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionCapabilities;
     pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
     pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
@@ -1035,6 +1036,17 @@ pub const RenderSession = struct {
     pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterLeaves(self: RenderSession, source_id: []const u8, cluster_id: u32, limit: u32, offset: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterExpansionZoom(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion(u32), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const RenderAbandonDisposition = enum(u32) {
+    clean = 0,
+    quarantined = 1,
+    _,
+};
+pub const RenderAbandonResult = struct {
+    disposition: RenderAbandonDisposition,
+    quarantined_resource_count: u32,
+    pub fn toC(self: RenderAbandonResult) c.mln_render_abandon_result;
+    pub fn fromC(raw: c.mln_render_abandon_result) RenderAbandonResult;
 };
 pub const RenderSessionState = enum(u32) {
     attaching = 1,
