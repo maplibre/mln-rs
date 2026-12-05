@@ -1,5 +1,6 @@
 package org.maplibre.mln
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -122,5 +123,28 @@ class StreamTest {
             new.send(1)
             assertEquals(1, replacement.await())
             assertEquals(1, library.revoked)
+        }
+
+    @Test
+    fun aStreamThatEndsAfterItsReplacementsEndedKeepsTheLatestRegistration() =
+        runTest {
+            val library = Library()
+            val gate = CompletableDeferred<Unit>()
+            // The first stream's collector is still busy with an item when its replacement comes.
+            val first = async(start = CoroutineStart.UNDISPATCHED) { library.stream().collect { gate.await() } }
+            library.sinks[0].send(1)
+            val second = async(start = CoroutineStart.UNDISPATCHED) { library.stream().first() }
+            library.sinks[0].released()
+            library.sinks[1].send(2)
+            assertEquals(2, second.await())
+            assertEquals(1, library.revoked)
+            val third = async(start = CoroutineStart.UNDISPATCHED) { library.stream().first() }
+            // The first stream ends only now, after the third registered.
+            gate.complete(Unit)
+            first.await()
+            assertEquals(1, library.revoked)
+            library.sinks[2].send(3)
+            assertEquals(3, third.await())
+            assertEquals(2, library.revoked)
         }
 }

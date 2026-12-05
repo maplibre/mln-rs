@@ -72,23 +72,23 @@ internal class Revocation(
 ) {
     private val id: Pair<String, Any?> get() = key to receiver
 
-    /** Notes a new registration, whose generation it returns. */
-    fun begin(): Long =
-        synchronized(lock) {
-            val generation = (generations[id] ?: 0L) + 1
-            generations[id] = generation
-            generation
-        }
+    /**
+     * Notes a new registration, whose serial it returns. The caller holds [registrations] while it
+     * notes and makes the registration, so that no revocation comes between the two.
+     */
+    fun begin(): Long {
+        val serial = ++lastSerial
+        serials[id] = serial
+        return serial
+    }
 
-    /** Revokes the registration of [generation], unless a later one replaced it. */
-    fun end(generation: Long) {
-        val latest =
-            synchronized(lock) {
-                val latest = generations[id] == generation
-                if (latest) generations.remove(id)
-                latest
-            }
-        if (latest) {
+    /** Revokes the registration of [serial], unless a later one replaced it. */
+    fun end(serial: Long) {
+        // Under the lock that a registration holds, so that a revocation can't clear a
+        // registration that began after its check.
+        synchronized(registrations) {
+            if (serials[id] != serial) return
+            serials.remove(id)
             try {
                 revoke()
             } catch (error: RuntimeException) {
@@ -99,12 +99,16 @@ internal class Revocation(
     }
 
     private companion object {
-        private val lock = SynchronizedObject()
-        private val generations = HashMap<Pair<String, Any?>, Long>()
+        /**
+         * The serial of the latest registration of every key and receiver. Serials never repeat,
+         * so a stream that ended long ago never matches a later registration of its key.
+         */
+        private var lastSerial = 0L
+        private val serials = HashMap<Pair<String, Any?>, Long>()
     }
 }
 
-/** Held while a flow registers its callback, so that its generation is its registration's. */
+/** Held while a flow registers its callback or revokes it, and while [Revocation] notes either. */
 private val registrations = SynchronizedObject()
 
 /**
@@ -133,17 +137,17 @@ internal fun <T> eventStream(
                 onUndeliveredElement = discard,
             )
         val sink = StreamSink(channel, capacity, overflow, discard)
-        val generation =
+        val serial =
             synchronized(registrations) {
-                val generation = revocation?.begin()
+                val serial = revocation?.begin()
                 register(sink)
-                generation
+                serial
             }
         try {
             for (item in channel) emit(item)
         } finally {
             channel.close()
-            if (revocation != null && generation != null) revocation.end(generation)
+            if (revocation != null && serial != null) revocation.end(serial)
             channel.cancel()
         }
     }
