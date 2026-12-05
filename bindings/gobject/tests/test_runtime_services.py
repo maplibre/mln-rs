@@ -68,7 +68,10 @@ class Recorded(BaseHTTPRequestHandler):
     headers on its server."""
 
     def do_GET(self) -> None:  # noqa: N802
-        self.server.requests.append((self.path, dict(self.headers)))  # type: ignore[attr-defined]
+        # Header names are case-insensitive: HTTP/2 clients send them in
+        # lowercase.
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        self.server.requests.append((self.path, headers))  # type: ignore[attr-defined]
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(EMPTY_STYLE)))
@@ -130,7 +133,7 @@ def test_transform_rules_rewrite_the_requests_that_they_match(
     url = urlsplit(path)
     assert url.path == "/style.json"
     assert parse_qs(url.query) == {"key": ["a b"]}
-    assert headers.get("X-Test") == "yes"
+    assert headers.get("x-test") == "yes"
 
 
 def test_a_rule_that_the_library_refuses_fails_its_command() -> None:
