@@ -27,7 +27,7 @@ use crate::generated::types::{
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
     MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
     MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
     MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
@@ -337,7 +337,7 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
     let map = red_map(runtime);
     let window = HostWindow::new();
     let session = attach(map, &window_target(window.0), device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
     assert_eq!(rendered(session, 1), MLN_RENDER_RESULT_RENDERED);
     // The host's context reads the window's front buffer, in the pixel
     // format that the session set.
@@ -430,7 +430,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         ..sized()
     };
     let session = attach(map, &target, device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION);
     for token in 1..=2 {
         assert_eq!(rendered(session, token), MLN_RENDER_RESULT_RENDERED);
         let mut frame = 0;
@@ -471,7 +471,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         ..sized()
     };
     let session = attach(map, &target, device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
     assert_eq!(rendered(session, 3), MLN_RENDER_RESULT_RENDERED);
     wait_until_presented(session, &host, 4);
     release_session(session);

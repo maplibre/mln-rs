@@ -384,7 +384,7 @@ static void a_session_reads_back_after_its_device_is_released(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_KIND_CORE_WORKER, capabilities.driver);
   TEST_ASSERT_EQUAL_UINT32(1, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_SESSION_CAPABILITY_READBACK, capabilities.flags
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, capabilities.flags
   );
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(

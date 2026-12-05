@@ -28,8 +28,8 @@ use crate::generated::types::{
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
     MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
-    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
-    MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_READBACK,
+    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
     MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
     MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING, MLN_RENDER_SESSION_STATE_FAILED,
     MLN_STATUS_INVALID_STATE, MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, mln_completion,
@@ -237,9 +237,9 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
                 Driver::CallerThread => MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
             },
             texture_ring_depth: capabilities.texture_ring_depth,
-            flags: flag(capabilities.frame_acquisition, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION)
-                | flag(capabilities.readback, MLN_RENDER_SESSION_CAPABILITY_READBACK)
-                | flag(capabilities.presentation, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION),
+            flags: flag(capabilities.frame_acquisition, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION)
+                | flag(capabilities.readback, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK)
+                | flag(capabilities.presentation, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION),
             // A session whose frames don't leave it has nothing to wait on.
             producer_sync_kind: capabilities
                 .producer_sync_kind
@@ -1103,7 +1103,7 @@ pub(crate) mod tests {
         let mut capabilities = sized::<mln_render_session_capabilities>();
         // SAFETY: local capabilities.
         let status = unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, NO_DIAGNOSTIC) };
-        assert_eq!((status, capabilities.flags), (MLN_STATUS_OK, MLN_RENDER_SESSION_CAPABILITY_READBACK));
+        assert_eq!((status, capabilities.flags), (MLN_STATUS_OK, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK));
 
         assert_eq!(read_pixel(session).0, MLN_STATUS_INVALID_STATE);
         let both = MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;

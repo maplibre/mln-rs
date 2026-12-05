@@ -1053,7 +1053,7 @@ mod tests {
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
+            MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
             MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
             mln_gpu_device_options, mln_render_session_capabilities,
         };
@@ -1267,7 +1267,7 @@ mod tests {
             unsafe {
                 mln_render_session_get_capabilities(session, &raw mut session_capabilities, core::ptr::null_mut())
             };
-            assert_eq!(session_capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+            assert_eq!(session_capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
             let token = 10 * index as u64;
             assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 1), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED, "{backend:?}");
@@ -1331,7 +1331,7 @@ mod tests {
 
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
+            MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
             mln_render_session_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
@@ -1403,7 +1403,7 @@ mod tests {
             let mut capabilities = sized::<mln_render_session_capabilities>();
             // SAFETY: local capabilities.
             unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, core::ptr::null_mut()) };
-            assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+            assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
             rendered(session, token + 1);
 
             let (target, moved) = (xlib(&second, 80, 40), Waiter::new());

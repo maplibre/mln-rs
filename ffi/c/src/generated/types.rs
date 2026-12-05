@@ -2933,11 +2933,11 @@ pub const MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD: mln_render_driver_kind 
 /// The thread that runs a render session's graphics work.
 pub type mln_render_driver_kind = u32;
 /// mln_render_session_acquire_frame() can take the frames it renders.
-pub const MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION: mln_render_session_capability_flag = 1;
+pub const MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION: mln_render_session_capability_flag = 1;
 /// mln_render_session_read_texture() can copy its texture to memory.
-pub const MLN_RENDER_SESSION_CAPABILITY_READBACK: mln_render_session_capability_flag = 2;
+pub const MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK: mln_render_session_capability_flag = 2;
 /// It shows frames on a surface.
-pub const MLN_RENDER_SESSION_CAPABILITY_PRESENTATION: mln_render_session_capability_flag = 4;
+pub const MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION: mln_render_session_capability_flag = 4;
 /// Something that a render session can do.
 pub type mln_render_session_capability_flag = u32;
 /// A set of mln_render_session_capability_flag bits.
@@ -3050,20 +3050,21 @@ pub struct mln_render_session_attach_options {
     /** The thread that runs the session's graphics work, which depends on the
  target:
 
- - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
-   textures.
+ - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a borrowed ring of
+ WebGPU textures.
  - MLN_RENDER_DRIVER_KIND_CORE_WORKER for an offscreen target, a window, a
    DirectComposition visual, or an exported ring.
- - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a XAML `SwapChainPanel`,
-   on the panel's UI thread.
+ - MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD for a XAML
+ `SwapChainPanel`, on the panel's UI thread.
  - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
    browser both run on the thread that loaded the library:
    MLN_RENDER_DRIVER_KIND_CORE_WORKER in the library's own tasks, and
-   MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when you service the session.
+   MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD when you service the
+ session.
  - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
-   drive these on MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an attach
-   with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
+   drive these on MLN_RENDER_DRIVER_KIND_CORE_WORKER only, and fails an
+ attach with MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD then.
 
  An attach with another driver fails with MLN_STATUS_UNSUPPORTED.*/
     pub driver: mln_render_driver_kind,
@@ -3079,11 +3080,12 @@ pub struct mln_render_session_attach_options {
  next display refresh. It isn't called again until you demand a frame, or
  while the session has no target.*/
     pub redraw_wake: mln_wake,
-    /** Called when a session driven by MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD
- has work for mln_render_session_service_driver_work(). It isn't called
- again until a service runs. It's never called on your graphics thread
- during a service: the service runs the work that comes while it runs, so
- you can call mln_render_session_service_driver_work() from the wake.*/
+    /** Called when a session driven by
+ MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD has work for
+ mln_render_session_service_driver_work(). It isn't called again until a
+ service runs. It's never called on your graphics thread during a service:
+ the service runs the work that comes while it runs, so you can call
+ mln_render_session_service_driver_work() from the wake.*/
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as
@@ -3754,9 +3756,9 @@ pub struct mln_dma_buf_format {
    mln_acquired_frame_get_opaque_fd().
 
  mln_gpu_device_capabilities.export_kinds reports the kinds that a device
- exports. Attach with MLN_RENDER_DRIVER_KIND_CORE_WORKER. Without a device, the
- session renders on the first of the platform's backends whose device exports
- one of `export_kinds`.
+ exports. Attach with MLN_RENDER_DRIVER_KIND_CORE_WORKER. Without a device,
+ the session renders on the first of the platform's backends whose device
+ exports one of `export_kinds`.
 
  Each frame hands over with MLN_GPU_SYNC_KIND_CPU_COMPLETE or with the sync
  kind that crosses APIs on its platform: MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT

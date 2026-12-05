@@ -131,8 +131,8 @@ mod tests {
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
         MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_KIND_SYNC_FD,
         MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
-        MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
+        MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
+        MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW, MLN_STATUS_INVALID_STATE,
         MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_android_hardware_buffer_frame, mln_android_window_target,
         mln_dma_buf_frame, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
@@ -374,7 +374,7 @@ mod tests {
         for device in devices {
             let first = Reader::new(64, 48);
             let session = attach(map, &window_target(first.window(), 64, 48), device, 0);
-            assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+            assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
             rendered(session, 1);
             assert_eq!(first.center(), (64, 48, RED), "device {device}");
 
@@ -540,7 +540,7 @@ mod tests {
         let session = attach(map, &target, device, producer);
         let capabilities = capabilities(session);
         assert_eq!(capabilities.export_kind, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, "device {device}");
-        assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+        assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION);
         // A sync file where the device has them.
         assert!(matches!(capabilities.producer_sync_kind, MLN_GPU_SYNC_KIND_SYNC_FD | MLN_GPU_SYNC_KIND_CPU_COMPLETE));
         // Two rounds of a frame in each buffer, which the host holds until

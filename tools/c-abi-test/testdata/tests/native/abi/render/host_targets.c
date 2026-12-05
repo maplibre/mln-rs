@@ -148,7 +148,7 @@ static void a_borrowed_ring_hands_each_frame_to_the_host(void) {
   );
   TEST_ASSERT_EQUAL_UINT32(2, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_HEX32(
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, capabilities.flags
   );
   TEST_ASSERT_EQUAL_UINT32(
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, capabilities.producer_sync_kind

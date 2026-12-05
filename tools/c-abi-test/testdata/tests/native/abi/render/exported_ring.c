@@ -155,7 +155,7 @@ static void a_ring_takes_the_first_kind_that_its_device_exports(void) {
       );
       TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
       TEST_ASSERT_EQUAL_HEX32(
-        MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, capabilities.flags
+        MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, capabilities.flags
       );
 
       // The host chooses among fewer kinds: each one that the device exports

@@ -178,7 +178,7 @@ static void a_frame_renders_into_a_surface_that_the_host_reads(void) {
     ));
     TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
     TEST_ASSERT_TRUE(
-      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) !=
+      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION) !=
       0
     );
     TEST_ASSERT_EQUAL_UINT32(

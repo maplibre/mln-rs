@@ -70,11 +70,11 @@ typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_render_session_capability_flag : uint32_t {
   /** mln_render_session_acquire_frame() can take the frames it renders. */
-  MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION = 1U << 0U,
+  MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION = 1U << 0U,
   /** mln_render_session_read_texture() can copy its texture to memory. */
-  MLN_RENDER_SESSION_CAPABILITY_READBACK = 1U << 1U,
+  MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK = 1U << 1U,
   /** It shows frames on a surface. */
-  MLN_RENDER_SESSION_CAPABILITY_PRESENTATION = 1U << 2U,
+  MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION = 1U << 2U,
 } mln_render_session_capability_flag;
 
 /** A set of mln_render_session_capability_flag bits. */

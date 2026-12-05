@@ -329,7 +329,7 @@ typedef struct mln_texture_readback_result {
  *
  * Completes with:
  * - MLN_STATUS_UNSUPPORTED when the session's capabilities lack
- *   MLN_RENDER_SESSION_CAPABILITY_READBACK.
+ *   MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK.
  * - MLN_STATUS_INVALID_STATE when the session hasn't rendered a frame since it
  *   attached, resized, or changed its target.
  */

@@ -431,7 +431,7 @@ MLN_API void mln_render_frame_batch_release(
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session lacks
- *   MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION.
+ *   MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION.
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
  *   mln_render_session_snapshot.failure_status reports, when the session has
  *   failed.

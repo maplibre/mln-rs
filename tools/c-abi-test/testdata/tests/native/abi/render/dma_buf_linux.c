@@ -235,7 +235,7 @@ static void a_frame_renders_into_a_dma_buf_that_the_host_reads(void) {
       TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
       TEST_ASSERT_TRUE(
         (capabilities.flags &
-         MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) != 0
+         MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION) != 0
       );
       TEST_ASSERT_EQUAL_UINT32(
         MLN_GPU_EXPORT_KIND_DMA_BUF, capabilities.export_kind
