@@ -1,0 +1,255 @@
+// The public API of the .NET binding, from `binding-gen emit dotnet`: the
+// public declarations of its handwritten runtime, src/MapLibre.Native, and of
+// its generated source, without their bodies, in namespace MapLibre.Native.
+
+// Callbacks.cs
+
+public static class Callbacks
+    public static event EventHandler<CallbackExceptionEventArgs>? ExceptionThrown;
+public sealed class CallbackExceptionEventArgs : EventArgs
+    public CallbackExceptionEventArgs(Exception exception);
+    public Exception Exception { get; }
+
+// EventStream.cs
+
+public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDisposable
+    public long Dropped { get; }
+    public ChannelReader<T> Reader { get; }
+    public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default);
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public sealed class StreamOverflowException : FailedException
+    public StreamOverflowException(int capacity);
+
+// Signal.cs
+
+public sealed class Signal : IDisposable
+    public ValueTask<bool> WaitAsync(CancellationToken cancellationToken = default);
+    public bool TryTake();
+    public void Dispose();
+
+// Started.cs
+
+public sealed class Started<T> where T : class, IDisposable
+    public T Object { get; }
+    public Task Ready { get; }
+    public TaskAwaiter<T> GetAwaiter();
+
+// Errors.cs
+
+public enum ErrorKind
+    InvalidArgument,
+    InvalidState,
+    Unsupported,
+    Failed,
+    Cancelled,
+    Busy,
+    TargetLost,
+    NotFound,
+    AlreadyExists,
+public interface IMapLibreException
+public sealed class InvalidArgumentException : ArgumentException, IMapLibreException
+    public InvalidArgumentException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class InvalidStateException : InvalidOperationException, IMapLibreException
+    public InvalidStateException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class WrongThreadException : InvalidOperationException, IMapLibreException
+    public WrongThreadException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class UnsupportedException : NotSupportedException, IMapLibreException
+    public UnsupportedException(string message);
+    public ErrorKind? Kind { get; }
+public class FailedException : Exception, IMapLibreException
+    public FailedException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class CancelledException : OperationCanceledException, IMapLibreException
+    public CancelledException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class BusyException : InvalidOperationException, IMapLibreException
+    public BusyException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class TargetLostException : Exception, IMapLibreException
+    public TargetLostException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class NotFoundException : KeyNotFoundException, IMapLibreException
+    public NotFoundException(string message);
+    public ErrorKind? Kind { get; }
+public sealed class AlreadyExistsException : ArgumentException, IMapLibreException
+    public AlreadyExistsException(string message);
+    public ErrorKind? Kind { get; }
+
+// Logging.cs
+
+public enum LogSeverity : uint
+    Info = 1,
+    Warning = 2,
+    Error = 3,
+public enum LogSeverities : uint
+    None = 0,
+    Info = 1U << 1,
+    Warning = 1U << 2,
+    Error = 1U << 3,
+    Default = Info | Warning,
+    All = Info | Warning | Error,
+public sealed record LogMessage
+    public required LogSeverity Severity { get; init; }
+    public long? Code { get; init; }
+    public required string Message { get; init; }
+public sealed partial class Runtime
+    public void SetLogSeverity(LogSeverity severity);
+public static partial class Logging
+    public const uint MaxQueuedMessages = 1024;
+    public static EventStream<LogMessage> Messages(LogSeverities platformSeverities);
+    public static void Reset();
+
+// Runtime.cs
+
+public sealed record RuntimeInfo(uint MapCount, string? CachePath, ReadOnlyMemory<byte> Snapshot);
+public sealed record Region(long Id, string Name);
+public sealed record RegionBatch(IReadOnlyList<Region> Regions);
+public sealed record ZoomLevels(IReadOnlyList<ushort> Levels);
+public enum CacheDatabaseOperation : uint
+    Clear = 1,
+    Reset = 4,
+public sealed partial class Registry : IDisposable
+    public static Started<Registry> LoadAsync(string path, CancellationToken cancellationToken = default);
+    public void Dispose();
+public sealed partial class CacheView : IDisposable
+    public void Dispose();
+public sealed partial class Runtime : IDisposable, IAsyncDisposable
+    public Runtime(RuntimeOptions? options = null);
+    public Task ReleaseAsync(CancellationToken cancellationToken = default);
+    public Task RunCacheDatabaseOperationAsync(CacheDatabaseOperation operation, CancellationToken cancellationToken = default);
+    public Task<ulong> GetCacheSizeAsync(CancellationToken cancellationToken = default);
+    public RuntimeInfo GetInfo();
+    public Task<RuntimeInfo> ReadInfoAsync(CancellationToken cancellationToken = default);
+    public void Restore(ReadOnlyMemory<byte> snapshot);
+    public void SetLabel(string label, Registry registry);
+    public void MergeInto(Runtime other);
+    public CacheView BeginCacheView();
+    public void Take(Registry? registry = null);
+    public Map CreateMap(Surface surface);
+    public void SetRequestFilter(RequestHandler handler);
+    public HostWork CreateWork(uint services, RequestHandler handler);
+    public void SetHeaderSource(HeaderSourcing source);
+    public void Prefetch(PrefetchOptions? options = null);
+    public void Watch(WatchOptions? options = null);
+    public void SetUrlRewriter(UrlRewriting rewriting);
+    public EventStream<RequestAsked> Requests();
+    public EventStream<RuntimeEvent> Events();
+    public Task ClearEventHandlerAsync(CancellationToken cancellationToken = default);
+    public Task SetCacheLimitAsync(ulong bytes, CancellationToken cancellationToken = default);
+    public Task<Region?> FindRegionAsync(string name, CancellationToken cancellationToken = default);
+    public Task<IReadOnlyList<Region>> ListRegionsAsync(CancellationToken cancellationToken = default);
+    public Task<JsonNode?> ReadSettingsAsync(CancellationToken cancellationToken = default);
+    public IReadOnlyList<Region> Regions();
+    public RegionBatch GetLastBatch();
+    public ZoomLevels GetZoomLevels();
+    public void DownloadZoomLevels(ZoomLevels levels);
+    public IReadOnlyList<ulong> MeasureRegions(IReadOnlyList<long> ids);
+    public void Request(string url);
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public sealed record RuntimeOptions
+    public string? CachePath { get; init; }
+    public Registry? Registry { get; init; }
+    public ulong? MaximumCacheSize { get; init; }
+    public IReadOnlyList<string> Tags { get; init; } = [];
+    public IReadOnlyList<uint> Statuses { get; init; } = [];
+    public IReadOnlyList<float> StretchX { get; init; } = [];
+public delegate bool RequestFilter(string url);
+public sealed record RequestHandler
+    public RequestFilter? Callback { get; init; }
+    public IReadOnlyList<string> AllowedHosts { get; init; } = [];
+public delegate uint PriorityPicker(string url);
+public sealed record PriorityPicking
+    public required PriorityPicker Callback { get; init; }
+public sealed record PrefetchOptions
+    public PriorityPicking? Picker { get; init; }
+    public uint? Limit { get; init; }
+public sealed record WatchOptions
+    public Signal? Wake { get; init; }
+    public uint? Interval { get; init; }
+public delegate IReadOnlyList<RequestHeader> HeaderSource(string url);
+public sealed record RequestHeader(string Name, string Value);
+public sealed record HeaderSourcing
+    public HeaderSource? Callback { get; init; }
+    public IReadOnlyList<RequestHeader> Headers { get; init; } = [];
+public delegate string? UrlRewriter(string url);
+public sealed record QueryParameter(string Name, string Value);
+public sealed record RewriteRule(string Prefix, IReadOnlyList<QueryParameter> Parameters);
+public sealed record UrlRewriting
+    public UrlRewriter? Callback { get; init; }
+    public IReadOnlyList<RewriteRule> Rules { get; init; } = [];
+public sealed partial class RequestQuestion : IDisposable
+    public void Block();
+    public void Dispose();
+public sealed record RequestInfo(string Url, ZoomLevels Levels);
+public sealed record RequestAsked(RequestInfo Info, RequestQuestion Question, Runtime Source);
+public sealed record RuntimeEvent(long Region, string Message, ZoomLevels Levels);
+public sealed partial class HostWork : IDisposable, IAsyncDisposable
+    public HostWork(uint services);
+    public Task ReleaseAsync(CancellationToken cancellationToken = default);
+    public uint Service();
+    public uint GetServiceCount();
+    public void Dispose();
+    public ValueTask DisposeAsync();
+public sealed partial class Runtime
+    public const uint MaxZoomLevels = 8;
+    public static void Reset();
+
+// Values.cs
+
+public readonly record struct LatLng(double Latitude, double Longitude);
+public enum DebugOverlays : ulong
+    None = 0,
+    TileBorders = 1UL << 0,
+    Collision = 1UL << 40,
+    All = TileBorders | Collision,
+public sealed record Edges
+    public double? Top { get; init; }
+    public double? Bottom { get; init; }
+public sealed record CameraOptions
+    public LatLng? Center { get; init; }
+    public Edges Padding { get; init; } = new();
+    public Surface? Surface { get; init; }
+public sealed record PaddingOptions
+    public Edges? Edges { get; init; }
+    public IReadOnlyList<double>? Zooms { get; init; }
+public readonly record struct SourceState
+    public double? Zoom { get; init; }
+    public ErrorKind? Error { get; init; }
+public abstract record Surface
+    public sealed record Detached : Surface;
+    public sealed record Anchored(LatLng Value) : Surface;
+public sealed record MapStatus(Surface Surface, Map? Leader);
+public readonly record struct NativeWindow(nint Window, nint? Display, uint? Texture, uint? Canvas);
+public readonly record struct ImageId(ulong Value);
+public readonly record struct FrameImages(ImageId Color, ImageId? Depth);
+public sealed partial class Frame : IDisposable
+    public FrameImages GetImages();
+    public void Present(uint times);
+    public void Discard();
+    public void Dispose();
+public sealed partial class Map : IDisposable
+    public Map(Surface surface);
+    public void JumpTo(CameraOptions? options = null);
+    public void Pad(PaddingOptions? options = null);
+    public void SetCenter(LatLng? center = null, double? zoom = null, DebugOverlays? overlays = null);
+    public LatLng GetCenter();
+    public double? GetZoom();
+    public DebugOverlays GetDebug();
+    public SourceState? GetSourceState(string id);
+    public Surface GetSurface();
+    public CameraOptions GetCamera();
+    public Task<CameraOptions> ReadCameraAsync(CancellationToken cancellationToken = default);
+    public MapStatus GetStatus();
+    public Map? GetLeader();
+    public void Follow(Map? leader = null);
+    public void SetWindow(NativeWindow window);
+    public NativeWindow GetWindow();
+    public Frame? AcquireFrame(FrameImages images);
+    public void Dispose();
+public static partial class Values
+    public static uint MaxMaps();

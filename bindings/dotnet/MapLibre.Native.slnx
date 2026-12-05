@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MapLibre.Native/MapLibre.Native.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MapLibre.Native.Fixture/MapLibre.Native.Fixture.csproj" />
+  </Folder>
+</Solution>

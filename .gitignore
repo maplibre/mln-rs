@@ -21,3 +21,7 @@ zig-out/
 # The Go binding's generated sources, which `go generate` writes
 # (bindings/go).
 /bindings/go/mln/*_gen.go
+# The .NET binding's build output, and the source that it generates into obj/
+# (bindings/dotnet).
+/bindings/dotnet/**/bin/
+/bindings/dotnet/**/obj/

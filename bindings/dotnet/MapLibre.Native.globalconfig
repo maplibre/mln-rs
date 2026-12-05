@@ -1,0 +1,26 @@
+# The analyzer rules that don't fit the binding, for every C# file that its
+# projects compile, wherever the file is, as the fixture snapshot of
+# tools/binding-gen is.
+is_global = true
+
+# The C ABI fixes the width of enums and flags, and many of its enums have no
+# value that means none.
+dotnet_diagnostic.CA1008.severity = none
+dotnet_diagnostic.CA1028.severity = none
+# The C API's names, which the interop layer keeps, have underscores.
+dotnet_diagnostic.CA1707.severity = none
+# The model names types for what they are, whatever a name's suffix, such as
+# the interface that the exceptions share, or flags in the plural.
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1714.severity = none
+dotnet_diagnostic.CA1717.severity = none
+# The model's names may be keywords of other .NET languages, such as `Error`.
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1720.severity = none
+# Nested types are a union's variants.
+dotnet_diagnostic.CA1034.severity = none
+# Exceptions take the library's message; their other constructors would make
+# exceptions without a status's meaning.
+dotnet_diagnostic.CA1032.severity = none
+# A library has no synchronization context to resume on.
+dotnet_diagnostic.CA2007.severity = none

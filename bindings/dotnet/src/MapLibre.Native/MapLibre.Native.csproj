@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>MapLibre.Native</RootNamespace>
+    <Description>The .NET binding of mln-rs's C API.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Where binding-gen writes the generated source, which isn't committed. -->
+    <GeneratedSourceDir>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)generated</GeneratedSourceDir>
+    <!-- The directory of the C library that the binding loads: Cargo's dev
+         build, which BuildNativeLibrary makes, unless another is given. -->
+    <BuildNativeLibrary Condition="'$(BuildNativeLibrary)' == '' and '$(MapLibreNativeDir)' == ''">true</BuildNativeLibrary>
+    <MapLibreNativeDir Condition="'$(MapLibreNativeDir)' == ''">$(CargoTargetDir)/debug</MapLibreNativeDir>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- C writes the interop structs' fields that the binding only reads, and
+         reads those that it only writes. A member or record parameter without a doc is
+         one that the binding model leaves undocumented. -->
+    <NoWarn>$(NoWarn);CS0649;CS0169;CS1573;CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MapLibre.Native.Tests" />
+    <!-- The generated source of an earlier build, which tools that read the
+         project without building it, such as `dotnet format`, see. -->
+    <Compile Include="$(GeneratedSourceDir)/**/*.cs" />
+  </ItemGroup>
+
+  <!-- binding-gen writes the binding's types and functions from the binding
+       model before each compile, as `dotnet build` would run a source
+       generator, so the build needs nothing but this repository and Cargo. -->
+  <Target Name="GenerateBinding" BeforeTargets="BeforeBuild;CoreCompile">
+    <Exec Command="cargo run -q --locked -p mln-rs-binding-gen -- emit dotnet --out &quot;$(GeneratedSourceDir)&quot;" WorkingDirectory="$(RepositoryRoot)" />
+    <ItemGroup>
+      <Compile Remove="$(GeneratedSourceDir)/**/*.cs" />
+      <Compile Include="$(GeneratedSourceDir)/**/*.cs" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="BuildNativeLibrary" BeforeTargets="BeforeBuild" Condition="'$(BuildNativeLibrary)' == 'true'">
+    <Exec Command="cargo build -q --locked -p mln-rs-c" WorkingDirectory="$(RepositoryRoot)" />
+  </Target>
+
+  <!-- The C library goes beside the app, where the runtime looks for it. -->
+  <Target Name="CopyNativeLibrary" AfterTargets="BuildNativeLibrary" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <MapLibreNativeLibrary Include="$(MapLibreNativeDir)/libmaplibre_native_c.dylib;$(MapLibreNativeDir)/libmaplibre_native_c.so;$(MapLibreNativeDir)/maplibre_native_c.dll" />
+      <Content Include="@(MapLibreNativeLibrary->Exists())">
+        <Link>%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
+</Project>
