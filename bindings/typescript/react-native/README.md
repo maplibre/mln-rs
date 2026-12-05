@@ -40,3 +40,14 @@ build compiles the TurboModule and the shim and links them with it. The
 XCFramework has no x86_64 simulator slice, so a simulator build links only for
 arm64, as a debug build for an Apple silicon Mac's simulator does; a build for
 every simulator architecture sets `ARCHS=arm64`.
+
+## What runs where
+
+`mise run typescript:hermes-test` runs the binding's suite on Hermes in a
+desktop host, over the same Node-API shim (`cpp/node_api_jsi.cpp`), which CI
+compiles and runs. Nothing yet compiles the rest of the package or runs it in an
+app on a device: the TurboModule's glue (`cpp/install.cpp`,
+`android/src/main/jni/OnLoad.cpp`, the Kotlin module and package,
+`ios/MLNMapLibreNative.mm`), the podspec, `build.gradle` and
+`android/CMakeLists.txt`. An example app that CI builds, which would also show
+the package in use, is still to come.
