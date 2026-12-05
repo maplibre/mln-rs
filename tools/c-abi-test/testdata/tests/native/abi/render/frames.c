@@ -783,7 +783,7 @@ static void physical_sizes_round_and_reject_overflow(void) {
     const physical_row* row = &rows[index];
     mln_physical_size size = {.width = 7, .height = 7};
     TEST_ASSERT_EQUAL_INT_MESSAGE(
-      row->expected, mln_logical_extent_physical_size(row->extent, &size, NULL),
+      row->expected, mln_render_target_compute_physical_size(row->extent, &size, NULL),
       row->label
     );
     // A failed call leaves the output alone.
@@ -794,7 +794,7 @@ static void physical_sizes_round_and_reject_overflow(void) {
     );
   }
   MLN_TEST_INVALID(
-    mln_logical_extent_physical_size(EXTENT(1, 1, 1.0), NULL, NULL)
+    mln_render_target_compute_physical_size(EXTENT(1, 1, 1.0), NULL, NULL)
   );
 }
 
@@ -847,7 +847,7 @@ static mln_render_frame_result render_and_settle(
   TEST_ASSERT_TRUE(mln_test_await_event(
     runtime, MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED, map, &event, NULL, 0
   ));
-  MLN_TEST_AWAIT_OK(mln_map_set_event_mask(
+  MLN_TEST_AWAIT_OK(mln_map_set_events(
     map, MLN_RUNTIME_EVENT_FLAG_ALL, &completion.descriptor, NULL
   ));
   return result;

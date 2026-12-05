@@ -581,10 +581,10 @@ impl PyResourceRequest {
     /// :raises ~mln.errors.StateError: when the request was answered, or an earlier cancellation of it
     ///     is pending.
     #[pyo3(signature = ())]
-    async fn cancellation(&self) -> PyResult<Py<PyAny>> {
+    async fn wait_for_cancellation(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let object = self.0.get(py)?;
-            runtime::call(py, move || object.cancellation())
+            runtime::call(py, move || object.wait_for_cancellation())
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {

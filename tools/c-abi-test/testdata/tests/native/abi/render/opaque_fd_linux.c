@@ -91,7 +91,7 @@ static mln_opaque_fd_frame frame_memory(
     mln_acquired_frame_get_opaque_fd(frame, &memory, MLN_TEST_DIAGNOSTIC)
   );
   mln_physical_size size = {0};
-  MLN_TEST_OK(mln_logical_extent_physical_size(
+  MLN_TEST_OK(mln_render_target_compute_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,

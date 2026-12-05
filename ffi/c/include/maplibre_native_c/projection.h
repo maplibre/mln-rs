@@ -239,7 +239,7 @@ MLN_API mln_status mln_map_projection_meters_per_pixel_at_latitude(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the coordinate isn't on the globe.
  */
-MLN_API mln_status mln_projected_meters_for_lat_lng(
+MLN_API mln_status mln_projection_project_lat_lng(
   mln_lat_lng coordinate, mln_projected_meters* out_meters,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -250,7 +250,7 @@ MLN_API mln_status mln_projected_meters_for_lat_lng(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the meters aren't finite.
  */
-MLN_API mln_status mln_lat_lng_for_projected_meters(
+MLN_API mln_status mln_projection_unproject_meters(
   mln_projected_meters meters, mln_lat_lng* out_coordinate,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

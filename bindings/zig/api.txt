@@ -850,7 +850,7 @@ pub const Map = struct {
     pub fn setStyleJson(self: Map, json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getLoadedStyleJson(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getStyleUrl(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
-    pub fn setEventMask(self: Map, mask: RuntimeEvents, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setEvents(self: Map, events: RuntimeEvents, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dumpDebugLogs(self: Map, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setViewportOptions(self: Map, options: MapViewportOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setTileOptions(self: Map, options: MapTileOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1066,7 +1066,7 @@ pub const PluginTileResponse = union(PluginTileResponse.Kind) {
 pub const TileRequest = struct {
     handle: c.mln_tile_request,
     pub fn deliver(self: TileRequest, response: PluginTileResponse, diagnostic: ?*Diagnostic) Error!void;
-    pub fn cancellation(self: TileRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn waitForCancellation(self: TileRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn deinit(self: TileRequest) void;
 };
 pub const PluginSourceFetchTileCallback = struct {
@@ -1112,8 +1112,8 @@ pub const MapProjection = struct {
     pub fn metersPerPixelAtLatitude(self: MapProjection, latitude: f64, diagnostic: ?*Diagnostic) Error!f64;
 };
 pub const projection = struct {
-    pub fn projectedMetersForLatLng(coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ProjectedMeters;
-    pub fn latLngForProjectedMeters(meters: ProjectedMeters, diagnostic: ?*Diagnostic) Error!LatLng;
+    pub fn projectLatLng(coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ProjectedMeters;
+    pub fn unprojectMeters(meters: ProjectedMeters, diagnostic: ?*Diagnostic) Error!LatLng;
 };
 pub const ScreenLineString = struct {
     points: []const ScreenPoint,
@@ -1625,7 +1625,7 @@ pub const ExportedRingTarget = struct {
     pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
 };
 pub const render_target = struct {
-    pub fn physicalSize(extent: LogicalExtent, diagnostic: ?*Diagnostic) Error!PhysicalSize;
+    pub fn computePhysicalSize(extent: LogicalExtent, diagnostic: ?*Diagnostic) Error!PhysicalSize;
     pub fn supportedRenderBackends() RenderBackends;
     pub fn openGlSupportedContextProviders() OpenGlContextProviders;
 };
@@ -1871,7 +1871,7 @@ pub const ResourceRequest = struct {
     pub fn complete(self: ResourceRequest, response: ResourceResponse, diagnostic: ?*Diagnostic) Error!void;
     pub fn passThrough(self: ResourceRequest, diagnostic: ?*Diagnostic) Error!void;
     pub fn isCancelled(self: ResourceRequest) bool;
-    pub fn cancellation(self: ResourceRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn waitForCancellation(self: ResourceRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn deinit(self: ResourceRequest) void;
 };
 pub const ResourceRoute = struct {

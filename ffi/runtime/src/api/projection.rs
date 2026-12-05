@@ -243,8 +243,7 @@ impl std::fmt::Debug for MapProjection {
 ///
 /// - [`ErrorKind::InvalidArgument`] when the coordinate isn't on the globe.
 #[ffi::export]
-#[ffi(c_name = "projected_meters_for_lat_lng")]
-pub fn projected_meters_for_lat_lng(coordinate: LatLng) -> Result<ProjectedMeters, Error> {
+pub fn project_lat_lng(coordinate: LatLng) -> Result<ProjectedMeters, Error> {
     let meters = Projection::projected_meters_for_lat_lng(&coordinate.try_into()?);
     Ok(ProjectedMeters { northing: meters.northing(), easting: meters.easting() })
 }
@@ -255,8 +254,7 @@ pub fn projected_meters_for_lat_lng(coordinate: LatLng) -> Result<ProjectedMeter
 ///
 /// - [`ErrorKind::InvalidArgument`] when the meters aren't finite.
 #[ffi::export]
-#[ffi(c_name = "lat_lng_for_projected_meters")]
-pub fn lat_lng_for_projected_meters(meters: ProjectedMeters) -> Result<LatLng, Error> {
+pub fn unproject_meters(meters: ProjectedMeters) -> Result<LatLng, Error> {
     if !meters.northing.is_finite() || !meters.easting.is_finite() {
         return Err(Error::invalid_argument("projected meters must be finite"));
     }

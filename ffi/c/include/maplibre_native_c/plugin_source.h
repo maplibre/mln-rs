@@ -365,7 +365,7 @@ MLN_API mln_status mln_tile_request_deliver(
  * On success, the completion result's `value` points to one `bool`, which stays
  * valid until the callback returns.
  */
-MLN_API mln_status mln_tile_request_cancellation(
+MLN_API mln_status mln_tile_request_wait_for_cancellation(
   mln_tile_request request, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

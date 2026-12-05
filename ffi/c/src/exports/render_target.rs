@@ -746,7 +746,7 @@ fn encode_physical_size(value: PhysicalSize) -> mln_physical_size {
 ///
 /// `out_size` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
+pub(crate) unsafe extern "C" fn mln_render_target_compute_physical_size(
     extent: mln_logical_extent,
     out_size: *mut mln_physical_size,
     out_diagnostic: *mut mln_diagnostic,
@@ -756,7 +756,7 @@ pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
             return Err(Error::invalid_argument("out_size must not be null"));
         }
         let extent = decode_logical_extent(extent);
-        let size = render_target::physical_size(extent)?;
+        let size = render_target::compute_physical_size(extent)?;
         // SAFETY: the caller's contract.
         unsafe { out_size.write(encode_physical_size(size)) };
         Ok(())

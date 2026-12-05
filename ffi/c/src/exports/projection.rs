@@ -598,7 +598,7 @@ pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at_latitude(
 ///
 /// `out_meters` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_projected_meters_for_lat_lng(
+pub(crate) unsafe extern "C" fn mln_projection_project_lat_lng(
     coordinate: mln_lat_lng,
     out_meters: *mut mln_projected_meters,
     out_diagnostic: *mut mln_diagnostic,
@@ -608,7 +608,7 @@ pub(crate) unsafe extern "C" fn mln_projected_meters_for_lat_lng(
             return Err(Error::invalid_argument("out_meters must not be null"));
         }
         let coordinate = decode_lat_lng(coordinate);
-        let meters = projection::projected_meters_for_lat_lng(coordinate)?;
+        let meters = projection::project_lat_lng(coordinate)?;
         // SAFETY: the caller's contract.
         unsafe { out_meters.write(encode_projected_meters(meters)) };
         Ok(())
@@ -621,7 +621,7 @@ pub(crate) unsafe extern "C" fn mln_projected_meters_for_lat_lng(
 ///
 /// `out_coordinate` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
+pub(crate) unsafe extern "C" fn mln_projection_unproject_meters(
     meters: mln_projected_meters,
     out_coordinate: *mut mln_lat_lng,
     out_diagnostic: *mut mln_diagnostic,
@@ -631,7 +631,7 @@ pub(crate) unsafe extern "C" fn mln_lat_lng_for_projected_meters(
             return Err(Error::invalid_argument("out_coordinate must not be null"));
         }
         let meters = decode_projected_meters(meters);
-        let coordinate = projection::lat_lng_for_projected_meters(meters)?;
+        let coordinate = projection::unproject_meters(meters)?;
         // SAFETY: the caller's contract.
         unsafe { out_coordinate.write(encode_lat_lng(coordinate)) };
         Ok(())

@@ -1005,7 +1005,7 @@ typedef struct mln_render_target {
  * - MLN_STATUS_INVALID_ARGUMENT when the extent's size or scale factor isn't
  *   positive, or when the scaled size doesn't fit in 32 bits.
  */
-MLN_API mln_status mln_logical_extent_physical_size(
+MLN_API mln_status mln_render_target_compute_physical_size(
   mln_logical_extent extent, mln_physical_size* out_size,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

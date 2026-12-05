@@ -5266,7 +5266,7 @@ unsafe extern "C" {
  Lifetimes:
  On success, the completion result's `value` points to one `bool`, which stays
  valid until the callback returns.*/
-    pub fn mln_tile_request_cancellation(
+    pub fn mln_tile_request_wait_for_cancellation(
         request: mln_tile_request,
         completion: *const mln_completion,
         out_diagnostic: *mut mln_diagnostic,

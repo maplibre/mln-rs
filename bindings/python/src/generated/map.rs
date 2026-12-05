@@ -1000,11 +1000,11 @@ impl PyMap {
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.
-    #[pyo3(signature = (mask))]
-    fn set_event_mask<'py>(&self, py: Python<'py>, mask: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let mask = crate::generated::runtime::decode_runtime_events(mask, Name::Arg("mask"))?;
+    #[pyo3(signature = (events))]
+    fn set_events<'py>(&self, py: Python<'py>, events: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let events = crate::generated::runtime::decode_runtime_events(events, Name::Arg("events"))?;
         let object = self.0.get(py)?;
-        let started = runtime::call(py, move || object.set_event_mask(mask))?;
+        let started = runtime::call(py, move || object.set_events(events))?;
         runtime::completion::sent(py, started, encode_map_update)
     }
 

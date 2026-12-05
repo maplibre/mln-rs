@@ -76,7 +76,7 @@ static void probe_watch_cancel(
   };
   // This runs on a library thread, so a failure shows as a missing count
   // rather than an assertion here.
-  (void)mln_tile_request_cancellation(request, &cancellation, NULL);
+  (void)mln_tile_request_wait_for_cancellation(request, &cancellation, NULL);
 }
 
 static void probe_fetch_tile(

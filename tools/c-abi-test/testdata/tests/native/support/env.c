@@ -306,11 +306,11 @@ mln_status mln_test_map_request_repaint(mln_map map) {
   return mln_map_request_repaint(map, &completion, MLN_TEST_DIAGNOSTIC);
 }
 
-mln_status mln_test_map_set_event_mask(
-  mln_map map, mln_runtime_event_flags mask
+mln_status mln_test_map_set_events(
+  mln_map map, mln_runtime_event_flags events
 ) {
   const mln_completion completion = mln_test_discard_completion();
-  return mln_map_set_event_mask(map, mask, &completion, MLN_TEST_DIAGNOSTIC);
+  return mln_map_set_events(map, events, &completion, MLN_TEST_DIAGNOSTIC);
 }
 
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json) {

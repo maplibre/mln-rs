@@ -13,7 +13,7 @@ static void call_event_api_from_a_foreign_thread(void* argument) {
   foreign_thread_probe* probe = argument;
   probe->drain_status = mln_test_dispatch_events(probe->runtime, NULL, NULL);
   probe->map_mask_status =
-    mln_test_map_set_event_mask(probe->map, MLN_RUNTIME_EVENT_FLAG_ALL);
+    mln_test_map_set_events(probe->map, MLN_RUNTIME_EVENT_FLAG_ALL);
 }
 
 // Map creation rejects a mask the setter rejects, so one value is not accepted
@@ -31,7 +31,7 @@ static void options_reject_unknown_event_mask_bits(void) {
 
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_INVALID(
-    mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_ALL | unknown)
+    mln_test_map_set_events(map, MLN_RUNTIME_EVENT_FLAG_ALL | unknown)
   );
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -76,7 +76,7 @@ static void a_handler_accepted_before_a_map_receives_its_first_events(void) {
 static void clearing_one_type_leaves_the_others_arriving(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_OK(mln_test_map_set_event_mask(
+  MLN_TEST_OK(mln_test_map_set_events(
     map, MLN_RUNTIME_EVENT_FLAG_ALL &
            ~(uint64_t)MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED
   ));
@@ -87,7 +87,7 @@ static void clearing_one_type_leaves_the_others_arriving(void) {
     0, mln_test_drain_counting(runtime, MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED)
   );
 
-  MLN_TEST_OK(mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_ALL));
+  MLN_TEST_OK(mln_test_map_set_events(map, MLN_RUNTIME_EVENT_FLAG_ALL));
   mln_test_load_style_and_wait(map, mln_test_background_style_json);
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_GREATER_THAN_size_t(
@@ -264,7 +264,7 @@ static void callback_event_state_retires_after_its_last_event(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(
-    mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED)
+    mln_test_map_set_events(map, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED)
   );
   callback_events received = {0};
   mln_runtime_event_handler handler = {

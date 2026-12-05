@@ -194,7 +194,7 @@ static void a_request_cancelled_before_dispatch_reports_it(void) {
     "the request to be cancelled"
   ));
   mln_test_completion cancellation = mln_test_completion_default(sizeof(bool));
-  MLN_TEST_OK(mln_resource_request_cancellation(
+  MLN_TEST_OK(mln_resource_request_wait_for_cancellation(
     handle, &cancellation.descriptor, NULL
   ));
   bool cancelled = false;

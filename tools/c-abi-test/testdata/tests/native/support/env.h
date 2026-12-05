@@ -126,8 +126,8 @@ mln_status mln_test_map_get_camera(mln_map map, mln_camera* out_camera);
 // Creates a projection of the map's current view.
 mln_map_projection mln_test_map_create_projection(mln_map map);
 mln_status mln_test_map_request_repaint(mln_map map);
-mln_status mln_test_map_set_event_mask(
-  mln_map map, mln_runtime_event_flags mask
+mln_status mln_test_map_set_events(
+  mln_map map, mln_runtime_event_flags events
 );
 mln_status mln_test_map_set_style_json(mln_map map, mln_buffer_view json);
 mln_status mln_test_map_set_style_url(mln_map map, const char* url);

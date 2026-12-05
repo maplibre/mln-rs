@@ -686,18 +686,18 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
 static void projected_meters_round_trip(void) {
   mln_projected_meters meters = {0};
   MLN_TEST_OK(
-    mln_projected_meters_for_lat_lng((mln_lat_lng){0}, &meters, NULL)
+    mln_projection_project_lat_lng((mln_lat_lng){0}, &meters, NULL)
   );
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.northing);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 0.0, meters.easting);
 
   // Signs that differ, so swapped northing and easting would show.
   const mln_lat_lng coordinate = {.latitude = 37.7749, .longitude = -122.4194};
-  MLN_TEST_OK(mln_projected_meters_for_lat_lng(coordinate, &meters, NULL));
+  MLN_TEST_OK(mln_projection_project_lat_lng(coordinate, &meters, NULL));
   TEST_ASSERT_GREATER_THAN_DOUBLE(0.0, meters.northing);
   TEST_ASSERT_LESS_THAN_DOUBLE(0.0, meters.easting);
   mln_lat_lng round_trip = {0};
-  MLN_TEST_OK(mln_lat_lng_for_projected_meters(meters, &round_trip, NULL));
+  MLN_TEST_OK(mln_projection_unproject_meters(meters, &round_trip, NULL));
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.latitude, round_trip.latitude);
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, coordinate.longitude, round_trip.longitude);
 }
@@ -705,19 +705,19 @@ static void projected_meters_round_trip(void) {
 static void projected_meters_reject_invalid_arguments(void) {
   const mln_lat_lng center = {.latitude = 37.7749, .longitude = -122.4194};
   mln_projected_meters meters = {.northing = -1.0, .easting = -1.0};
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(center, NULL, NULL));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(center, NULL, NULL));
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(
     (mln_lat_lng){.latitude = 90.5}, &meters, NULL
   ));
-  MLN_TEST_INVALID(mln_projected_meters_for_lat_lng(
+  MLN_TEST_INVALID(mln_projection_project_lat_lng(
     (mln_lat_lng){.longitude = INFINITY}, &meters, NULL
   ));
   TEST_ASSERT_EQUAL_DOUBLE(-1.0, meters.northing);
   MLN_TEST_INVALID(
-    mln_lat_lng_for_projected_meters((mln_projected_meters){0}, NULL, NULL)
+    mln_projection_unproject_meters((mln_projected_meters){0}, NULL, NULL)
   );
   mln_lat_lng coordinate = {.latitude = -1.0};
-  MLN_TEST_INVALID(mln_lat_lng_for_projected_meters(
+  MLN_TEST_INVALID(mln_projection_unproject_meters(
     (mln_projected_meters){.northing = NAN}, &coordinate, MLN_TEST_DIAGNOSTIC
   ));
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "must be finite"));

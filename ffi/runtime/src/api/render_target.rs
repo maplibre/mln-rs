@@ -934,8 +934,7 @@ pub struct ExportedRingTarget {
 /// - [`ErrorKind::InvalidArgument`] when the extent's size or scale factor
 ///   isn't positive, or when the scaled size doesn't fit in 32 bits.
 #[ffi::export]
-#[ffi(c_name = "logical_extent_physical_size")]
-pub fn physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
+pub fn compute_physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
     crate::render_target::physical_size(extent)
 }
 

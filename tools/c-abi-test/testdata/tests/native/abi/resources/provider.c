@@ -116,7 +116,7 @@ static void custom_provider_request_handles_reject_raw_null_handles(void) {
   );
   const mln_completion completion = mln_test_discard_completion();
   MLN_TEST_INVALID(
-    mln_resource_request_cancellation(MLN_HANDLE_NULL, &completion, NULL)
+    mln_resource_request_wait_for_cancellation(MLN_HANDLE_NULL, &completion, NULL)
   );
 }
 
@@ -465,9 +465,9 @@ typedef struct cancel_probe {
 static bool rejects_invalid_completions(mln_resource_request handle) {
   mln_completion undersized = mln_test_discard_completion();
   undersized.size -= 1;
-  return mln_resource_request_cancellation(handle, NULL, NULL) ==
+  return mln_resource_request_wait_for_cancellation(handle, NULL, NULL) ==
            MLN_STATUS_INVALID_ARGUMENT &&
-         mln_resource_request_cancellation(handle, &undersized, NULL) ==
+         mln_resource_request_wait_for_cancellation(handle, &undersized, NULL) ==
            MLN_STATUS_INVALID_ARGUMENT;
 }
 
@@ -485,7 +485,7 @@ static void cancel_probe_resource_provider(
     );
     atomic_store(
       &probe->cancellation_status,
-      mln_resource_request_cancellation(
+      mln_resource_request_wait_for_cancellation(
         handle, &probe->cancellation.descriptor, NULL
       )
     );
@@ -493,7 +493,7 @@ static void cancel_probe_resource_provider(
     const mln_completion again = mln_test_discard_completion();
     atomic_store(
       &probe->second_cancellation_status,
-      mln_resource_request_cancellation(handle, &again, NULL)
+      mln_resource_request_wait_for_cancellation(handle, &again, NULL)
     );
   }
   if (probe->answer) {
@@ -591,7 +591,7 @@ static void a_late_cancellation_completes_at_once(void) {
   MLN_TEST_OK(poll.status);
   TEST_ASSERT_TRUE(poll.cancelled);
 
-  MLN_TEST_OK(mln_resource_request_cancellation(
+  MLN_TEST_OK(mln_resource_request_wait_for_cancellation(
     handle, &probe.cancellation.descriptor, NULL
   ));
   TEST_ASSERT_TRUE(cancellation_result(&probe));

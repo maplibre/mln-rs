@@ -273,7 +273,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
                                  MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED;
   COMMIT(
     "event mask",
-    mln_map_set_event_mask(map, camera_events, &completion.descriptor, NULL)
+    mln_map_set_events(map, camera_events, &completion.descriptor, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(camera_events, snapshot.event_mask);
 

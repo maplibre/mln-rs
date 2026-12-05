@@ -66,7 +66,7 @@ static void record_fetch(
     .user_data = &held_fetch_calls[held_tile_request_count],
     .queue = cancellation_queue,
   };
-  MLN_TEST_OK(mln_tile_request_cancellation(request, &cancellation, NULL));
+  MLN_TEST_OK(mln_tile_request_wait_for_cancellation(request, &cancellation, NULL));
   held_tile_requests[held_tile_request_count++] = request;
 }
 
@@ -261,10 +261,10 @@ static void a_request_cancellation_runs_its_completion_then_its_release(void) {
     .queue = queue.handle,
   };
   MLN_TEST_INVALID(
-    mln_resource_request_cancellation(handle, &completion, NULL)
+    mln_resource_request_wait_for_cancellation(handle, &completion, NULL)
   );
   completion.callback = record_cancellation;
-  MLN_TEST_OK(mln_resource_request_cancellation(handle, &completion, NULL));
+  MLN_TEST_OK(mln_resource_request_wait_for_cancellation(handle, &completion, NULL));
 
   // A new style discards the pending style request.
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_empty_style_json));

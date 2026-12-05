@@ -1250,8 +1250,8 @@ MLN_API mln_status mln_map_get_style_url(
  *
  * `completion` may be null when the caller doesn't need the result.
  */
-MLN_API mln_status mln_map_set_event_mask(
-  mln_map map, mln_runtime_event_flags mask, const mln_completion* completion,
+MLN_API mln_status mln_map_set_events(
+  mln_map map, mln_runtime_event_flags events, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

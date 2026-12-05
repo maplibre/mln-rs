@@ -1276,18 +1276,18 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_url(
 ///
 /// `completion` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_set_event_mask(
+pub(crate) unsafe extern "C" fn mln_map_set_events(
     map: mln_map,
-    mask: mln_runtime_event_flags,
+    events: mln_runtime_event_flags,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         let map = handles::resolve::<Map>(map)?;
-        let mask = RuntimeEvents::from_bits(mask, "mask")?;
+        let events = RuntimeEvents::from_bits(events, "events")?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let started = map.set_event_mask(mask)?;
+        let started = map.set_events(events)?;
         completion::forward(started, pending.map(PendingCompletion::accept), |result| {
             result.map_err(Error::from).map(|value| Lending::one(value, |value, _| encode_map_update(value)))
         });

@@ -301,8 +301,8 @@ impl PyTileRequest {
     /// Answers the request.
     ///
     /// The map ignores the answer to a request that it
-    /// :meth:`cancelled <mln.plugin_source.TileRequest.cancellation>`. A failed answer fails the tile
-    /// load, as dropping the request does.
+    /// :meth:`cancelled <mln.plugin_source.TileRequest.wait_for_cancellation>`. A failed answer fails
+    /// the tile load, as dropping the request does.
     ///
     /// The call consumes the tile request: a later call on it raises :class:`~mln.errors.StateError`.
     ///
@@ -326,10 +326,10 @@ impl PyTileRequest {
     /// :raises ~mln.errors.StateError: when the request was answered, or an earlier cancellation of it
     ///     is pending.
     #[pyo3(signature = ())]
-    async fn cancellation(&self) -> PyResult<Py<PyAny>> {
+    async fn wait_for_cancellation(&self) -> PyResult<Py<PyAny>> {
         let started = Python::attach(|py| -> PyResult<_> {
             let object = self.0.get(py)?;
-            runtime::call(py, move || object.cancellation())
+            runtime::call(py, move || object.wait_for_cancellation())
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {

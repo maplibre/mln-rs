@@ -130,7 +130,7 @@ static void events_and_their_completion_run_in_push_order(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(
-    mln_test_map_set_event_mask(map, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED)
+    mln_test_map_set_events(map, MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED)
   );
   const mln_runtime_event_handler handler = {
     .size = sizeof(handler),

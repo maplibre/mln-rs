@@ -1016,7 +1016,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_is_cancelled(
 ///
 /// `completion` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_resource_request_cancellation(
+pub(crate) unsafe extern "C" fn mln_resource_request_wait_for_cancellation(
     request: mln_resource_request,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
@@ -1025,7 +1025,7 @@ pub(crate) unsafe extern "C" fn mln_resource_request_cancellation(
         let request = handles::resolve::<ResourceRequest>(request)?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
-        let started = request.cancellation()?;
+        let started = request.wait_for_cancellation()?;
         completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from).map(Plain));
         Ok(())
     })

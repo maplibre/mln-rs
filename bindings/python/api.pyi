@@ -2214,7 +2214,7 @@ class Map:
         :meth:`~mln.maps.Map.set_style_json`.
         """
 
-    def set_event_mask(self, mask: RuntimeEvents) -> Awaitable[MapUpdate]:
+    def set_events(self, events: RuntimeEvents) -> Awaitable[MapUpdate]:
         """Selects the events that the map reports.
 
         Sends the command before it returns. Await the result to learn when the
@@ -3828,8 +3828,8 @@ class TileRequest:
         """Answers the request.
 
         The map ignores the answer to a request that it
-        :meth:`cancelled <mln.plugin_source.TileRequest.cancellation>`. A failed
-        answer fails the tile load, as dropping the request does.
+        :meth:`cancelled <mln.plugin_source.TileRequest.wait_for_cancellation>`. A
+        failed answer fails the tile load, as dropping the request does.
 
         The call consumes the tile request: a later call on it raises
         :class:`~mln.errors.StateError`.
@@ -3841,7 +3841,7 @@ class TileRequest:
         :raises ~mln.errors.StateError: when the request was answered.
         """
 
-    async def cancellation(self) -> bool:
+    async def wait_for_cancellation(self) -> bool:
         """Waits for the map to cancel the request, as it does once it no longer
         needs the tile or reloads it, so that the source can stop working on it.
 
@@ -3878,8 +3878,8 @@ __all__ = [
     "CrsPoint",
     "MapProjection",
     "ProjectedMeters",
-    "lat_lng_for_projected_meters",
-    "projected_meters_for_lat_lng",
+    "project_lat_lng",
+    "unproject_meters",
 ]
 
 @dataclass(frozen=True, slots=True)
@@ -4058,14 +4058,14 @@ class MapProjection:
             to 90.
         """
 
-def projected_meters_for_lat_lng(coordinate: LatLng) -> ProjectedMeters:
+def project_lat_lng(coordinate: LatLng) -> ProjectedMeters:
     """Converts a coordinate to meters in the Web Mercator projection.
 
     :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the
         globe.
     """
 
-def lat_lng_for_projected_meters(meters: ProjectedMeters) -> LatLng:
+def unproject_meters(meters: ProjectedMeters) -> LatLng:
     """Converts meters in the Web Mercator projection to a coordinate.
 
     :raises ~mln.errors.InvalidArgumentError: when the meters aren't finite.
@@ -4885,8 +4885,8 @@ __all__ = [
     "WglContextDescriptor",
     "Win32WindowTarget",
     "XlibWindowTarget",
+    "compute_physical_size",
     "open_gl_supported_context_providers",
-    "physical_size",
     "supported_render_backends",
 ]
 
@@ -5762,7 +5762,7 @@ class ExportedRingTarget:
 TEXTURE_RING_MAX_DEPTH: Final = 8
 """The most textures that a borrowed or exported ring holds."""
 
-def physical_size(extent: LogicalExtent) -> PhysicalSize:
+def compute_physical_size(extent: LogicalExtent) -> PhysicalSize:
     """Computes the size in pixels of a target with a logical size and scale factor.
 
     This is the size at which the library draws a surface or exported target of
@@ -6333,7 +6333,7 @@ class ResourceRequest:
         accepts an answer. An answered request reads as cancelled.
         """
 
-    async def cancellation(self) -> bool:
+    async def wait_for_cancellation(self) -> bool:
         """Waits for the library to cancel the request, so that its provider can stop
         working on it.
 

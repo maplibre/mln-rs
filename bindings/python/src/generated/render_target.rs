@@ -228,9 +228,9 @@ pub(crate) fn gpu_export_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTy
 ///     or when the scaled size doesn't fit in 32 bits.
 #[pyfunction]
 #[pyo3(signature = (extent))]
-fn physical_size<'py>(py: Python<'py>, extent: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+fn compute_physical_size<'py>(py: Python<'py>, extent: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let extent = crate::generated::map::decode_logical_extent(extent, Name::Arg("extent"))?;
-    let result = runtime::call(py, move || api::render_target::physical_size(extent))?;
+    let result = runtime::call(py, move || api::render_target::compute_physical_size(extent))?;
     encode_physical_size(py, result)
 }
 
@@ -254,7 +254,7 @@ fn open_gl_supported_context_providers(py: Python<'_>) -> PyResult<Bound<'_, PyA
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.render_target")?;
-    module.add_function(wrap_pyfunction!(physical_size, &module)?)?;
+    module.add_function(wrap_pyfunction!(compute_physical_size, &module)?)?;
     module.add_function(wrap_pyfunction!(supported_render_backends, &module)?)?;
     module.add_function(wrap_pyfunction!(open_gl_supported_context_providers, &module)?)?;
     parent.add("render_target", module)

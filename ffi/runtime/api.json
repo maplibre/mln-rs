@@ -15831,17 +15831,17 @@
       }
     },
     {
-      "id": "map.set_event_mask",
-      "name": "set_event_mask",
+      "id": "map.set_events",
+      "name": "set_events",
       "module": "map",
       "owner": "map",
-      "rust": "map::Map::set_event_mask",
-      "c": "mln_map_set_event_mask",
+      "rust": "map::Map::set_events",
+      "c": "mln_map_set_events",
       "role": "method",
       "execution": "command",
       "params": [
         {
-          "name": "mask",
+          "name": "events",
           "type": {
             "ref": "runtime_events"
           }
@@ -15889,16 +15889,16 @@
       ],
       "doc": {
         "summary": "Answers the request.",
-        "body": "The map ignores the answer to a request that it\n[[tile_request.cancellation|cancelled]]. A failed answer fails the tile load,\nas dropping the request does."
+        "body": "The map ignores the answer to a request that it\n[[tile_request.wait_for_cancellation|cancelled]]. A failed answer fails the tile load,\nas dropping the request does."
       }
     },
     {
-      "id": "tile_request.cancellation",
-      "name": "cancellation",
+      "id": "tile_request.wait_for_cancellation",
+      "name": "wait_for_cancellation",
       "module": "plugin_source",
       "owner": "tile_request",
-      "rust": "plugin_source::TileRequest::cancellation",
-      "c": "mln_tile_request_cancellation",
+      "rust": "plugin_source::TileRequest::wait_for_cancellation",
+      "c": "mln_tile_request_wait_for_cancellation",
       "role": "method",
       "execution": "operation",
       "params": [],
@@ -16515,11 +16515,11 @@
       }
     },
     {
-      "id": "projection::projected_meters_for_lat_lng",
-      "name": "projected_meters_for_lat_lng",
+      "id": "projection::project_lat_lng",
+      "name": "project_lat_lng",
       "module": "projection",
-      "rust": "projection::projected_meters_for_lat_lng",
-      "c": "mln_projected_meters_for_lat_lng",
+      "rust": "projection::project_lat_lng",
+      "c": "mln_projection_project_lat_lng",
       "role": "free",
       "execution": "immediate",
       "params": [
@@ -16546,11 +16546,11 @@
       }
     },
     {
-      "id": "projection::lat_lng_for_projected_meters",
-      "name": "lat_lng_for_projected_meters",
+      "id": "projection::unproject_meters",
+      "name": "unproject_meters",
       "module": "projection",
-      "rust": "projection::lat_lng_for_projected_meters",
-      "c": "mln_lat_lng_for_projected_meters",
+      "rust": "projection::unproject_meters",
+      "c": "mln_projection_unproject_meters",
       "role": "free",
       "execution": "immediate",
       "params": [
@@ -17405,11 +17405,11 @@
       }
     },
     {
-      "id": "render_target::physical_size",
-      "name": "physical_size",
+      "id": "render_target::compute_physical_size",
+      "name": "compute_physical_size",
       "module": "render_target",
-      "rust": "render_target::physical_size",
-      "c": "mln_logical_extent_physical_size",
+      "rust": "render_target::compute_physical_size",
+      "c": "mln_render_target_compute_physical_size",
       "role": "free",
       "execution": "immediate",
       "params": [
@@ -17612,12 +17612,12 @@
       }
     },
     {
-      "id": "resource_request.cancellation",
-      "name": "cancellation",
+      "id": "resource_request.wait_for_cancellation",
+      "name": "wait_for_cancellation",
       "module": "runtime",
       "owner": "resource_request",
-      "rust": "runtime::ResourceRequest::cancellation",
-      "c": "mln_resource_request_cancellation",
+      "rust": "runtime::ResourceRequest::wait_for_cancellation",
+      "c": "mln_resource_request_wait_for_cancellation",
       "role": "method",
       "execution": "operation",
       "params": [],

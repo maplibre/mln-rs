@@ -975,8 +975,8 @@ impl Map {
 
     /// Selects the events that the map reports.
     #[ffi(execution = command)]
-    pub fn set_event_mask(&self, mask: RuntimeEvents) -> Result<Completion<MapUpdate>, Error> {
-        Ok(self.inner().set_event_mask(mask.into())?.map(MapUpdate::from))
+    pub fn set_events(&self, events: RuntimeEvents) -> Result<Completion<MapUpdate>, Error> {
+        Ok(self.inner().set_event_mask(events.into())?.map(MapUpdate::from))
     }
 }
 

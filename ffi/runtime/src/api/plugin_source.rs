@@ -285,7 +285,7 @@ impl TileRequest {
     /// Answers the request.
     ///
     /// The map ignores the answer to a request that it
-    /// [cancelled](Self::cancellation). A failed answer fails the tile load,
+    /// [cancelled](Self::wait_for_cancellation). A failed answer fails the tile load,
     /// as dropping the request does.
     ///
     /// # Errors
@@ -311,7 +311,7 @@ impl TileRequest {
     /// - [`ErrorKind::InvalidState`] when the request was answered, or an
     ///   earlier cancellation of it is pending.
     #[ffi(execution = operation)]
-    pub fn cancellation(&self) -> Result<Completion<bool>, Error> {
+    pub fn wait_for_cancellation(&self) -> Result<Completion<bool>, Error> {
         self.0.cancellation()
     }
 }

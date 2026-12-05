@@ -156,7 +156,8 @@ fn watch_cancellation<P: SourcePlugin>(request: sys::mln_tile_request, cancellat
     };
     // SAFETY: `request` is a live request handle and `completion` lives
     // through the call.
-    let status = unsafe { sys::mln_tile_request_cancellation(request, &raw const completion, core::ptr::null_mut()) };
+    let status =
+        unsafe { sys::mln_tile_request_wait_for_cancellation(request, &raw const completion, core::ptr::null_mut()) };
     if status != sys::MLN_STATUS_OK {
         // SAFETY: The call failed, so the host never took ownership of `user_data`.
         drop(unsafe { Box::from_raw(user_data.cast::<Cancellation<P>>()) });

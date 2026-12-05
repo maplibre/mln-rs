@@ -408,7 +408,7 @@ impl ResourceRequest {
     /// - [`ErrorKind::InvalidState`] when the request was answered, or an
     ///   earlier cancellation of it is pending.
     #[ffi(execution = operation)]
-    pub fn cancellation(&self) -> Result<Completion<bool>, Error> {
+    pub fn wait_for_cancellation(&self) -> Result<Completion<bool>, Error> {
         let (completion, resolve) = Completion::channel();
         let request = self.0.lock();
         let Some(request) = request.as_ref() else {

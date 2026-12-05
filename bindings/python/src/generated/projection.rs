@@ -341,9 +341,9 @@ impl PyMapProjection {
 /// :raises ~mln.errors.InvalidArgumentError: when the coordinate isn't on the globe.
 #[pyfunction]
 #[pyo3(signature = (coordinate))]
-fn projected_meters_for_lat_lng<'py>(py: Python<'py>, coordinate: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+fn project_lat_lng<'py>(py: Python<'py>, coordinate: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let coordinate = crate::generated::map::decode_lat_lng(coordinate, Name::Arg("coordinate"))?;
-    let result = runtime::call(py, move || api::projection::projected_meters_for_lat_lng(coordinate))?;
+    let result = runtime::call(py, move || api::projection::project_lat_lng(coordinate))?;
     encode_projected_meters(py, result)
 }
 
@@ -352,9 +352,9 @@ fn projected_meters_for_lat_lng<'py>(py: Python<'py>, coordinate: &Bound<'py, Py
 /// :raises ~mln.errors.InvalidArgumentError: when the meters aren't finite.
 #[pyfunction]
 #[pyo3(signature = (meters))]
-fn lat_lng_for_projected_meters<'py>(py: Python<'py>, meters: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+fn unproject_meters<'py>(py: Python<'py>, meters: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let meters = decode_projected_meters(meters, Name::Arg("meters"))?;
-    let result = runtime::call(py, move || api::projection::lat_lng_for_projected_meters(meters))?;
+    let result = runtime::call(py, move || api::projection::unproject_meters(meters))?;
     crate::generated::map::encode_lat_lng(py, result)
 }
 
@@ -362,7 +362,7 @@ fn lat_lng_for_projected_meters<'py>(py: Python<'py>, meters: &Bound<'py, PyAny>
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.projection")?;
     module.add_class::<PyMapProjection>()?;
-    module.add_function(wrap_pyfunction!(projected_meters_for_lat_lng, &module)?)?;
-    module.add_function(wrap_pyfunction!(lat_lng_for_projected_meters, &module)?)?;
+    module.add_function(wrap_pyfunction!(project_lat_lng, &module)?)?;
+    module.add_function(wrap_pyfunction!(unproject_meters, &module)?)?;
     parent.add("projection", module)
 }
