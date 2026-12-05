@@ -808,7 +808,7 @@ static void invalidation_checks_source_tile_and_bounds(void) {
     )
   );
   MLN_TEST_EXPECT_COMMAND_FAILED(
-    MLN_STATUS_INVALID_ARGUMENT, "within zoom bounds",
+    MLN_STATUS_INVALID_ARGUMENT, "less than 2^tile_id.z",
     mln_map_invalidate_source_tile(
       map, plugin, (mln_canonical_tile_id){.z = 1, .x = 2, .y = 0},
       &completion.descriptor, NULL

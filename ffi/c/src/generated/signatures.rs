@@ -299,7 +299,7 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::plugin_source::mln_map_clear_source_tiles;
+) -> mln_status = crate::exports::plugin_source::mln_map_clear_source_tiles;
 const _: unsafe extern "C" fn(mln_map, *mut mln_diagnostic) -> mln_status = crate::exports::map::mln_map_dispose;
 const _: unsafe extern "C" fn(
     mln_map,
@@ -431,14 +431,14 @@ const _: unsafe extern "C" fn(
     mln_lat_lng_bounds,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::plugin_source::mln_map_invalidate_source_region;
+) -> mln_status = crate::exports::plugin_source::mln_map_invalidate_source_region;
 const _: unsafe extern "C" fn(
     mln_map,
     mln_buffer_view,
     mln_canonical_tile_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::plugin_source::mln_map_invalidate_source_tile;
+) -> mln_status = crate::exports::plugin_source::mln_map_invalidate_source_tile;
 const _: unsafe extern "C" fn(
     mln_map,
     *const mln_camera_options,

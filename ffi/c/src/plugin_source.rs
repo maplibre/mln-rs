@@ -5,7 +5,7 @@
 use core::ffi::c_void;
 use std::any::Any;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, Weak};
 
 use mln_builtins::sources::geojson::TileFeatures;
 use mln_engine::exec::pool::{Pool, TaskGroup};
@@ -19,14 +19,17 @@ use mln_engine::storage::Data;
 use mln_engine::storage::chrono::Timestamp;
 use mln_engine::tile::tile_range::TileRange;
 use mln_engine::tile::{MltTile, MvtTile, OverscaledTileID, TileData};
+use mln_ffi_runtime::api::map;
 use mln_ffi_runtime::custom_source::{
     self, DEFAULT_MAX_ZOOM, InstanceConfig, SourceTypeConfig, TileOptions, resolve_instance_config,
 };
+use mln_ffi_runtime::plugin_source::{self, SourceTiles};
+use mln_ffi_runtime::style;
 use mln_style::Source;
 use mln_style::crs::{WorldBox, WorldMapping};
 use mln_style::error::{Error as StyleError, ErrorKind};
 use mln_style::geo::LatLngBounds;
-use mln_style::hash::{HashMap, HashSet};
+use mln_style::hash::HashMap;
 use mln_style::layer::SourceKind;
 use mln_style::source::dynamic::{DynamicSourceData, DynamicSourceParser, DynamicStyleSourceType};
 use mln_style::source::{SourceInstance, SourceTypeInfo};
@@ -37,7 +40,6 @@ use parking_lot::Mutex;
 use crate::abi::{Fields, read_sized};
 use crate::buffer::{self, LentText};
 use crate::callback::{Registration, UserData};
-use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
 use crate::generated::abi::{
     KNOWN_PLUGIN_GEOMETRY_SOURCE_OPTION_FIELDS, KNOWN_PLUGIN_RASTER_DEM_SOURCE_OPTION_FIELDS,
@@ -55,13 +57,13 @@ use crate::generated::types::{
     MLN_PLUGIN_TILE_RESPONSE_GEOJSON, MLN_PLUGIN_TILE_RESPONSE_MISSING, MLN_PLUGIN_TILE_RESPONSE_MLT,
     MLN_PLUGIN_TILE_RESPONSE_MVT, MLN_PLUGIN_TILE_SCHEME_TMS, MLN_PLUGIN_TILE_SCHEME_XYZ,
     MLN_PLUGIN_TILE_TIMES_EXPIRES, MLN_PLUGIN_TILE_TIMES_MODIFIED, MLN_STATUS_OK, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
-    MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
-    mln_lat_lng_bounds, mln_map, mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options,
-    mln_plugin_tile_cancel_info, mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_response,
-    mln_plugin_tile_times, mln_registry_builder, mln_status, mln_tile_request,
+    MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, mln_canonical_tile_id, mln_diagnostic, mln_lat_lng,
+    mln_plugin_source_handler, mln_plugin_source_kind, mln_plugin_source_type_options, mln_plugin_tile_cancel_info,
+    mln_plugin_tile_fetch_info, mln_plugin_tile_necessity, mln_plugin_tile_response, mln_plugin_tile_times,
+    mln_registry_builder, mln_status, mln_tile_request,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::{log_target, map, registry, style};
+use crate::{log_target, registry};
 
 fn to_plugin_source_kind(kind: mln_plugin_source_kind) -> Result<SourceKind, Error> {
     match kind {
@@ -727,6 +729,16 @@ impl SourceController {
         self.provider.lock().as_ref().and_then(Weak::upgrade)
     }
 
+    fn invalidate_epoch(&self) -> u64 {
+        self.invalidate_epoch.load(Ordering::Acquire)
+    }
+
+    fn clear_epoch(&self) -> u64 {
+        self.clear_epoch.load(Ordering::Acquire)
+    }
+}
+
+impl SourceTiles for SourceController {
     fn invalidate_tile(&self, tile: CanonicalTileID) {
         if let Some(provider) = self.current_provider()
             && provider.invalidate_tile(tile)
@@ -749,66 +761,16 @@ impl SourceController {
             provider.invalidate_all();
         }
     }
-
-    fn invalidate_epoch(&self) -> u64 {
-        self.invalidate_epoch.load(Ordering::Acquire)
-    }
-
-    fn clear_epoch(&self) -> u64 {
-        self.clear_epoch.load(Ordering::Acquire)
-    }
 }
 
-static CONTROLLERS: LazyLock<Mutex<HashMap<SourceInstance, Vec<Weak<SourceController>>>>> =
-    LazyLock::new(Mutex::default);
-static REGISTERED_SOURCE_TYPES: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Mutex::default);
-
 fn register_controller(instance: SourceInstance, controller: &Arc<SourceController>) {
-    let mut map = CONTROLLERS.lock();
-    let list = map.entry(instance).or_default();
-    list.retain(|w| w.strong_count() > 0);
-    if !list.iter().any(|w| w.ptr_eq(&Arc::downgrade(controller))) {
-        list.push(Arc::downgrade(controller));
-    }
+    let tiles: Arc<dyn SourceTiles> = Arc::<SourceController>::clone(controller);
+    plugin_source::attach(instance, &tiles);
 }
 
 fn unregister_controller(instance: SourceInstance, controller: &Arc<SourceController>) {
-    let mut map = CONTROLLERS.lock();
-    if let Some(list) = map.get_mut(&instance) {
-        let target = Arc::downgrade(controller);
-        list.retain(|w| w.strong_count() > 0 && !w.ptr_eq(&target));
-        if list.is_empty() {
-            map.remove(&instance);
-        }
-    }
-}
-
-fn for_each_controller(instance: SourceInstance, mut f: impl FnMut(&SourceController)) {
-    let controllers: Vec<Arc<SourceController>> = {
-        let mut map = CONTROLLERS.lock();
-        let Some(list) = map.get_mut(&instance) else {
-            return;
-        };
-        let mut live = Vec::with_capacity(list.len());
-        list.retain(|w| match w.upgrade() {
-            Some(c) => {
-                live.push(c);
-                true
-            }
-            None => false,
-        });
-        if list.is_empty() {
-            map.remove(&instance);
-        }
-        live
-    };
-    for controller in controllers {
-        f(&controller);
-    }
-}
-
-fn is_plugin_source(source: &Source) -> bool {
-    DynamicSourceData::recover(source).is_some() && REGISTERED_SOURCE_TYPES.lock().contains(source.info().name)
+    let tiles: Arc<dyn SourceTiles> = Arc::<SourceController>::clone(controller);
+    plugin_source::detach(instance, &tiles);
 }
 
 // ---------------------------------------------------------------------------
@@ -1143,7 +1105,10 @@ unsafe fn validate_options(
     };
 
     let bounds = match fields.get(MLN_PLUGIN_SOURCE_TYPE_OPTION_BOUNDS, options.bounds) {
-        Some(b) => Some(style::bounds(b)?),
+        Some(b) => {
+            let point = |p: mln_lat_lng| map::LatLng { latitude: p.latitude, longitude: p.longitude };
+            Some(style::bounds(map::LatLngBounds { southwest: point(b.southwest), northeast: point(b.northeast) })?)
+        }
         None => None,
     };
 
@@ -1254,7 +1219,7 @@ fn leak_source_type(
     let handler = Arc::new(PluginSourceHandler { defaults, callbacks });
     let dynamic_type =
         DynamicSourceType::leak(style_type, handler).map_err(|e| Error::invalid_argument(e.to_string()))?;
-    REGISTERED_SOURCE_TYPES.lock().insert(leaked_name);
+    plugin_source::register_source_type(leaked_name);
     Ok(dynamic_type)
 }
 
@@ -1438,131 +1403,6 @@ pub(crate) extern "C" fn mln_tile_request_release(request: mln_tile_request) {
     crate::export::catch_and_log(|| {
         let _ = release_request(request);
     });
-}
-
-// ---------------------------------------------------------------------------
-// Map-level invalidation commands
-// ---------------------------------------------------------------------------
-
-/// Runs `act` against the plugin source named `id` in command order on `map`.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-unsafe fn source_command<T: Send + 'static>(
-    map_handle: mln_map,
-    id: String,
-    checked: Result<T, Error>,
-    completion: *const mln_completion,
-    act: impl FnOnce(SourceInstance, T) + Send + 'static,
-) -> Result<(), Error> {
-    let value = match checked {
-        Ok(value) => value,
-        // SAFETY: caller's contract.
-        Err(error) => return unsafe { style::fail_in_order(map_handle, completion, error) },
-    };
-    let object = map::resolve(map_handle)?;
-    // SAFETY: caller's contract.
-    let pending = unsafe { PendingCompletion::optional(completion) }?;
-    let run = move |core: &mut mln_engine::map::Map| -> Result<(), StyleError> {
-        let source = core
-            .source(&id)
-            .ok_or_else(|| StyleError::new(ErrorKind::NotFound, format!("source \"{id}\" does not exist")))?;
-        if !is_plugin_source(source) {
-            return Err(StyleError::invalid_argument(format!("source \"{id}\" is not a plugin source")));
-        }
-        act(source.instance(), value);
-        Ok(())
-    };
-    let Some(pending) = pending else {
-        let sent = object.inner().with_core(run)?;
-        sent.on_complete(|result| {
-            if let Err(error) = result.and_then(|inner| inner) {
-                completion::log_discarded(&error.into());
-            }
-        });
-        return Ok(());
-    };
-    let sent = object.inner().with_core(run)?;
-    let handle = object.inner().clone();
-    completion::forward(sent, Some(pending.accept()), move |result| {
-        result.and_then(|inner| inner).map(|()| map::snapshot_update(&handle)).map_err(Error::from)
-    });
-    Ok(())
-}
-
-/// `mln_map_invalidate_source_tile()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_source_tile(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    tile_id: mln_canonical_tile_id,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let id = unsafe { style::required_text(source_id, "source_id") }?;
-        // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::tile_id(tile_id), completion, |instance, tile| {
-                for_each_controller(instance, |c| c.invalidate_tile(tile));
-            })
-        }
-    })
-}
-
-/// `mln_map_invalidate_source_region()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_invalidate_source_region(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    bounds: mln_lat_lng_bounds,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let id = unsafe { style::required_text(source_id, "source_id") }?;
-        // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, style::bounds(bounds), completion, |instance, bounds| {
-                for_each_controller(instance, |c| c.invalidate_region(bounds));
-            })
-        }
-    })
-}
-
-/// `mln_map_clear_source_tiles()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_clear_source_tiles(
-    map: mln_map,
-    source_id: mln_buffer_view,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: caller's contract.
-        let id = unsafe { style::required_text(source_id, "source_id") }?;
-        // SAFETY: caller's contract.
-        unsafe {
-            source_command(map, id, Ok(()), completion, |instance, ()| {
-                for_each_controller(instance, SourceController::clear_tiles);
-            })
-        }
-    })
 }
 
 #[cfg(test)]

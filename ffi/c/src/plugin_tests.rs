@@ -8,6 +8,9 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
 use crate::exports::map::mln_map_set_style_json;
+use crate::exports::plugin_source::{
+    mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
+};
 use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release, mln_registry_release,
@@ -102,7 +105,6 @@ use crate::plugin_layer::resources::{
     mln_plugin_vertex_buffer_release,
 };
 use crate::plugin_source::{
-    mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
     mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
 use crate::query::mln_render_session_query_rendered_features;

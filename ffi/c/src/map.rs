@@ -49,14 +49,6 @@ pub(crate) fn update(applied: Applied) -> Plain<mln_map_update> {
     Plain(mln_map_update { generation: applied.generation, render_update_generation: applied.render_update_generation })
 }
 
-/// The update of a command that the map applied once its latest snapshot
-/// was taken: that snapshot's generations.
-pub(crate) fn snapshot_update(map: &::mln_runtime::Map) -> Plain<mln_map_update> {
-    let (generation, render_update_generation) =
-        map.snapshot().map_or((0, 0), |snapshot| (snapshot.generation, snapshot.update_generation));
-    Plain(mln_map_update { generation, render_update_generation })
-}
-
 /// Sends a map command, which takes an optional completion.
 ///
 /// # Safety
