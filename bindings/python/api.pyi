@@ -3661,11 +3661,20 @@ from mln.registry import Registry
 
 __all__ = [
     "CacheDatabaseOperation",
+    "NetworkStatus",
     "RenderMode",
     "Runtime",
     "RuntimeEventType",
     "RuntimeEvents",
+    "get_network_status",
+    "set_network_status",
 ]
+
+class NetworkStatus(enum.IntEnum):
+    """Whether the library may use the network."""
+
+    ONLINE = 1
+    OFFLINE = 2
 
 class RuntimeEventType(enum.IntEnum):
     """The kind of an event.
@@ -3848,6 +3857,17 @@ class Runtime:
             browser, or in a build without SQLite.
         """
 
+    async def set_maximum_ambient_cache_size(self, size: int) -> None:
+        """Limits the size of the runtime's ambient cache.
+
+        ``size`` is in bytes. Offline regions don't count toward it. It defaults
+        to 50 MB, or to 0 in a browser when the runtime has no cache file.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without an ambient cache: in a
+            browser, or in a build without one.
+        """
+
     def clear_event_handler(self) -> Awaitable[None]:
         """Stops sending the events of the runtime and its maps to a callback.
 
@@ -3948,6 +3968,18 @@ class Runtime:
         already. When the block raised, a release that fails disposes of the
         runtime instead, so that the block's exception propagates.
         """
+
+def get_network_status() -> NetworkStatus:
+    """Reads whether the library may use the network."""
+
+def set_network_status(status: NetworkStatus) -> None:
+    """Tells the library whether it may use the network.
+
+    While the status is :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library
+    starts no network requests. The requests that wait start when the status
+    returns to :attr:`~mln.runtime.NetworkStatus.ONLINE`. The status starts as
+    online and applies to every runtime in the process.
+    """
 
 # ---- mln.style ----
 

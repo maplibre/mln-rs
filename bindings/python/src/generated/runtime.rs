@@ -9,6 +9,12 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
+/// The class `mln.runtime.NetworkStatus`.
+pub(crate) fn network_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "NetworkStatus")
+}
+
 /// The class `mln.runtime.RuntimeEvents`.
 pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -115,6 +121,32 @@ impl PyRuntime {
             )?;
             let object = self.0.get(py)?;
             runtime::call(py, move || object.run_cache_database_operation(operation))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Limits the size of the runtime's ambient cache.
+    ///
+    /// ``size`` is in bytes. Offline regions don't count toward it. It defaults to 50 MB, or to 0 in a
+    /// browser when the runtime has no cache file.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without an ambient cache: in a browser, or in a build
+    ///     without one.
+    #[pyo3(signature = (size))]
+    async fn set_maximum_ambient_cache_size(
+        &self,
+        size: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let size = size.bind(py);
+            let size = runtime::value::extract(size, Name::Arg("size"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.set_maximum_ambient_cache_size(size))
         })?;
         let result = runtime::completion::settle(started).await;
         Python::attach(|py| {
@@ -359,9 +391,38 @@ impl PyRuntime {
     }
 }
 
+/// Reads whether the library may use the network.
+#[pyfunction]
+#[pyo3(signature = ())]
+fn get_network_status(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    let result = runtime::call(py, move || Ok(api::runtime::get_network_status()))?;
+    runtime::value::encode_enumeration(network_status_class(py)?, result)
+}
+
+/// Tells the library whether it may use the network.
+///
+/// While the status is :attr:`~mln.runtime.NetworkStatus.OFFLINE`, the library starts no network
+/// requests. The requests that wait start when the status returns to
+/// :attr:`~mln.runtime.NetworkStatus.ONLINE`. The status starts as online and applies to every
+/// runtime in the process.
+#[pyfunction]
+#[pyo3(signature = (status))]
+fn set_network_status<'py>(py: Python<'py>, status: &Bound<'py, PyAny>) -> PyResult<()> {
+    let status = runtime::value::enumeration(status, Name::Arg("status"))?;
+    runtime::call(
+        py,
+        move || {
+            api::runtime::set_network_status(status);
+            Ok(())
+        },
+    )
+}
+
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.runtime")?;
     module.add_class::<PyRuntime>()?;
+    module.add_function(wrap_pyfunction!(get_network_status, &module)?)?;
+    module.add_function(wrap_pyfunction!(set_network_status, &module)?)?;
     parent.add("runtime", module)
 }

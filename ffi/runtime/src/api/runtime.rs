@@ -14,6 +14,10 @@ use crate::api::registry::Registry;
 use crate::vocab::Completion;
 use crate::{ffi, network, process_exit};
 
+mod network_status;
+
+pub use network_status::*;
+
 /// The kind of an event.
 ///
 /// Only maps in [`MapMode::Continuous`](crate::api::map::MapMode::Continuous)
@@ -298,6 +302,22 @@ impl Runtime {
     #[ffi(execution = operation)]
     pub fn run_cache_database_operation(&self, operation: CacheDatabaseOperation) -> Result<Completion<()>, Error> {
         self.0.runtime.run_cache_database_operation(operation)
+    }
+
+    /// Limits the size of the runtime's ambient cache.
+    ///
+    /// `size` is in bytes. Offline regions don't count toward it. It
+    /// defaults to 50 MB, or to 0 in a browser when the runtime has no cache
+    /// file.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the runtime was released.
+    /// - [`ErrorKind::Unsupported`] without an ambient cache: in a browser, or
+    ///   in a build without one.
+    #[ffi(execution = operation)]
+    pub fn set_maximum_ambient_cache_size(&self, size: u64) -> Result<Completion<()>, Error> {
+        self.0.runtime.set_maximum_ambient_cache_size(size)
     }
 
     /// Stops sending the events of the runtime and its maps to a callback.

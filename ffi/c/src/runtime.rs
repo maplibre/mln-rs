@@ -1,10 +1,8 @@
-//! `runtime.h`: runtimes, their event handlers, and what applies to every
-//! runtime in the process, such as the network status.
+//! `runtime.h`: runtimes and their event handlers.
 
 use std::sync::Arc;
 
 use ::mln_runtime::RuntimeEvent;
-use mln_engine::storage::network_status::Status;
 use mln_ffi_runtime::api::runtime::Runtime;
 
 use crate::abi;
@@ -12,10 +10,7 @@ use crate::callback::Registration;
 use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
 use crate::events::EventBatch;
-use crate::generated::types::{
-    MLN_NETWORK_STATUS_OFFLINE, MLN_NETWORK_STATUS_ONLINE, mln_completion, mln_diagnostic, mln_network_status,
-    mln_runtime, mln_runtime_event_handler, mln_status,
-};
+use crate::generated::types::{mln_completion, mln_diagnostic, mln_runtime, mln_runtime_event_handler, mln_status};
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
 static RUNTIMES: HandleTable<Runtime> = HandleTable::new(HandleKind::Runtime);
@@ -112,67 +107,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_set_event_handler(
             registration.revoke();
         }
         complete_command(command, pending)
-    })
-}
-
-/// `mln_runtime_set_maximum_ambient_cache_size()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_runtime_set_maximum_ambient_cache_size(
-    runtime: mln_runtime,
-    size: u64,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let object = resolve(runtime)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::new(completion) }?;
-        complete_command(object.inner().set_maximum_ambient_cache_size(size), Some(pending))
-    })
-}
-
-/// `mln_network_get_status()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_network_get_status(
-    out_status: *mut mln_network_status,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_status), {
-        let status = match mln_ffi_runtime::network::status().get() {
-            Status::Online => MLN_NETWORK_STATUS_ONLINE,
-            Status::Offline => MLN_NETWORK_STATUS_OFFLINE,
-        };
-        // SAFETY: non-null, and the caller's contract.
-        unsafe { out_status.write(status) };
-        Ok(())
-    })
-}
-
-/// `mln_network_set_status()`.
-///
-/// # Safety
-///
-/// `out_diagnostic` is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_network_set_status(
-    status: mln_network_status,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        mln_ffi_runtime::network::status().set(match status {
-            MLN_NETWORK_STATUS_ONLINE => Status::Online,
-            MLN_NETWORK_STATUS_OFFLINE => Status::Offline,
-            _ => return Err(Error::invalid_argument(format!("network status {status} names no status"))),
-        });
-        Ok(())
     })
 }
 

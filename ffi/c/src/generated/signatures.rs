@@ -731,11 +731,8 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::camera::mln_map_update_camera;
-const _: unsafe extern "C" fn(
-    *mut mln_network_status,
-    *mut mln_diagnostic,
-) -> mln_status = crate::runtime::mln_network_get_status;
-const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status = crate::runtime::mln_network_set_status;
+const _: unsafe extern "C" fn() -> mln_network_status = crate::exports::runtime::mln_network_get_status;
+const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_network_set_status;
 const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::render_target::mln_open_gl_supported_context_provider_mask;
 const _: unsafe extern "C" fn(
     *const mln_plugin_after_gpu,
@@ -1885,7 +1882,7 @@ const _: unsafe extern "C" fn(
     u64,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::runtime::mln_runtime_set_maximum_ambient_cache_size;
+) -> mln_status = crate::exports::runtime::mln_runtime_set_maximum_ambient_cache_size;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,

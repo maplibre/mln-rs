@@ -4998,6 +4998,31 @@
       ]
     },
     {
+      "id": "network_status",
+      "module": "runtime",
+      "rust": "runtime::NetworkStatus",
+      "c": {
+        "name": "mln_network_status"
+      },
+      "doc": {
+        "summary": "Whether the library may use the network."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "online",
+          "value": 1,
+          "c": "MLN_NETWORK_STATUS_ONLINE"
+        },
+        {
+          "name": "offline",
+          "value": 2,
+          "c": "MLN_NETWORK_STATUS_OFFLINE"
+        }
+      ]
+    },
+    {
       "id": "runtime_event_type",
       "module": "runtime",
       "rust": "runtime::RuntimeEventType",
@@ -9197,6 +9222,46 @@
       }
     },
     {
+      "id": "runtime::get_network_status",
+      "name": "get_network_status",
+      "module": "runtime",
+      "rust": "runtime::get_network_status",
+      "c": "mln_network_get_status",
+      "role": "free",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "network_status"
+      },
+      "fallible": false,
+      "doc": {
+        "summary": "Reads whether the library may use the network."
+      }
+    },
+    {
+      "id": "runtime::set_network_status",
+      "name": "set_network_status",
+      "module": "runtime",
+      "rust": "runtime::set_network_status",
+      "c": "mln_network_set_status",
+      "role": "free",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "status",
+          "type": {
+            "ref": "network_status"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": false,
+      "doc": {
+        "summary": "Tells the library whether it may use the network.",
+        "body": "While the status is [[network_status.offline]], the library starts no\nnetwork requests. The requests that wait start when the status returns to\n[[network_status.online]]. The status starts as online and applies to every\nruntime in the process."
+      }
+    },
+    {
       "id": "runtime.create",
       "name": "create",
       "module": "runtime",
@@ -9269,6 +9334,42 @@
       ],
       "doc": {
         "summary": "Runs a maintenance action on the runtime's cache database."
+      }
+    },
+    {
+      "id": "runtime.set_maximum_ambient_cache_size",
+      "name": "set_maximum_ambient_cache_size",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_maximum_ambient_cache_size",
+      "c": "mln_runtime_set_maximum_ambient_cache_size",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "size",
+          "type": {
+            "prim": "u64"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without an ambient cache: in a browser, or in a build without one."
+        }
+      ],
+      "doc": {
+        "summary": "Limits the size of the runtime's ambient cache.",
+        "body": "`size` is in bytes. Offline regions don't count toward it. It\ndefaults to 50 MB, or to 0 in a browser when the runtime has no cache\nfile."
       }
     },
     {

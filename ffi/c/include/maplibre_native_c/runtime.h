@@ -384,10 +384,7 @@ typedef enum mln_resource_error_reason : uint32_t {
 } mln_resource_error_reason;
 
 /** Reads whether the library may use the network. */
-MLN_API mln_status mln_network_get_status(
-  mln_network_status* out_status MLN_BINDING("direction=out"),
-  mln_diagnostic* out_diagnostic
-) MLN_NOEXCEPT;
+MLN_API mln_network_status mln_network_get_status(void) MLN_NOEXCEPT;
 
 /**
  * Tells the library whether it may use the network.

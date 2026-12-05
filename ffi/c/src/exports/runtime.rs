@@ -4,15 +4,17 @@
 //! events.
 
 use mln_ffi_runtime::api::registry::Registry;
-use mln_ffi_runtime::api::runtime::{Runtime, RuntimeOptions};
+use mln_ffi_runtime::api::runtime::{self, Runtime, RuntimeOptions};
+use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi;
 use crate::buffer;
 use crate::completion::{self, PendingCompletion};
 use crate::error::Error;
+use crate::export::catch_and_log;
 use crate::generated::types::{
-    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_runtime,
-    mln_runtime_options, mln_status,
+    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_network_status,
+    mln_runtime, mln_runtime_options, mln_status,
 };
 use crate::handles;
 
@@ -46,6 +48,40 @@ unsafe fn read_runtime_options(
         asset_path: (!asset_path.is_empty()).then(|| asset_path.to_owned()),
         cache_path: (!cache_path.is_empty()).then(|| cache_path.to_owned()),
         registry,
+    })
+}
+
+/// Reads whether the library may use the network.
+///
+/// A panic is logged, and returns zero.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_network_get_status() -> mln_network_status {
+    let mut result = <mln_network_status>::default();
+    catch_and_log(|| {
+        let value = runtime::get_network_status();
+        result = value.value();
+    });
+    result
+}
+
+/// Tells the library whether it may use the network.
+///
+/// While the status is `MLN_NETWORK_STATUS_OFFLINE`, the library starts no network requests. The
+/// requests that wait start when the status returns to `MLN_NETWORK_STATUS_ONLINE`. The status
+/// starts as online and applies to every runtime in the process.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_network_set_status(
+    status: mln_network_status,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let status = abi::enumeration(status, "status")?;
+        runtime::set_network_status(status);
+        Ok(())
     })
 }
 
@@ -91,6 +127,35 @@ pub(crate) unsafe extern "C" fn mln_runtime_run_cache_database_operation(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let started = runtime.run_cache_database_operation(operation)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Limits the size of the runtime's ambient cache.
+///
+/// `size` is in bytes. Offline regions don't count toward it. It defaults to 50 MB, or to 0 in a
+/// browser when the runtime has no cache file.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_maximum_ambient_cache_size(
+    runtime: mln_runtime,
+    size: u64,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.set_maximum_ambient_cache_size(size)?;
         completion::forward(
             started,
             Some(pending.accept()),

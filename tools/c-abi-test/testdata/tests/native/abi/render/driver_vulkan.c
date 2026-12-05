@@ -370,9 +370,9 @@ static void session_takes_queue_lock(void* user_data) {
   host_queue_lock* lock = user_data;
   host_queue_lock_take(lock);
   if (atomic_fetch_add(&lock->locks, 1) == 0) {
-    uint32_t network_status = 0;
     atomic_store(
-      &lock->reentry_status, mln_network_get_status(&network_status, NULL)
+      &lock->reentry_status,
+      mln_network_set_status(mln_network_get_status(), NULL)
     );
   }
 }

@@ -917,6 +917,11 @@ pub const ExportedRingTarget = struct {
     android_hardware_buffer_usage: u64,
     pub fn toC(self: ExportedRingTarget, arena: Allocator) Allocator.Error!c.mln_exported_ring_target;
 };
+pub const NetworkStatus = enum(u32) {
+    online = 1,
+    offline = 2,
+    _,
+};
 pub const RuntimeEventType = enum(u32) {
     map_camera_will_change = 1,
     map_camera_is_changing = 2,
@@ -995,9 +1000,14 @@ pub const Runtime = struct {
     handle: c.mln_runtime,
     pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setMaximumAmbientCacheSize(self: Runtime, size: u64, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+};
+pub const runtime = struct {
+    pub fn getNetworkStatus() NetworkStatus;
+    pub fn setNetworkStatus(status: NetworkStatus) void;
 };
 pub const CanonicalTileId = struct {
     z: u32,
