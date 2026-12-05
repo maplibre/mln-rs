@@ -8,6 +8,7 @@ pub mod cpp;
 pub mod dart;
 pub mod dotnet;
 pub mod go;
+pub mod gobject;
 pub mod kotlin;
 pub mod python;
 pub mod swift;

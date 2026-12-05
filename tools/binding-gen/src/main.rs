@@ -7,16 +7,18 @@
 //! source and API dump to `<dir>`; `binding-gen emit cpp --out <dir>`
 //! writes the C++ binding's generated headers and API dump to `<dir>`,
 //! formatted with dprint where it runs; `binding-gen emit dotnet --out <dir>`
-//! writes the .NET binding's generated C# and API dump to `<dir>`; and
+//! writes the .NET binding's generated C# and API dump to `<dir>`;
 //! `binding-gen emit go --out <dir>`, `binding-gen emit swift --out <dir>`,
 //! `binding-gen emit dart --out <dir>` and
 //! `binding-gen emit typescript --out <dir>` write the Go, Swift, Dart and
-//! TypeScript bindings' generated sources to `<dir>`; and
+//! TypeScript bindings' generated sources to `<dir>`;
 //! `binding-gen emit kotlin --out <dir>` writes the Kotlin binding's generated
 //! Kotlin, the header that jextract binds, its cinterop definition and its API
-//! dump to `<dir>`. The emitters of files that
-//! `<dir>` holds alone remove the ones they no longer write. Each reads
-//! api.json, or the model that `--model <path>` names.
+//! dump to `<dir>`; and `binding-gen emit gobject --out <dir>` writes the
+//! `GObject` binding's header to `<dir>`, formatted with dprint where it runs.
+//! The emitters of files that `<dir>` holds alone remove the ones they no
+//! longer write. Each reads api.json, or the model that `--model <path>`
+//! names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,7 +27,7 @@ use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
 const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go \
-                     | kotlin | swift | typescript) --out <dir> [--model <api.json>]";
+                     | gobject | kotlin | swift | typescript) --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -58,6 +60,10 @@ fn main() -> ExitCode {
         ["emit", "go", "--out", dir] => (emit_go(&repo, &repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
         ["emit", "go", "--out", dir, "--model", model] => {
             (emit_go(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "gobject", "--out", dir] => (emit_gobject(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
+        ["emit", "gobject", "--out", dir, "--model", model] => {
+            (emit_gobject(&repo, Path::new(model)), PathBuf::from(dir))
         }
         ["emit", "swift", "--out", dir] => (emit_swift(&repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
         ["emit", "swift", "--out", dir, "--model", model] => {
@@ -140,6 +146,20 @@ fn emit_cpp(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
     match binding_gen::cppfmt::format(repo, &mut outputs) {
         Ok(()) => {}
         Err(binding_gen::cppfmt::Error::Missing(error)) => eprintln!("leaving the headers unformatted: {error}"),
+        Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
+    }
+    Ok(outputs)
+}
+
+/// The `GObject` binding's header of the model at `model`, formatted with
+/// dprint, or as the emitter writes it where dprint doesn't run.
+#[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
+fn emit_gobject(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
+    let api = read_api(model)?;
+    let mut outputs = binding_gen::emit::gobject::emit(&api)?;
+    match binding_gen::cppfmt::format_headers(repo, &mut outputs) {
+        Ok(()) => {}
+        Err(binding_gen::cppfmt::Error::Missing(error)) => eprintln!("leaving the header unformatted: {error}"),
         Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
     }
     Ok(outputs)
