@@ -3,14 +3,92 @@
 //! `render_session.h`: the life of a render session, its frame demands and results, and the work it
 //! runs on its driver.
 
-use mln_ffi_runtime::api::render_session::RenderSession;
+use core::ffi::c_char;
 
-use crate::completion::{self, PendingCompletion};
-use crate::error::Error;
+use mln_ffi_runtime::api::map::{LogicalExtent, MapUpdate};
+use mln_ffi_runtime::api::render_session::{
+    FrameDemand, FrameDemandFlags, RenderSession, RenderSessionSnapshot,
+};
+use mln_ffi_runtime::api::render_target::GpuSync;
+use mln_ffi_runtime::vocab::Enumeration;
+
+use crate::abi;
+use crate::buffer;
+use crate::completion::{self, Lending, PendingCompletion};
+use crate::error::{self, Error};
 use crate::generated::types::{
-    mln_completion, mln_diagnostic, mln_render_session, mln_status,
+    MLN_STATUS_OK, mln_completion, mln_diagnostic, mln_frame_demand, mln_gpu_sync,
+    mln_logical_extent, mln_map_update, mln_render_session, mln_render_session_snapshot,
+    mln_status,
 };
 use crate::handles;
+
+/// Decodes a caller's `mln_frame_demand`.
+fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
+    let flags = FrameDemandFlags::from_bits(value.flags, "mln_frame_demand.flags")?;
+    Ok(FrameDemand {
+        flags,
+        token: value.token,
+    })
+}
+
+/// Decodes a caller's `mln_logical_extent`.
+fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
+    LogicalExtent {
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+    }
+}
+
+/// Encodes a `mln_render_session_snapshot` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_render_session_snapshot(
+    value: RenderSessionSnapshot,
+) -> mln_render_session_snapshot {
+    mln_render_session_snapshot {
+        size: 0,
+        state: value.state.value(),
+        extent: encode_logical_extent(value.extent),
+        generation: value.generation,
+        frame_generation: value.frame_generation,
+        acquired_frame_count: value.acquired_frame_count,
+        failure: if let Some(value) = value.failure {
+            error::status(value)
+        } else {
+            MLN_STATUS_OK
+        },
+        has_target: value.has_target,
+    }
+}
+
+/// Encodes a `mln_map_update` for the caller.
+fn encode_map_update(value: MapUpdate) -> mln_map_update {
+    mln_map_update {
+        generation: value.generation,
+        render_update_generation: value.render_update_generation,
+    }
+}
+
+/// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
+/// writes it.
+fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
+    mln_gpu_sync {
+        size: 0,
+        kind: value.kind.value(),
+        handle: value.handle,
+        value: value.value,
+    }
+}
+
+/// Encodes a `mln_logical_extent` for the caller.
+fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
+    mln_logical_extent {
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+    }
+}
 
 /// Detaches the session from its map and frees its graphics objects.
 ///
@@ -100,6 +178,302 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
         if let Some(object) = handles::retire::<RenderSession>(session)? {
             object.dispose()?;
         }
+        Ok(())
+    })
+}
+
+/// Reads the session's current state.
+///
+/// # Safety
+///
+/// `out_snapshot` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_get_snapshot(
+    session: mln_render_session,
+    out_snapshot: *mut mln_render_session_snapshot,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_snapshot) }?;
+        let session = handles::resolve::<RenderSession>(session)?;
+        let snapshot = session.get_snapshot()?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            abi::write_sized(out_snapshot, &encode_render_session_snapshot(snapshot))
+        }?;
+        Ok(())
+    })
+}
+
+/// Reads the message of the error that made the session fail.
+///
+/// `mln_render_session_snapshot.failure` reports the error's kind. The message is empty while the
+/// session hasn't failed, and doesn't change once it fails.
+///
+/// # Safety
+///
+/// `out_text`, `out_text_length` and `out_diagnostic` are null or valid for the header's use of
+/// them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_get_failure(
+    session: mln_render_session,
+    out_text: *mut c_char,
+    text_capacity: usize,
+    out_text_length: *mut usize,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        buffer::check_text_output(
+            out_text,
+            text_capacity,
+            out_text_length,
+            ("out_text", "out_text_length"),
+        )?;
+        let session = handles::resolve::<RenderSession>(session)?;
+        let text = session.get_failure()?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            buffer::write_text(
+                &text,
+                out_text,
+                text_capacity,
+                out_text_length,
+                ("out_text", "out_text_length"),
+            )
+        }?;
+        Ok(())
+    })
+}
+
+/// Asks the session to render a frame.
+///
+/// The frame shows the map commands that you sent before the call, except the changes that an open
+/// command group holds back, and the map's camera animations as they are at the time of the call.
+/// Demand each frame when the display is ready for it, so that animations move evenly. Frame pacing
+/// does that for you.
+///
+/// You can call it once the attach call returns. While the attach runs, the demand waits for it to
+/// complete. Every demand finishes with one frame result that carries its token, which a drain of
+/// the session's frame results takes. A demand that doesn't force a frame replaces each pending
+/// demand with the same flags.
+///
+/// # Safety
+///
+/// `demand` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
+    session: mln_render_session,
+    demand: *const mln_frame_demand,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let demand = unsafe { abi::read_sized(demand) }?;
+        let demand = decode_frame_demand(demand)?;
+        session.demand_frame(demand)?;
+        Ok(())
+    })
+}
+
+/// Resizes the session's target and its map, and sets the map's scale factor.
+///
+/// Use it when the window changes size, or moves to a display with another scale factor. The map
+/// keeps its loaded tiles, and draws its next frame at the new size and scale factor. You can call
+/// it once the attach call returns. While the attach runs, the resize waits for it to complete.
+///
+/// An exported ring gets textures of the new size. The frames that you hold keep their textures, of
+/// the old size, until you release or discard them.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_resize(
+    session: mln_render_session,
+    extent: mln_logical_extent,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        let extent = decode_logical_extent(extent);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = session.resize(extent)?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_map_update(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Lets go of the session's surface or textures, and keeps the rest of the session.
+///
+/// Use it when the platform takes a surface away, such as when your app goes to the background.
+/// Release every acquired frame first. Frame demands that are still pending, and later ones until
+/// you give the session a new target, finish as their target not being ready. Once the release of a
+/// window or surface completes, you can destroy it. An Android or OpenHarmony window can go away
+/// sooner, as its target says.
+///
+/// For a borrowed ring, the release completes with a `mln_gpu_sync` of the session's producer sync
+/// kind, or `MLN_GPU_SYNC_KIND_CPU_COMPLETE` when the session has no textures since an earlier
+/// release. Wait for it before you reuse or destroy the textures, as you wait for an acquired
+/// frame's producer sync: for `MLN_GPU_SYNC_KIND_QUEUE_ORDER`, destroy them once work that you
+/// submit to the queue after the completion has finished. The session's GPU work on the textures,
+/// and its waits for the consumer syncs that you released its frames with, end there, so keep those
+/// syncs until then too. The session keeps nothing of the released textures: a texture that a later
+/// target gives it again is a new one, even one that you discarded a frame of. For another target,
+/// the completion has no value.
+///
+/// The object that the sync names belongs to the session. It stays valid until the session's next
+/// release or replacement of its target completes, until a detach or release of the session
+/// completes, or until an abandon of it returns.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_release_target(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.release_target()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::optional(
+                        value,
+                        |value, _| {
+                            let mut encoded = encode_gpu_sync(value);
+                            encoded.size = size_of::<mln_gpu_sync>() as u32;
+                            encoded
+                        },
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Ends the session's pending frame demands and waits for its earlier work.
+///
+/// Frame demands that haven't started, including those that wait for a map update, finish as having
+/// no update.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_barrier(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.barrier()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Frees memory that the session's renderer can rebuild, such as caches.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_reduce_memory_use(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.reduce_memory_use()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Clears the data that the session's renderer holds, such as loaded tiles, and draws the map
+/// again.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_clear_data(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.clear_data()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Logs debugging information about the session's renderer.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_dump_debug_logs(
+    session: mln_render_session,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let session = handles::resolve::<RenderSession>(session)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = session.dump_debug_logs()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
         Ok(())
     })
 }

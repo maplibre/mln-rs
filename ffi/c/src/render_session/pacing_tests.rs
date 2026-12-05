@@ -16,8 +16,10 @@ use super::tests::{
 };
 use super::*;
 use crate::exports::map::mln_map_set_style_json;
+use crate::exports::render_session::mln_render_session_barrier;
 use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_map_update, mln_runtime,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_map_update,
+    mln_runtime,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::render_target::mln_map_attach;

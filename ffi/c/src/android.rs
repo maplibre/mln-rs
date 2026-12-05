@@ -408,7 +408,7 @@ mod tests {
             let released = Waiter::new();
             // SAFETY: a local completion.
             let status = unsafe {
-                crate::render_session::mln_render_session_release_target(
+                crate::exports::render_session::mln_render_session_release_target(
                     session,
                     &raw const released.descriptor,
                     NO_DIAGNOSTIC,

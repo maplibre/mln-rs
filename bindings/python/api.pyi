@@ -212,7 +212,9 @@ def for_tile(tile: CanonicalTileId, logical_size: LogicalSize) -> CameraOptions:
 
 # ---- mln.errors ----
 
-"""The exceptions that the library's calls raise."""
+"""The exceptions that the library's calls raise, and their kinds."""
+
+import enum
 
 class Error(Exception):
     """A call of the library failed: an instance of a subclass for each kind of
@@ -260,6 +262,21 @@ class WrongThreadError(Error, RuntimeError):
     methods belong to.
     """
 
+class ErrorKind(enum.Enum):
+    """The kind of a failure, as a value: a member for each kind, whose value names
+    the kind's exception class.
+    """
+
+    INVALID_ARGUMENT = "InvalidArgumentError"
+    INVALID_STATE = "StateError"
+    UNSUPPORTED = "UnsupportedError"
+    FAILED = "FailedError"
+    CANCELLED = "OperationCancelledError"
+    BUSY = "BusyError"
+    TARGET_LOST = "TargetLostError"
+    NOT_FOUND = "NotFoundError"
+    ALREADY_EXISTS = "AlreadyExistsError"
+
 __all__ = [
     "Error",
     "InvalidArgumentError",
@@ -273,6 +290,7 @@ __all__ = [
     "AlreadyExistsError",
     "StreamOverflowError",
     "WrongThreadError",
+    "ErrorKind",
 ]
 
 # ---- mln.gpu_device ----
@@ -2853,15 +2871,25 @@ class RegistryBuilder:
 on its driver.
 """
 
-from collections.abc import Sequence
+import enum
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass
 from types import TracebackType
-from typing import Self, final
+from typing import Final, Self, final
 
 from mln import Json
+from mln.errors import ErrorKind
+from mln.maps import LogicalExtent, MapUpdate
 from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
+from mln.render_target import GpuSync
 
 __all__ = [
+    "FRAME_DEMAND_TOKEN_STILL_IMAGE",
+    "FrameDemand",
+    "FrameDemandFlags",
     "RenderSession",
+    "RenderSessionSnapshot",
+    "RenderSessionState",
 ]
 
 @final
@@ -2907,6 +2935,143 @@ class RenderSession:
         whose frames you hold, which ends those frames. Keep servicing a session
         that your graphics thread drives until its driver work no longer accepts
         it. A session that was released or disposed already is left as it is.
+        """
+
+    def get_snapshot(self) -> RenderSessionSnapshot:
+        """Reads the session's current state.
+
+        :raises ~mln.errors.StateError: when the session was released or disposed.
+        """
+
+    def get_failure(self) -> str:
+        """Reads the message of the error that made the session fail.
+
+        :attr:`~mln.render_session.RenderSessionSnapshot.failure` reports the
+        error's kind. The message is empty while the session hasn't failed, and
+        doesn't change once it fails.
+
+        :raises ~mln.errors.StateError: when the session was released or disposed.
+        """
+
+    def demand_frame(self, demand: FrameDemand) -> None:
+        """Asks the session to render a frame.
+
+        The frame shows the map commands that you sent before the call, except the
+        changes that an open command group holds back, and the map's camera
+        animations as they are at the time of the call. Demand each frame when the
+        display is ready for it, so that animations move evenly. Frame pacing does
+        that for you.
+
+        You can call it once the attach call returns. While the attach runs, the
+        demand waits for it to complete. Every demand finishes with one frame
+        result that carries its token, which a drain of the session's frame
+        results takes. A demand that doesn't force a frame replaces each pending
+        demand with the same flags.
+
+        :raises ~mln.errors.InvalidArgumentError: when the token is
+            :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE`, or the
+            flags both force and wait for an update.
+        :raises ~mln.errors.TargetLostError: when the session failed because it
+            lost its target.
+        :raises ~mln.errors.FailedError: when the session failed for another
+            reason.
+        :raises ~mln.errors.StateError: when you detached, abandoned, released, or
+            disposed the session, or discarded a frame from every texture of its
+            ring.
+        """
+
+    def resize(self, extent: LogicalExtent) -> Awaitable[MapUpdate]:
+        """Resizes the session's target and its map, and sets the map's scale factor.
+
+        Use it when the window changes size, or moves to a display with another
+        scale factor. The map keeps its loaded tiles, and draws its next frame at
+        the new size and scale factor. You can call it once the attach call
+        returns. While the attach runs, the resize waits for it to complete.
+
+        An exported ring gets textures of the new size. The frames that you hold
+        keep their textures, of the old size, until you release or discard them.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when the extent has no size, its
+            scale factor isn't finite and positive, or its physical size is too
+            large.
+        :raises ~mln.errors.UnsupportedError: when the session renders into a
+            borrowed ring. Give it new textures of the new size instead.
+        :raises ~mln.errors.StateError: when the session failed, or you detached,
+            abandoned, released, or disposed it.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the resize applies.
+        """
+
+    async def release_target(self) -> GpuSync | None:
+        """Lets go of the session's surface or textures, and keeps the rest of the
+        session.
+
+        Use it when the platform takes a surface away, such as when your app goes
+        to the background. Release every acquired frame first. Frame demands that
+        are still pending, and later ones until you give the session a new target,
+        finish as their target not being ready. Once the release of a window or
+        surface completes, you can destroy it. An Android or OpenHarmony window
+        can go away sooner, as its target says.
+
+        For a borrowed ring, the release completes with a
+        :class:`~mln.render_target.GpuSync` of the session's producer sync kind,
+        or :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE` when the session
+        has no textures since an earlier release. Wait for it before you reuse or
+        destroy the textures, as you wait for an acquired frame's producer sync:
+        for :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`, destroy them once
+        work that you submit to the queue after the completion has finished. The
+        session's GPU work on the textures, and its waits for the consumer syncs
+        that you released its frames with, end there, so keep those syncs until
+        then too. The session keeps nothing of the released textures: a texture
+        that a later target gives it again is a new one, even one that you
+        discarded a frame of. For another target, the completion has no value.
+
+        The object that the sync names belongs to the session. It stays valid
+        until the session's next release or replacement of its target completes,
+        until a detach or release of the session completes, or until an abandon of
+        it returns.
+
+        :raises ~mln.errors.UnsupportedError: when the session renders offscreen
+            or into an exported ring.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the release runs.
+        :raises ~mln.errors.FailedError: when the session can't submit its work on
+            a borrowed ring's textures. It keeps them then.
+        """
+
+    async def barrier(self) -> None:
+        """Ends the session's pending frame demands and waits for its earlier work.
+
+        Frame demands that haven't started, including those that wait for a map
+        update, finish as having no update.
+
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the barrier runs.
+        """
+
+    async def reduce_memory_use(self) -> None:
+        """Frees memory that the session's renderer can rebuild, such as caches.
+
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the work runs.
+        """
+
+    async def clear_data(self) -> None:
+        """Clears the data that the session's renderer holds, such as loaded tiles,
+        and draws the map again.
+
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the work runs.
+        """
+
+    async def dump_debug_logs(self) -> None:
+        """Logs debugging information about the session's renderer.
+
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the work runs.
         """
 
     async def query_rendered_features(
@@ -3053,6 +3218,66 @@ class RenderSession:
         released already. When the block raised, a release that fails disposes of
         the render session instead, so that the block's exception propagates.
         """
+
+class RenderSessionState(enum.IntEnum):
+    """Where a render session is in its life."""
+
+    ATTACHING = 1
+    ATTACHED = 2
+    DETACHING = 3
+    DETACHED = 4
+    FAILED = 5
+    ABANDONED = 6
+
+class FrameDemandFlags(enum.IntFlag):
+    """How a frame demand behaves.
+
+    Without flags, a demand draws a frame when the map changed since the last one,
+    and otherwise finishes as having no update. A session with a surface target
+    shows each frame that it draws.
+    """
+
+    FORCE = 1
+    """Draws a frame even when nothing changed since the last one. It can't be
+    combined with ``FrameDemandFlags::WAIT_FOR_UPDATE``.
+    """
+    WAIT_FOR_UPDATE = 4
+    """When the map has nothing new to draw, waits for its next update instead of
+    finishing as having no update.
+    """
+
+@dataclass(frozen=True, slots=True)
+class FrameDemand:
+    """A demand for one frame."""
+
+    flags: FrameDemandFlags
+    token: int
+    """A value of your choice that the demand's frame result carries."""
+
+@dataclass(frozen=True, slots=True)
+class RenderSessionSnapshot:
+    """The state of a render session at one moment."""
+
+    state: RenderSessionState
+    extent: LogicalExtent
+    """The target's logical size, and the map's scale factor."""
+    generation: int
+    frame_generation: int
+    acquired_frame_count: int
+    failure: ErrorKind | None
+    """Why the session failed: a lost target, or a failure for another reason. None
+    until it fails.
+    """
+    has_target: bool
+    """Whether the session is attached and has a target to render to. It's false from
+    when :meth:`~mln.render_session.RenderSession.release_target` completes until
+    you give the session a new target.
+    """
+
+FRAME_DEMAND_TOKEN_STILL_IMAGE: Final[int]
+"""The token of the frame results of the demand that a session holds for a still
+image of its map, which says how that demand runs. Your own demands can't use it.
+"""
 
 # ---- mln.render_target ----
 

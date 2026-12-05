@@ -4,6 +4,8 @@
 
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
@@ -76,6 +78,210 @@ impl PyRenderSession {
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())
+    }
+
+    /// Reads the session's current state.
+    ///
+    /// :raises ~mln.errors.StateError: when the session was released or disposed.
+    #[pyo3(signature = ())]
+    fn get_snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_snapshot())?;
+        encode_render_session_snapshot(py, result)
+    }
+
+    /// Reads the message of the error that made the session fail.
+    ///
+    /// :attr:`~mln.render_session.RenderSessionSnapshot.failure` reports the error's kind. The message
+    /// is empty while the session hasn't failed, and doesn't change once it fails.
+    ///
+    /// :raises ~mln.errors.StateError: when the session was released or disposed.
+    #[pyo3(signature = ())]
+    fn get_failure<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_failure())?;
+        runtime::value::encode(py, result)
+    }
+
+    /// Asks the session to render a frame.
+    ///
+    /// The frame shows the map commands that you sent before the call, except the changes that an open
+    /// command group holds back, and the map's camera animations as they are at the time of the call.
+    /// Demand each frame when the display is ready for it, so that animations move evenly. Frame pacing
+    /// does that for you.
+    ///
+    /// You can call it once the attach call returns. While the attach runs, the demand waits for it to
+    /// complete. Every demand finishes with one frame result that carries its token, which a drain of
+    /// the session's frame results takes. A demand that doesn't force a frame replaces each pending
+    /// demand with the same flags.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the token is
+    ///     :data:`~mln.render_session.FRAME_DEMAND_TOKEN_STILL_IMAGE`, or the flags both force and wait
+    ///     for an update.
+    /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
+    /// :raises ~mln.errors.FailedError: when the session failed for another reason.
+    /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session,
+    ///     or discarded a frame from every texture of its ring.
+    #[pyo3(signature = (demand))]
+    fn demand_frame<'py>(
+        &self,
+        py: Python<'py>,
+        demand: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let demand = decode_frame_demand(demand, Name::Arg("demand"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.demand_frame(demand))
+    }
+
+    /// Resizes the session's target and its map, and sets the map's scale factor.
+    ///
+    /// Use it when the window changes size, or moves to a display with another scale factor. The map
+    /// keeps its loaded tiles, and draws its next frame at the new size and scale factor. You can call
+    /// it once the attach call returns. While the attach runs, the resize waits for it to complete.
+    ///
+    /// An exported ring gets textures of the new size. The frames that you hold keep their textures, of
+    /// the old size, until you release or discard them.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the extent has no size, its scale factor isn't
+    ///     finite and positive, or its physical size is too large.
+    /// :raises ~mln.errors.UnsupportedError: when the session renders into a borrowed ring. Give it new
+    ///     textures of the new size instead.
+    /// :raises ~mln.errors.StateError: when the session failed, or you detached, abandoned, released,
+    ///     or disposed it.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the resize
+    ///     applies.
+    #[pyo3(signature = (extent))]
+    fn resize<'py>(
+        &self,
+        py: Python<'py>,
+        extent: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let extent = crate::generated::map::decode_logical_extent(
+            extent,
+            Name::Arg("extent"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.resize(extent))?;
+        runtime::completion::sent(py, started, crate::generated::map::encode_map_update)
+    }
+
+    /// Lets go of the session's surface or textures, and keeps the rest of the session.
+    ///
+    /// Use it when the platform takes a surface away, such as when your app goes to the background.
+    /// Release every acquired frame first. Frame demands that are still pending, and later ones until
+    /// you give the session a new target, finish as their target not being ready. Once the release of a
+    /// window or surface completes, you can destroy it. An Android or OpenHarmony window can go away
+    /// sooner, as its target says.
+    ///
+    /// For a borrowed ring, the release completes with a :class:`~mln.render_target.GpuSync` of the
+    /// session's producer sync kind, or :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE` when the
+    /// session has no textures since an earlier release. Wait for it before you reuse or destroy the
+    /// textures, as you wait for an acquired frame's producer sync: for
+    /// :attr:`~mln.render_target.GpuSyncKind.QUEUE_ORDER`, destroy them once work that you submit to
+    /// the queue after the completion has finished. The session's GPU work on the textures, and its
+    /// waits for the consumer syncs that you released its frames with, end there, so keep those syncs
+    /// until then too. The session keeps nothing of the released textures: a texture that a later
+    /// target gives it again is a new one, even one that you discarded a frame of. For another target,
+    /// the completion has no value.
+    ///
+    /// The object that the sync names belongs to the session. It stays valid until the session's next
+    /// release or replacement of its target completes, until a detach or release of the session
+    /// completes, or until an abandon of it returns.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session renders offscreen or into an exported
+    ///     ring.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the release runs.
+    /// :raises ~mln.errors.FailedError: when the session can't submit its work on a borrowed ring's
+    ///     textures. It keeps them then.
+    #[pyo3(signature = ())]
+    async fn release_target(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.release_target())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        crate::generated::render_target::encode_gpu_sync,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Ends the session's pending frame demands and waits for its earlier work.
+    ///
+    /// Frame demands that haven't started, including those that wait for a map update, finish as having
+    /// no update.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the barrier runs.
+    #[pyo3(signature = ())]
+    async fn barrier(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.barrier())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Frees memory that the session's renderer can rebuild, such as caches.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the work runs.
+    #[pyo3(signature = ())]
+    async fn reduce_memory_use(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.reduce_memory_use())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Clears the data that the session's renderer holds, such as loaded tiles, and draws the map
+    /// again.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the work runs.
+    #[pyo3(signature = ())]
+    async fn clear_data(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.clear_data())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Logs debugging information about the session's renderer.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the work runs.
+    #[pyo3(signature = ())]
+    async fn dump_debug_logs(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.dump_debug_logs())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
     }
 
     /// Finds the features that the session drew in an area of the screen.
@@ -386,6 +592,82 @@ impl PyRenderSession {
             released => released,
         })
     }
+}
+
+/// The class `mln.render_session.RenderSessionState`.
+pub(crate) fn render_session_state_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderSessionState")
+}
+
+/// `value`, an integer of `FrameDemandFlags`'s bits.
+pub(crate) fn decode_frame_demand_flags(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_session::FrameDemandFlags> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::render_session::FrameDemandFlags::from_bits_truncate(u32::MAX)
+        .bits();
+    runtime::value::flags(value.py(), bits, known, name)
+        .map(api::render_session::FrameDemandFlags::from_bits_truncate)
+}
+
+/// The class `mln.render_session.FrameDemand`.
+pub(crate) fn frame_demand_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "FrameDemand")
+}
+
+/// `value`, an instance of `FrameDemand`.
+pub(crate) fn decode_frame_demand(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::render_session::FrameDemand> {
+    runtime::value::instance(value, frame_demand_class(value.py())?, name)?;
+    Ok(api::render_session::FrameDemand {
+        flags: decode_frame_demand_flags(
+            &runtime::value::field(value, "flags")?,
+            name.field("flags"),
+        )?,
+        token: runtime::value::extract(
+            &runtime::value::field(value, "token")?,
+            name.field("token"),
+        )?,
+    })
+}
+
+/// The class `mln.render_session.RenderSessionSnapshot`.
+pub(crate) fn render_session_snapshot_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_session", "RenderSessionSnapshot")
+}
+
+/// `value` as an instance of `RenderSessionSnapshot`.
+pub(crate) fn encode_render_session_snapshot(
+    py: Python<'_>,
+    value: api::render_session::RenderSessionSnapshot,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(
+            render_session_state_class(py)?,
+            value.state,
+        )?,
+        crate::generated::map::encode_logical_extent(py, value.extent)?,
+        runtime::value::encode(py, value.generation)?,
+        runtime::value::encode(py, value.frame_generation)?,
+        runtime::value::encode(py, value.acquired_frame_count)?,
+        runtime::value::encode_optional(
+            py,
+            value.failure,
+            crate::generated::errors::encode_kind,
+        )?,
+        runtime::value::encode(py, value.has_target)?,
+    ];
+    render_session_snapshot_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// Adds the module's classes and functions to the extension module.

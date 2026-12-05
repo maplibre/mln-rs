@@ -682,16 +682,55 @@ pub const RegistryBuilder = struct {
     pub fn registerBuiltins(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!void;
     pub fn build(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!Registry;
 };
+pub const frame_demand_token_still_image: u64 = 18446744073709551615;
 pub const RenderSession = struct {
     handle: c.mln_render_session,
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
+    pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+    pub fn demandFrame(self: RenderSession, demand: FrameDemand, diagnostic: ?*Diagnostic) Error!void;
+    pub fn resize(self: RenderSession, extent: LogicalExtent, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn releaseTarget(self: RenderSession, completion: Completion(?GpuSync), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn barrier(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn reduceMemoryUse(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearData(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn dumpDebugLogs(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn queryRenderedFeatures(self: RenderSession, allocator: Allocator, geometry: RenderedQueryGeometry, options: RenderedFeatureQueryOptions, completion: Completion([]const RenderedFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn querySourceFeatures(self: RenderSession, allocator: Allocator, source_id: []const u8, options: SourceFeatureQueryOptions, completion: Completion([]const SourceFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterLeaves(self: RenderSession, source_id: []const u8, cluster_id: u32, limit: u32, offset: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterExpansionZoom(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion(u32), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const RenderSessionState = enum(u32) {
+    attaching = 1,
+    attached = 2,
+    detaching = 3,
+    detached = 4,
+    failed = 5,
+    abandoned = 6,
+    _,
+};
+pub const FrameDemandFlags = packed struct(u32) {
+    force: bool = false, // bit 0
+    wait_for_update: bool = false, // bit 2
+};
+pub const FrameDemand = struct {
+    flags: FrameDemandFlags,
+    token: u64,
+    pub fn toC(self: FrameDemand) c.mln_frame_demand;
+};
+pub const RenderSessionSnapshot = struct {
+    state: RenderSessionState,
+    extent: LogicalExtent,
+    generation: u64,
+    frame_generation: u64,
+    acquired_frame_count: u32,
+    failure: ?Error = null,
+    has_target: bool,
+    pub fn toC(self: RenderSessionSnapshot) c.mln_render_session_snapshot;
+    pub fn fromC(raw: c.mln_render_session_snapshot) RenderSessionSnapshot;
 };
 pub const texture_ring_max_depth: u32 = 8;
 pub const VulkanNonDispatchableHandle = enum(u64) { _ };
@@ -749,6 +788,7 @@ pub const GpuSync = struct {
     handle: u64,
     value: u64,
     pub fn toC(self: GpuSync) c.mln_gpu_sync;
+    pub fn fromC(raw: c.mln_gpu_sync) GpuSync;
 };
 pub const DepthStencilFormats = packed struct(u32) {
     depth24_stencil8: bool = false, // bit 0

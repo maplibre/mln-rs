@@ -1,7 +1,6 @@
 //! `render_session.h`: the life of a render session, its frame demands and
 //! results, and the work it runs on its driver.
 
-use core::ffi::c_char;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,40 +8,35 @@ use std::thread::ThreadId;
 
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
-    AttachOptions, ClipDepthRange, DemandMode, Driver, DriverWork, FrameDemand, FrameDisposition, FrameProjection,
-    FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget,
+    AttachOptions, ClipDepthRange, Driver, DriverWork, FrameDisposition, FrameProjection, FrameResult, RenderSession,
+    RenderSessionState, RenderTarget,
 };
 use mln_ffi_runtime::api::map::Map;
 use mln_ffi_runtime::api::render_session::RenderSession as Session;
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
-use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::abi::{self, Fields};
 use crate::callback::Wake;
-use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
+use crate::completion::{self, CompletionValue, PendingCompletion};
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
+use crate::generated::abi::{KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
-    MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FLAG_FORCE,
-    MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND,
-    MLN_FRAME_PACING_OPTION_VIEW, MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN,
-    MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
-    MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED, MLN_RENDER_RESULT_NO_UPDATE,
-    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_RESULT_TARGET_NOT_READY,
-    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
-    MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED,
-    MLN_RENDER_SESSION_STATE_ATTACHING, MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING,
-    MLN_RENDER_SESSION_STATE_FAILED, MLN_STATUS_INVALID_STATE, MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK,
-    MLN_STATUS_TARGET_LOST, mln_completion, mln_diagnostic, mln_frame_demand, mln_frame_pacing_options,
-    mln_frame_projection, mln_logical_extent, mln_map_view, mln_mat4, mln_render_abandon_result,
-    mln_render_frame_batch, mln_render_frame_batch_view, mln_render_frame_result, mln_render_session,
-    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_status,
-    mln_vec4,
+    MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
+    MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
+    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
+    MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
+    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
+    MLN_STATUS_INVALID_STATE, mln_completion, mln_diagnostic, mln_frame_pacing_options, mln_frame_projection,
+    mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view,
+    mln_render_frame_result, mln_render_session, mln_render_session_attach_options, mln_render_session_capabilities,
+    mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{acquired_frame, buffer, events, map, render_target};
+use crate::{events, map, render_target};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -197,26 +191,6 @@ pub(crate) fn attach(
 
 // MARK: - State
 
-fn state(state: RenderSessionState) -> u32 {
-    match state {
-        RenderSessionState::Attaching => MLN_RENDER_SESSION_STATE_ATTACHING,
-        RenderSessionState::Attached => MLN_RENDER_SESSION_STATE_ATTACHED,
-        RenderSessionState::Detaching => MLN_RENDER_SESSION_STATE_DETACHING,
-        RenderSessionState::Detached => MLN_RENDER_SESSION_STATE_DETACHED,
-        RenderSessionState::Failed => MLN_RENDER_SESSION_STATE_FAILED,
-        RenderSessionState::Abandoned => MLN_RENDER_SESSION_STATE_ABANDONED,
-    }
-}
-
-/// The status that a session's failure reports.
-fn failure_status(failure: Option<&mln_style::error::Error>) -> mln_status {
-    match failure {
-        None => MLN_STATUS_OK,
-        Some(error) if error.kind == ErrorKind::TargetLost => MLN_STATUS_TARGET_LOST,
-        Some(_) => MLN_STATUS_NATIVE_ERROR,
-    }
-}
-
 /// `mln_render_session_get_capabilities()`.
 ///
 /// # Safety
@@ -255,97 +229,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
     })
 }
 
-/// `mln_render_session_get_snapshot()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_get_snapshot(
-    session: mln_render_session,
-    out_snapshot: *mut mln_render_session_snapshot,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_snapshot), {
-        let object = resolve(session)?;
-        let snapshot = object.inner().snapshot()?;
-        let snapshot = mln_render_session_snapshot {
-            size: size_of::<mln_render_session_snapshot>() as u32,
-            state: state(snapshot.state),
-            extent: mln_logical_extent {
-                width: snapshot.extent.size.width,
-                height: snapshot.extent.size.height,
-                scale_factor: map::exact_scale_factor(
-                    object.map().initial_scale_factor(),
-                    snapshot.extent.scale_factor,
-                ),
-            },
-            generation: snapshot.generation,
-            frame_generation: snapshot.frame_generation,
-            acquired_frame_count: snapshot.acquired_frames,
-            failure: failure_status(snapshot.failure.as_ref()),
-            has_target: snapshot.has_target,
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_snapshot, &snapshot) }
-    })
-}
-
-/// `mln_render_session_get_failure()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_get_failure(
-    session: mln_render_session,
-    out_text: *mut c_char,
-    text_capacity: usize,
-    out_text_length: *mut usize,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        let snapshot = resolve(session)?.inner().snapshot()?;
-        let message = snapshot.failure.as_ref().map_or("", |error| error.message.as_str());
-        let names = ("out_text", "out_text_length");
-        // SAFETY: the caller's contract.
-        unsafe { buffer::write_text(message, out_text, text_capacity, out_text_length, names) }
-    })
-}
-
 // MARK: - Frames
-
-/// `mln_render_session_demand_frame()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
-    session: mln_render_session,
-    demand: *const mln_frame_demand,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let demand = unsafe { abi::read_sized(demand) }?;
-        let flags = Fields::new(demand.flags, KNOWN_FRAME_DEMAND_FLAGS, "mln_frame_demand.flags")?;
-        let mode =
-            match (flags.get(MLN_FRAME_DEMAND_FLAG_FORCE, ()), flags.get(MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, ())) {
-                (None, None) => DemandMode::IfChanged,
-                (Some(()), None) => DemandMode::Force,
-                (None, Some(())) => DemandMode::WaitForUpdate,
-                (Some(()), Some(())) => {
-                    return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
-                }
-            };
-        if demand.token == STILL_IMAGE_TOKEN {
-            return Err(Error::invalid_argument("the token is reserved for still images"));
-        }
-        resolve(session)?.inner().demand_frame(FrameDemand::new(mode, demand.token))?;
-        Ok(())
-    })
-}
 
 /// `mln_render_session_set_frame_pacing()`.
 ///
@@ -554,118 +438,6 @@ pub(crate) fn send_then<T: Send + 'static, V: CompletionValue>(
     Ok(())
 }
 
-/// `mln_render_session_resize()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_resize(
-    session: mln_render_session,
-    extent: mln_logical_extent,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        render_target::physical_size(extent)?;
-        let object = resolve(session)?;
-        // SAFETY: the caller's contract.
-        let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let size = Size::new(extent.width, extent.height);
-        let resize = |session: &RenderSession| session.resize(LogicalExtent::new(size, extent.scale_factor));
-        send_then(object.inner(), resize, pending, |result| result.map(map::update).map_err(Error::from))
-    })
-}
-
-/// `mln_render_session_release_target()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_release_target(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe {
-            operation(session, completion, RenderSession::release_target, |sync| {
-                sync.map(|sync| Plain(acquired_frame::c_sync(sync)))
-            })
-        }
-    })
-}
-
-/// `mln_render_session_barrier()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_barrier(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::barrier, |()| ()) }
-    })
-}
-
-/// `mln_render_session_reduce_memory_use()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_reduce_memory_use(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::reduce_memory_use, |()| ()) }
-    })
-}
-
-/// `mln_render_session_clear_data()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_clear_data(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::clear_data, |()| ()) }
-    })
-}
-
-/// `mln_render_session_dump_debug_logs()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_dump_debug_logs(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        unsafe { operation(session, completion, RenderSession::dump_debug_logs, |()| ()) }
-    })
-}
-
 // MARK: - Driver work
 
 thread_local! {
@@ -838,11 +610,15 @@ pub(crate) mod tests {
     use crate::completion::tests::discard_warnings;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
-    use crate::exports::render_session::mln_render_session_release;
+    use crate::exports::render_session::{
+        mln_render_session_demand_frame, mln_render_session_get_snapshot, mln_render_session_release,
+    };
     use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
-        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, mln_completion_result, mln_logical_size,
-        mln_map, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data, mln_runtime,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
+        mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
+        mln_render_session_snapshot, mln_render_target, mln_render_target_data, mln_runtime,
         mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
@@ -1177,6 +953,7 @@ pub(crate) mod tests {
 mod driver_tests {
     use core::ffi::c_void;
 
+    use mln_style::size::Size;
     use parking_lot::Condvar;
 
     use super::tests::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};
@@ -1185,7 +962,10 @@ mod driver_tests {
     use crate::exports::render_session::{
         mln_render_session_detach, mln_render_session_dispose, mln_render_session_release,
     };
-    use crate::generated::types::{MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake};
+    use crate::generated::types::{
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
+        MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake,
+    };
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};

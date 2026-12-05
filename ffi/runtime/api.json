@@ -3502,6 +3502,185 @@
       "phases": "two"
     },
     {
+      "id": "render_session_state",
+      "module": "render_session",
+      "rust": "render_session::RenderSessionState",
+      "c": {
+        "name": "mln_render_session_state"
+      },
+      "doc": {
+        "summary": "Where a render session is in its life."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "attaching",
+          "value": 1,
+          "c": "MLN_RENDER_SESSION_STATE_ATTACHING"
+        },
+        {
+          "name": "attached",
+          "value": 2,
+          "c": "MLN_RENDER_SESSION_STATE_ATTACHED"
+        },
+        {
+          "name": "detaching",
+          "value": 3,
+          "c": "MLN_RENDER_SESSION_STATE_DETACHING"
+        },
+        {
+          "name": "detached",
+          "value": 4,
+          "c": "MLN_RENDER_SESSION_STATE_DETACHED"
+        },
+        {
+          "name": "failed",
+          "value": 5,
+          "c": "MLN_RENDER_SESSION_STATE_FAILED"
+        },
+        {
+          "name": "abandoned",
+          "value": 6,
+          "c": "MLN_RENDER_SESSION_STATE_ABANDONED"
+        }
+      ]
+    },
+    {
+      "id": "frame_demand_flags",
+      "module": "render_session",
+      "rust": "render_session::FrameDemandFlags",
+      "c": {
+        "name": "mln_frame_demand_flags",
+        "flag": "mln_frame_demand_flag",
+        "bits": {
+          "force": "MLN_FRAME_DEMAND_FLAG_FORCE",
+          "wait_for_update": "MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE"
+        }
+      },
+      "doc": {
+        "summary": "How a frame demand behaves.",
+        "body": "Without flags, a demand draws a frame when the map changed since the last\none, and otherwise finishes as having no update. A session with a surface\ntarget shows each frame that it draws."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "force",
+          "bit": 0,
+          "doc": {
+            "summary": "Draws a frame even when nothing changed since the last one. It can't be combined with [[FrameDemandFlags::WAIT_FOR_UPDATE]]."
+          }
+        },
+        {
+          "name": "wait_for_update",
+          "bit": 2,
+          "doc": {
+            "summary": "When the map has nothing new to draw, waits for its next update instead of finishing as having no update."
+          }
+        }
+      ],
+      "constants": []
+    },
+    {
+      "id": "frame_demand",
+      "module": "render_session",
+      "rust": "render_session::FrameDemand",
+      "c": {
+        "name": "mln_frame_demand",
+        "receiver": "demand"
+      },
+      "doc": {
+        "summary": "A demand for one frame."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "flags",
+          "type": {
+            "ref": "frame_demand_flags"
+          }
+        },
+        {
+          "name": "token",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "A value of your choice that the demand's frame result carries."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_session_snapshot",
+      "module": "render_session",
+      "rust": "render_session::RenderSessionSnapshot",
+      "c": {
+        "name": "mln_render_session_snapshot",
+        "receiver": "snapshot"
+      },
+      "doc": {
+        "summary": "The state of a render session at one moment."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "state",
+          "type": {
+            "ref": "render_session_state"
+          }
+        },
+        {
+          "name": "extent",
+          "type": {
+            "ref": "logical_extent"
+          },
+          "doc": {
+            "summary": "The target's logical size, and the map's scale factor."
+          }
+        },
+        {
+          "name": "generation",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "frame_generation",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "acquired_frame_count",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "failure",
+          "type": {
+            "optional": "error_kind"
+          },
+          "doc": {
+            "summary": "Why the session failed: a lost target, or a failure for another reason. None until it fails."
+          }
+        },
+        {
+          "name": "has_target",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the session is attached and has a target to render to. It's false from when [[render_session.release_target]] completes until you give the session a new target."
+          }
+        }
+      ]
+    },
+    {
       "id": "vulkan_non_dispatchable_handle",
       "module": "render_target",
       "rust": "render_target::VulkanNonDispatchableHandle",
@@ -12516,6 +12695,280 @@
       }
     },
     {
+      "id": "render_session.get_snapshot",
+      "name": "get_snapshot",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_snapshot",
+      "c": "mln_render_session_get_snapshot",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "render_session_snapshot"
+      },
+      "fallible": true,
+      "c_result": "snapshot",
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was released or disposed."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the session's current state."
+      }
+    },
+    {
+      "id": "render_session.get_failure",
+      "name": "get_failure",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_failure",
+      "c": "mln_render_session_get_failure",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": "string",
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was released or disposed."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the message of the error that made the session fail.",
+        "body": "[[render_session_snapshot.failure]] reports the error's kind. The\nmessage is empty while the session hasn't failed, and doesn't change\nonce it fails."
+      }
+    },
+    {
+      "id": "render_session.demand_frame",
+      "name": "demand_frame",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::demand_frame",
+      "c": "mln_render_session_demand_frame",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "demand",
+          "type": {
+            "ref": "frame_demand"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the token is [[frame_demand_token_still_image]], or the flags both force and wait for an update."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed because it lost its target."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the session failed for another reason."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when you detached, abandoned, released, or disposed the session, or discarded a frame from every texture of its ring."
+        }
+      ],
+      "doc": {
+        "summary": "Asks the session to render a frame.",
+        "body": "The frame shows the map commands that you sent before the call,\nexcept the changes that an open command group holds back, and the\nmap's camera animations as they are at the time of the call. Demand\neach frame when the display is ready for it, so that animations move\nevenly. Frame pacing does that for you.\n\nYou can call it once the attach call returns. While the attach runs,\nthe demand waits for it to complete. Every demand finishes with one\nframe result that carries its token, which a drain of the session's\nframe results takes. A demand that doesn't force a frame replaces\neach pending demand with the same flags."
+      }
+    },
+    {
+      "id": "render_session.resize",
+      "name": "resize",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::resize",
+      "c": "mln_render_session_resize",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "extent",
+          "type": {
+            "ref": "logical_extent"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the extent has no size, its scale factor isn't finite and positive, or its physical size is too large."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the session renders into a borrowed ring. Give it new textures of the new size instead."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session failed, or you detached, abandoned, released, or disposed it."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the resize applies."
+        }
+      ],
+      "doc": {
+        "summary": "Resizes the session's target and its map, and sets the map's scale factor.",
+        "body": "Use it when the window changes size, or moves to a display with\nanother scale factor. The map keeps its loaded tiles, and draws its\nnext frame at the new size and scale factor. You can call it once the\nattach call returns. While the attach runs, the resize waits for it to\ncomplete.\n\nAn exported ring gets textures of the new size. The frames that you\nhold keep their textures, of the old size, until you release or\ndiscard them."
+      }
+    },
+    {
+      "id": "render_session.release_target",
+      "name": "release_target",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::release_target",
+      "c": "mln_render_session_release_target",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "gpu_sync"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session renders offscreen or into an exported ring."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the release runs."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the session can't submit its work on a borrowed ring's textures. It keeps them then."
+        }
+      ],
+      "doc": {
+        "summary": "Lets go of the session's surface or textures, and keeps the rest of the session.",
+        "body": "Use it when the platform takes a surface away, such as when your app\ngoes to the background. Release every acquired frame first. Frame\ndemands that are still pending, and later ones until you give the\nsession a new target, finish as their target not being ready. Once the\nrelease of a window or surface completes, you can destroy it. An\nAndroid or OpenHarmony window can go away sooner, as its target says.\n\nFor a borrowed ring, the release completes with a [[gpu_sync]] of the\nsession's producer sync kind, or [[gpu_sync_kind.cpu_complete]] when the\nsession has no textures since an earlier release. Wait for it before\nyou reuse or destroy the textures, as you wait for an acquired frame's\nproducer sync: for [[gpu_sync_kind.queue_order]], destroy them once work\nthat you submit to the queue after the completion has finished. The\nsession's GPU work on the textures, and its waits for the consumer\nsyncs that you released its frames with, end there, so keep those\nsyncs until then too. The session keeps nothing of the released\ntextures: a texture that a later target gives it again is a new one,\neven one that you discarded a frame of. For another target, the\ncompletion has no value.\n\nThe object that the sync names belongs to the session. It stays valid\nuntil the session's next release or replacement of its target\ncompletes, until a detach or release of the session completes, or\nuntil an abandon of it returns."
+      }
+    },
+    {
+      "id": "render_session.barrier",
+      "name": "barrier",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::barrier",
+      "c": "mln_render_session_barrier",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the barrier runs."
+        }
+      ],
+      "doc": {
+        "summary": "Ends the session's pending frame demands and waits for its earlier work.",
+        "body": "Frame demands that haven't started, including those that wait for a\nmap update, finish as having no update."
+      }
+    },
+    {
+      "id": "render_session.reduce_memory_use",
+      "name": "reduce_memory_use",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::reduce_memory_use",
+      "c": "mln_render_session_reduce_memory_use",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the work runs."
+        }
+      ],
+      "doc": {
+        "summary": "Frees memory that the session's renderer can rebuild, such as caches."
+      }
+    },
+    {
+      "id": "render_session.clear_data",
+      "name": "clear_data",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::clear_data",
+      "c": "mln_render_session_clear_data",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the work runs."
+        }
+      ],
+      "doc": {
+        "summary": "Clears the data that the session's renderer holds, such as loaded tiles, and draws the map again."
+      }
+    },
+    {
+      "id": "render_session.dump_debug_logs",
+      "name": "dump_debug_logs",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::dump_debug_logs",
+      "c": "mln_render_session_dump_debug_logs",
+      "role": "method",
+      "execution": "operation",
+      "params": [],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the work runs."
+        }
+      ],
+      "doc": {
+        "summary": "Logs debugging information about the session's renderer."
+      }
+    },
+    {
       "id": "runtime.set_event_handler",
       "name": "set_event_handler",
       "module": "runtime",
@@ -14644,6 +15097,17 @@
     }
   ],
   "constants": [
+    {
+      "id": "frame_demand_token_still_image",
+      "module": "render_session",
+      "rust": "render_session::FRAME_DEMAND_TOKEN_STILL_IMAGE",
+      "type": "u64",
+      "value": 18446744073709551615,
+      "c": "MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE",
+      "doc": {
+        "summary": "The token of the frame results of the demand that a session holds for a still image of its map, which says how that demand runs. Your own demands can't use it."
+      }
+    },
     {
       "id": "texture_ring_max_depth",
       "module": "render_target",

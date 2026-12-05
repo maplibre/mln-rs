@@ -4,9 +4,13 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
 
-use crate::api::map::Map;
+use crate::api::map::{LogicalExtent, Map, MapUpdate};
+use crate::api::render_target::GpuSync;
+#[cfg(doc)]
+use crate::api::render_target::GpuSyncKind;
 use crate::ffi;
 use crate::vocab::Completion;
 
@@ -123,5 +127,319 @@ impl RenderSession {
 impl std::fmt::Debug for RenderSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("RenderSession").field(&self.0.session).finish()
+    }
+}
+
+/// Where a render session is in its life.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RenderSessionState {
+    Attaching = 1,
+    Attached = 2,
+    Detaching = 3,
+    Detached = 4,
+    Failed = 5,
+    Abandoned = 6,
+}
+
+impl From<mln_runtime::RenderSessionState> for RenderSessionState {
+    fn from(state: mln_runtime::RenderSessionState) -> Self {
+        match state {
+            mln_runtime::RenderSessionState::Attaching => Self::Attaching,
+            mln_runtime::RenderSessionState::Attached => Self::Attached,
+            mln_runtime::RenderSessionState::Detaching => Self::Detaching,
+            mln_runtime::RenderSessionState::Detached => Self::Detached,
+            mln_runtime::RenderSessionState::Failed => Self::Failed,
+            mln_runtime::RenderSessionState::Abandoned => Self::Abandoned,
+        }
+    }
+}
+
+/// How a frame demand behaves.
+///
+/// Without flags, a demand draws a frame when the map changed since the last
+/// one, and otherwise finishes as having no update. A session with a surface
+/// target shows each frame that it draws.
+#[ffi::flags(
+    bits(
+        /// Draws a frame even when nothing changed since the last one. It
+        /// can't be combined with [`FrameDemandFlags::WAIT_FOR_UPDATE`].
+        FORCE = 0,
+        /// When the map has nothing new to draw, waits for its next update
+        /// instead of finishing as having no update.
+        WAIT_FOR_UPDATE = 2,
+    ),
+    c_bit_prefix = "frame_demand",
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FrameDemandFlags(u32);
+
+/// The token of the frame results of the demand that a session holds for a
+/// still image of its map, which says how that demand runs. Your own demands
+/// can't use it.
+#[ffi::constant]
+pub const FRAME_DEMAND_TOKEN_STILL_IMAGE: u64 = 18_446_744_073_709_551_615;
+
+/// A demand for one frame.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FrameDemand {
+    pub flags: FrameDemandFlags,
+    /// A value of your choice that the demand's frame result carries.
+    pub token: u64,
+}
+
+impl TryFrom<FrameDemand> for mln_runtime::FrameDemand {
+    type Error = Error;
+
+    fn try_from(demand: FrameDemand) -> Result<Self, Error> {
+        let force = demand.flags.contains(FrameDemandFlags::FORCE);
+        let mode = match (force, demand.flags.contains(FrameDemandFlags::WAIT_FOR_UPDATE)) {
+            (false, false) => DemandMode::IfChanged,
+            (true, false) => DemandMode::Force,
+            (false, true) => DemandMode::WaitForUpdate,
+            (true, true) => {
+                return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
+            }
+        };
+        if demand.token == FRAME_DEMAND_TOKEN_STILL_IMAGE {
+            return Err(Error::invalid_argument("the token is reserved for still images"));
+        }
+        Ok(Self::new(mode, demand.token))
+    }
+}
+
+/// The state of a render session at one moment.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderSessionSnapshot {
+    pub state: RenderSessionState,
+    /// The target's logical size, and the map's scale factor.
+    pub extent: LogicalExtent,
+    pub generation: u64,
+    pub frame_generation: u64,
+    pub acquired_frame_count: u32,
+    /// Why the session failed: a lost target, or a failure for another
+    /// reason. None until it fails.
+    pub failure: Option<ErrorKind>,
+    /// Whether the session is attached and has a target to render to. It's
+    /// false from when [`RenderSession::release_target`] completes until you
+    /// give the session a new target.
+    pub has_target: bool,
+}
+
+#[ffi::export]
+impl RenderSession {
+    /// Reads the session's current state.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the session was released or
+    ///   disposed.
+    pub fn get_snapshot(&self) -> Result<RenderSessionSnapshot, Error> {
+        let snapshot = self.inner().snapshot()?;
+        Ok(RenderSessionSnapshot {
+            state: snapshot.state.into(),
+            extent: LogicalExtent {
+                width: snapshot.extent.size.width,
+                height: snapshot.extent.size.height,
+                scale_factor: self.exact_scale_factor(snapshot.extent.scale_factor),
+            },
+            generation: snapshot.generation,
+            frame_generation: snapshot.frame_generation,
+            acquired_frame_count: snapshot.acquired_frames,
+            failure: snapshot.failure.map(|error| match error.kind {
+                ErrorKind::TargetLost => ErrorKind::TargetLost,
+                _ => ErrorKind::Failed,
+            }),
+            has_target: snapshot.has_target,
+        })
+    }
+
+    /// Reads the message of the error that made the session fail.
+    ///
+    /// [`RenderSessionSnapshot::failure`] reports the error's kind. The
+    /// message is empty while the session hasn't failed, and doesn't change
+    /// once it fails.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the session was released or
+    ///   disposed.
+    pub fn get_failure(&self) -> Result<String, Error> {
+        let snapshot = self.inner().snapshot()?;
+        Ok(snapshot.failure.map(|error| error.message).unwrap_or_default())
+    }
+
+    /// Asks the session to render a frame.
+    ///
+    /// The frame shows the map commands that you sent before the call,
+    /// except the changes that an open command group holds back, and the
+    /// map's camera animations as they are at the time of the call. Demand
+    /// each frame when the display is ready for it, so that animations move
+    /// evenly. Frame pacing does that for you.
+    ///
+    /// You can call it once the attach call returns. While the attach runs,
+    /// the demand waits for it to complete. Every demand finishes with one
+    /// frame result that carries its token, which a drain of the session's
+    /// frame results takes. A demand that doesn't force a frame replaces
+    /// each pending demand with the same flags.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the token is
+    ///   [`FRAME_DEMAND_TOKEN_STILL_IMAGE`], or the flags both force and wait
+    ///   for an update.
+    /// - [`ErrorKind::TargetLost`] when the session failed because it lost
+    ///   its target.
+    /// - [`ErrorKind::Failed`] when the session failed for another reason.
+    /// - [`ErrorKind::InvalidState`] when you detached, abandoned, released,
+    ///   or disposed the session, or discarded a frame from every texture of
+    ///   its ring.
+    pub fn demand_frame(&self, demand: FrameDemand) -> Result<(), Error> {
+        self.inner().demand_frame(demand.try_into()?)
+    }
+
+    /// Resizes the session's target and its map, and sets the map's scale
+    /// factor.
+    ///
+    /// Use it when the window changes size, or moves to a display with
+    /// another scale factor. The map keeps its loaded tiles, and draws its
+    /// next frame at the new size and scale factor. You can call it once the
+    /// attach call returns. While the attach runs, the resize waits for it to
+    /// complete.
+    ///
+    /// An exported ring gets textures of the new size. The frames that you
+    /// hold keep their textures, of the old size, until you release or
+    /// discard them.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the extent has no size, its scale
+    ///   factor isn't finite and positive, or its physical size is too large.
+    /// - [`ErrorKind::Unsupported`] when the session renders into a borrowed
+    ///   ring. Give it new textures of the new size instead.
+    /// - [`ErrorKind::InvalidState`] when the session failed, or you detached,
+    ///   abandoned, released, or disposed it.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the resize applies.
+    #[ffi(execution = command)]
+    pub fn resize(&self, extent: LogicalExtent) -> Result<Completion<MapUpdate>, Error> {
+        let extent = mln_runtime::LogicalExtent::try_from(extent)?;
+        if extent.physical_size().is_none() {
+            return Err(Error::invalid_argument("scaled extent dimensions are too large"));
+        }
+        Ok(self.inner().resize(extent)?.map(MapUpdate::from))
+    }
+
+    /// Lets go of the session's surface or textures, and keeps the rest of
+    /// the session.
+    ///
+    /// Use it when the platform takes a surface away, such as when your app
+    /// goes to the background. Release every acquired frame first. Frame
+    /// demands that are still pending, and later ones until you give the
+    /// session a new target, finish as their target not being ready. Once the
+    /// release of a window or surface completes, you can destroy it. An
+    /// Android or OpenHarmony window can go away sooner, as its target says.
+    ///
+    /// For a borrowed ring, the release completes with a [`GpuSync`] of the
+    /// session's producer sync kind, or [`GpuSyncKind::CpuComplete`] when the
+    /// session has no textures since an earlier release. Wait for it before
+    /// you reuse or destroy the textures, as you wait for an acquired frame's
+    /// producer sync: for [`GpuSyncKind::QueueOrder`], destroy them once work
+    /// that you submit to the queue after the completion has finished. The
+    /// session's GPU work on the textures, and its waits for the consumer
+    /// syncs that you released its frames with, end there, so keep those
+    /// syncs until then too. The session keeps nothing of the released
+    /// textures: a texture that a later target gives it again is a new one,
+    /// even one that you discarded a frame of. For another target, the
+    /// completion has no value.
+    ///
+    /// The object that the sync names belongs to the session. It stays valid
+    /// until the session's next release or replacement of its target
+    /// completes, until a detach or release of the session completes, or
+    /// until an abandon of it returns.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Unsupported`] when the session renders offscreen or
+    ///   into an exported ring.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the release runs.
+    /// - [`ErrorKind::Failed`] when the session can't submit its work on a
+    ///   borrowed ring's textures. It keeps them then.
+    #[ffi(execution = operation)]
+    pub fn release_target(&self) -> Result<Completion<Option<GpuSync>>, Error> {
+        let completion = self.inner().release_target()?;
+        Ok(completion
+            .map(|sync| sync.map(|sync| GpuSync { kind: sync.kind.into(), handle: sync.handle, value: sync.value })))
+    }
+
+    /// Ends the session's pending frame demands and waits for its earlier
+    /// work.
+    ///
+    /// Frame demands that haven't started, including those that wait for a
+    /// map update, finish as having no update.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the barrier runs.
+    #[ffi(execution = operation)]
+    pub fn barrier(&self) -> Result<Completion<()>, Error> {
+        self.inner().barrier()
+    }
+
+    /// Frees memory that the session's renderer can rebuild, such as caches.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the work runs.
+    #[ffi(execution = operation)]
+    pub fn reduce_memory_use(&self) -> Result<Completion<()>, Error> {
+        self.inner().reduce_memory_use()
+    }
+
+    /// Clears the data that the session's renderer holds, such as loaded
+    /// tiles, and draws the map again.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the work runs.
+    #[ffi(execution = operation)]
+    pub fn clear_data(&self) -> Result<Completion<()>, Error> {
+        self.inner().clear_data()
+    }
+
+    /// Logs debugging information about the session's renderer.
+    ///
+    /// # Completion errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session loses its target before
+    ///   the work runs.
+    #[ffi(execution = operation)]
+    pub fn dump_debug_logs(&self) -> Result<Completion<()>, Error> {
+        self.inner().dump_debug_logs()
+    }
+}
+
+impl RenderSession {
+    /// The scale factor that the caller gave for one that the runtime
+    /// reports: the map's first, which the runtime keeps at single
+    /// precision, or one that a resize gave the runtime as it is.
+    fn exact_scale_factor(&self, reported: f64) -> f64 {
+        let initial = self.map().initial_scale_factor();
+        #[expect(clippy::cast_possible_truncation, reason = "the runtime keeps the initial scale factor as an f32")]
+        let kept = f64::from(initial as f32);
+        if reported.to_bits() == kept.to_bits() { initial } else { reported }
     }
 }

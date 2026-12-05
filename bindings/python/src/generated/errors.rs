@@ -31,3 +31,16 @@ fn class_name(kind: ErrorKind) -> &'static str {
         ErrorKind::AlreadyExists => "AlreadyExistsError",
     }
 }
+
+/// The class `mln.errors.ErrorKind`.
+fn py_kind_class(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    py.import("mln.errors")?.getattr("ErrorKind")
+}
+
+/// `kind` as its member of `mln.errors.ErrorKind`.
+pub(crate) fn encode_kind(
+    py: Python<'_>,
+    kind: ErrorKind,
+) -> PyResult<Bound<'_, PyAny>> {
+    py_kind_class(py)?.call1((class_name(kind),))
+}

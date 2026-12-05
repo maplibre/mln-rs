@@ -1329,6 +1329,7 @@ mod tests {
         use winit::platform::x11::EventLoopBuilderExtX11;
         use winit::window::Window;
 
+        use crate::exports::render_session::mln_render_session_resize;
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
@@ -1337,8 +1338,8 @@ mod tests {
         use crate::gpu_device::mln_gpu_device_create;
         use crate::map::mln_map_set_style_json;
         use crate::map::tests::{create_map, options, release_map, view};
+        use crate::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
-        use crate::render_session::{mln_render_session_get_capabilities, mln_render_session_resize};
         use crate::runtime::tests::{Waiter, create, release};
 
         let Ok(event_loop) = EventLoop::builder().with_x11().with_any_thread(true).build() else {
