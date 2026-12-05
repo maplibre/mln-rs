@@ -32,7 +32,7 @@ extern "C" {
 MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_global_state_property(
   mln_map map, mln_buffer_view property_name,
-  mln_buffer_view value MLN_BINDING("encoding=json"),
+  mln_buffer_view property_value MLN_BINDING("encoding=json"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 /** Reads the global state of the map's style as a JSON object. */
@@ -138,8 +138,6 @@ typedef enum MLN_BINDING(
 ) mln_style_image_option_field : uint32_t {
   MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO = 1U << 0U,
   MLN_STYLE_IMAGE_OPTION_SDF = 1U << 1U,
-  MLN_STYLE_IMAGE_OPTION_STRETCH_X = 1U << 2U,
-  MLN_STYLE_IMAGE_OPTION_STRETCH_Y = 1U << 3U,
   MLN_STYLE_IMAGE_OPTION_CONTENT = 1U << 4U,
   MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH = 1U << 5U,
   MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT = 1U << 6U,
@@ -163,8 +161,8 @@ typedef uint32_t mln_style_image_info_fields;
 typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_style_transition_option_field : uint32_t {
-  MLN_STYLE_TRANSITION_OPTION_DURATION = 1U << 0U,
-  MLN_STYLE_TRANSITION_OPTION_DELAY = 1U << 1U,
+  MLN_STYLE_TRANSITION_OPTION_DURATION_MS = 1U << 0U,
+  MLN_STYLE_TRANSITION_OPTION_DELAY_MS = 1U << 1U,
   MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS = 1U << 2U,
   MLN_STYLE_TRANSITION_OPTION_EASING = 1U << 3U,
 } mln_style_transition_option_field;
@@ -215,11 +213,29 @@ typedef struct mln_geo_json_source_options {
     MLN_BINDING("mask=fields;bit=MLN_GEO_JSON_SOURCE_OPTION_CLUSTER");
 } mln_geo_json_source_options;
 
+/**
+ * The options of a GeoJSON source in the map's style, as
+ * mln_geo_json_source_options describes them.
+ */
+typedef struct mln_geo_json_source_info {
+  double min_zoom;
+  double max_zoom;
+  double tolerance;
+  double cluster_max_zoom;
+  /** The `clusterProperties` object, or empty for none. */
+  mln_buffer_view cluster_properties MLN_BINDING("encoding=json");
+  uint32_t buffer;
+  uint32_t cluster_radius;
+  uint64_t cluster_min_points;
+  bool line_metrics;
+  bool cluster;
+} mln_geo_json_source_info;
+
 /** A source in the map's style. */
 typedef struct mln_style_source_info {
-  mln_buffer_view id;
-  mln_style_source_type type;
   mln_style_source_info_fields fields;
+  mln_buffer_view id;
+  mln_style_source_type source_type;
   bool is_volatile;
   mln_buffer_view attribution;
   mln_buffer_view url;
@@ -236,8 +252,8 @@ typedef struct mln_style_source_info {
     MLN_BINDING("mask=fields;bit=MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING");
   mln_style_raster_dem_encoding raster_encoding
     MLN_BINDING("mask=fields;bit=MLN_STYLE_SOURCE_INFO_RASTER_ENCODING");
-  /** A GeoJSON source's options, with every field set. */
-  mln_geo_json_source_options geo_json
+  /** A GeoJSON source's options. */
+  mln_geo_json_source_info geo_json
     MLN_BINDING("mask=fields;bit=MLN_STYLE_SOURCE_INFO_GEO_JSON");
 } mln_style_source_info;
 
@@ -248,7 +264,7 @@ typedef struct mln_style_layer_info {
    * The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type),
    * such as `fill`.
    */
-  mln_buffer_view type;
+  mln_buffer_view layer_type;
   mln_buffer_view source_id;
   mln_buffer_view source_layer;
   /**
@@ -300,16 +316,10 @@ typedef struct mln_style_image_options {
   /**
    * The ranges of columns that stretch, in increasing order without overlap.
    */
-  const mln_image_stretch* stretch_x MLN_BINDING(
-    "length=stretch_x_count;mask=fields;"
-    "bit=MLN_STYLE_IMAGE_OPTION_STRETCH_X"
-  );
+  const mln_image_stretch* stretch_x MLN_BINDING("length=stretch_x_count");
   size_t stretch_x_count;
   /** The ranges of rows that stretch, in increasing order without overlap. */
-  const mln_image_stretch* stretch_y MLN_BINDING(
-    "length=stretch_y_count;mask=fields;"
-    "bit=MLN_STYLE_IMAGE_OPTION_STRETCH_Y"
-  );
+  const mln_image_stretch* stretch_y MLN_BINDING("length=stretch_y_count");
   size_t stretch_y_count;
   mln_image_content content
     MLN_BINDING("mask=fields;bit=MLN_STYLE_IMAGE_OPTION_CONTENT");
@@ -331,14 +341,15 @@ typedef struct mln_style_image_options {
 
 /** An image in the map's style. */
 typedef struct mln_style_image_info {
+  mln_style_image_info_fields fields;
   uint32_t width;
   uint32_t height;
-  mln_style_image_info_fields fields;
   /**
    * The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top
    * row down.
    */
-  mln_buffer_view pixels MLN_BINDING("encoding=bytes");
+  const uint8_t* pixels MLN_BINDING("length=pixels_size;encoding=bytes");
+  size_t pixels_size;
   const mln_image_stretch* stretch_x MLN_BINDING("length=stretch_x_count");
   size_t stretch_x_count;
   const mln_image_stretch* stretch_y MLN_BINDING("length=stretch_y_count");
@@ -363,9 +374,9 @@ typedef struct mln_style_transition_options {
   uint32_t size;
   mln_style_transition_option_fields fields;
   double duration_ms
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DURATION");
+    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DURATION_MS");
   double delay_ms
-    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DELAY");
+    MLN_BINDING("mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_DELAY_MS");
   /** Whether symbols fade in and out as the map places them. */
   bool enable_placement_transitions MLN_BINDING(
     "mask=fields;bit=MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS"
@@ -777,7 +788,7 @@ MLN_API mln_status mln_map_get_style_layer_json(
 MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_root_property(
   mln_map map, mln_buffer_view property_name,
-  mln_buffer_view value MLN_BINDING("encoding=json"),
+  mln_buffer_view property_value MLN_BINDING("encoding=json"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -841,7 +852,7 @@ MLN_API mln_status mln_map_get_style_transition_options(
 MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_set_style_layer_property(
   mln_map map, mln_buffer_view layer_id, mln_buffer_view property_name,
-  mln_buffer_view value MLN_BINDING("encoding=json"),
+  mln_buffer_view property_value MLN_BINDING("encoding=json"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

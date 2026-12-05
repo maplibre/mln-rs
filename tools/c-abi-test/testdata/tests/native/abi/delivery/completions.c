@@ -54,7 +54,7 @@ static void capture_layers(
     capture_target->layer_id, sizeof(capture_target->layer_id), layer->id
   );
   copy_text(
-    capture_target->layer_type, sizeof(capture_target->layer_type), layer->type
+    capture_target->layer_type, sizeof(capture_target->layer_type), layer->layer_type
   );
 }
 

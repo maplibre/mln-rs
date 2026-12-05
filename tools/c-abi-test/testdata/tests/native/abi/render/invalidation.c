@@ -401,7 +401,7 @@ static void set_style_transition(mln_map map, update_state* state) {
   mln_style_transition_options options = {
     .size = sizeof(mln_style_transition_options)
   };
-  options.fields = MLN_STYLE_TRANSITION_OPTION_DURATION;
+  options.fields = MLN_STYLE_TRANSITION_OPTION_DURATION_MS;
   options.duration_ms = 123.0;
   MLN_TEST_AWAIT_OK(mln_map_set_style_transition_options(
     map, &options, &completion.descriptor, NULL

@@ -378,11 +378,11 @@ static void copy_list(void* user_data, const mln_completion_result* result) {
     const mln_style_layer_info* entry =
       MLN_STRIDED_AT(void, result->value, result->value_size, index);
     terminated &= mln_test_lent_text_is_terminated(entry->id) &&
-                  mln_test_lent_text_is_terminated(entry->type) &&
+                  mln_test_lent_text_is_terminated(entry->layer_type) &&
                   mln_test_lent_text_is_terminated(entry->source_id) &&
                   mln_test_lent_text_is_terminated(entry->source_layer);
     fits &= copy_text(entry->id, copy->id, sizeof(copy->id));
-    fits &= copy_text(entry->type, copy->type, sizeof(copy->type));
+    fits &= copy_text(entry->layer_type, copy->type, sizeof(copy->type));
     fits &=
       copy_text(entry->source_id, copy->source_id, sizeof(copy->source_id));
     fits &= copy_text(

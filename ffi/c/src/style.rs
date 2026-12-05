@@ -28,22 +28,23 @@ use crate::generated::types::{
     MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS, MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM, MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM,
     MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE, MLN_STYLE_IMAGE_INFO_CONTENT, MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT,
     MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH, MLN_STYLE_IMAGE_OPTION_CONTENT, MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED,
-    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, MLN_STYLE_IMAGE_OPTION_SDF, MLN_STYLE_IMAGE_OPTION_STRETCH_X,
-    MLN_STYLE_IMAGE_OPTION_STRETCH_Y, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH,
-    MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL, MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY,
-    MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK, MLN_STYLE_LAYER_VISIBILITY_NONE, MLN_STYLE_LAYER_VISIBILITY_VISIBLE,
-    MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX, MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM, MLN_STYLE_SOURCE_INFO_BOUNDS,
-    MLN_STYLE_SOURCE_INFO_GEO_JSON, MLN_STYLE_SOURCE_INFO_RASTER_ENCODING, MLN_STYLE_SOURCE_INFO_TILE_JSON,
-    MLN_STYLE_SOURCE_INFO_TILE_SIZE, MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING, MLN_STYLE_SOURCE_TYPE_GEO_JSON,
-    MLN_STYLE_SOURCE_TYPE_IMAGE, MLN_STYLE_SOURCE_TYPE_RASTER, MLN_STYLE_SOURCE_TYPE_RASTER_DEM,
-    MLN_STYLE_SOURCE_TYPE_UNKNOWN, MLN_STYLE_SOURCE_TYPE_VECTOR, MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ,
-    MLN_STYLE_TRANSITION_OPTION_DELAY, MLN_STYLE_TRANSITION_OPTION_DURATION, MLN_STYLE_TRANSITION_OPTION_EASING,
+    MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO, MLN_STYLE_IMAGE_OPTION_SDF, MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT,
+    MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH, MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL,
+    MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY, MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK, MLN_STYLE_LAYER_VISIBILITY_NONE,
+    MLN_STYLE_LAYER_VISIBILITY_VISIBLE, MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX, MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM,
+    MLN_STYLE_SOURCE_INFO_BOUNDS, MLN_STYLE_SOURCE_INFO_GEO_JSON, MLN_STYLE_SOURCE_INFO_RASTER_ENCODING,
+    MLN_STYLE_SOURCE_INFO_TILE_JSON, MLN_STYLE_SOURCE_INFO_TILE_SIZE, MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING,
+    MLN_STYLE_SOURCE_TYPE_GEO_JSON, MLN_STYLE_SOURCE_TYPE_IMAGE, MLN_STYLE_SOURCE_TYPE_RASTER,
+    MLN_STYLE_SOURCE_TYPE_RASTER_DEM, MLN_STYLE_SOURCE_TYPE_UNKNOWN, MLN_STYLE_SOURCE_TYPE_VECTOR,
+    MLN_STYLE_TILE_SCHEME_TMS, MLN_STYLE_TILE_SCHEME_XYZ, MLN_STYLE_TRANSITION_OPTION_DELAY_MS,
+    MLN_STYLE_TRANSITION_OPTION_DURATION_MS, MLN_STYLE_TRANSITION_OPTION_EASING,
     MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS, MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
     MLN_STYLE_VECTOR_TILE_ENCODING_MVT, mln_buffer_view, mln_canonical_tile_id, mln_completion, mln_diagnostic,
-    mln_geo_json_source_options, mln_image_content, mln_image_stretch, mln_lat_lng, mln_lat_lng_bounds, mln_map,
-    mln_premultiplied_rgba8_image, mln_status, mln_style_image_info, mln_style_image_options, mln_style_image_text_fit,
-    mln_style_layer_info, mln_style_source_info, mln_style_source_tile_info, mln_style_source_type,
-    mln_style_transition_options, mln_style_vector_tile_encoding, mln_unit_bezier,
+    mln_geo_json_source_info, mln_geo_json_source_options, mln_image_content, mln_image_stretch, mln_lat_lng,
+    mln_lat_lng_bounds, mln_map, mln_premultiplied_rgba8_image, mln_status, mln_style_image_info,
+    mln_style_image_options, mln_style_image_text_fit, mln_style_layer_info, mln_style_source_info,
+    mln_style_source_tile_info, mln_style_source_type, mln_style_transition_options, mln_style_vector_tile_encoding,
+    mln_unit_bezier,
 };
 use crate::map::{self, command, query};
 use crate::{abi, buffer, geo};
@@ -273,17 +274,11 @@ unsafe fn style_image(
     if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
         return Err(Error::invalid_argument("pixel_ratio must be finite and positive"));
     }
-    // SAFETY: the caller's contract, for the intervals the fields name.
+    // SAFETY: the caller's contract, for the intervals the counts name.
     let (stretch_x, stretch_y) = unsafe {
         (
-            match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_X, ()) {
-                Some(()) => stretches(options.stretch_x, options.stretch_x_count, "stretch_x")?,
-                None => Vec::new(),
-            },
-            match fields.get(MLN_STYLE_IMAGE_OPTION_STRETCH_Y, ()) {
-                Some(()) => stretches(options.stretch_y, options.stretch_y_count, "stretch_y")?,
-                None => Vec::new(),
-            },
+            stretches(options.stretch_x, options.stretch_x_count, "stretch_x")?,
+            stretches(options.stretch_y, options.stretch_y_count, "stretch_y")?,
         )
     };
     let content = match fields.get(MLN_STYLE_IMAGE_OPTION_CONTENT, options.content) {
@@ -402,14 +397,12 @@ const fn vector_encoding(encoding: VectorEncoding) -> mln_style_vector_tile_enco
     }
 }
 
-/// A GeoJSON source's options with every field set.
+/// A GeoJSON source's options.
 fn from_geojson_options(
     options: &GeoJsonSourceOptions,
     cluster_properties: mln_buffer_view,
-) -> mln_geo_json_source_options {
-    mln_geo_json_source_options {
-        size: size_of::<mln_geo_json_source_options>() as u32,
-        fields: KNOWN_GEO_JSON_SOURCE_OPTION_FIELDS,
+) -> mln_geo_json_source_info {
+    mln_geo_json_source_info {
         min_zoom: options.min_zoom.into(),
         max_zoom: options.max_zoom.into(),
         tolerance: options.tolerance,
@@ -507,12 +500,12 @@ impl LentSource {
                 fields |= MLN_STYLE_SOURCE_INFO_GEO_JSON;
                 from_geojson_options(geojson, self.cluster_properties.view())
             }
-            // SAFETY: zeros are valid options, which report no fields.
+            // SAFETY: zeros are valid options.
             None => unsafe { core::mem::zeroed() },
         };
         mln_style_source_info {
             id: self.id.view(),
-            type_: self.kind,
+            source_type: self.kind,
             fields,
             is_volatile: info.is_volatile,
             attribution: self.attribution.view(),
@@ -563,7 +556,7 @@ impl LentLayer {
     fn item(&self) -> mln_style_layer_info {
         mln_style_layer_info {
             id: self.id.view(),
-            type_: self.layer_type.view(),
+            layer_type: self.layer_type.view(),
             source_id: self.source_id.view(),
             source_layer: self.source_layer.view(),
             min_zoom: self.info.min_zoom.unwrap_or(f64::NEG_INFINITY),
@@ -618,7 +611,8 @@ impl LentImage {
             width: image.image.size.width,
             height: image.image.size.height,
             fields,
-            pixels: mln_buffer_view { data: image.image.data.as_ptr().cast(), size: image.image.data.len() },
+            pixels: image.image.data.as_ptr(),
+            pixels_size: image.image.data.len(),
             stretch_x: lend_stretches(&self.stretch_x),
             stretch_x_count: self.stretch_x.len(),
             stretch_y: lend_stretches(&self.stretch_y),
@@ -1345,11 +1339,11 @@ fn transition_options(options: &mln_style_transition_options) -> Result<Transiti
     let fields =
         abi::Fields::new(options.fields, KNOWN_STYLE_TRANSITION_OPTION_FIELDS, "mln_style_transition_options.fields")?;
     let duration = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_DURATION, options.duration_ms)
+        .get(MLN_STYLE_TRANSITION_OPTION_DURATION_MS, options.duration_ms)
         .map(|duration| abi::duration_ms(duration, "transition duration_ms"))
         .transpose()?;
     let delay = fields
-        .get(MLN_STYLE_TRANSITION_OPTION_DELAY, options.delay_ms)
+        .get(MLN_STYLE_TRANSITION_OPTION_DELAY_MS, options.delay_ms)
         .map(|delay| abi::duration_ms(delay, "transition delay_ms"))
         .transpose()?;
     let placement = fields
@@ -1368,8 +1362,8 @@ fn from_transition_options(options: TransitionOptions) -> mln_style_transition_o
         size: size_of::<mln_style_transition_options>() as u32,
         // The style always holds whether placements fade.
         fields: MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
-            | options.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION)
-            | options.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY)
+            | options.duration.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DURATION_MS)
+            | options.delay.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_DELAY_MS)
             | options.easing.map_or(0, |_| MLN_STYLE_TRANSITION_OPTION_EASING),
         duration_ms: options.duration.map_or(0.0, milliseconds),
         delay_ms: options.delay.map_or(0.0, milliseconds),
@@ -1494,8 +1488,8 @@ mod tests {
     fn transitions_round_trip_in_milliseconds_and_with_their_easing() {
         let options = mln_style_transition_options {
             size: size_of::<mln_style_transition_options>() as u32,
-            fields: MLN_STYLE_TRANSITION_OPTION_DURATION
-                | MLN_STYLE_TRANSITION_OPTION_DELAY
+            fields: MLN_STYLE_TRANSITION_OPTION_DURATION_MS
+                | MLN_STYLE_TRANSITION_OPTION_DELAY_MS
                 | MLN_STYLE_TRANSITION_OPTION_EASING,
             duration_ms: 250.0,
             delay_ms: 0.5,

@@ -1839,8 +1839,6 @@ pub type mln_geo_json_source_option_field = u32;
 pub type mln_geo_json_source_option_fields = u32;
 pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: mln_style_image_option_field = 1;
 pub const MLN_STYLE_IMAGE_OPTION_SDF: mln_style_image_option_field = 2;
-pub const MLN_STYLE_IMAGE_OPTION_STRETCH_X: mln_style_image_option_field = 4;
-pub const MLN_STYLE_IMAGE_OPTION_STRETCH_Y: mln_style_image_option_field = 8;
 pub const MLN_STYLE_IMAGE_OPTION_CONTENT: mln_style_image_option_field = 16;
 pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH: mln_style_image_option_field = 32;
 pub const MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT: mln_style_image_option_field = 64;
@@ -1856,8 +1854,8 @@ pub const MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT: mln_style_image_info_field = 4;
 pub type mln_style_image_info_field = u32;
 /// A set of mln_style_image_info_field bits.
 pub type mln_style_image_info_fields = u32;
-pub const MLN_STYLE_TRANSITION_OPTION_DURATION: mln_style_transition_option_field = 1;
-pub const MLN_STYLE_TRANSITION_OPTION_DELAY: mln_style_transition_option_field = 2;
+pub const MLN_STYLE_TRANSITION_OPTION_DURATION_MS: mln_style_transition_option_field = 1;
+pub const MLN_STYLE_TRANSITION_OPTION_DELAY_MS: mln_style_transition_option_field = 2;
 pub const MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS: mln_style_transition_option_field = 4;
 pub const MLN_STYLE_TRANSITION_OPTION_EASING: mln_style_transition_option_field = 8;
 /// The fields that mln_style_transition_options sets.
@@ -1897,13 +1895,30 @@ pub struct mln_geo_json_source_options {
     pub line_metrics: bool,
     pub cluster: bool,
 }
+/** The options of a GeoJSON source in the map's style, as
+ mln_geo_json_source_options describes them.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_geo_json_source_info {
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub tolerance: f64,
+    pub cluster_max_zoom: f64,
+    /// The `clusterProperties` object, or empty for none.
+    pub cluster_properties: mln_buffer_view,
+    pub buffer: u32,
+    pub cluster_radius: u32,
+    pub cluster_min_points: u64,
+    pub line_metrics: bool,
+    pub cluster: bool,
+}
 /// A source in the map's style.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_style_source_info {
-    pub id: mln_buffer_view,
-    pub type_: mln_style_source_type,
     pub fields: mln_style_source_info_fields,
+    pub id: mln_buffer_view,
+    pub source_type: mln_style_source_type,
     pub is_volatile: bool,
     pub attribution: mln_buffer_view,
     pub url: mln_buffer_view,
@@ -1913,8 +1928,8 @@ pub struct mln_style_source_info {
     pub tile_size: u32,
     pub vector_encoding: mln_style_vector_tile_encoding,
     pub raster_encoding: mln_style_raster_dem_encoding,
-    /// A GeoJSON source's options, with every field set.
-    pub geo_json: mln_geo_json_source_options,
+    /// A GeoJSON source's options.
+    pub geo_json: mln_geo_json_source_info,
 }
 /// A layer in the map's style.
 #[repr(C)]
@@ -1923,7 +1938,7 @@ pub struct mln_style_layer_info {
     pub id: mln_buffer_view,
     /** The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type),
  such as `fill`.*/
-    pub type_: mln_buffer_view,
+    pub layer_type: mln_buffer_view,
     pub source_id: mln_buffer_view,
     pub source_layer: mln_buffer_view,
     /** The zoom level where the layer starts to show, or negative infinity when
@@ -1984,12 +1999,13 @@ pub struct mln_style_image_options {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_style_image_info {
+    pub fields: mln_style_image_info_fields,
     pub width: u32,
     pub height: u32,
-    pub fields: mln_style_image_info_fields,
     /** The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top
  row down.*/
-    pub pixels: mln_buffer_view,
+    pub pixels: *const u8,
+    pub pixels_size: usize,
     pub stretch_x: *const mln_image_stretch,
     pub stretch_x_count: usize,
     pub stretch_y: *const mln_image_stretch,

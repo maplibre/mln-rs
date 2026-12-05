@@ -762,7 +762,7 @@ static uint32_t source_type(mln_map map, const char* id) {
   ));
   mln_style_source_info result = {0};
   MLN_TEST_OK(mln_test_completion_finish_value(&info, &result, sizeof(result)));
-  return result.type;
+  return result.source_type;
 }
 
 static void invalidation_checks_source_tile_and_bounds(void) {
