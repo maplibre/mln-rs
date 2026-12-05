@@ -158,8 +158,8 @@ final class Runtime implements ffi.Finalizable {
   Future<void> release();
   void dispose();
   Future<void> runCacheDatabaseOperation(CacheDatabaseOperation operation);
-  Future<int> getCacheSize();
-  RuntimeInfo getInfo();
+  Future<int> cacheSize();
+  RuntimeInfo info();
   Future<RuntimeInfo> readInfo();
   void restore(List<int> snapshot);
   void setLabel(String label, Registry registry);
@@ -181,8 +181,8 @@ final class Runtime implements ffi.Finalizable {
   Future<List<Region>> listRegions();
   Future<Object?> readSettings();
   List<Region> regions();
-  RegionBatch getLastBatch();
-  ZoomLevels getZoomLevels();
+  RegionBatch lastBatch();
+  ZoomLevels zoomLevels();
   void downloadZoomLevels(ZoomLevels levels);
   List<int> measureRegions(List<int> ids);
   void request(String url);
@@ -242,7 +242,7 @@ final class HostWork implements ffi.Finalizable {
   Future<void> release();
   void dispose();
   int service();
-  int getServiceCount();
+  int serviceCount();
 }
 final class LatLng implements Surface {
   const LatLng({required double latitude, required double longitude});
@@ -299,7 +299,7 @@ final class FrameImages {
   final ImageId? depth;
 }
 final class Frame implements ffi.Finalizable {
-  FrameImages getImages();
+  FrameImages images();
   void present(int times);
   void discard();
 }
@@ -309,18 +309,18 @@ final class MapLibreMap implements ffi.Finalizable {
   void jumpTo({LatLng? center, Edges padding = const Edges(), Surface? surface});
   void pad({Edges? edges, List<double>? zooms});
   void setCenter({LatLng? center, double? zoom, DebugOverlays? overlays});
-  LatLng getCenter();
-  double? getZoom();
-  DebugOverlays getDebug();
-  SourceState? getSourceState(String id);
-  Surface getSurface();
-  CameraOptions getCamera();
+  LatLng center();
+  double? zoom();
+  DebugOverlays debug();
+  SourceState? sourceState(String id);
+  Surface surface();
+  CameraOptions camera();
   Future<CameraOptions> readCamera();
-  MapStatus getStatus();
-  MapLibreMap? getLeader();
+  MapStatus status();
+  MapLibreMap? leader();
   void follow({MapLibreMap? leader});
   void setWindow(NativeWindow window);
-  NativeWindow getWindow();
+  NativeWindow window();
   Frame? acquireFrame(FrameImages images);
 }
 abstract final class Values {

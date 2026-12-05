@@ -57,8 +57,8 @@ void main() {
         .createMap(initialExtent: wide, mapMode: MapMode.static)
         .ready;
     await map.setStyleJson(red);
-    expect(await map.getStyleRootProperty('version'), 8);
-    expect(await map.getStyleSource('missing'), isNull);
+    expect(await map.styleRootProperty('version'), 8);
+    expect(await map.styleSource('missing'), isNull);
     expect((await map.listStyleLayers()).map((layer) => layer.id), ['bg']);
     await map.release();
     await runtime.release();

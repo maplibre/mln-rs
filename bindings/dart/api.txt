@@ -410,9 +410,9 @@ final class GpuDevice implements ffi.Finalizable {
   factory GpuDevice.wrapOpenGl(OpenGlContextDescriptor descriptor);
   factory GpuDevice.wrapWebGpu(WebGpuDeviceDescriptor descriptor);
   void release();
-  GpuDeviceCapabilities getCapabilities();
-  VulkanDeviceDescriptor getVulkanContext();
-  D3d12DeviceDescriptor getD3d12Context();
+  GpuDeviceCapabilities capabilities();
+  VulkanDeviceDescriptor vulkanContext();
+  D3d12DeviceDescriptor d3d12Context();
 }
 final class VulkanDeviceDescriptor {
   const VulkanDeviceDescriptor({required ffi.Pointer<ffi.Void> instance, required ffi.Pointer<ffi.Void> physicalDevice, required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> graphicsQueue, required int graphicsQueueFamilyIndex, ffi.Pointer<ffi.Void>? getInstanceProcAddr, ffi.Pointer<ffi.Void>? getDeviceProcAddr});
@@ -712,19 +712,19 @@ final class MapUpdate {
 final class MapLibreMap implements ffi.Finalizable {
   Future<void> release();
   void dispose();
-  MapSnapshot getSnapshot();
+  MapSnapshot snapshot();
   Future<MapUpdate> resize(LogicalExtent extent);
   Future<MapUpdate> requestRepaint();
   Future<MapUpdate> beginCommandGroup();
   Future<MapUpdate> endCommandGroup();
   Future<MapUpdate> setFeatureState(FeatureStateSelector selector, Object? state);
-  Future<Object?> getFeatureState(FeatureStateSelector selector);
+  Future<Object?> featureState(FeatureStateSelector selector);
   Future<MapUpdate> removeFeatureState(FeatureStateSelector selector);
   Future<void> requestStillImage();
   Future<MapUpdate> setStyleUrl(String url);
   Future<MapUpdate> setStyleJson(Object? json);
-  Future<Object?> getLoadedStyleJson();
-  Future<String> getStyleUrl();
+  Future<Object?> loadedStyleJson();
+  Future<String> styleUrl();
   Future<MapUpdate> setEvents(RuntimeEvents events);
   Future<MapUpdate> dumpDebugLogs();
   Future<MapUpdate> setViewportOptions({NorthOrientation? northOrientation, ConstrainMode? constrainMode, EdgeInsets? frustumOffset, bool? centerClampedToGround, bool? globeFreeBearing});
@@ -733,7 +733,7 @@ final class MapLibreMap implements ffi.Finalizable {
   Future<CameraTransitionEnd> applyCameraDelta({ScreenPoint? offset, double? scale, double? bearing, double? pitch, ScreenPoint? anchor, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
   Future<MapUpdate> cancelCameraTransitions();
   Future<MapUpdate> cancelCameraTransitionsWithId(int transitionId);
-  Future<CameraQueryResult> getCamera();
+  Future<CameraQueryResult> camera();
   Future<CameraOptions> cameraForLatLngBounds(LatLngBounds bounds, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
   Future<CameraOptions> cameraForLatLngs(List<LatLng> coordinates, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
   Future<CameraOptions> cameraForGeometry(Object? geometry, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
@@ -750,10 +750,10 @@ final class MapLibreMap implements ffi.Finalizable {
   Future<MapUpdate> clearSourceTiles(String sourceId);
   Started<RenderSession> attach(RenderTarget target, {GpuDevice? device, required RenderDriverKind driver, required GpuSyncKinds producerSyncKinds, Signal? frameWake, Signal? redrawWake, Signal? driverWorkWake, required bool keepDepth});
   Future<MapUpdate> setGlobalStateProperty(String propertyName, Object? propertyValue);
-  Future<Object?> getGlobalState();
+  Future<Object?> globalState();
   Future<MapUpdate> addStyleSourceJson(String sourceId, Object? sourceJson);
   Future<MapUpdate> removeStyleSource(String sourceId);
-  Future<StyleSourceInfo?> getStyleSource(String sourceId);
+  Future<StyleSourceInfo?> styleSource(String sourceId);
   Future<MapUpdate> setStyleSourceVolatile(String sourceId, bool isVolatile);
   Future<List<StyleSourceInfo>> listStyleSources();
   Future<MapUpdate> addGeoJsonSource(String sourceId, {double? minZoom, double? maxZoom, double? tolerance, double? clusterMaxZoom, Object? clusterProperties, int? buffer, int? clusterRadius, int? clusterMinPoints, bool? lineMetrics, bool? cluster, String? attribution});
@@ -762,24 +762,24 @@ final class MapLibreMap implements ffi.Finalizable {
   Future<MapUpdate> setGeoJsonSourceSynchronousTiling(String sourceId, bool enabled);
   Future<MapUpdate> setStyleImage(String imageId, PremultipliedRgba8Image image, {List<ImageStretch> stretchX = const [], List<ImageStretch> stretchY = const [], ImageContent? content, StyleImageTextFit? textFitWidth, StyleImageTextFit? textFitHeight, double? pixelRatio, bool? sdf, bool? keepUnused});
   Future<MapUpdate> removeStyleImage(String imageId);
-  Future<StyleImageInfo?> getStyleImage(String imageId);
+  Future<StyleImageInfo?> styleImage(String imageId);
   Future<MapUpdate> addImageSourceImage(String sourceId, List<LatLng> coordinates, PremultipliedRgba8Image image);
   Future<MapUpdate> setImageSourceUrl(String sourceId, String url);
   Future<MapUpdate> setImageSourceImage(String sourceId, PremultipliedRgba8Image image);
   Future<MapUpdate> setImageSourceCoordinates(String sourceId, List<LatLng> coordinates);
-  Future<List<LatLng>> getImageSourceCoordinates(String sourceId);
+  Future<List<LatLng>> imageSourceCoordinates(String sourceId);
   Future<MapUpdate> addStyleLayerJson(Object? layerJson, {String? beforeLayerId});
   Future<MapUpdate> removeStyleLayer(String layerId);
-  Future<StyleLayerInfo?> getStyleLayer(String layerId);
+  Future<StyleLayerInfo?> styleLayer(String layerId);
   Future<List<StyleLayerInfo>> listStyleLayers();
   Future<MapUpdate> moveStyleLayer(String layerId, {String? beforeLayerId});
-  Future<Object?> getStyleLayerJson(String layerId);
+  Future<Object?> styleLayerJson(String layerId);
   Future<MapUpdate> setStyleRootProperty(String propertyName, Object? propertyValue);
-  Future<Object?> getStyleRootProperty(String propertyName);
+  Future<Object?> styleRootProperty(String propertyName);
   Future<MapUpdate> setStyleTransitionOptions({double? durationMs, double? delayMs, bool? enablePlacementTransitions, UnitBezier? easing});
-  Future<StyleTransitionOptions> getStyleTransitionOptions();
+  Future<StyleTransitionOptions> styleTransitionOptions();
   Future<MapUpdate> setStyleLayerProperty(String layerId, String propertyName, Object? propertyValue);
-  Future<Object?> getStyleLayerProperty(String layerId, String propertyName);
+  Future<Object?> styleLayerProperty(String layerId, String propertyName);
   Future<MapUpdate> invalidateExpressionFunctions(List<String> functionNames);
 }
 extension type const TileLodMode._(int raw) implements Object {
@@ -960,7 +960,7 @@ final class CrsBounds {
 final class MapProjection implements ffi.Finalizable {
   factory MapProjection(MapLibreMap forMap, {MapView? view});
   void release();
-  Camera getCamera();
+  Camera camera();
   void setCamera({LatLng? center, double? centerAltitude, EdgeInsets? padding, ScreenPoint? anchor, double? zoom, double? bearing, double? pitch, double? roll, double? fieldOfView});
   ScreenPoint pixelForLatLng(LatLng coordinate);
   bool isLocationOccluded(LatLng coordinate);
@@ -969,7 +969,7 @@ final class MapProjection implements ffi.Finalizable {
   List<ScreenPoint> pixelsForLatLngs(List<LatLng> coordinates);
   List<LatLng> latLngsForPixels(List<ScreenPoint> points);
   List<LatLng> latLngsForPixelsUnwrapped(List<ScreenPoint> points);
-  double? getTerrainElevation(LatLng coordinate);
+  double? terrainElevation(LatLng coordinate);
   double metersPerPixelAtLatitude(double latitude);
 }
 abstract final class Projection {
@@ -1013,9 +1013,9 @@ final class RenderSession implements ffi.Finalizable {
   Future<GpuSync?> setTarget(RenderTarget target);
   void serviceDriverWork();
   RenderAbandonResult abandon();
-  RenderSessionCapabilities getCapabilities();
-  RenderSessionSnapshot getSnapshot();
-  String getFailure();
+  RenderSessionCapabilities capabilities();
+  RenderSessionSnapshot snapshot();
+  String failure();
   void demandFrame(FrameDemand demand);
   void setFramePacing({int? maximumFramesPerSecond, ffi.Pointer<ffi.Void>? view});
   void stopFramePacing();
@@ -1029,9 +1029,9 @@ final class RenderSession implements ffi.Finalizable {
   AcquiredFrame? acquireFrame();
   Future<List<RenderedFeature>> queryRenderedFeatures(RenderedQueryGeometry geometry, {List<String> layerIds = const [], Object? filter});
   Future<List<SourceFeature>> querySourceFeatures(String sourceId, {List<String> sourceLayerIds = const [], Object? filter});
-  Future<Object?> getClusterChildren(String sourceId, int clusterId);
-  Future<Object?> getClusterLeaves(String sourceId, int clusterId, int limit, int offset);
-  Future<int> getClusterExpansionZoom(String sourceId, int clusterId);
+  Future<Object?> clusterChildren(String sourceId, int clusterId);
+  Future<Object?> clusterLeaves(String sourceId, int clusterId, int limit, int offset);
+  Future<int> clusterExpansionZoom(String sourceId, int clusterId);
   Future<PremultipliedRgba8Image> readTexture();
 }
 extension type const RenderAbandonDisposition._(int raw) implements Object {
@@ -1101,22 +1101,22 @@ final class RenderSessionSnapshot {
   final bool hasTarget;
 }
 final class AcquiredFrame implements ffi.Finalizable {
-  RenderFrameResult getResult();
-  GpuSync getProducerSync();
+  RenderFrameResult result();
+  GpuSync producerSync();
   void release(GpuSync consumerCompletion);
   void discard();
   AcquiredFrameView viewBegin();
-  MetalTextureFrame getMetalTexture();
-  VulkanTextureFrame getVulkanTexture();
-  OpenGlTextureFrame getOpenGlTexture();
-  WebGlTextureFrame getWebGlTexture();
-  WebGpuTextureFrame getWebGpuTexture();
-  IoSurfaceFrame getIoSurface();
-  DmaBufFrame getDmaBuf();
-  AndroidHardwareBufferFrame getAndroidHardwareBuffer();
-  D3d12TextureFrame getD3d12Texture();
-  DxgiSharedTextureFrame getDxgiSharedTexture();
-  OpaqueFdFrame getOpaqueFd();
+  MetalTextureFrame metalTexture();
+  VulkanTextureFrame vulkanTexture();
+  OpenGlTextureFrame openGlTexture();
+  WebGlTextureFrame webGlTexture();
+  WebGpuTextureFrame webGpuTexture();
+  IoSurfaceFrame ioSurface();
+  DmaBufFrame dmaBuf();
+  AndroidHardwareBufferFrame androidHardwareBuffer();
+  D3d12TextureFrame d3d12Texture();
+  DxgiSharedTextureFrame dxgiSharedTexture();
+  OpaqueFdFrame opaqueFd();
 }
 final class AcquiredFrameView implements ffi.Finalizable {
   void close();
@@ -1874,18 +1874,18 @@ final class Runtime implements ffi.Finalizable {
   Future<void> release();
   void dispose();
   Future<OfflineRegionInfo> createOfflineRegion(OfflineRegionDefinition definition, List<int> metadata);
-  Future<OfflineRegionInfo?> getOfflineRegion(OfflineRegionId regionId);
+  Future<OfflineRegionInfo?> offlineRegion(OfflineRegionId regionId);
   Future<List<OfflineRegionInfo>> listOfflineRegions();
   Future<List<OfflineRegionInfo>> mergeOfflineRegions(String sideDatabasePath);
   Future<OfflineRegionInfo> updateOfflineRegionMetadata(OfflineRegionId regionId, List<int> metadata);
-  Future<OfflineRegionStatus> getOfflineRegionStatus(OfflineRegionId regionId);
-  Future<OfflineRegionExpiry> getOfflineRegionExpiry(OfflineRegionId regionId);
+  Future<OfflineRegionStatus> offlineRegionStatus(OfflineRegionId regionId);
+  Future<OfflineRegionExpiry> offlineRegionExpiry(OfflineRegionId regionId);
   Future<void> setOfflineRegionObserved(OfflineRegionId regionId, RuntimeEvents events);
   Future<void> setOfflineRegionDownloadState(OfflineRegionId regionId, OfflineRegionDownloadState state);
   Future<void> invalidateOfflineRegion(OfflineRegionId regionId);
   Future<void> deleteOfflineRegion(OfflineRegionId regionId);
   Started<MapLibreMap> createMap({required LogicalExtent initialExtent, required MapMode mapMode, RuntimeEvents? eventMask, bool? tileCacheEnabled, Object? fallbackFontFaces, bool? systemFontsEnabled, bool? localIdeographsEnabled, TerrainSkirtLength? terrainSkirtLength, int? terrainDrapeMemoryLimit});
-  static NetworkStatus getNetworkStatus();
+  static NetworkStatus networkStatus();
   static void setNetworkStatus(NetworkStatus status);
 }
 final class CanonicalTileId {
@@ -2063,7 +2063,7 @@ final class StyleExpressionInfo {
 final class StyleExpression implements ffi.Finalizable {
   factory StyleExpression(Object? expression, {StyleExpressionType? expectedType, Registry? registry});
   void release();
-  StyleExpressionInfo getInfo();
+  StyleExpressionInfo info();
   Object? evaluate({double? zoom, double? colorRampParameter, Object? feature, Object? featureState, Object? globalState, CanonicalTileId? canonicalTileId, List<String> availableImages = const [], StyleExpressionCamera? camera});
 }
 final class MetalTextureFrame {

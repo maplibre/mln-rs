@@ -380,14 +380,14 @@ final class Runtime implements ffi.Finalizable {
   }
 
   /// Measures the runtime's cache database, in bytes.
-  Future<int> getCacheSize() {
+  Future<int> cacheSize() {
     return rt.complete<int>(($e, $completion) {
       return c.mln_runtime_get_cache_size(_handle.handle, $completion, rt.diagnostic);
     }, ($result) => rt.one<int>($result, ($item) => $item.cast<ffi.Uint64>().value), keepAlive: this);
   }
 
   /// Reads the runtime's info; see [Runtime.dispose].
-  RuntimeInfo getInfo() {
+  RuntimeInfo info() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_runtime_info>();
       $out.ref.size = ffi.sizeOf<c.mln_runtime_info>();
@@ -695,7 +695,7 @@ final class Runtime implements ffi.Finalizable {
   }
 
   /// The regions that the runtime's last download fetched.
-  RegionBatch getLastBatch() {
+  RegionBatch lastBatch() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_region_batch>();
       $e.check(c.mln_runtime_get_last_batch(_handle.handle, $out, rt.diagnostic));
@@ -704,7 +704,7 @@ final class Runtime implements ffi.Finalizable {
   }
 
   /// The zoom levels that the runtime downloads.
-  ZoomLevels getZoomLevels() {
+  ZoomLevels zoomLevels() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_zoom_levels>();
       $e.check(c.mln_runtime_get_zoom_levels(_handle.handle, $out, rt.diagnostic));
@@ -1073,7 +1073,7 @@ final class HostWork implements ffi.Finalizable {
   /// methods, until it's released, and a call from another thread fails with
   /// [WrongThreadException]. An isolate can move between threads, so call it
   /// from an isolate that stays on one, as Flutter's platform isolate does.
-  int getServiceCount() {
+  int serviceCount() {
     return rt.encoding(($e) {
       final $out = $e<ffi.Uint32>();
       $e.check(c.mln_host_work_get_service_count(_handle.handle, $out, rt.diagnostic));
@@ -1327,7 +1327,7 @@ final class Frame implements ffi.Finalizable {
   /// Reads the images that the frame draws into.
   ///
   /// Only on Linux and Windows: elsewhere it fails with [UnsupportedException].
-  FrameImages getImages() {
+  FrameImages images() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_frame_images>();
       $out.ref.size = ffi.sizeOf<c.mln_frame_images>();
@@ -1441,7 +1441,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads the map's center.
-  LatLng getCenter() {
+  LatLng center() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_lat_lng>();
       $e.check(c.mln_map_get_center(_handle.handle, $out, rt.diagnostic));
@@ -1450,7 +1450,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads the map's zoom, if it has one.
-  double? getZoom() {
+  double? zoom() {
     return rt.encoding(($e) {
       final $out = $e<ffi.Double>();
       final $has = $e<ffi.Bool>();
@@ -1460,7 +1460,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads the overlays that the map shows.
-  DebugOverlays getDebug() {
+  DebugOverlays debug() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_debug_overlay_flags>();
       $e.check(c.mln_map_get_debug(_handle.handle, $out, rt.diagnostic));
@@ -1469,7 +1469,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads a source's state, or none when the map has no such source.
-  SourceState? getSourceState(String id) {
+  SourceState? sourceState(String id) {
     return rt.encoding(($e) {
       final $out = $e<c.mln_source_state>();
       final $has = $e<ffi.Bool>();
@@ -1479,7 +1479,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads where the map draws.
-  Surface getSurface() {
+  Surface surface() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_surface>();
       $e.check(c.mln_map_get_surface(_handle.handle, $out, rt.diagnostic));
@@ -1488,7 +1488,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads how the camera was last moved, as [MapLibreMap.jumpTo] takes it.
-  CameraOptions getCamera() {
+  CameraOptions camera() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_camera_options>();
       $out.ref.size = ffi.sizeOf<c.mln_camera_options>();
@@ -1497,7 +1497,7 @@ final class MapLibreMap implements ffi.Finalizable {
     });
   }
 
-  /// Reads how the camera was last moved, as [MapLibreMap.getCamera] does, once
+  /// Reads how the camera was last moved, as [MapLibreMap.camera] does, once
   /// the map has applied its earlier commands.
   Future<CameraOptions> readCamera() {
     return rt.complete<CameraOptions>(($e, $completion) {
@@ -1509,7 +1509,7 @@ final class MapLibreMap implements ffi.Finalizable {
   ///
   /// The objects that the result holds are those of this isolate's that the
   /// library names, or null where the isolate holds none.
-  MapStatus getStatus() {
+  MapStatus status() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_map_status>();
       $out.ref.size = ffi.sizeOf<c.mln_map_status>();
@@ -1519,7 +1519,7 @@ final class MapLibreMap implements ffi.Finalizable {
   }
 
   /// Reads the map that this one follows, if any.
-  MapLibreMap? getLeader() {
+  MapLibreMap? leader() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_map>();
       $e.check(c.mln_map_get_leader(_handle.handle, $out, rt.diagnostic));
@@ -1548,7 +1548,7 @@ final class MapLibreMap implements ffi.Finalizable {
   /// Throws:
   ///
   /// - [NotFoundException] when the map has no window.
-  NativeWindow getWindow() {
+  NativeWindow window() {
     return rt.encoding(($e) {
       final $out = $e<c.mln_native_window>();
       $out.ref.size = ffi.sizeOf<c.mln_native_window>();

@@ -68,7 +68,7 @@ void main() {
       4.0,
     );
     expect(
-      expression.getInfo(),
+      expression.info(),
       const StyleExpressionInfo(isFeatureConstant: true, isZoomConstant: false),
     );
     expression.release();
@@ -106,7 +106,7 @@ void main() {
       center: const LatLng(latitude: 10, longitude: 20),
       zoom: 3,
     );
-    final camera = (await map.getCamera()).camera;
+    final camera = (await map.camera()).camera;
     expect(camera.center.latitude, closeTo(10, 1e-9));
     expect(camera.center.longitude, closeTo(20, 1e-9));
     expect(camera.zoom, 3);

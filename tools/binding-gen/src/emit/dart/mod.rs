@@ -625,7 +625,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
         {
             return (class, "new".to_owned());
         }
+        // An accessor names what it returns, without `get`, as Effective
+        // Dart has it.
         let name = function.stream_name.as_deref().unwrap_or(&function.name);
+        let name = name.strip_prefix("get_").unwrap_or(name);
         (class, names::member(name))
     }
 

@@ -228,18 +228,18 @@ void main() {
       // Without producer sync kinds, a frame finishes before it's acquired.
       await render(session, wakes, 1);
       final first = session.acquireFrame()!;
-      expect(first.getResult().token, 1);
-      expect(first.getProducerSync().kind, GpuSyncKind.cpuComplete);
+      expect(first.result().token, 1);
+      expect(first.producerSync().kind, GpuSyncKind.cpuComplete);
       final (width, height, scaleFactor) = switch (session
-          .getCapabilities()
+          .capabilities()
           .exportKind) {
         GpuExportKind.ioSurface => () {
-          final surface = first.getIoSurface();
+          final surface = first.ioSurface();
           expect(surface.surface.address, isNot(0));
           return (surface.width, surface.height, surface.scaleFactor);
         }(),
         GpuExportKind.opaqueFd => () {
-          final memory = first.getOpaqueFd();
+          final memory = first.opaqueFd();
           expect(memory.fd, greaterThanOrEqualTo(0));
           return (memory.width, memory.height, memory.scaleFactor);
         }(),
@@ -255,14 +255,14 @@ void main() {
       expect(() => first.release(finished), throwsA(isA<BusyException>()));
       view.close();
       first.release(finished);
-      expect(first.getResult, throwsA(isA<InvalidStateException>()));
+      expect(first.result, throwsA(isA<InvalidStateException>()));
 
       // A discard ends the frame even while a view of it is open.
       await render(session, wakes, 2);
       final second = session.acquireFrame()!;
       final secondView = second.viewBegin();
       second.discard();
-      expect(second.getResult, throwsA(isA<InvalidStateException>()));
+      expect(second.result, throwsA(isA<InvalidStateException>()));
       secondView.close();
 
       await session.release();
@@ -305,7 +305,7 @@ void main() {
     final session = await driver.until(started.ready);
     expect(session, same(started.object));
     expect(
-      session.getCapabilities().driver,
+      session.capabilities().driver,
       RenderDriverKind.callerGraphicsThread,
     );
     session.demandFrame(FrameDemand(flags: FrameDemandFlags.force, token: 3));
