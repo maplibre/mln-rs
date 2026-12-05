@@ -55,6 +55,25 @@ function text(string) {
 // size @ 0, asset_path @ 4, cache_path @ 12, registry @ 24, user_agent @ 32.
 const MLN_RUNTIME_OPTIONS_SIZE = 40;
 const MLN_RUNTIME_OPTIONS_REGISTRY_OFFSET = 24;
+// wasm32 layout of mln_map_options (align 8): size @ 0, fields @ 4,
+// initial_extent { width @ 8, height @ 12, scale_factor @ 16 }, ...,
+// terrain_drape_memory_limit @ 56.
+const MLN_MAP_OPTIONS_SIZE = 64;
+// wasm32 layout of mln_open_gl_context_descriptor (align 4, no size member):
+// kind @ 0, data.web_gl.context @ 4.
+const MLN_OPEN_GL_CONTEXT_DESCRIPTOR_SIZE = 20;
+// wasm32 layout of mln_plugin_lend_parameters (align 8): size @ 0, at @ 4,
+// frame @ 8 (mln_plugin_lend_frame, 376 bytes: an unsized mln_map_view, an
+// mln_frame_projection, width and height), data @ 384, after_gpu after it.
+// data.before_passes is { backend @ 384, encoder.open_gl.web_context @ 388 };
+// data.pass is { backend @ 384, pass.open_gl { framebuffer @ 392,
+// web_context @ 396, web_framebuffer @ 400 }, layer_depth }.
+const MLN_PLUGIN_LEND_AT_OFFSET = 4;
+const MLN_PLUGIN_LEND_BACKEND_OFFSET = 384;
+const MLN_PLUGIN_LEND_ENCODER_WEB_CONTEXT_OFFSET = 388;
+const MLN_PLUGIN_LEND_PASS_FRAMEBUFFER_OFFSET = 392;
+const MLN_PLUGIN_LEND_PASS_WEB_CONTEXT_OFFSET = 396;
+const MLN_PLUGIN_LEND_PASS_WEB_FRAMEBUFFER_OFFSET = 400;
 // A mln_diagnostic for each call, whose message a failure reports.
 const DIAGNOSTIC_SIZE = 4 + 4096;
 const diagnostic = alloc(DIAGNOSTIC_SIZE, 4);
@@ -117,8 +136,8 @@ check(wasm.mln_runtime_create(0, out, prepare()), "mln_runtime_create");
 const runtime = view().getBigUint64(out, true);
 log("runtime", runtime);
 
-const options = alloc(72);
-view().setUint32(options, 72, true);
+const options = alloc(MLN_MAP_OPTIONS_SIZE);
+view().setUint32(options, MLN_MAP_OPTIONS_SIZE, true);
 view().setUint32(options + 8, SIZE, true);
 view().setUint32(options + 12, SIZE, true);
 view().setFloat64(options + 16, 1, true);
@@ -457,7 +476,7 @@ async function showBorrowedWebGl() {
   };
 
   const contextHandle = glue.mlnWebObjectInsert(gl);
-  const contextDesc = alloc(24);
+  const contextDesc = alloc(MLN_OPEN_GL_CONTEXT_DESCRIPTOR_SIZE, 4);
   view().setUint32(contextDesc, 3, true); // MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL
   view().setUint32(contextDesc + 4, contextHandle, true);
   out = alloc(8);
@@ -1408,12 +1427,18 @@ async function showWebGlLend() {
       check(wasm.mln_plugin_draws_lend(outDraws, 2), "webgl lend: PASS");
     } else if (name === "mln_plugin_layer_lend_fn") {
       const [_instance, paramsPtr] = args;
-      const at = view().getUint32(paramsPtr + 4, true);
-      const backend = view().getUint32(paramsPtr + 392, true);
+      const at = view().getUint32(paramsPtr + MLN_PLUGIN_LEND_AT_OFFSET, true);
+      const backend = view().getUint32(
+        paramsPtr + MLN_PLUGIN_LEND_BACKEND_OFFSET,
+        true,
+      );
       if (backend !== 3)
         throw new Error(`webgl lend: expected OPEN_GL (3), got ${backend}`);
       if (at === 1) {
-        const ctxHandle = view().getUint32(paramsPtr + 396, true);
+        const ctxHandle = view().getUint32(
+          paramsPtr + MLN_PLUGIN_LEND_ENCODER_WEB_CONTEXT_OFFSET,
+          true,
+        );
         if (ctxHandle === 0)
           throw new Error("webgl lend BEFORE_PASSES: web_context is 0");
         const gl = glue.mlnWebObjectGet(ctxHandle);
@@ -1426,9 +1451,18 @@ async function showWebGlLend() {
         lastHandles.push(ctxHandle);
         beforeCount++;
       } else if (at === 2) {
-        const fbName = view().getUint32(paramsPtr + 400, true);
-        const ctxHandle = view().getUint32(paramsPtr + 404, true);
-        const fbHandle = view().getUint32(paramsPtr + 408, true);
+        const fbName = view().getUint32(
+          paramsPtr + MLN_PLUGIN_LEND_PASS_FRAMEBUFFER_OFFSET,
+          true,
+        );
+        const ctxHandle = view().getUint32(
+          paramsPtr + MLN_PLUGIN_LEND_PASS_WEB_CONTEXT_OFFSET,
+          true,
+        );
+        const fbHandle = view().getUint32(
+          paramsPtr + MLN_PLUGIN_LEND_PASS_WEB_FRAMEBUFFER_OFFSET,
+          true,
+        );
         if (fbName !== 0)
           throw new Error(
             `webgl lend PASS: expected framebuffer 0, got ${fbName}`,
@@ -1770,7 +1804,7 @@ async function showWebGlLend() {
     const readFbo = gl.createFramebuffer();
 
     const contextHandle = glue.mlnWebObjectInsert(gl);
-    const contextDesc = alloc(24);
+    const contextDesc = alloc(MLN_OPEN_GL_CONTEXT_DESCRIPTOR_SIZE, 4);
     view().setUint32(contextDesc, 3, true); // MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL
     view().setUint32(contextDesc + 4, contextHandle, true);
     view().setBigUint64(outHandle, 0n, true);
