@@ -311,7 +311,13 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         let style = view.style.clone();
         view.load_style(style);
         if let Some(probe_id) = initial_probe {
-            let effects = view.lab.select_probe(Some(&probe_id), &view.map);
+            let cli_camera = args.lon.is_some() || args.lat.is_some();
+            let effects: Vec<LabEffect> = view
+                .lab
+                .select_probe(Some(&probe_id), &view.map)
+                .into_iter()
+                .filter(|effect| !(cli_camera && matches!(effect, LabEffect::Camera(_))))
+                .collect();
             view.run_lab_effects(effects);
         }
     }

@@ -71,6 +71,10 @@ impl ProbeCx<'_> {
         log_sent(self.map.add_style_source_json(id, json));
     }
 
+    pub(crate) fn map(&self) -> &Map {
+        self.map
+    }
+
     pub(crate) fn remove_source(&self, id: &str) {
         log_sent(self.map.remove_style_source(id));
     }
