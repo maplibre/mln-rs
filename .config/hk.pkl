@@ -64,8 +64,13 @@ local fileSteps = new Mapping<String, Step> {
   // in its directory, with the binding's oxlint. Their builds type-check
   // them against the binding's packages.
   ["oxlint-examples"] {
-    glob = List("examples/browser/**/*.ts")
-    exclude = List("examples/*/node_modules/**", "examples/*/dist/**")
+    glob = List("examples/browser/**/*.ts", "examples/react-native/**/*.{js,ts,tsx}")
+    exclude = List(
+      "examples/*/node_modules/**",
+      "examples/*/dist/**",
+      "examples/react-native/android/**",
+      "examples/react-native/ios/**"
+    )
     check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings {{files}}"
     fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix {{files}}"
   }
