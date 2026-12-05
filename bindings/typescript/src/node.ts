@@ -10,10 +10,7 @@ import { MapLibreError } from "./generated/errors.ts";
 import { bind, type Module } from "./runtime/native.ts";
 import { create } from "./runtime/object.ts";
 
-export * from "./generated/index.ts";
-export type { Abortable } from "./runtime/abort.ts";
-export { Signal } from "./runtime/signal.ts";
-export { Stream } from "./runtime/stream.ts";
+export * from "./index.ts";
 
 const require = createRequire(import.meta.url);
 const path = process.env["MLN_JS_ADDON"] ?? "../build/mln_js.node";

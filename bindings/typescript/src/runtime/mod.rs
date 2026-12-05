@@ -2,11 +2,12 @@
 //!
 //! The generated adapter (`crate::generated`) and these modules are written
 //! against [`Cx`] and [`Value`], which each host's backend implements:
-//! `napi` for Node's Node-API. A call from JavaScript runs on its
-//! environment's thread, and calls into the library there ([`call`]); what
-//! the library's threads hand back, a completion's result or a stream's or
-//! signal's wake, goes through the environment's dispatcher, which runs it
-//! on that thread. Values cross by copy.
+//! `napi` for Node-API's hosts, and `web` for a browser's, through
+//! wasm-bindgen. A call from JavaScript runs on its environment's thread,
+//! and calls into the library there ([`call`]); what the library hands back
+//! later, a completion's result or a stream's or signal's wake, goes through
+//! the environment's dispatcher, which runs it on that thread once the call
+//! that's running there returns. Values cross by copy.
 //!
 //! - [`completion`]: a completion as a promise.
 //! - [`stream`]: a stream callback's calls as an async iterator.
@@ -16,18 +17,25 @@
 //! - [`testing`]: what the binding's own tests call.
 
 pub(crate) mod completion;
+#[cfg(not(target_family = "wasm"))]
 pub(crate) mod napi;
 pub(crate) mod object;
 pub(crate) mod stream;
 pub(crate) mod testing;
 pub(crate) mod value;
 pub(crate) mod wake;
+#[cfg(target_family = "wasm")]
+pub(crate) mod web;
 
 use core::fmt;
 
 use mln_style::error::Error;
 
-pub(crate) use self::napi::{Cx, JsResult, Value};
+pub(crate) use self::backend::{Cx, Deferred, JsResult, Poster, Ref, Throw, Value};
+#[cfg(not(target_family = "wasm"))]
+use self::napi as backend;
+#[cfg(target_family = "wasm")]
+use self::web as backend;
 
 /// A function of the native table.
 pub(crate) type Function = fn(&mut Cx, &Args) -> JsResult<Value>;
@@ -50,6 +58,7 @@ pub(crate) const FUNCTIONS: &[Export] = &[
     ("testingWake", testing::wake),
     ("testingReady", testing::ready),
     ("testingFailed", testing::failed),
+    ("serveTileWorker", backend::serve_tile_worker),
 ];
 
 /// A call's arguments, which are `undefined` past the last that the caller
@@ -88,8 +97,23 @@ pub(crate) fn call<T>(cx: &mut Cx, work: impl FnOnce() -> Result<T, Error>) -> J
 
 /// The `MapLibreError` of `error`, to throw.
 #[expect(clippy::needless_pass_by_value, reason = "an error ends where it's thrown")]
-pub(crate) fn throw(cx: &mut Cx, error: Error) -> napi::Throw {
-    napi::host::library_error(cx, &error)
+pub(crate) fn throw(cx: &mut Cx, error: Error) -> Throw {
+    cx.library_error(crate::generated::errors::kind_name(error.kind), &error.message)
+}
+
+/// What `typeof` says of a value, as the conversions tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Undefined,
+    Null,
+    Boolean,
+    Number,
+    String,
+    Symbol,
+    Object,
+    Function,
+    BigInt,
+    Other,
 }
 
 /// How an error names the value that it is about: an argument, or a field or

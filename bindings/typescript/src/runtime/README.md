@@ -1,9 +1,10 @@
 # The native module's runtime
 
 What the generated code (`../generated`) shares, which no item of the binding
-surface names. `napi/` is its only backend, over Node-API 8 through `napi-sys`;
-the rest is written against the `Cx` and `Value` that the backend gives, so that
-another JavaScript host could stand in for it.
+surface names. It has two backends: `napi/`, over Node-API 8 through `napi-sys`,
+and in the browser build (`target_family = "wasm"`) `web/`, over wasm-bindgen.
+The rest is written against the `Cx` and `Value` that a backend gives, so every
+host gets the same native table.
 
 - `mod.rs`: the native table's own functions, calls into the library under a
   panic catch, and the library's errors as `MapLibreError`s.
@@ -18,9 +19,25 @@ another JavaScript host could stand in for it.
 - `napi/`: the environment's context and values, the module's registration and
   per-environment data, wrapping, and the dispatcher, one thread-safe function
   per environment, which hands what the library's threads deliver to JavaScript.
+- `web/`: the browser's context, whose values are indices among the call's own
+  `JsValue`s, the native table as the object that the module's `native()` export
+  makes, wrapping through a `WeakMap` and a `FinalizationRegistry`, the web
+  objects that a call lends the library, and the dispatcher, a microtask that
+  runs what the library hands back once the code that runs returns.
 
 The handwritten TypeScript beside it (`*.ts`) holds the classes that the native
 table makes: `Stream`, `Signal`, and the hooks that bind the table.
+
+## The browser
+
+The browser build has one thread, which runs JavaScript and the library's own
+tasks (`mln_runtime::web`), so nothing that the library hands back runs inside
+the call that started it: the dispatcher queues it for a microtask. A web object
+that a call takes, such as a canvas or a `WebGLTexture`, goes in the FFI
+runtime's table of the instance's objects for the call, which the library
+resolves and references before the call returns (ffi/runtime/src/render_target),
+and leaves it as the call returns; one that the library gives back, such as a
+frame's texture, is its own entry's object.
 
 ## Node-API
 

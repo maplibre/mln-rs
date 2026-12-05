@@ -1,5 +1,6 @@
 # shellcheck shell=bash
-# Sourced by the browser builds' tasks (web:build, c-web:build and web:size),
+# Sourced by the browser builds' tasks (web:build, c-web:build,
+# typescript:web-build and web:size),
 # so that each module is built one way, and the module web:size measures is
 # the one the release build ships.
 #
@@ -8,6 +9,8 @@
 #
 # - c-webgpu or c-gl: the C library's browser package for that backend, and
 #   the font-face shaper (ffi/web-shaper);
+# - ts-webgpu or ts-gl: the TypeScript binding's native module for that
+#   backend (bindings/typescript), and the shaper;
 # - demo: the browser demo (examples/web) with WebGPU, and the shaper;
 # - demo-webgl: the browser demo with WebGL2, for browsers without WebGPU.
 #
@@ -26,6 +29,10 @@ web_build() {
     case "$build" in
         c-webgpu | c-gl)
             packages=(-p mln-rs-c -p mln-rs-web-shaper --no-default-features --features "mln-rs-c/${build#c-}")
+            ;;
+        ts-webgpu | ts-gl)
+            packages=(-p mln-rs-typescript -p mln-rs-web-shaper --no-default-features
+                --features "mln-rs-typescript/${build#ts-}")
             ;;
         demo) packages=(-p mln-rs-web -p mln-rs-web-shaper) ;;
         demo-webgl) packages=(-p mln-rs-web --no-default-features --features webgl) ;;

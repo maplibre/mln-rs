@@ -3381,12 +3381,15 @@ dependencies = [
 name = "mln-rs-typescript"
 version = "0.0.23"
 dependencies = [
+ "js-sys",
  "mln-rs-engine",
  "mln-rs-ffi-runtime",
  "mln-rs-runtime",
  "mln-rs-style",
  "napi-sys",
  "parking_lot",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

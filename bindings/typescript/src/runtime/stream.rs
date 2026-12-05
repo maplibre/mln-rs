@@ -36,9 +36,8 @@ use mln_runtime::Completion;
 use mln_style::error::Error;
 use parking_lot::Mutex;
 
-use super::napi::{Deferred, Poster, Wrapped};
-use super::object::Wrappable;
-use super::{Args, Cx, JsResult, Value, throw};
+use super::object::{Wrappable, Wrapped};
+use super::{Args, Cx, Deferred, JsResult, Poster, Value, throw};
 
 /// An item as the stream queues it.
 trait Item: Send {

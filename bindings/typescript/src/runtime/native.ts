@@ -32,6 +32,14 @@ export interface RuntimeNative {
   testingWake(signal: Signal, count: number): void;
   testingReady(value: string): Promise<string>;
   testingFailed(message: string): Promise<void>;
+  /**
+   * Serves the tile workers of the map at the other end of `port`, a
+   * `MessagePort`, in a tile worker's Web Worker, which lays out with
+   * `registry`, a `Registry`, or the default one. Only in a browser. The
+   * runtime names no generated type here, so that it type-checks with any
+   * binding surface.
+   */
+  serveTileWorker(port: object, registry?: object): void;
 }
 
 /** Every function of the native table. */

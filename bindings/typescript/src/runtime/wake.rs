@@ -14,8 +14,7 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::vocab::Wake;
 
-use super::napi::Wrapped;
-use super::object::Wrappable;
+use super::object::{Wrappable, Wrapped};
 use super::stream::{self, AsStream, Overflow, Sender, Stream};
 use super::{Args, Cx, JsResult, Name, Value, value};
 

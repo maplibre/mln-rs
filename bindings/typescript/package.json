@@ -2,10 +2,13 @@
   "name": "@maplibre/native",
   "private": true,
   "license": "BSD-2-Clause",
-  "description": "mln-rs's TypeScript binding: MapLibre maps in Node, over mln-rs's native module",
+  "description": "mln-rs's TypeScript binding: MapLibre maps in Node, Bun, Deno and browsers, over mln-rs's native module",
   "type": "module",
   "exports": {
-    ".": "./src/node.ts"
+    ".": {
+      "browser": "./build/web/browser.js",
+      "default": "./src/node.ts"
+    }
   },
   "engines": {
     "node": ">=24"

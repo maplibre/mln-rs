@@ -1,7 +1,9 @@
 {
-  // The package's sources, its generated modules among them, and its tests.
-  // Node runs them as they are, stripping their types, so they use only
-  // TypeScript's erasable syntax and import each other by their `.ts` names.
+  // The package's sources for Node, Bun and Deno, its generated modules
+  // among them, and its tests. Node runs them as they are, stripping their
+  // types, so they use only TypeScript's erasable syntax and import each
+  // other by their `.ts` names. tsconfig.web.json checks and builds the
+  // browser's.
   "compilerOptions": {
     "target": "es2024",
     "module": "nodenext",
@@ -18,5 +20,12 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": [
+    "src/browser.ts",
+    "src/web",
+    "test/web/page.ts",
+    "test/web/teardown.ts",
+    "test/web/worker.ts"
+  ]
 }

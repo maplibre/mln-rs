@@ -24,12 +24,14 @@ pub(crate) mod host;
 use core::ffi::{c_char, c_void};
 use core::ptr;
 
+use mln_style::error::Error;
 use napi_sys::{
     Status, TypedarrayType, ValueType, napi_deferred, napi_env, napi_ref, napi_status, napi_value, napi_valuetype,
 };
 
 pub(crate) use self::dispatch::Poster;
-pub(crate) use self::host::Wrapped;
+pub(crate) use self::host::serve_tile_worker;
+use super::{Kind, Name};
 
 /// The environment of one call from JavaScript, or of one job on its
 /// thread.
@@ -56,21 +58,6 @@ enum ErrorClass {
     Error,
     Type,
     Range,
-}
-
-/// What `typeof` says of a value, as the conversions tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Undefined,
-    Null,
-    Boolean,
-    Number,
-    String,
-    Symbol,
-    Object,
-    Function,
-    BigInt,
-    Other,
 }
 
 /// A JavaScript value that outlives the call that had it: strongly, or
@@ -505,6 +492,17 @@ impl Cx {
         // SAFETY: `reference` belongs to this environment.
         let status = unsafe { napi_sys::napi_get_reference_value(self.env, reference.0, &raw mut result) };
         self.check(status).map(|()| (!result.is_null()).then_some(Value(result)))
+    }
+
+    /// A web object, which only a browser holds: Node-API's hosts have none.
+    pub(crate) fn lend(&mut self, _: Value, name: Name<'_>) -> JsResult<mln_ffi_runtime::vocab::WebObject> {
+        let error = Error::unsupported(format!("{name} is a web object, which exists only in a browser"));
+        Err(super::throw(self, error))
+    }
+
+    /// The JavaScript object of a web object, which only a browser has.
+    pub(crate) fn web_object(&mut self, _: mln_ffi_runtime::vocab::WebObject) -> JsResult<Value> {
+        Err(super::throw(self, Error::unsupported("a web object exists only in a browser")))
     }
 
     /// Deletes `reference`.

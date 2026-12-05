@@ -27,8 +27,7 @@ use mln_style::error::Error;
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 
-use super::napi::{Ref, Wrapped};
-use super::{Args, Cx, JsResult, Name, Value, throw};
+use super::{Args, Cx, JsResult, Name, Ref, Throw, Value, throw};
 
 /// What a JavaScript object of the module wraps: an object's handle, a
 /// stream or a signal.
@@ -41,6 +40,16 @@ pub(crate) trait Wrappable: Any + Send + Sync {
 
     /// Ends the object now, as a scope's `close` does.
     fn close(&self);
+}
+
+/// What a wrapped object's finalization does besides dropping it.
+pub(crate) type Finalize = Box<dyn FnOnce(&mut Cx) + Send>;
+
+/// What a wrapped JavaScript object holds until it's collected: its handle,
+/// and what its finalization does besides dropping it.
+pub(crate) struct Wrapped {
+    pub(crate) object: Arc<dyn Wrappable>,
+    pub(crate) finalize: Option<Finalize>,
 }
 
 /// Removes a handle's entry from its class's [`Identity`].
@@ -212,7 +221,7 @@ impl<T: Clone + Send + 'static> Handle<T> {
         self.shared.retire(Slot::Released);
     }
 
-    fn retired(&self, cx: &mut Cx, slot: &Slot<T>) -> super::napi::Throw {
+    fn retired(&self, cx: &mut Cx, slot: &Slot<T>) -> Throw {
         let message = match slot {
             Slot::Released | Slot::Releasing(_) => format!("the {} was released", self.what),
             _ => format!("the {} was consumed by an earlier call", self.what),

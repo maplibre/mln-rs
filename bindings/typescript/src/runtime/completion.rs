@@ -3,7 +3,9 @@
 //! The promise settles on its environment's thread, through the
 //! dispatcher, with the completion's value in JavaScript's types or its
 //! error as a `MapLibreError`. While it is pending, it keeps the
-//! environment's loop alive, as a pending timer would.
+//! environment's loop alive, as a pending timer would. A function that
+//! starts an object gives the object only through its promise, so a start
+//! that fails ends the object, as a scope's close would.
 
 use mln_runtime::Completion;
 use mln_style::error::Error;
@@ -47,16 +49,27 @@ fn settle<T: Send + 'static>(
     Ok(promise)
 }
 
-/// A promise of `object` once `ready` completes, or of `ready`'s error.
+/// A promise of `object` once `ready` completes, or of `ready`'s error,
+/// which ends `object`: the promise was the only way to it.
 pub(crate) fn started(cx: &mut Cx, object: Value, ready: Completion<()>) -> JsResult<Value> {
     let object = cx.reference(object, true)?;
     settle(cx, ready, move |cx, result| {
         let value = cx.deref(&object);
         cx.delete(object);
-        match (result, value?) {
-            (Err(error), _) => Err(throw(cx, error)),
-            (Ok(()), Some(value)) => Ok(value),
-            (Ok(()), None) => cx.undefined(),
+        let value = value?;
+        match result {
+            Err(error) => {
+                if let Some(value) = value
+                    && let Some(wrapped) = cx.unwrap(value)?
+                {
+                    wrapped.close();
+                }
+                Err(throw(cx, error))
+            }
+            Ok(()) => match value {
+                Some(value) => Ok(value),
+                None => cx.undefined(),
+            },
         }
     })
 }

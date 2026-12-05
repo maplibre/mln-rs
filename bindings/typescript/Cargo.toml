@@ -1,6 +1,7 @@
 # The TypeScript binding's native module, `mln_js`: an adapter over the FFI
 # runtime's binding surface, written against a host-neutral runtime whose
-# backend here is Node-API. `mise run typescript:build` copies it into the
+# backend is Node-API, or wasm-bindgen in the browser build.
+# `mise run typescript:build` and `typescript:web-build` copy it into the
 # `@maplibre/native` package (package.json); it isn't a Rust library, so it
 # isn't published.
 [package]
@@ -22,9 +23,11 @@ doctest = false
 # (test/) run; a Rust test binary has none to link.
 test = false
 
-# The runtime's backends, by default the native ones, as ffi/c has them.
+# The runtime's backends, by default the native ones, as ffi/c has them. The
+# browser build turns on one of `webgpu` and `gl` (tools/web-build.sh).
 [features]
 default = ["metal", "vulkan", "d3d12", "gl"]
+webgpu = ["mln_ffi_runtime/webgpu"]
 metal = ["mln_ffi_runtime/metal"]
 vulkan = ["mln_ffi_runtime/vulkan"]
 d3d12 = ["mln_ffi_runtime/d3d12"]
@@ -44,6 +47,13 @@ parking_lot.workspace = true
 mln_runtime = { workspace = true, features = ["sqlite-cache"] }
 # Node-API 8, whose functions the process that loads the module provides.
 napi-sys = { version = "3.4.1", default-features = false, features = ["napi8"] }
+
+# The browser build: its backend over wasm-bindgen, the JavaScript objects
+# that the host lends, and the ports of the tile workers' Web Workers.
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["MessagePort"] }
 
 # Windows' modules don't link against the process, so they load Node-API's
 # functions from it at registration.

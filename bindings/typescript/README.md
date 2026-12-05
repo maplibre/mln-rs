@@ -1,8 +1,9 @@
 # mln-rs for TypeScript
 
 The `@maplibre/native` package: mln-rs's binding surface (ffi/runtime/src/api)
-for TypeScript on Node 24 and later, Bun and Deno, over a Node-API module,
-`mln_js`, that calls the FFI runtime directly.
+for TypeScript on Node 24 and later, Bun, Deno and browsers, over a native
+module, `mln_js`, that calls the FFI runtime directly: a Node-API module, or in
+a browser, a WebAssembly module.
 
 ```ts
 import { log, Runtime, StyleExpression } from "@maplibre/native";
@@ -33,9 +34,14 @@ tools/binding-gen generates the binding from ffi/runtime/api.json
   package's public API.
 
 `src/runtime` is the handwritten part (src/runtime/README.md): the native
-module's runtime, over Node-API, and the `Stream` and `Signal` classes.
-`src/node.ts`, the package's entry, loads the native module from
-`build/mln_js.node`, or the path that `MLN_JS_ADDON` names.
+module's runtime, over Node-API or wasm-bindgen, and the `Stream` and `Signal`
+classes. `src/index.ts` is the package's API, which each host's entry binds and
+re-exports:
+
+- `src/node.ts`, for Node, Bun and Deno, loads the native module from
+  `build/mln_js.node`, or the path that `MLN_JS_ADDON` names.
+- `src/browser.ts`, a browser's (package.json's `browser` condition), and
+  `src/web`, its loader and the script of its tile workers' Web Workers.
 
 ## Hosts
 
@@ -50,6 +56,31 @@ node app.ts
 bun app.ts
 deno run --allow-ffi --allow-read --allow-env=MLN_JS_ADDON app.ts
 ```
+
+## Browsers
+
+`mise run typescript:web-build` builds the package for a browser into
+`build/web`: the TypeScript compiled to JavaScript (tsconfig.web.json), beside
+the native module's two builds, one that draws with WebGPU (`webgpu/`) and one
+that draws with WebGL2 (`gl/`), and the font-face shaper's module, which both
+load once a style declares font faces. `init()` loads one build, by default
+WebGPU's where the browser has it, and starts the tile workers' Web Workers that
+lay out the maps' tiles:
+
+```ts
+import { init, Runtime } from "@maplibre/native";
+
+await init(); // or init({ backend: "webgl2" })
+await using runtime = new Runtime();
+```
+
+Load the package in a dedicated Web Worker, so that the map's work doesn't delay
+the page. A map draws into an `OffscreenCanvas` (a web canvas target), which you
+can transfer from the page's canvas, or into your WebGL2 textures. Where you
+register layer, source or expression types of your own, run your own tile
+workers' script that builds the same registry and serves each port with
+`serveTileWorker(port, registry)`. A browser has no files: a runtime takes no
+cache path, and has no offline regions.
 
 ## Threads
 
@@ -75,6 +106,10 @@ it on that environment's thread.
   lets a library thread wait for JavaScript without risking a deadlock.
 - A host's wake is a `Signal`, whose one item stands for every wake since its
   consumer took the last.
+- In a browser, the library runs on the thread that loaded it, in tasks of its
+  own between the page's or worker's, and never blocks it. What it hands back
+  runs in a microtask once the code that runs returns, so no callback runs
+  inside the call that started it.
 - Only a pending promise keeps the event loop alive: a completion's, or a
   stream's or signal's `next()` while it waits for an item, as a socket's
   pending read does. The dispatcher holds the loop while any is pending and lets
@@ -105,6 +140,12 @@ it on that environment's thread.
   string, one for each of the library's failing statuses, rather than a class
   for each. A value of the wrong type is a `TypeError`, and a number out of
   range a `RangeError`.
+- A web object, such as a canvas or a `WebGLTexture`, is the JavaScript object
+  itself. The library holds one that you lend only through the call that takes
+  it, and references what it keeps; off the web, a web object throws a
+  `MapLibreError` of kind `"unsupported"`.
+- A function that starts an object, such as `Map.attach`, gives the object only
+  through its promise, so a start that fails ends the object.
 - Doc comments are the model's, with the errors that each function throws. The
   model's items that this binding has no form for yet are left out, and
   `api.d.ts` lists them at its end.
@@ -112,12 +153,21 @@ it on that environment's thread.
 ## Build and test
 
 ```sh
-mise run typescript:build  # the native module and modules, into the package
-mise run typescript:test   # tsc and oxlint, then the suite on Node, Bun and Deno
+mise run typescript:build      # the native module and modules, into the package
+mise run typescript:test       # tsc and oxlint, then the suite on Node, Bun and Deno
+mise run typescript:web-build  # the browser package, into build/web
+mise run typescript:web-test   # the suite in headless Chromium, with WebGPU and WebGL2
 ```
 
-The tests run with their own harness (`test/harness.ts`), one at a time, on each
-host; `test/run.ts` says how to run them on one, with a pattern that selects the
-tests whose names it matches. `test/host.ts` holds what differs between hosts.
-They render offscreen, on Metal on macOS and on Vulkan elsewhere, such as Mesa's
-lavapipe on a machine without a GPU, and skip what the machine can't do.
+The tests run with their own harness and assertions (`test/harness.ts`,
+`test/assert.ts`), one at a time, on each host. `test/suites.ts` lists the
+suites that every host runs, and `test/node` those that only Node's hosts run,
+which run scripts, threads and servers of their own; `test/run.ts` says how to
+run them on one, with a pattern that selects the tests whose names it matches.
+`test/web/run.ts` runs them in a Web Worker of headless Chromium, the one that
+examples/web's playwright-core pins, after a Web Worker that the page terminates
+with the library live. A host's runner installs what the suite needs of it
+(`test/host.ts`), and a test that needs what it lacks, such as files in a
+browser, skips there. They render offscreen, on Metal on macOS and on Vulkan
+elsewhere, such as Mesa's lavapipe on a machine without a GPU, or in a browser
+into canvases and WebGL2 textures, and skip what the machine can't do.

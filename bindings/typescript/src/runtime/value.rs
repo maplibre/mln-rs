@@ -9,6 +9,8 @@
 //!   as a `number`.
 //! - An enum's value as its kebab-case string, which its generated table
 //!   names.
+//! - A web object as the JavaScript object itself, which only a browser's
+//!   backend takes or gives.
 //!
 //! A value of the wrong type throws a `TypeError` that names it; one of the
 //! right type that the library can't take throws a `MapLibreError` with
@@ -19,8 +21,7 @@ use core::ffi::c_void;
 use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer, WebObject};
 use mln_style::error::Error;
 
-use super::napi::{Kind, Throw};
-use super::{Cx, JsResult, Name, Value, throw};
+use super::{Cx, JsResult, Kind, Name, Throw, Value, throw};
 
 /// A value that the generated code decodes from JavaScript.
 pub(crate) trait Decode: Sized {
@@ -442,14 +443,19 @@ impl<T: Encode + Copy + Default + PartialEq> Encode for NativeId<T> {
 }
 
 impl Decode for WebObject {
-    /// A web object, which exists only in a browser.
-    fn decode(cx: &mut Cx, _: Value, name: Name<'_>) -> JsResult<Self> {
-        Err(throw(cx, Error::unsupported(format!("{name} is a web object, which exists only in a browser"))))
+    /// A JavaScript object that the call lends the library, which only a
+    /// browser's backend holds.
+    fn decode(cx: &mut Cx, value: Value, name: Name<'_>) -> JsResult<Self> {
+        if cx.kind(value)? != Kind::Object {
+            return Err(type_error(cx, name, "an object"));
+        }
+        cx.lend(value, name)
     }
 }
 
 impl Encode for WebObject {
+    /// The JavaScript object that the library lends.
     fn encode(self, cx: &mut Cx) -> JsResult<Value> {
-        Err(throw(cx, Error::unsupported("a web object exists only in a browser")))
+        cx.web_object(self)
     }
 }

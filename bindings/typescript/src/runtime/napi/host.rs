@@ -18,7 +18,7 @@ use napi_sys::{napi_callback_info, napi_env, napi_type_tag, napi_value};
 
 use super::dispatch::{Dispatcher, Poster};
 use super::{Cx, JsResult, Ref, Throw, Value};
-use crate::runtime::object::Wrappable;
+use crate::runtime::object::{Wrappable, Wrapped};
 use crate::runtime::{Args, Export};
 
 /// The tag of every object that the module wraps, so that it never takes
@@ -39,16 +39,6 @@ struct Hooks {
     create: Ref,
     /// The class `MapLibreError`.
     error: Ref,
-}
-
-/// What a wrapped object's finalization does besides dropping it.
-pub(crate) type Finalize = Box<dyn FnOnce(&mut Cx) + Send>;
-
-/// What a wrapped JavaScript object holds: its handle, and what its
-/// finalization does besides dropping it.
-pub(crate) struct Wrapped {
-    pub(crate) object: Arc<dyn Wrappable>,
-    pub(crate) finalize: Option<Finalize>,
 }
 
 impl Cx {
@@ -351,7 +341,8 @@ fn load_symbols() {
     });
 }
 
-/// An error of the library as the `MapLibreError` to throw.
-pub(crate) fn library_error(cx: &mut Cx, error: &Error) -> Throw {
-    cx.library_error(crate::generated::errors::kind_name(error.kind), &error.message)
+/// `serveTileWorker(port, registry?)`: a browser's tile workers, which
+/// Node-API's hosts have none of.
+pub(crate) fn serve_tile_worker(cx: &mut Cx, _: &Args) -> JsResult<Value> {
+    Err(crate::runtime::throw(cx, Error::unsupported("tile workers' Web Workers exist only in a browser")))
 }

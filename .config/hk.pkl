@@ -78,7 +78,7 @@ local workspaceSteps = new Mapping<String, Step> {
   ["tsc"] {
     glob = List(
       "bindings/typescript/**/*.ts",
-      "bindings/typescript/tsconfig.json",
+      "bindings/typescript/tsconfig*.json",
       "tools/binding-gen/src/emit/typescript/**",
       "tools/binding-gen/tests/fixtures/surface/typescript/**",
       "ffi/runtime/api.json"
