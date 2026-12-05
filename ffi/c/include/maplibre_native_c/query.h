@@ -49,29 +49,15 @@ typedef union mln_rendered_query_geometry_data {
 /** The screen area that a rendered feature query covers. */
 typedef struct mln_rendered_query_geometry {
   uint32_t size;
-  mln_rendered_query_geometry_type type;
-  mln_rendered_query_geometry_data data MLN_BINDING("tag=type");
+  mln_rendered_query_geometry_type kind;
+  mln_rendered_query_geometry_data data MLN_BINDING("tag=kind");
 } mln_rendered_query_geometry;
-
-/** The fields that mln_rendered_feature_query_options sets. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_rendered_feature_query_option_field : uint32_t {
-  MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS = 1U << 0U,
-} mln_rendered_feature_query_option_field;
-
-/** A set of mln_rendered_feature_query_option_field bits. */
-typedef uint32_t mln_rendered_feature_query_option_fields;
 
 /** Options for a rendered feature query. */
 typedef struct mln_rendered_feature_query_options {
   uint32_t size;
-  mln_rendered_feature_query_option_fields fields;
   /** The layers to query. Without them, the query covers every layer. */
-  const mln_buffer_view* layer_ids MLN_BINDING(
-    "length=layer_id_count;mask=fields;"
-    "bit=MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS"
-  );
+  const mln_buffer_view* layer_ids MLN_BINDING("length=layer_id_count");
   size_t layer_id_count;
   /**
    * A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that
@@ -80,28 +66,15 @@ typedef struct mln_rendered_feature_query_options {
   mln_buffer_view filter MLN_BINDING("encoding=json");
 } mln_rendered_feature_query_options;
 
-/** The fields that mln_source_feature_query_options sets. */
-typedef enum MLN_BINDING(
-  "kind=bitmask"
-) mln_source_feature_query_option_field : uint32_t {
-  MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS = 1U << 0U,
-} mln_source_feature_query_option_field;
-
-/** A set of mln_source_feature_query_option_field bits. */
-typedef uint32_t mln_source_feature_query_option_fields;
-
 /** Options for a source feature query. */
 typedef struct mln_source_feature_query_options {
   uint32_t size;
-  mln_source_feature_query_option_fields fields;
   /**
    * The source layers to query. A vector source finds features only in the
    * source layers named here.
    */
-  const mln_buffer_view* source_layer_ids MLN_BINDING(
-    "length=source_layer_id_count;mask=fields;"
-    "bit=MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS"
-  );
+  const mln_buffer_view* source_layer_ids
+    MLN_BINDING("length=source_layer_id_count");
   size_t source_layer_id_count;
   /**
    * A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that

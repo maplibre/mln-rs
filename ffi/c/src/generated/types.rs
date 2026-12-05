@@ -2104,20 +2104,14 @@ pub union mln_rendered_query_geometry_data {
 #[derive(Copy, Clone)]
 pub struct mln_rendered_query_geometry {
     pub size: u32,
-    pub type_: mln_rendered_query_geometry_type,
+    pub kind: mln_rendered_query_geometry_type,
     pub data: mln_rendered_query_geometry_data,
 }
-pub const MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS: mln_rendered_feature_query_option_field = 1;
-/// The fields that mln_rendered_feature_query_options sets.
-pub type mln_rendered_feature_query_option_field = u32;
-/// A set of mln_rendered_feature_query_option_field bits.
-pub type mln_rendered_feature_query_option_fields = u32;
 /// Options for a rendered feature query.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_rendered_feature_query_options {
     pub size: u32,
-    pub fields: mln_rendered_feature_query_option_fields,
     /// The layers to query. Without them, the query covers every layer.
     pub layer_ids: *const mln_buffer_view,
     pub layer_id_count: usize,
@@ -2125,17 +2119,11 @@ pub struct mln_rendered_feature_query_options {
  each feature must match. Empty matches every feature.*/
     pub filter: mln_buffer_view,
 }
-pub const MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS: mln_source_feature_query_option_field = 1;
-/// The fields that mln_source_feature_query_options sets.
-pub type mln_source_feature_query_option_field = u32;
-/// A set of mln_source_feature_query_option_field bits.
-pub type mln_source_feature_query_option_fields = u32;
 /// Options for a source feature query.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_source_feature_query_options {
     pub size: u32,
-    pub fields: mln_source_feature_query_option_fields,
     /** The source layers to query. A vector source finds features only in the
  source layers named here.*/
     pub source_layer_ids: *const mln_buffer_view,

@@ -1081,7 +1081,7 @@ static bool one_feature_at_point(void* context) {
   const point_target* target = context;
   const mln_rendered_query_geometry geometry = {
     .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+    .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
     .data = {.point = target->point},
   };
   const mln_test_feature_list list =

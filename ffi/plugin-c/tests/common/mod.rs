@@ -142,7 +142,7 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_query_geometry {
         pub size: u32,
-        pub type_: u32,
+        pub kind: u32,
         pub data: mln_rendered_query_geometry_data,
     }
 
@@ -150,7 +150,6 @@ mod c_abi {
     #[derive(Clone, Copy)]
     pub struct mln_rendered_feature_query_options {
         pub size: u32,
-        pub fields: u32,
         pub layer_ids: *const mln_buffer_view,
         pub layer_id_count: usize,
         pub filter: mln_buffer_view,
@@ -699,12 +698,11 @@ impl CMapHost {
         let mut diag = new_diag();
         let geom = c_abi::mln_rendered_query_geometry {
             size: size_of::<c_abi::mln_rendered_query_geometry>() as u32,
-            type_: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+            kind: c_abi::MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
             data: c_abi::mln_rendered_query_geometry_data { point: mln_screen_point { x, y } },
         };
         let opts = c_abi::mln_rendered_feature_query_options {
             size: size_of::<c_abi::mln_rendered_feature_query_options>() as u32,
-            fields: 0,
             layer_ids: core::ptr::null(),
             layer_id_count: 0,
             filter: filter_json.map_or_else(mln_buffer_view::empty, mln_buffer_view::from_str),

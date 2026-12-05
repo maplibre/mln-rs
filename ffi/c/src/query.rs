@@ -8,15 +8,14 @@ use mln_engine::geo::ScreenCoordinate;
 use mln_style::expression::Functions;
 use mln_style::filter::Filter;
 
-use crate::abi::{self, Fields};
+use crate::abi;
 use crate::buffer::LentText;
 use crate::completion::CompletionValue;
 use crate::error::Error;
-use crate::generated::abi::{KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS, KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS};
 use crate::generated::types::{
-    MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+    MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
     MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING, MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
-    MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, mln_buffer_view, mln_completion, mln_diagnostic,
+    mln_buffer_view, mln_completion, mln_diagnostic,
     mln_render_session, mln_rendered_feature, mln_rendered_feature_query_options, mln_rendered_query_geometry,
     mln_screen_point, mln_source_feature, mln_source_feature_query_options, mln_status,
 };
@@ -38,7 +37,7 @@ unsafe fn geometry(geometry: *const mln_rendered_query_geometry) -> Result<Rende
     let geometry = unsafe { abi::read_sized(geometry) }?;
     // SAFETY: each arm reads the member that `type_` names.
     Ok(unsafe {
-        match geometry.type_ {
+        match geometry.kind {
             MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT => RenderedQueryGeometry::Point(point(geometry.data.point)),
             MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX => {
                 let screen_box = geometry.data.box_;
@@ -115,16 +114,9 @@ unsafe fn rendered_options(
     }
     // SAFETY: non-null, and the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
-    let fields = Fields::new(
-        options.fields,
-        KNOWN_RENDERED_FEATURE_QUERY_OPTION_FIELDS,
-        "mln_rendered_feature_query_options.fields",
-    )?;
-    let layer_ids = fields
-        .get(MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS, ())
-        // SAFETY: the caller's contract.
-        .map(|()| unsafe { texts(options.layer_ids, options.layer_id_count, "query layer IDs") })
-        .transpose()?;
+    // SAFETY: the caller's contract.
+    let layer_ids = unsafe { texts(options.layer_ids, options.layer_id_count, "query layer IDs") }?;
+    let layer_ids = (!layer_ids.is_empty()).then_some(layer_ids);
     // SAFETY: the caller's contract.
     let filter = unsafe { filter(options.filter, functions) }?;
     Ok(RenderedQueryOptions::new(layer_ids, filter))
@@ -145,16 +137,10 @@ unsafe fn source_options(
     }
     // SAFETY: non-null, and the caller's contract.
     let options = unsafe { abi::read_sized(options) }?;
-    let fields = Fields::new(
-        options.fields,
-        KNOWN_SOURCE_FEATURE_QUERY_OPTION_FIELDS,
-        "mln_source_feature_query_options.fields",
-    )?;
-    let source_layers = fields
-        .get(MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS, ())
-        // SAFETY: the caller's contract.
-        .map(|()| unsafe { texts(options.source_layer_ids, options.source_layer_id_count, "query source layer IDs") })
-        .transpose()?;
+    // SAFETY: the caller's contract.
+    let source_layers =
+        unsafe { texts(options.source_layer_ids, options.source_layer_id_count, "query source layer IDs") }?;
+    let source_layers = (!source_layers.is_empty()).then_some(source_layers);
     // SAFETY: the caller's contract.
     let filter = unsafe { filter(options.filter, functions) }?;
     Ok(SourceQueryOptions::new(source_layers, filter))
@@ -417,7 +403,7 @@ mod tests {
     }
 
     fn query_geometry(kind: u32, data: mln_rendered_query_geometry_data) -> mln_rendered_query_geometry {
-        mln_rendered_query_geometry { size: size_of::<mln_rendered_query_geometry>() as u32, type_: kind, data }
+        mln_rendered_query_geometry { size: size_of::<mln_rendered_query_geometry>() as u32, kind, data }
     }
 
     fn message(result: Result<impl Sized, Error>) -> String {
@@ -486,7 +472,6 @@ mod tests {
         let layers = [view("circles")];
         let mut options = mln_rendered_feature_query_options {
             size: size_of::<mln_rendered_feature_query_options>() as u32,
-            fields: MLN_RENDERED_FEATURE_QUERY_OPTION_LAYER_IDS,
             layer_ids: layers.as_ptr(),
             layer_id_count: 1,
             filter: view(r#"["==",["get","kind"],"a"]"#),

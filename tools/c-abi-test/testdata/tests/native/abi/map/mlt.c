@@ -182,7 +182,6 @@ static size_t count_admin_features(const mlt_map* map) {
   mln_source_feature_query_options options = {
     .size = sizeof(mln_source_feature_query_options)
   };
-  options.fields |= MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
   options.source_layer_ids = source_layers;
   options.source_layer_id_count = 1;
   mln_test_completion query = mln_test_completion_default(0);

@@ -216,7 +216,7 @@ mln_test_feature_list mln_test_style_query_rendered(
 ) {
   const mln_rendered_query_geometry geometry = {
     .size = sizeof(mln_rendered_query_geometry),
-    .type = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+    .kind = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
     .data = {
       .box = (mln_screen_box){
         .min = {.x = -4096.0, .y = -4096.0},
@@ -254,7 +254,6 @@ mln_test_feature_list mln_test_style_query_source(
   mln_buffer_view layer = {0};
   if (source_layer != NULL) {
     layer = mln_buffer_view_from_cstr(source_layer);
-    options.fields = MLN_SOURCE_FEATURE_QUERY_OPTION_SOURCE_LAYER_IDS;
     options.source_layer_ids = &layer;
     options.source_layer_id_count = 1;
   }

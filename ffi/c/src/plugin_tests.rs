@@ -295,7 +295,7 @@ unsafe extern "C" fn collect_queried_features(user_data: *mut c_void, result: *c
 fn query_point(session: mln_render_session, x: f64, y: f64) -> Vec<String> {
     let geom = mln_rendered_query_geometry {
         size: size_of::<mln_rendered_query_geometry>() as u32,
-        type_: MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+        kind: MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
         data: mln_rendered_query_geometry_data { point: mln_screen_point { x, y } },
     };
     let opts =
