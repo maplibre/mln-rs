@@ -15,7 +15,11 @@ members = [
   "bindings/python",
   "bindings/typescript",
   "ffi/*",
-  "examples/*",
+  # The Rust examples; the others in examples/ are apps over the bindings.
+  "examples/common",
+  "examples/custom-layer",
+  "examples/desktop",
+  "examples/web",
   "tools/bench",
   "tools/bench/workload",
   "tools/bench-snapshot",
