@@ -40,27 +40,6 @@ pub struct mln_diagnostic {
     pub size: u32,
     pub message: [::core::ffi::c_char; 4096usize],
 }
-pub const MLN_RENDER_BACKEND_FLAG_METAL: mln_render_backend_flag = 1;
-pub const MLN_RENDER_BACKEND_FLAG_VULKAN: mln_render_backend_flag = 2;
-pub const MLN_RENDER_BACKEND_FLAG_OPEN_GL: mln_render_backend_flag = 4;
-pub const MLN_RENDER_BACKEND_FLAG_WEB_GPU: mln_render_backend_flag = 8;
-pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
-/// A render backend, as a bit in a set.
-pub type mln_render_backend_flag = u32;
-/// A set of mln_render_backend_flag bits.
-pub type mln_render_backend_flags = u32;
-pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
-pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
-pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
-pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
-/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
- your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
- executable or in another directory of the DLL search path, which doesn't
- take the library's own directory. Without it, the library renders on
- another backend.*/
-pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
-/// A render backend.
-pub type mln_render_backend = u32;
 /// A runtime owns maps and the network and cache settings that they share.
 pub type mln_runtime = u64;
 /// A map, with its style and camera.
@@ -422,6 +401,18 @@ pub struct mln_canonical_tile_id {
 pub type mln_web_object = u32;
 /// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
 pub type mln_vulkan_non_dispatchable_handle = u64;
+pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
+pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
+pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
+pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
+/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
+ your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
+ executable or in another directory of the DLL search path, which doesn't
+ take the library's own directory. Without it, the library renders on
+ another backend.*/
+pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
+/// A render backend.
+pub type mln_render_backend = u32;
 /** The Vulkan device and queue that a render session uses.
 
  Keep these objects alive until a detach or release of the session
@@ -2628,8 +2619,6 @@ unsafe extern "C" {
  Headers and a library with different epochs aren't compatible. Compare the
  result with MLN_C_VERSION.*/
     pub fn mln_c_version() -> u32;
-    /// Returns the render backends that this build of the library draws with.
-    pub fn mln_supported_render_backend_mask() -> mln_render_backend_flags;
     /** Creates an empty registry builder.
 
  Call mln_registry_builder_register_builtins() to add the MapLibre Style Spec

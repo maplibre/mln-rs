@@ -42,27 +42,6 @@ pub struct mln_diagnostic {
     pub size: u32,
     pub message: [::core::ffi::c_char; 4096usize],
 }
-pub const MLN_RENDER_BACKEND_FLAG_METAL: mln_render_backend_flag = 1;
-pub const MLN_RENDER_BACKEND_FLAG_VULKAN: mln_render_backend_flag = 2;
-pub const MLN_RENDER_BACKEND_FLAG_OPEN_GL: mln_render_backend_flag = 4;
-pub const MLN_RENDER_BACKEND_FLAG_WEB_GPU: mln_render_backend_flag = 8;
-pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
-/// A render backend, as a bit in a set.
-pub type mln_render_backend_flag = u32;
-/// A set of mln_render_backend_flag bits.
-pub type mln_render_backend_flags = u32;
-pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
-pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
-pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
-pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
-/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
- your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
- executable or in another directory of the DLL search path, which doesn't
- take the library's own directory. Without it, the library renders on
- another backend.*/
-pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
-/// A render backend.
-pub type mln_render_backend = u32;
 /// A runtime owns maps and the network and cache settings that they share.
 pub type mln_runtime = u64;
 /// A map, with its style and camera.
@@ -2926,6 +2905,27 @@ pub struct mln_gesture_result {
 pub type mln_web_object = u32;
 /// A Vulkan non-dispatchable handle, such as a `VkImage`, as an integer.
 pub type mln_vulkan_non_dispatchable_handle = u64;
+pub const MLN_RENDER_BACKEND_FLAG_METAL: mln_render_backend_flag = 1;
+pub const MLN_RENDER_BACKEND_FLAG_VULKAN: mln_render_backend_flag = 2;
+pub const MLN_RENDER_BACKEND_FLAG_OPEN_GL: mln_render_backend_flag = 4;
+pub const MLN_RENDER_BACKEND_FLAG_WEB_GPU: mln_render_backend_flag = 8;
+pub const MLN_RENDER_BACKEND_FLAG_D3D12: mln_render_backend_flag = 16;
+/// A render backend, as a bit in a set.
+pub type mln_render_backend_flag = u32;
+/// A set of mln_render_backend_flag bits.
+pub type mln_render_backend_flags = u32;
+pub const MLN_RENDER_BACKEND_METAL: mln_render_backend = 1;
+pub const MLN_RENDER_BACKEND_VULKAN: mln_render_backend = 2;
+pub const MLN_RENDER_BACKEND_OPEN_GL: mln_render_backend = 3;
+pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
+/** D3D12, on Windows. It compiles its shaders at run time with DXC, which
+ your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
+ executable or in another directory of the DLL search path, which doesn't
+ take the library's own directory. Without it, the library renders on
+ another backend.*/
+pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
+/// A render backend.
+pub type mln_render_backend = u32;
 /// A library thread.
 pub const MLN_RENDER_DRIVER_CORE_WORKER: mln_render_driver_kind = 1;
 /// Your thread, when it calls mln_render_session_service_driver_work().

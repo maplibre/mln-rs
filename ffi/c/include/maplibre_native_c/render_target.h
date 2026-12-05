@@ -29,6 +29,34 @@ typedef uint64_t mln_vulkan_non_dispatchable_handle
 /** The most textures that a render session's texture ring can have. */
 #define MLN_TEXTURE_RING_MAX_DEPTH 8u
 
+/** A render backend, as a bit in a set. */
+typedef enum MLN_BINDING("kind=bitmask") mln_render_backend_flag : uint32_t {
+  MLN_RENDER_BACKEND_FLAG_METAL = 1u << 0u,
+  MLN_RENDER_BACKEND_FLAG_VULKAN = 1u << 1u,
+  MLN_RENDER_BACKEND_FLAG_OPEN_GL = 1u << 2u,
+  MLN_RENDER_BACKEND_FLAG_WEB_GPU = 1u << 3u,
+  MLN_RENDER_BACKEND_FLAG_D3D12 = 1u << 4u,
+} mln_render_backend_flag;
+
+/** A set of mln_render_backend_flag bits. */
+typedef uint32_t mln_render_backend_flags;
+
+/** A render backend. */
+typedef enum mln_render_backend : uint32_t {
+  MLN_RENDER_BACKEND_METAL = 1u,
+  MLN_RENDER_BACKEND_VULKAN = 2u,
+  MLN_RENDER_BACKEND_OPEN_GL = 3u,
+  MLN_RENDER_BACKEND_WEB_GPU = 4u,
+  /**
+   * D3D12, on Windows. It compiles its shaders at run time with DXC, which
+   * your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
+   * executable or in another directory of the DLL search path, which doesn't
+   * take the library's own directory. Without it, the library renders on
+   * another backend.
+   */
+  MLN_RENDER_BACKEND_D3D12 = 5u,
+} mln_render_backend;
+
 /** The thread that runs a render session's graphics work. */
 typedef enum mln_render_driver_kind : uint32_t {
   /** A library thread. */
@@ -1108,6 +1136,10 @@ MLN_API mln_status mln_logical_extent_physical_size(
   uint32_t* out_height MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
+
+/** Returns the render backends that this build of the library draws with. */
+MLN_API mln_render_backend_flags
+mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
 
 /** Reports the OpenGL context platforms that this build of the library has. */
 MLN_API mln_open_gl_context_provider_flags
