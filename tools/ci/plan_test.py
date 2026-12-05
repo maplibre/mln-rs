@@ -119,6 +119,7 @@ class PlanTest(unittest.TestCase):
             ["kotlin-web"],
             ["react-native"],
             ["compose"],
+            ["flutter"],
             ["gobject"],
             ["linux-x64"],
         ):

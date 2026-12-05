@@ -583,6 +583,27 @@ ci:
               - .config/mise/tasks/compose/**
               - .config/mise/config.target-android.toml
           then: apply
+    flutter:
+      covers: >-
+        Checks the Flutter example (examples/flutter) with dart format and
+        flutter analyze, and builds its Android app's debug APK for x86_64 on
+        Linux x64 (`mise -E target-android run flutter:build android`), with the
+        C library of Cargo's dev profile for Android, which the Dart binding's
+        build hook bundles. Catches breakage in the example, its Android build
+        and JNI setup, and the Dart binding's API or build hook that the example
+        uses.
+      rules:
+        - if:
+            files:
+              - examples/flutter/**
+              - examples/styles.json
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/c/**
+              - .config/mise/tasks/flutter/**
+              - .config/mise/config.target-android.toml
+          then: apply
     gobject:
       covers: >-
         Builds the GObject binding (bindings/gobject) from the binding model on

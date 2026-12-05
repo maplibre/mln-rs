@@ -1004,6 +1004,29 @@ jobs:
       - name: Build the Compose example
         run: mise run compose:build -Pmaplibre.mln.abis=x86_64
 
+  # The Flutter example (`mise -E target-android run flutter:build android`,
+  # examples/flutter/README.md): dart format and flutter analyze, and its
+  # Android app's debug APK for x86_64, with the C library that Cargo builds
+  # with the NDK, which the Dart binding's build hook bundles.
+  flutter:
+    name: flutter
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'flutter') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-android
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Flutter example
+        run: mise run flutter:build android
+
   # The GObject binding (`mise run gobject:test`, bindings/gobject/README.md):
   # its library, generated from the binding model, introspected into a typelib
   # with g-ir-scanner's warnings as errors, its header compiled with every
@@ -1399,6 +1422,7 @@ jobs:
         kotlin-web,
         react-native,
         compose,
+        flutter,
         gobject,
         web,
         web-preview,
