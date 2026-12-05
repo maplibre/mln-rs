@@ -49,8 +49,8 @@ registration and evaluation API of `plugin_expression.h`), and C's own
 primitives, which every generated header uses: `mln_status`, whose values
 `mln_ffi_model::c::Status` lists, `mln_diagnostic`, `mln_buffer_view`,
 `MLN_HANDLE_NULL`, completions, delivery queues, `mln_wake`,
-`binding_support.h`, the web glue, Android's `mln_android_init`, and the inline
-helpers for C callers, such as `helpers.h`.
+`binding_support.h`, `web.h`'s object handles, Android's `mln_android_init`, and
+the inline helpers for C callers, such as `helpers.h`.
 
 A language binding over the C library ports these primitives by hand, in its
 language's own terms: a completion becomes its future or callback, a delivery
@@ -103,23 +103,20 @@ plugin header's function carries how it runs, as in
 
 ### WebAssembly plugins
 
-In the browser (`wasm32-unknown-unknown`), compiled Rust/C/Zig plugins link
-statically into the app's `.wasm` module (or register directly via `mln_plugin`
-against `mln_engine::RegistryBuilder`), sharing one linear memory and function
-table with the renderer.
+The browser has no prebuilt C library: JavaScript apps use the TypeScript
+binding's browser build (bindings/typescript). A Rust app that builds the
+library from source for `wasm32-unknown-unknown` links `ffi/c` as an rlib, and
+its compiled C, Zig or Rust plugins link statically into the app's `.wasm`
+module, which shares one linear memory and function table with the renderer.
+They register through `registry.h` and the plugin headers, as on native
+platforms, or directly with `mln_engine::RegistryBuilder`. The app serves its
+tile workers' Web Workers with `mln_runtime::web::tile_worker::serve` and the
+registry that holds its plugins, and puts the JavaScript objects that it lends
+the library, such as a render target's canvas, in `mln_ffi_runtime::web`'s
+table, whose IDs are `web.h`'s `mln_web_object`s.
 
-For the prebuilt `c-web` `.wasm` package:
-
-- `registry.h` and `plugin_source.h` are bindable by managed web hosts (JS/TS,
-  Kotlin/JS, Kotlin/WasmJs) via `mlnWebUpcallPointer` and
-  `mlnWebSetUpcallDispatcher`; plugin sources run on the map thread and need no
-  custom tile worker setup.
-- `plugin_layer.h` callback trampolines are kept in `trampolines.rs`, and
-  `mlnWebServeTileWorker(port, registry)` accepts a custom `mln_registry`
-  handle, so JavaScript hosts or external two-memory JS bridges can register
-  custom layers (including `GEOMETRY_TILES` in custom tile workers and WebGL2
-  `Draws::lend`) against the prebuilt `.wasm`. WebGPU `Draws::lend` is not
-  emitted yet (`maplibre/mln-rs#263`).
+WebGL2 builds lend a plugin layer's `Draws::lend` the context and framebuffer as
+`mln_web_object`s; WebGPU builds don't lend yet (`maplibre/mln-rs#263`).
 
 ### Naming
 

@@ -8,5 +8,3 @@ pub(crate) mod types;
 pub(crate) mod values;
 
 mod signatures;
-#[cfg(target_family = "wasm")]
-pub(crate) mod trampolines;

@@ -41,7 +41,7 @@ thread_local! {
 /// same calls as the map side's: a job that names a registration it lacks
 /// fails. Call it on the
 /// instance of a Web Worker, once for each port that a map side sends it.
-/// The app's module exports it as `mlnWebServeTileWorker`, which the Web
+/// The app's module exports a function that calls it, which the Web
 /// Worker's script calls after the module's `init`.
 pub fn serve(port: &web_sys::MessagePort, registry: Arc<Registry>) {
     // The Web Worker's script reports a panic's message from `mlnPanic`.

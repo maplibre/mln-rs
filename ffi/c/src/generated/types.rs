@@ -140,7 +140,8 @@ pub struct mln_completion {
 }
 /** A handle to a JavaScript object in this module instance's object table.
 
- `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
+ `0` names no object. The app that links the library creates handles in
+ the instance's object table.
 
  Lifetimes:
  Valid only in the instance that created it. Functions that take a handle

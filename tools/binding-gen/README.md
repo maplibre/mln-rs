@@ -7,8 +7,7 @@ from that model:
 
 - C: the C library's headers of the model's modules
   (`ffi/c/include/maplibre_native_c`), and its exports, the Rust form of the
-  headers' types, a check of the exports' signatures against the headers' and
-  the browser build's trampolines of the headers' callbacks
+  headers' types, and a check of the exports' signatures against the headers'
   (`ffi/c/src/exports`), committed. tools/c-abi-gen binds the handwritten
   headers.
 - Python: the `mln` package's extension module (`bindings/python/src/generated`)

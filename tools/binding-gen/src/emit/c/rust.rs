@@ -109,7 +109,7 @@ pub(crate) fn mod_rs(modules: &[&str]) -> String {
     for module in modules {
         let _ = writeln!(out, "pub(crate) mod {module};");
     }
-    let _ = writeln!(out, "\nmod signatures;\n#[cfg(target_family = \"wasm\")]\npub(crate) mod trampolines;");
+    let _ = writeln!(out, "\nmod signatures;");
     out
 }
 
@@ -3457,15 +3457,6 @@ pub(crate) fn head(doc: &str) -> String {
     }
     out.push('\n');
     out
-}
-
-/// `items`, printed one after another with a blank line between them.
-pub(crate) fn items(file: syn::File) -> String {
-    file.items
-        .into_iter()
-        .map(|item| prettyplease::unparse(&syn::File { shebang: None, attrs: Vec::new(), items: vec![item] }))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The file: the banner, the module's doc, its imports, and its items,

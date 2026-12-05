@@ -513,8 +513,9 @@ mod native {
 
     impl WebObjectGuard {
         #[cfg(all(target_family = "wasm", feature = "gl"))]
-        fn insert(&mut self, value: wasm_bindgen::JsValue) -> crate::generated::types::mln_web_object {
-            let handle = crate::web::insert(value);
+        /// Keeps `handle`, an entry of the instance's table, until the
+        /// callback returns.
+        fn keep(&mut self, handle: crate::generated::types::mln_web_object) -> crate::generated::types::mln_web_object {
             self.handles[self.len] = handle;
             self.len += 1;
             handle
@@ -525,7 +526,7 @@ mod native {
     impl Drop for WebObjectGuard {
         fn drop(&mut self) {
             for &handle in &self.handles[..self.len] {
-                crate::web::release(handle);
+                mln_ffi_runtime::web::release(handle);
             }
         }
     }
@@ -581,7 +582,7 @@ mod native {
         #[cfg(any(backend_gl, all(target_family = "wasm", feature = "gl")))]
         if let Some(encoder) = encoder.downcast_ref::<mln_gl::CustomLayerEncoder>() {
             #[cfg(all(target_family = "wasm", feature = "gl"))]
-            let web_context = web_objects.insert(encoder.webgl2().clone().into());
+            let web_context = web_objects.keep(mln_ffi_runtime::web::insert(encoder.webgl2().clone().into()));
             #[cfg(not(all(target_family = "wasm", feature = "gl")))]
             let web_context = {
                 let _ = encoder;
@@ -666,8 +667,9 @@ mod native {
             #[cfg(all(target_family = "wasm", feature = "gl"))]
             let (framebuffer, web_context, web_framebuffer) = (
                 0,
-                web_objects.insert(pass.webgl2().clone().into()),
-                pass.web_framebuffer().map_or(0, |fb| web_objects.insert(fb.clone().into())),
+                web_objects.keep(mln_ffi_runtime::web::insert(pass.webgl2().clone().into())),
+                pass.web_framebuffer()
+                    .map_or(0, |fb| web_objects.keep(mln_ffi_runtime::web::insert(fb.clone().into()))),
             );
             data.open_gl =
                 crate::generated::types::mln_plugin_open_gl_pass { framebuffer, web_context, web_framebuffer };

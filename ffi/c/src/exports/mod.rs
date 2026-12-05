@@ -20,5 +20,3 @@ pub(crate) mod texture;
 pub(crate) mod types;
 
 mod signatures;
-#[cfg(target_family = "wasm")]
-pub(crate) mod trampolines;

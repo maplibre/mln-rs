@@ -907,6 +907,4 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_router_registration,
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_layer::extension::mln_registry_builder_register_router;
-const _: unsafe extern "C" fn(usize, usize) -> *mut ::core::ffi::c_void = crate::web::mln_web_alloc;
-const _: unsafe extern "C" fn(*mut ::core::ffi::c_void, usize, usize) = crate::web::mln_web_free;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;

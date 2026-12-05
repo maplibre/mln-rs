@@ -6,16 +6,15 @@
 //! (ffi/runtime/src/api, `mise run generate:bindings`), in `exports`: each
 //! export decodes its C arguments, calls the surface and encodes its results,
 //! over this crate's primitives; `exports::types` declares the headers'
-//! types in Rust, `exports::signatures` checks that each export has its
-//! header's signature, and `exports::trampolines` holds the browser build's
-//! trampolines of the headers' callbacks.
+//! types in Rust, and `exports::signatures` checks that each export has its
+//! header's signature.
 //!
 //! The rest of the API is handwritten: the native-only plugin headers, C's
 //! own primitives and the inline helpers for C callers. `src/generated` comes
 //! from those (`mise run generate:c-abi`): their types, a stub for each of
 //! their functions that this crate doesn't define, which fails with
 //! `MLN_STATUS_UNSUPPORTED`, a check that each function this crate defines
-//! has its header's signature, and their callbacks' trampolines. To implement
+//! has its header's signature. To implement
 //! one, define it outside `generated/` and `exports/` as
 //! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's
 //! signature and regenerate. Each handwritten function lives in the module of
@@ -40,12 +39,10 @@
 //! definitions, and the process-wide services (process exit, the parse
 //! thread, the network status, the default registry and platform setup).
 //!
-//! In the browser, the library is a wasm-bindgen package per backend (`mise
-//! run c-web:build webgpu` or `gl`): its instance's exports are the raw
-//! functions and its memory, and `web` holds what a JavaScript host needs
-//! beside them, such as the object handles of `web.h` and the lookup of the
-//! callback trampolines that the generators write. Everything runs on the
-//! thread that loaded the module, and nothing waits.
+//! In the browser, a Rust app links the library into its own module as an
+//! rlib, with the C or Zig plugins that it registers (README, "WebAssembly
+//! plugins"), and `web` releases the object handles of `web.h`. Everything
+//! runs on the thread that loaded the module, and nothing waits.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
@@ -172,6 +169,4 @@ mod generated {
     pub(crate) mod types;
     mod stubs;
     mod signatures;
-    #[cfg(target_family = "wasm")]
-    pub(crate) mod trampolines;
 }

@@ -222,8 +222,8 @@ thread_local! {
 /// already-connected maps and terminate once those maps disconnect. Each Web
 /// Worker gets a message `{module, port}` for each map side that connects:
 /// `module` the instance's `WebAssembly.Module`, which it instantiates with
-/// the first, and `port` to serve with the module's `mlnWebServeTileWorker`
-/// export, which calls [`tile_worker::serve`](super::tile_worker::serve).
+/// the first, and `port` to serve with the module's export that calls
+/// [`tile_worker::serve`](super::tile_worker::serve).
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
 pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
     let retired = with_pool(|pool| {
