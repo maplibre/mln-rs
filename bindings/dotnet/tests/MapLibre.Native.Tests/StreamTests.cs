@@ -30,7 +30,7 @@ public sealed class StreamTests : LoggingTests
         ValueTask<LogMessage> waiting = messages.Reader.ReadAsync(Token);
         Assert.False(waiting.IsCompleted);
         await OpenCacheAsync(directory.CorruptCache());
-        Assert.IsType<LogMessage>(await waiting.Within());
+        Assert.IsType<LogMessage>(await waiting);
     }
 
     [Fact]
@@ -42,7 +42,7 @@ public sealed class StreamTests : LoggingTests
             EventStream<LogMessage> messages = Logging.Messages(LogSeverities.None);
             ValueTask<bool> waiting = messages.Reader.WaitToReadAsync(Token);
             end();
-            Assert.False(await waiting.Within());
+            Assert.False(await waiting);
             Assert.Empty(await ReadAllAsync(messages));
         }
     }
@@ -51,7 +51,7 @@ public sealed class StreamTests : LoggingTests
     public async Task Disposing_a_stream_ends_it_and_lets_the_library_let_go_of_it()
     {
         (WeakReference stream, Task<bool> waiting) = Abandon();
-        Assert.False(await waiting.Within());
+        Assert.False(await waiting);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         Assert.False(stream.IsAlive);
@@ -65,7 +65,7 @@ public sealed class StreamTests : LoggingTests
         await using EventStream<LogMessage> second = Logging.Messages(LogSeverities.None);
         await first.DisposeAsync();
         await OpenCacheAsync(directory.CorruptCache());
-        Assert.IsType<LogMessage>(await second.Reader.ReadAsync(Token).Within());
+        Assert.IsType<LogMessage>(await second.Reader.ReadAsync(Token));
     }
 
     [Fact]

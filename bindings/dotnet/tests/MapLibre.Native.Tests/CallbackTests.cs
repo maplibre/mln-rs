@@ -62,7 +62,7 @@ public sealed class CallbackTests
             Request request = await RequestStyleAsync(
                 runtime => runtime.SetResourceTransformAsync(new ResourceTransform { Callback = (_, _) => throw thrown }, Token));
             Assert.Equal("/style.json", request.Path);
-            Assert.Same(thrown, await reported.Task.Within());
+            Assert.Same(thrown, await reported.Task.WaitAsync(Token));
         }
         finally
         {
@@ -80,17 +80,17 @@ public sealed class CallbackTests
         server.Start();
         int port = ((IPEndPoint)server.LocalEndpoint).Port;
         await using var runtime = new Runtime();
-        await transform(runtime).Within();
+        await transform(runtime);
         await using Map map = await runtime.CreateMapAsync(MapMode.Static);
         // The style loads once the server answers.
         Task loaded = map.SetStyleUrlAsync($"http://127.0.0.1:{port}/style.json", Token);
         Request request;
-        using (TcpClient client = await server.AcceptTcpClientAsync(Token).AsTask().Within())
+        using (TcpClient client = await server.AcceptTcpClientAsync(Token))
         {
-            request = await Request.ServeAsync(client.GetStream()).Within();
+            request = await Request.ServeAsync(client.GetStream()).WaitAsync(Token);
         }
 
-        await loaded.Within();
+        await loaded;
         return request;
     }
 

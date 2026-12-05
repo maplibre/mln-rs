@@ -35,7 +35,7 @@ public sealed class ObjectTests
         foreach (Func<Runtime, Task> teardown in teardowns)
         {
             var runtime = new Runtime();
-            await teardown(runtime).Within();
+            await teardown(runtime).WaitAsync(Token);
             await Assert.ThrowsAsync<InvalidStateException>(() => runtime.ReleaseAsync(Token));
             runtime.Dispose();
             await runtime.DisposeAsync();
@@ -53,7 +53,7 @@ public sealed class ObjectTests
     [Fact]
     public async Task Objects_that_nobody_disposes_are_finalized()
     {
-        WeakReference[] runtimes = await Task.Run(Abandon, Token).Within();
+        WeakReference[] runtimes = await Task.Run(Abandon, Token);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         Assert.All(runtimes, runtime => Assert.False(runtime.IsAlive));
@@ -74,8 +74,8 @@ public sealed class ObjectTests
             Token);
         await using Map map = await started;
         Assert.Same(started.Object, map);
-        await map.SetStyleJsonAsync(Red, Token).Within();
-        RuntimeEvent loaded = await events.FirstAsync(item => item.EventType == RuntimeEventType.MapStyleLoaded).Within();
+        await map.SetStyleJsonAsync(Red, Token);
+        RuntimeEvent loaded = await events.FirstAsync(item => item.EventType == RuntimeEventType.MapStyleLoaded);
         Assert.Same(map, loaded.Source);
     }
 

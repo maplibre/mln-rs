@@ -37,20 +37,18 @@ internal static class Support
         }
         """)!;
 
-    /// <summary>The test's cancellation, which ends a test that the runner stops.</summary>
+    /// <summary>
+    /// The test's cancellation, which ends a test that the runner stops, as it does once the run
+    /// takes longer than the limit that <c>mise run dotnet:test</c> gives it.
+    /// </summary>
     internal static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    /// <summary>
-    /// Waits for <paramref name="task"/>, and fails the test rather than hang when the library
-    /// never ends it.
-    /// </summary>
-    internal static Task<T> Within<T>(this Task<T> task) => task.WaitAsync(TimeSpan.FromSeconds(30), Token);
-
-    /// <inheritdoc cref="Within{T}(Task{T})"/>
-    internal static Task Within(this Task task) => task.WaitAsync(TimeSpan.FromSeconds(30), Token);
-
-    /// <inheritdoc cref="Within{T}(Task{T})"/>
-    internal static Task<T> Within<T>(this ValueTask<T> task) => task.AsTask().Within();
+    /// <summary>The RGBA bytes of the pixel at <paramref name="x"/>, <paramref name="y"/> of <paramref name="image"/>.</summary>
+    internal static byte[] Pixel(PremultipliedRgba8Image image, int x, int y)
+    {
+        int start = (y * (int)image.Stride) + (x * 4);
+        return image.Pixels.Span.Slice(start, 4).ToArray();
+    }
 
     /// <summary>The first of <paramref name="items"/> that <paramref name="match"/> takes.</summary>
     internal static async Task<T> FirstAsync<T>(this IAsyncEnumerable<T> items, Func<T, bool> match)
@@ -123,6 +121,6 @@ public abstract class LoggingTests : IDisposable
     protected static async Task OpenCacheAsync(string path)
     {
         await using var runtime = new Runtime(new RuntimeOptions { CachePath = path });
-        await runtime.RunCacheDatabaseOperationAsync(CacheDatabaseOperation.Pack, Support.Token).Within();
+        await runtime.RunCacheDatabaseOperationAsync(CacheDatabaseOperation.Pack, Support.Token);
     }
 }

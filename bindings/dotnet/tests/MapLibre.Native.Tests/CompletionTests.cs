@@ -10,7 +10,7 @@ public sealed class CompletionTests
     {
         using var directory = new TemporaryDirectory();
         await using var runtime = new Runtime(new RuntimeOptions { CachePath = Path.Combine(directory.Path, "cache.db") });
-        await runtime.RunCacheDatabaseOperationAsync(CacheDatabaseOperation.Pack, Token).Within();
+        await runtime.RunCacheDatabaseOperationAsync(CacheDatabaseOperation.Pack, Token);
     }
 
     [Fact]
@@ -23,14 +23,14 @@ public sealed class CompletionTests
             .. Enum.GetValues<CacheDatabaseOperation>()
                 .Select(operation => runtime.RunCacheDatabaseOperationAsync(operation, Token)),
         ];
-        await Task.WhenAll(operations).Within();
+        await Task.WhenAll(operations).WaitAsync(Token);
     }
 
     [Fact]
     public async Task A_call_that_the_library_refuses_throws_at_once()
     {
         var runtime = new Runtime();
-        await runtime.ReleaseAsync(Token).Within();
+        await runtime.ReleaseAsync(Token);
         var thrown = Assert.Throws<InvalidStateException>(
             () =>
             {
@@ -58,7 +58,7 @@ public sealed class CompletionTests
         await using Map map = await runtime.CreateMapAsync(MapMode.Static);
         // The style loads once the provider answers.
         Task loaded = map.SetStyleUrlAsync("test://style.json", Token);
-        ResourceRequested requested = await requests.Reader.ReadAsync(Token).Within();
+        ResourceRequested requested = await requests.Reader.ReadAsync(Token);
         using (requested.Request)
         {
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
@@ -76,7 +76,7 @@ public sealed class CompletionTests
             });
         }
 
-        await loaded.Within();
+        await loaded;
     }
 
     [Fact]

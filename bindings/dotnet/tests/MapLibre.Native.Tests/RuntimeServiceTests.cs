@@ -17,7 +17,7 @@ public sealed class RuntimeServiceTests
         OfflineRegionInfo region = await StartDownloadAsync(runtime);
         Assert.Equal("metadata"u8.ToArray(), region.Metadata.ToArray());
 
-        ResourceRequested requested = await requests.Reader.ReadAsync(Token).Within();
+        ResourceRequested requested = await requests.Reader.ReadAsync(Token);
         Assert.Equal(StyleUrl, requested.Info.RequestedUrl);
         Assert.Equal(ResourceKind.Style, requested.Info.Kind);
         using (requested.Request)
@@ -35,7 +35,7 @@ public sealed class RuntimeServiceTests
         RuntimeEvent complete = await events.FirstAsync(
             item => item.Payload is RuntimeEventPayload.OfflineRegionStatus { Value: var status }
                 && status.RegionId == region.Id
-                && status.Status.Complete).Within();
+                && status.Status.Complete);
         Assert.Equal(RuntimeEventType.OfflineRegionStatusChanged, complete.EventType);
         Assert.Null(complete.Source);
         Assert.Equal(0UL, complete.Generation);

@@ -7,7 +7,7 @@ public sealed class RenderSessionTests
 {
     private static readonly GpuSync Finished = new(GpuSyncKind.CpuComplete, 0, 0);
 
-    private static RenderSessionAttachOptions CoreWorker(Signal? frames = null) => new()
+    internal static RenderSessionAttachOptions CoreWorker(Signal? frames = null) => new()
     {
         Driver = RenderDriverKind.CoreWorker,
         ProducerSyncKinds = GpuSyncKinds.None,
@@ -15,7 +15,7 @@ public sealed class RenderSessionTests
         KeepDepth = false,
     };
 
-    private static RenderTarget.Offscreen Offscreen(uint width, uint height) =>
+    internal static RenderTarget.Offscreen Offscreen(uint width, uint height) =>
         new RenderTarget.Offscreen(new OffscreenTarget(new LogicalSize(width, height)));
 
     [Fact]
@@ -23,13 +23,13 @@ public sealed class RenderSessionTests
     {
         await using var runtime = new Runtime();
         await using Map map = await runtime.CreateMapAsync(MapMode.Static);
-        await map.SetStyleJsonAsync(WestBlue, Token).Within();
+        await map.SetStyleJsonAsync(WestBlue, Token);
         PremultipliedRgba8Image image;
         await using (RenderSession session = await map.AttachAsync(Offscreen(64, 32), null, CoreWorker(), Token))
         {
             // The image waits for the GeoJSON source's tiles, which the library's threads make.
-            await map.RequestStillImageAsync(Token).Within();
-            image = await session.ReadTextureAsync(Token).Within();
+            await map.RequestStillImageAsync(Token);
+            image = await session.ReadTextureAsync(Token);
         }
 
         Assert.Equal((64U, 32U), (image.Width, image.Height));
@@ -43,16 +43,16 @@ public sealed class RenderSessionTests
         await using var runtime = new Runtime();
         using var frames = new Signal();
         await using Map map = await runtime.CreateMapAsync(MapMode.Continuous);
-        await map.SetStyleJsonAsync(Red, Token).Within();
+        await map.SetStyleJsonAsync(Red, Token);
         RenderSession session = await map.AttachAsync(Offscreen(64, 32), null, CoreWorker(frames), Token);
         await using (session)
         {
             IReadOnlyList<RenderFrameResult> results = await RenderAsync(session, frames, 7);
             Assert.Equal([(7UL, RenderResult.Rendered)], results.Select(result => (result.Token, result.Disposition)));
-            PremultipliedRgba8Image image = await session.ReadTextureAsync(Token).Within();
+            PremultipliedRgba8Image image = await session.ReadTextureAsync(Token);
             Assert.Equal((64U, 32U), (image.Width, image.Height));
             Assert.Equal([255, 0, 0, 255], Pixel(image, 0, 0));
-            await session.ReleaseAsync(Token).Within();
+            await session.ReleaseAsync(Token);
         }
     }
 
@@ -76,7 +76,7 @@ public sealed class RenderSessionTests
         await using var runtime = new Runtime();
         using var frames = new Signal();
         await using Map map = await runtime.CreateMapAsync(MapMode.Continuous);
-        await map.SetStyleJsonAsync(Red, Token).Within();
+        await map.SetStyleJsonAsync(Red, Token);
         RenderSession session;
         try
         {
@@ -117,12 +117,6 @@ public sealed class RenderSessionTests
         }
     }
 
-    private static byte[] Pixel(PremultipliedRgba8Image image, int x, int y)
-    {
-        int start = (y * (int)image.Stride) + (x * 4);
-        return image.Pixels.Span.Slice(start, 4).ToArray();
-    }
-
     /// <summary>Renders a frame of <paramref name="token"/>, and waits for its results.</summary>
     private static async Task<IReadOnlyList<RenderFrameResult>> RenderAsync(RenderSession session, Signal frames, ulong token)
     {
@@ -130,7 +124,7 @@ public sealed class RenderSessionTests
         IReadOnlyList<RenderFrameResult> results = session.DrainFrameResults();
         while (results.Count == 0)
         {
-            Assert.True(await frames.WaitAsync(Token).Within());
+            Assert.True(await frames.WaitAsync(Token));
             results = session.DrainFrameResults();
         }
 

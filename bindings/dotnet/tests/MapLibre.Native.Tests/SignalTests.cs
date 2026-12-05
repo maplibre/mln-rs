@@ -18,12 +18,12 @@ public sealed class SignalTests
             Fire(wake);
         }
 
-        Assert.True(await signal.WaitAsync(Token).Within());
+        Assert.True(await signal.WaitAsync(Token));
         Assert.False(signal.TryTake());
         ValueTask<bool> waiting = signal.WaitAsync(Token);
         Assert.False(waiting.IsCompleted);
         Fire(wake);
-        Assert.True(await waiting.Within());
+        Assert.True(await waiting);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public sealed class SignalTests
         ValueTask<bool> waiting = signal.WaitAsync(Token);
         signal.Dispose();
         Fire(wake);
-        Assert.False(await waiting.Within());
+        Assert.False(await waiting);
         Assert.False(signal.TryTake());
     }
 

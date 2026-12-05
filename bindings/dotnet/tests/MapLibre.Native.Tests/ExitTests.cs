@@ -23,7 +23,7 @@ public sealed class ExitTests
         using Process probe = Process.Start(start)!;
         Task<string> output = probe.StandardOutput.ReadToEndAsync(Token);
         Task<string> error = probe.StandardError.ReadToEndAsync(Token);
-        await probe.WaitForExitAsync(Token).Within();
+        await probe.WaitForExitAsync(Token);
         string stderr = await error;
         Assert.True(probe.ExitCode == 0, $"{live} exited with {probe.ExitCode}: {stderr}");
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);

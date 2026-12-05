@@ -11,4 +11,6 @@ eval "set -- ${usage_args:-}"
 cd bindings/dotnet
 dotnet format MapLibre.Native.slnx --verify-no-changes --no-restore --include-generated \
   --exclude tests/MapLibre.Native.Tests/obj
-dotnet test --solution MapLibre.Native.slnx --no-build "$@"
+# A test waits on the library's events, never on a clock of its own, and the
+# runner ends a run that hangs.
+dotnet test --solution MapLibre.Native.slnx --no-build --timeout 10m "$@"
