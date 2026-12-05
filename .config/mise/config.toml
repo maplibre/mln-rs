@@ -116,7 +116,10 @@ auto = true
 dir = "examples/web"
 
 # The TypeScript binding's packages (bindings/typescript/package.json): its
-# compiler, linter and Node's types, which its checks run.
+# compiler, linter and Node's types, which its checks run. A CACHEDIR.TAG
+# marks node_modules as rebuildable from the lockfile, which keeps
+# devices-cli from copying it to a device with the root package's tests (its
+# CARGO_MANIFEST_DIR is the whole checkout).
 [deps.typescript]
 auto = true
 description = "Install the TypeScript binding's packages from its pnpm-lock.yaml"
@@ -125,8 +128,11 @@ sources = [
   "bindings/typescript/pnpm-lock.yaml",
   "bindings/typescript/pnpm-workspace.yaml",
 ]
-outputs = ["bindings/typescript/node_modules/.modules.yaml"]
-run = "pnpm --dir bindings/typescript install --frozen-lockfile"
+outputs = [
+  "bindings/typescript/node_modules/.modules.yaml",
+  "bindings/typescript/node_modules/CACHEDIR.TAG",
+]
+run = "pnpm --dir bindings/typescript install --frozen-lockfile && node -e \"require('node:fs').writeFileSync('bindings/typescript/node_modules/CACHEDIR.TAG', 'Signature: 8a477f597d28d172789f06886806bc55\\n')\""
 
 # Once per user and Unicode version. One curl command, which cmd runs on
 # Windows too; --fail-early and --remove-on-error leave a file that it couldn't
