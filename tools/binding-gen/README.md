@@ -33,9 +33,9 @@ from that model:
   (`bindings/typescript/api.d.ts`), committed, and its TypeScript modules
   (`emit typescript --out <dir>`), which each build writes.
 - Kotlin: the binding's public API dump (`bindings/kotlin/api.txt`), committed,
-  and its Kotlin, the header that jextract binds for the JVM and its cinterop
-  definition (`emit kotlin --out <dir>`), which each build writes and formats
-  with ktlint.
+  and its Kotlin, common and for the JVM and Kotlin/Native, the header that
+  jextract binds for the JVM and Kotlin/Native's cinterop definition
+  (`emit kotlin --out <dir>`), which each build writes and formats with ktlint.
 
 The model's contracts, how each value, object and callback crosses, are
 ffi/runtime/README.md's. Every binding that calls the C API directly lowers them
@@ -63,9 +63,9 @@ run its C++ binding; `mise run go:test` builds and vets its Go binding; the .NET
 binding's build (`mise run dotnet:test`) compiles its C#;
 `mise run swift:fixture` type-checks its Swift binding; the Dart binding's tests
 (`mise run dart:test`) compile its Dart binding and use its values; and
-`mise run kotlin:fixture` compiles its Kotlin binding for the JVM. A change to
-an emitter shows in the snapshots' diff, and in these builds before any surface
-relies on it.
+`mise run kotlin:fixture` compiles its Kotlin binding for the JVM and
+Kotlin/Native. A change to an emitter shows in the snapshots' diff, and in these
+builds before any surface relies on it.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.
