@@ -260,15 +260,15 @@ MLN_API mln_status mln_map_fit_camera_to_geometry(
 ) MLN_NOEXCEPT;
 
 /**
- * Computes the area that the map would show with `camera`.
+ * Computes the area that the map would show with a camera.
  *
- * Camera fields that `camera` doesn't set come from the map's camera. The
+ * Camera fields that `options` doesn't set come from the map's camera. The
  * longitudes can fall outside -180 to 180, so a view across the antimeridian
  * gives one continuous range.
  */
 MLN_BINDING("execution=query;result=mln_lat_lng_bounds")
 MLN_API mln_status mln_map_lat_lng_bounds_for_camera(
-  mln_map map, const mln_camera_options* camera,
+  mln_map map, const mln_camera_options* options,
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
