@@ -262,27 +262,24 @@ impl<T> Results<T> {
 }
 
 #[test]
-fn a_lent_result_stays_valid_until_the_same_thread_calls_again() {
+fn a_lent_result_stays_valid_until_the_next_call_from_any_thread() {
     let (handle, runtime) = runtime();
     runtime.restore(b"first").unwrap();
+    // A call on another thread, as a host's task that moves between threads
+    // makes, lends a result that outlives that thread.
     let mut first = info_struct();
-    // SAFETY: valid arguments.
-    assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut first, null_mut()) }, MLN_STATUS_OK);
-    // Another thread's calls leave this thread's result alone.
+    // The address, as the struct's pointers aren't `Send`.
+    let out = (&raw mut first).expose_provenance();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            runtime.restore(b"second").unwrap();
-            for _ in 0..8 {
-                let mut other = info_struct();
-                // SAFETY: valid arguments.
-                assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut other, null_mut()) }, MLN_STATUS_OK);
-                // SAFETY: this thread's result is valid until it calls again.
-                assert_eq!(unsafe { read_info(&other) }, ("cache.db".to_owned(), b"second".to_vec()));
-            }
+            let out = core::ptr::with_exposed_provenance_mut::<mln_runtime_info>(out);
+            // SAFETY: valid arguments, and the struct outlives the thread.
+            assert_eq!(unsafe { mln_runtime_get_info(handle, out, null_mut()) }, MLN_STATUS_OK);
         });
     });
-    // SAFETY: this thread hasn't called again.
+    // SAFETY: no call of the function came since.
     assert_eq!(unsafe { read_info(&first) }, ("cache.db".to_owned(), b"first".to_vec()));
+    runtime.restore(b"second").unwrap();
     let mut again = info_struct();
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_get_info(handle, &raw mut again, null_mut()) }, MLN_STATUS_OK);
