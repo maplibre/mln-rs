@@ -235,6 +235,7 @@ impl OpenNowProbe {
             "source": SOURCE_ID,
             "layout": {
                 "text-field": ["get", "name"],
+                "text-font": ["Noto Sans Regular"],
                 "text-size": ["case", is_open, 12, 10.5],
                 "text-offset": [0, 1.35],
                 "text-anchor": "top",

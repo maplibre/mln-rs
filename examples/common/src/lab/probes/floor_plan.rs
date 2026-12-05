@@ -122,7 +122,8 @@ impl FloorPlanProbe {
 
         serde_json::json!({
             "version": 8,
-            "name": "Floor plan",
+            "name": "Planar · 200 × 100 m",
+            "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
             "projection": { "type": PLANAR_NAME },
             "sources": {
                 "shell": {
@@ -148,7 +149,12 @@ impl FloorPlanProbe {
                     "id": "room-labels",
                     "type": "symbol",
                     "source": "labels",
-                    "layout": { "text-field": ["get", "name"], "text-size": 12.5, "text-allow-overlap": true },
+                    "layout": {
+                        "text-field": ["get", "name"],
+                        "text-font": ["Noto Sans Regular"],
+                        "text-size": 12.5,
+                        "text-allow-overlap": true
+                    },
                     "paint": { "text-color": "#0f172a", "text-halo-color": "#ffffff", "text-halo-width": 1.6 }
                 }
             ]
@@ -160,13 +166,14 @@ impl FloorPlanProbe {
         cx.emit(LabEffect::SetProjection(None));
         cx.emit(LabEffect::LoadStyleJson { json: self.build_style_json(), dark: false });
         if reset_camera {
-            let center = self.meter_to_lnglat(PLANAR_WIDTH_METERS * 0.5, PLANAR_HEIGHT_METERS * 0.5);
+            // Frame the entire 200 × 100 m plan cleanly in the open canvas to the right of the Sheet.
+            let center = self.meter_to_lnglat(PLANAR_WIDTH_METERS * 0.28, PLANAR_HEIGHT_METERS * 0.5);
             if let Ok(lat_lng) = LatLng::new(center[1], center[0]) {
                 cx.camera(CameraUpdate {
                     mode: CameraUpdateMode::Jump,
                     camera: CameraOptions {
                         center: Some(lat_lng),
-                        zoom: Some(1.6),
+                        zoom: Some(0.85),
                         bearing: Some(0.0),
                         pitch: Some(0.0),
                         ..Default::default()
@@ -229,6 +236,24 @@ impl Probe for FloorPlanProbe {
                 subtitle: format!("Level {floor_label}"),
                 rows: vec![("Position".to_owned(), format!("x = {:.1} m, y = {:.1} m", pt.x, pt.y))],
             }));
+        }
+    }
+
+    fn deactivate(&mut self, cx: &mut ProbeCx<'_>) {
+        // Return to Amsterdam so closing the non-geographic planar showcase
+        // doesn't leave the map stranded at (0°, 0°) in the Atlantic.
+        if let Ok(center) = LatLng::new(52.37, 4.89) {
+            cx.camera(CameraUpdate {
+                mode: CameraUpdateMode::Jump,
+                camera: CameraOptions {
+                    center: Some(center),
+                    zoom: Some(13.0),
+                    bearing: Some(0.0),
+                    pitch: Some(0.0),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
         }
     }
 }

@@ -56,7 +56,7 @@ impl Default for YourLocationProbe {
 
 impl YourLocationProbe {
     fn accuracy_m(&self) -> f64 {
-        if self.signal == "weak" { 85.0 } else { 22.0 }
+        if self.signal == "weak" { 110.0 } else { 36.0 }
     }
 
     fn bearing_accuracy(&self) -> f64 {

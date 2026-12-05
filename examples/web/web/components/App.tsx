@@ -72,6 +72,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
+        e.defaultPrevented ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
@@ -140,7 +141,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
           aria-label="Showcases and styles"
           className="pointer-events-none fixed inset-x-2 bottom-2 z-30 flex flex-col sm:inset-auto sm:top-3 sm:left-3 sm:w-[336px]"
         >
-          <div className="survey-surface pointer-events-auto flex max-h-[68vh] flex-col overflow-hidden rounded-[12px] sm:max-h-[calc(100vh-88px)]">
+          <div className="survey-surface pointer-events-auto flex max-h-[54vh] flex-col overflow-hidden rounded-[12px] sm:max-h-[calc(100vh-88px)]">
             {/* Compact Dock header */}
             <div className="flex h-12 shrink-0 items-center gap-2 px-3">
               <button
@@ -229,7 +230,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                 </div>
 
                 <ScrollArea.Root className="min-h-0 flex-1 overflow-hidden">
-                  <ScrollArea.Viewport className="size-full max-h-[calc(68vh-96px)] sm:max-h-[calc(100vh-184px)]">
+                  <ScrollArea.Viewport className="size-full max-h-[calc(54vh-96px)] sm:max-h-[calc(100vh-184px)]">
                     {/* Generous p-3 internal gutter keeps focus rings unclipped */}
                     <div className="p-3">
                       <Tabs.Content value="showcases" className="outline-none">
@@ -284,7 +285,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
                                   key={item.id}
                                   type="button"
                                   onClick={() => selectShowcase(item.id)}
-                                  className={`group flex w-full items-start gap-2.5 rounded-[8px] px-2 py-2.5 text-left transition-colors ${
+                                  className={`group flex w-full items-start gap-2.5 rounded-[8px] px-2 py-2 text-left transition-colors ${
                                     isRunning
                                       ? "bg-accent/10"
                                       : "hover:bg-hover"
@@ -382,40 +383,46 @@ export function App({ bridge }: { bridge: MapBridge }) {
 
           {/* Tools Popover (dismisses on primary map click, Escape, or trigger; stays open on map drags) */}
           <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
-            <Tooltip.Root>
-              <Tooltip.Trigger asChild>
-                <Popover.Trigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Map tools"
-                    className="survey-surface pointer-events-auto relative flex size-10 items-center justify-center rounded-[12px] text-ink transition-colors hover:bg-surface"
-                  >
-                    <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-                    {anyToolActive && (
-                      <span
-                        className="absolute top-2 right-2 size-1.5 rounded-full bg-accent"
-                        aria-hidden="true"
+            <div className="survey-surface pointer-events-auto rounded-[12px] p-1">
+              <Tooltip.Root>
+                <Tooltip.Trigger asChild>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Map tools"
+                      className="relative flex size-8 items-center justify-center rounded-[8px] text-ink transition-colors hover:bg-hover"
+                    >
+                      <SlidersHorizontal
+                        className="size-4"
+                        strokeWidth={1.75}
                       />
-                    )}
-                  </button>
-                </Popover.Trigger>
-              </Tooltip.Trigger>
-              <Tooltip.Portal>
-                <Tooltip.Content
-                  side="left"
-                  sideOffset={8}
-                  className="survey-surface z-50 rounded-[6px] px-2 py-1 text-[11px] text-ink"
-                >
-                  Tools
-                </Tooltip.Content>
-              </Tooltip.Portal>
-            </Tooltip.Root>
+                      {anyToolActive && (
+                        <span
+                          className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </Popover.Trigger>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Content
+                    side="left"
+                    sideOffset={8}
+                    className="survey-surface z-50 rounded-[6px] px-2 py-1 text-[11px] text-ink"
+                  >
+                    Tools
+                  </Tooltip.Content>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+            </div>
 
             <Popover.Portal>
               <Popover.Content
                 side="left"
                 align="start"
                 sideOffset={10}
+                onOpenAutoFocus={(e) => e.preventDefault()}
                 onPointerDownOutside={(e) => e.preventDefault()}
                 onFocusOutside={(e) => e.preventDefault()}
                 onInteractOutside={(e) => e.preventDefault()}
@@ -553,7 +560,7 @@ export function App({ bridge }: { bridge: MapBridge }) {
         {state.attributions.length > 0 && (
           <div className="pointer-events-none fixed right-2 bottom-16 z-20 sm:right-3 sm:bottom-3">
             <Collapsible.Root open={attrOpen} onOpenChange={setAttrOpen}>
-              <div className="survey-surface pointer-events-auto flex max-w-[min(420px,calc(100vw-24px))] items-center gap-1.5 rounded-[10px] px-2 py-1 text-[11px] text-ink-muted">
+              <div className="survey-surface pointer-events-auto flex max-w-[calc(100vw-116px)] items-center gap-1.5 rounded-[10px] px-2 py-1 text-[11px] text-ink-muted sm:max-w-[420px]">
                 <Collapsible.Content className="mln-attribution truncate pl-1">
                   <span
                     dangerouslySetInnerHTML={{

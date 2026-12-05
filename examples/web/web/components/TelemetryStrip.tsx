@@ -115,6 +115,7 @@ export function TelemetryStrip({
           side="top"
           align="start"
           sideOffset={8}
+          onOpenAutoFocus={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
           onFocusOutside={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}

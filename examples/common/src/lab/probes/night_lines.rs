@@ -183,7 +183,7 @@ impl NightLinesProbe {
 
         serde_json::json!({
             "version": 8,
-            "name": "Night lines",
+            "name": "OpenFreeMap · Dark",
             "org.maplibre:targets": targets,
             "sources": {
                 "openmaptiles": {

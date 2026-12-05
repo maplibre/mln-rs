@@ -675,6 +675,9 @@ pub struct Lab {
     host: HostState,
     popup: Option<MapPopup>,
     last_tap: Option<TapEvent>,
+    /// Camera update deferred until a restored catalog style finishes loading
+    /// (e.g. leaving a custom planar projection for Mercator).
+    pending_camera: Option<Box<CameraUpdate>>,
     /// Incremented whenever UI-visible state changes so hosts can diff cheaply.
     revision: u64,
 }
@@ -689,6 +692,7 @@ impl Lab {
             host: HostState::default(),
             popup: None,
             last_tap: None,
+            pending_camera: None,
             revision: 1,
         }
     }
@@ -733,8 +737,12 @@ impl Lab {
     pub fn set_live_camera(&mut self, camera: LiveCamera) {
         let prev_zoom_tenth = (self.host.camera.zoom * 10.0).round() as i32;
         let next_zoom_tenth = (camera.zoom * 10.0).round() as i32;
+        let prev_lat_deg = self.host.camera.latitude.round() as i32;
+        let next_lat_deg = camera.latitude.round() as i32;
         self.host.camera = camera;
-        if prev_zoom_tenth != next_zoom_tenth && self.active_probe_id() == Some("true-width") {
+        if (prev_zoom_tenth != next_zoom_tenth || prev_lat_deg != next_lat_deg)
+            && self.active_probe_id() == Some("true-width")
+        {
             self.revision += 1;
         }
     }
@@ -786,17 +794,32 @@ impl Lab {
         let mut effects = Vec::new();
         let prev_owned_style = self.active_owns_style();
         self.popup = None;
+        self.pending_camera = None;
+        let mut deactivate_effects = Vec::new();
         if let Some(prev) = self.active.take()
             && let Some(probe) = self.probes.get_mut(prev)
         {
-            let mut cx = ProbeCx { map, host: &self.host, effects: &mut effects, popup: &mut self.popup };
+            let mut cx = ProbeCx { map, host: &self.host, effects: &mut deactivate_effects, popup: &mut self.popup };
             probe.deactivate(&mut cx);
         }
 
         self.active = next;
         let next_owns_style = self.active_owns_style();
         if prev_owned_style && !next_owns_style {
+            // Defer deactivate camera jumps until the catalog style's projection
+            // replaces the outgoing showcase's custom projection (e.g. planar).
+            for effect in deactivate_effects {
+                if let LabEffect::Camera(update) = effect {
+                    if self.active.is_none() {
+                        self.pending_camera = Some(update);
+                    }
+                } else {
+                    effects.push(effect);
+                }
+            }
             effects.push(LabEffect::RestoreCatalogStyle);
+        } else {
+            effects.extend(deactivate_effects);
         }
 
         if let Some(idx) = self.active
@@ -853,6 +876,9 @@ impl Lab {
     /// Must be called whenever a style finishes loading (`MapEvent::StyleLoaded`).
     pub fn on_style_loaded(&mut self, map: &Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
+        if let Some(update) = self.pending_camera.take() {
+            effects.push(LabEffect::Camera(update));
+        }
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
         {

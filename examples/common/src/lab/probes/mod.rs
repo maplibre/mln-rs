@@ -93,27 +93,37 @@ mod tests {
 
         let plan = floor_plan::FloorPlanProbe::default();
         Style::from_json(style_reg, &plan.build_style_json()).expect("floor-plan style parses");
+
+        let true_width = true_width::TrueWidthProbe::default();
+        Style::from_json(style_reg, &true_width.build_style_json()).expect("true-width style parses");
+
+        let street_names = street_names::StreetNamesProbe::default();
+        Style::from_json(style_reg, &street_names.build_style_json()).expect("street-names style parses");
     }
 
     #[test]
     fn runtime_overlay_layers_validate_against_lab_registry() {
         let reg = registry();
         let style_reg = reg.style();
-        let base_doc = format!(
-            r#"{{"version":8,"sources":{{"lab-true-width-streets":{}}},"layers":[]}}"#,
-            true_width::TrueWidthProbe::source_json()
-        );
-        let mut style = Style::from_json(style_reg, &base_doc).expect("base style with sources");
+        let base_doc = r#"{
+            "version": 8,
+            "sources": {
+                "lab-transit-hubs": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } },
+                "lab-transit-ferries": { "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }
+            },
+            "layers": []
+        }"#;
+        let mut style = Style::from_json(style_reg, base_doc).expect("base style with sources");
 
         // `your-location`: verifies real `puck-*` paint properties parse cleanly.
         let puck = your_location::YourLocationProbe::default();
         style.add_layer_json(&puck.puck_layer_json(), None).expect("location puck layer parses");
 
-        // `true-width`: verifies `org.maplibre.camera-scale` pure camera expressions parse cleanly.
-        let true_width = true_width::TrueWidthProbe::default();
-        for layer in true_width.corridor_layer_jsons() {
-            style.add_layer_json(&layer, None).expect("true-width corridor layer parses");
-        }
+        // `transit`: verifies real `ngon-corners` / `ngon-rotate` paint properties parse cleanly.
+        style.add_layer_json(&transit::TransitProbe::hubs_layer_json(), None).expect("transit hubs ngon layer parses");
+        style
+            .add_layer_json(&transit::TransitProbe::ferries_layer_json(), None)
+            .expect("transit ferries ngon layer parses");
     }
 
     #[test]

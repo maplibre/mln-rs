@@ -26,7 +26,7 @@ impl EarthOrbitProbe {
         let bg = if day { "#0b192c" } else { "#04070d" };
         serde_json::json!({
             "version": 8,
-            "name": "Earth from orbit",
+            "name": "NASA GIBS",
             "projection": { "type": EPSG_4326_NAME },
             "sources": {
                 "gibs": {
@@ -59,7 +59,7 @@ impl EarthOrbitProbe {
     pub(crate) fn build_polar_style() -> String {
         serde_json::json!({
             "version": 8,
-            "name": "Arctic from orbit",
+            "name": "NASA GIBS · Arctic",
             "projection": { "type": EPSG_3413_NAME },
             "sources": {
                 "blue-marble": {

@@ -157,6 +157,7 @@ impl EarthquakesProbe {
             "source": SOURCE_ID,
             "layout": {
                 "text-field": ["get", "mag_label"],
+                "text-font": ["Noto Sans Bold"],
                 "text-size": 10.5,
                 "text-allow-overlap": true
             },

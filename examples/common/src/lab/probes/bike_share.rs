@@ -219,6 +219,7 @@ impl BikeShareProbe {
             "source": SOURCE_ID,
             "layout": {
                 "text-field": ["to-string", metric],
+                "text-font": ["Noto Sans Bold"],
                 "text-size": 11,
                 "text-allow-overlap": true
             },

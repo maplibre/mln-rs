@@ -327,6 +327,40 @@ impl TransitProbe {
         serde_json::json!({ "type": "FeatureCollection", "features": features }).to_string()
     }
 
+    pub(crate) fn hubs_layer_json() -> String {
+        serde_json::json!({
+            "id": HUBS_LAYER,
+            "type": LAYER_TYPE,
+            "source": HUBS_SOURCE,
+            "paint": {
+                "ngon-corners": ["get", "sides"],
+                "ngon-radius": 10.5,
+                "ngon-rotate": ["get", "rotation"],
+                "ngon-color": ["get", "color"],
+                "ngon-stroke-width": 2.0,
+                "ngon-stroke-color": "#ffffff"
+            }
+        })
+        .to_string()
+    }
+
+    pub(crate) fn ferries_layer_json() -> String {
+        serde_json::json!({
+            "id": FERRIES_LAYER,
+            "type": LAYER_TYPE,
+            "source": FERRIES_SOURCE,
+            "paint": {
+                "ngon-corners": 3,
+                "ngon-radius": 11.5,
+                "ngon-rotate": ["get", "heading"],
+                "ngon-color": "#0F5C99",
+                "ngon-stroke-width": 2.2,
+                "ngon-stroke-color": "#ffffff"
+            }
+        })
+        .to_string()
+    }
+
     fn attach(&self, cx: &ProbeCx<'_>) {
         cx.remove_layer(FERRIES_LAYER);
         cx.remove_layer(HUB_LABELS_LAYER);
@@ -362,38 +396,8 @@ impl TransitProbe {
         })
         .to_string();
         cx.add_layer_json(&routes, None);
-
-        let hubs = serde_json::json!({
-            "id": HUBS_LAYER,
-            "type": LAYER_TYPE,
-            "source": HUBS_SOURCE,
-            "paint": {
-                "ngon-sides": ["get", "sides"],
-                "ngon-radius": 10.0,
-                "ngon-rotation": ["get", "rotation"],
-                "ngon-color": ["get", "color"],
-                "ngon-stroke-width": 2.0,
-                "ngon-stroke-color": "#ffffff"
-            }
-        })
-        .to_string();
-        cx.add_layer_json(&hubs, None);
-
-        let ferries = serde_json::json!({
-            "id": FERRIES_LAYER,
-            "type": LAYER_TYPE,
-            "source": FERRIES_SOURCE,
-            "paint": {
-                "ngon-sides": 3,
-                "ngon-radius": 11.5,
-                "ngon-rotation": ["get", "heading"],
-                "ngon-color": "#0F5C99",
-                "ngon-stroke-width": 2.2,
-                "ngon-stroke-color": "#ffffff"
-            }
-        })
-        .to_string();
-        cx.add_layer_json(&ferries, None);
+        cx.add_layer_json(&Self::hubs_layer_json(), None);
+        cx.add_layer_json(&Self::ferries_layer_json(), None);
 
         let labels = serde_json::json!({
             "id": HUB_LABELS_LAYER,
@@ -401,6 +405,7 @@ impl TransitProbe {
             "source": HUBS_SOURCE,
             "layout": {
                 "text-field": ["get", "name"],
+                "text-font": ["Noto Sans Regular"],
                 "text-size": 11,
                 "text-offset": [0, 1.4],
                 "text-anchor": "top",

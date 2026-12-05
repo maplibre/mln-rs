@@ -171,7 +171,9 @@ impl Palette {
         let hover = if dark { Color32::from_white_alpha(18) } else { Color32::from_black_alpha(14) };
         let shadow = if dark { Color32::from_black_alpha(90) } else { Color32::from_black_alpha(28) };
         Self {
-            paper: c32(p.paper),
+            // egui has no backdrop blur, so translucent paper lets sharp map
+            // labels bleed through panel text; keep desktop surfaces opaque.
+            paper: c32(p.paper.with_alpha(255)),
             well: c32(p.well),
             surface: c32(p.surface),
             ink: c32(p.ink),
