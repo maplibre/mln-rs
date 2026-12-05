@@ -1,0 +1,114 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 20],
+  "zoom": 1,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "front-pts": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [0, 20] }
+          }
+        ]
+      }
+    },
+    "side-pts": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [45, 30] }
+          }
+        ]
+      }
+    },
+    "far-pts": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 3,
+            "properties": {},
+            "geometry": { "type": "Point", "coordinates": [180, 0] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#101828"
+      }
+    },
+    {
+      "id": "front",
+      "type": "org.maplibre.particles",
+      "source": "front-pts",
+      "paint": {
+        "particle-space": "ground",
+        "particle-density": 80,
+        "particle-emit-radius": 24,
+        "particle-speed": [10, 20],
+        "particle-spread": [60, 0],
+        "particle-blur": 0.65,
+        "particle-size": [8, 14],
+        "particle-color": "#ffd166",
+        "particle-additive": [0.5, 0.2],
+        "particle-time": 1.2
+      }
+    },
+    {
+      "id": "side",
+      "type": "org.maplibre.particles",
+      "source": "side-pts",
+      "paint": {
+        "particle-space": "world",
+        "particle-scale": 100,
+        "particle-density": 80,
+        "particle-speed": [6000, 11000],
+        "particle-direction": [0, 90],
+        "particle-spread": [30, 0],
+        "particle-blur": 0.9,
+        "particle-size": [2500, 4200],
+        "particle-color": "#38bdf8",
+        "particle-additive": [0.8, 0.3],
+        "particle-time": 1.2
+      }
+    },
+    {
+      "id": "far-hidden",
+      "type": "org.maplibre.particles",
+      "source": "far-pts",
+      "paint": {
+        "particle-space": "ground",
+        "particle-density": 100,
+        "particle-size": [20, 20],
+        "particle-color": "#ff0000",
+        "particle-time": 1.2
+      }
+    }
+  ]
+}

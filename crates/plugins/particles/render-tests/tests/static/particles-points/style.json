@@ -1,0 +1,100 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 14,
+  "pitch": 35,
+  "sources": {
+    "pois": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": { "class": "culture", "rank": 1 },
+            "geometry": { "type": "Point", "coordinates": [-0.003, 0.002] }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": { "class": "cafe", "rank": 5 },
+            "geometry": { "type": "Point", "coordinates": [0.0, 0.0] }
+          },
+          {
+            "type": "Feature",
+            "id": 3,
+            "properties": { "class": "shop", "rank": 10 },
+            "geometry": { "type": "Point", "coordinates": [0.003, -0.002] }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#111827"
+      }
+    },
+    {
+      "id": "poi-particles",
+      "type": "org.maplibre.particles",
+      "source": "pois",
+      "paint": {
+        "particle-density": [
+          "match",
+          ["get", "class"],
+          "culture",
+          24,
+          "cafe",
+          16,
+          10
+        ],
+        "particle-color": [
+          "match",
+          ["get", "class"],
+          "culture",
+          "#c084fc",
+          "cafe",
+          "#fb7185",
+          "#fbbf24"
+        ],
+        "particle-blur": [
+          "match",
+          ["get", "class"],
+          "culture",
+          0.9,
+          "cafe",
+          0.45,
+          0.0
+        ],
+        "particle-size": [
+          "match",
+          ["get", "class"],
+          "culture",
+          ["literal", [14, 22]],
+          "cafe",
+          ["literal", [10, 16]],
+          ["literal", [8, 13]]
+        ],
+        "particle-lifetime": [1.0, 1.8],
+        "particle-speed": [8, 20],
+        "particle-direction": [0, 90],
+        "particle-spread": [60, 0],
+        "particle-gravity": 8,
+        "particle-wander": [4, 0.8],
+        "particle-additive": [0.4, 0.2],
+        "particle-time": 1.5
+      }
+    }
+  ]
+}
