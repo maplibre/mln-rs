@@ -340,7 +340,7 @@ pub(crate) fn encode_style_image_info(
     let fields = [
         runtime::value::encode(py, value.width)?,
         runtime::value::encode(py, value.height)?,
-        runtime::value::encode_bytes(py, &value.pixels)?,
+        runtime::value::encode_bytes(py, value.pixels)?,
         runtime::value::encode_list(py, value.stretch_x, encode_image_stretch)?,
         runtime::value::encode_list(py, value.stretch_y, encode_image_stretch)?,
         runtime::value::encode_optional(py, value.content, encode_image_content)?,

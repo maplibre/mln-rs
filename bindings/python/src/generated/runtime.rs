@@ -574,7 +574,7 @@ pub(crate) fn encode_resource_request_info(
             runtime::value::encode,
         )?,
         runtime::value::encode_optional(py, value.prior_etag, runtime::value::encode)?,
-        runtime::value::encode_bytes(py, &value.prior_data)?,
+        runtime::value::encode_bytes(py, value.prior_data)?,
     ];
     resource_request_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }

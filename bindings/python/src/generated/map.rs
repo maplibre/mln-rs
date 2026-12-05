@@ -188,7 +188,7 @@ pub(crate) fn encode_offline_region_info(
     let fields = [
         crate::generated::runtime::encode_offline_region_id(py, value.id)?,
         encode_offline_region_definition(py, value.definition)?,
-        runtime::value::encode_bytes(py, &value.metadata)?,
+        runtime::value::encode_bytes(py, value.metadata)?,
     ];
     offline_region_info_class(py)?.call1(PyTuple::new(py, fields)?)
 }

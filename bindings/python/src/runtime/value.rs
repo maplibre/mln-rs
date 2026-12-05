@@ -148,8 +148,8 @@ pub(crate) fn bytes(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<Vec<u8
 
 /// Bytes as `bytes`.
 #[expect(clippy::unnecessary_wraps, reason = "an encoding fails as any other value's can")]
-pub(crate) fn encode_bytes<'py>(py: Python<'py>, value: &[u8]) -> PyResult<Bound<'py, PyAny>> {
-    Ok(PyBytes::new(py, value).into_any())
+pub(crate) fn encode_bytes(py: Python<'_>, value: impl AsRef<[u8]>) -> PyResult<Bound<'_, PyAny>> {
+    Ok(PyBytes::new(py, value.as_ref()).into_any())
 }
 
 /// A Python value as JSON text, through `json.dumps`, which rejects what JSON

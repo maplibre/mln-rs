@@ -1203,7 +1203,7 @@ impl Generator<'_, '_> {
         match ty {
             TypeRef::Prim(_) | TypeRef::String => quote!(runtime::value::encode(py, #value)),
             TypeRef::Json => quote!(runtime::value::encode_json(py, &#value)),
-            TypeRef::Bytes => quote!(runtime::value::encode_bytes(py, &#value)),
+            TypeRef::Bytes => quote!(runtime::value::encode_bytes(py, #value)),
             TypeRef::List(item) => {
                 let item = closure(&["py", "item"], &self.encode(item, &quote!(item)));
                 quote!(runtime::value::encode_list(py, #value, #item))
