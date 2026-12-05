@@ -40,7 +40,7 @@ const KNOWN_GPU_DEVICE_OPTION_FIELDS: mln_gpu_device_option_fields = MLN_GPU_DEV
 
 /// A host's `mln_queue_lock_callback`, with its user data.
 struct CQueueLockCallback {
-    callback: unsafe extern "C" fn(*mut c_void, bool) -> mln_status,
+    callback: unsafe extern "C" fn(*mut c_void, bool),
     registration: Option<Arc<Registration>>,
 }
 

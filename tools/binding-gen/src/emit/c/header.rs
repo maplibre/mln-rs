@@ -388,7 +388,7 @@ impl<'a> Header<'a> {
                 let _ = writeln!(self.body, "typedef {};\n", inner.declare(name));
                 self.rust.push(RustItem::Alias { name: name.to_owned(), ty: inner });
             }
-            TypeKind::Callback { params, returns, synchronous, .. } => {
+            TypeKind::Callback { params, returns, synchronous, method_doc, .. } => {
                 let out = c_abi::callback_out(self.model, def)?;
                 if let Some(out) = out.as_ref().filter(|out| out.name == "out_response") {
                     self.response(def, &out.name)?;
@@ -441,26 +441,26 @@ impl<'a> Header<'a> {
                 let mut params = c_abi::callback_params(self.model, params)?;
                 params.extend(out.clone());
                 let mut doc = def.doc.clone();
-                let returns = if *synchronous {
-                    let failure = match (&out, returns) {
+                // What the trait's method says of its parameters and result.
+                let mut paragraphs: Vec<String> =
+                    [&method_doc.summary, &method_doc.body].into_iter().filter(|text| !text.is_empty()).cloned().collect();
+                if *synchronous {
+                    paragraphs.push(match (&out, returns) {
                         (Some(out), Some(returns)) => format!(
                             "On a status other than MLN_STATUS_OK, the library ignores `{}`: {}.",
                             out.name,
                             default_answer(returns)
                         ),
                         _ => "The library waits for the callback to return.".to_owned(),
-                    };
-                    doc.body = if doc.body.is_empty() { failure } else { format!("{}\n\n{failure}", doc.body) };
-                    "mln_status".to_owned()
-                } else {
-                    "void".to_owned()
-                };
+                    });
+                }
+                for paragraph in paragraphs {
+                    doc.body = if doc.body.is_empty() { paragraph } else { format!("{}\n\n{paragraph}", doc.body) };
+                }
+                let status = c_abi::callback_returns_status(def);
+                let returns = if status { "mln_status" } else { "void" };
                 self.doc_with(&doc, &[], &[], &lifetimes, "");
-                self.rust.push(RustItem::Callback {
-                    name: name.to_owned(),
-                    params: params.clone(),
-                    status: *synchronous,
-                });
+                self.rust.push(RustItem::Callback { name: name.to_owned(), params: params.clone(), status });
                 let params = self.declare_all(&params);
                 let declaration = call_like(&format!("typedef {returns} (*{name})"), &params, ";");
                 let _ = writeln!(self.body, "{declaration}\n");

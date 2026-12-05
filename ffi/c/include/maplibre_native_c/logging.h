@@ -63,6 +63,9 @@ typedef enum mln_log_event : uint32_t {
 /**
  * Receives a log message.
  *
+ * A message: its severity, event, code, or none when the event has none, and
+ * text.
+ *
  * Threads:
  * Runs on the thread that logged the message, or on a background thread for the
  * severities that mln_log_set_async_severity_mask() selects. The callback can't

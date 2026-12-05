@@ -2897,6 +2897,8 @@ pub struct mln_plugin_tile_response {
  Answer `request` with mln_tile_request_deliver(), now or later, from any
  thread. A request dropped without an answer fails its tile load.
 
+ A fetch of the tile that `info` describes.
+
  Lifetimes:
  What `info` points to stays valid until the callback returns.
 

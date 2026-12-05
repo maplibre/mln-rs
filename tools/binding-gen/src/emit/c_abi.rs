@@ -489,6 +489,13 @@ pub(crate) fn callback_out(model: &Model<'_>, def: &TypeDef) -> Result<Option<Me
     Ok(Some(Member::new("out_result", CType::pointer(value(model, returns, Place::Field)?, true))))
 }
 
+/// Whether callback `def` returns an `mln_status`: a synchronous one that
+/// has a result, which the library ignores on a failure. Any other returns
+/// nothing, as the library has nothing to do with its status.
+pub(crate) fn callback_returns_status(def: &TypeDef) -> bool {
+    matches!(def.kind, TypeKind::Callback { synchronous: true, returns: Some(_), .. })
+}
+
 /// The C name of the answer that synchronous callback `def` fills, when its
 /// result is a list: `mln_<callback>_response`, an opaque struct that only
 /// the library makes, whose pointer names the call that it answers.

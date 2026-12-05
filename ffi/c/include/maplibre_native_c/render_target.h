@@ -283,13 +283,15 @@ typedef uint32_t mln_open_gl_context_provider_flags;
  * mln_render_session_release() or mln_render_session_dispose() can wait for a
  * session's work, which takes the lock.
  *
+ * Takes the lock when `locked` is true, and gives it back when it is false.
+ *
  * The library waits for the callback to return.
  *
  * Threads:
  * Runs on a library thread or one of yours that waits for it, and can't call
  * the library.
  */
-typedef mln_status (*mln_queue_lock_callback)(void* user_data, bool locked);
+typedef void (*mln_queue_lock_callback)(void* user_data, bool locked);
 
 /**
  * Your lock on a Vulkan queue that you and the render sessions of a GPU device

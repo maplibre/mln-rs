@@ -184,10 +184,9 @@ static void vulkan_set_target_rejects_malformed_replacements(void) {
 
 static void lock_release(void* user_data) { (void)user_data; }
 
-static mln_status lock_nothing(void* user_data, bool locked) {
+static void lock_nothing(void* user_data, bool locked) {
   (void)user_data;
   (void)locked;
-  return MLN_STATUS_OK;
 }
 
 // mln_gpu_device_wrap_vulkan() checks its descriptor, options and queue lock

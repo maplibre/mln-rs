@@ -361,12 +361,12 @@ static void host_queue_lock_give(host_queue_lock* lock) {
   atomic_fetch_add(&lock->serving, 1);
 }
 
-static mln_status session_sets_queue_lock(void* user_data, bool locked) {
+static void session_sets_queue_lock(void* user_data, bool locked) {
   host_queue_lock* lock = user_data;
   if (!locked) {
     atomic_fetch_add(&lock->unlocks, 1);
     host_queue_lock_give(lock);
-    return MLN_STATUS_OK;
+    return;
   }
   host_queue_lock_take(lock);
   if (atomic_fetch_add(&lock->locks, 1) == 0) {
@@ -375,7 +375,6 @@ static mln_status session_sets_queue_lock(void* user_data, bool locked) {
       mln_network_set_status(mln_network_get_status(), NULL)
     );
   }
-  return MLN_STATUS_OK;
 }
 
 static void queue_lock_released(void* user_data) {

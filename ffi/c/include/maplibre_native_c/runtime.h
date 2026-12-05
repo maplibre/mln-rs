@@ -374,6 +374,8 @@ typedef struct mln_runtime_event_list {
 /**
  * Receives a runtime's events, in the order that they happened.
  *
+ * A batch of events, oldest first.
+ *
  * Threads:
  * Runs on the runtime's thread unless its registration names a delivery queue.
  *
@@ -612,6 +614,8 @@ typedef struct mln_resource_route {
  * library with mln_resource_request_pass_through(). Either can come now or
  * later, from any thread. A request dropped without an answer fails.
  *
+ * A request, as `info` describes it.
+ *
  * Lifetimes:
  * What `info` points to stays valid until the callback returns.
  *
@@ -691,6 +695,9 @@ MLN_API mln_status mln_resource_transform_callback_response_set(
 
 /**
  * Rewrites the URL of a network request before the library sends it.
+ *
+ * A request's kind and URL; the result is the URL to load instead, or none to
+ * keep it.
  *
  * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
  * answer is the result's default.
@@ -775,6 +782,9 @@ MLN_API mln_status mln_http_header_transform_callback_response_push(
 
 /**
  * Sets the headers of an HTTP request before the library sends it.
+ *
+ * A request's kind and URL, after any resource transform; the result is the
+ * headers to add.
  *
  * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
  * answer has no items.

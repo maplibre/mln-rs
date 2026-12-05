@@ -90,13 +90,11 @@ unsafe extern "C" fn mln_wake_callback(user_data: *mut ::core::ffi::c_void) {
 unsafe extern "C" fn mln_queue_lock_callback(
     user_data: *mut ::core::ffi::c_void,
     locked: bool,
-) -> mln_status {
-    dispatch(
-            "mln_queue_lock_callback",
-            &[JsValue::from(user_data as usize), JsValue::from(locked)],
-        )
-        .as_f64()
-        .unwrap_or(0.0) as mln_status
+) {
+    let _ = dispatch(
+        "mln_queue_lock_callback",
+        &[JsValue::from(user_data as usize), JsValue::from(locked)],
+    );
 }
 /// `mln_log_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_log_callback(

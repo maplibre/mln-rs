@@ -102,6 +102,8 @@ typedef struct mln_runtime_options {
 /**
  * Decides whether a request may go to the network.
  *
+ * A request's URL; the result is whether the request may go.
+ *
  * On a status other than MLN_STATUS_OK, the library ignores `out_result`: the
  * answer is false.
  *
@@ -131,6 +133,8 @@ typedef struct mln_request_handler {
 /**
  * Picks a tile's priority, which only a host that can run its code on a library
  * thread gives.
+ *
+ * A tile's URL; the result is its priority.
  *
  * On a status other than MLN_STATUS_OK, the library ignores `out_result`: the
  * answer is zero.
@@ -221,6 +225,8 @@ MLN_API mln_status mln_header_source_response_push(
 /**
  * Adds headers to a request before it goes out.
  *
+ * A request's URL; the result is the headers to add.
+ *
  * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
  * answer has no items.
  *
@@ -270,6 +276,8 @@ MLN_API mln_status mln_url_rewriter_response_set(
 
 /**
  * Rewrites a request's URL before it goes out.
+ *
+ * A request's URL; the result is the URL to load instead, or none to keep it.
  *
  * On a status other than MLN_STATUS_OK, the library ignores `out_response`: the
  * answer is the result's default.

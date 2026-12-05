@@ -2940,6 +2940,7 @@ impl<'a> Generator<'a> {
             }
             _ => (quote!(), quote!()),
         };
+        let returns_status = c_abi::callback_returns_status(def);
         let check = if returns.is_some() {
             let ok = self.c("MLN_STATUS_OK");
             let comment = self.comment(if gives {
@@ -2955,15 +2956,18 @@ impl<'a> Generator<'a> {
                 }
             }
         } else {
+            // A call that doesn't run once the process is exiting does
+            // nothing.
             quote!(let _ = status;)
         };
+        let returned = if returns_status { quote!(-> #status) } else { quote!() };
         let safety =
             self.comment("SAFETY: the host's callback, with its user data, and arguments that live until it returns.");
         let doc = doc_attrs(&format!("A host's `{}`, with its user data.", def.c.name));
         Ok(quote! {
             #doc
             struct #ident {
-                callback: unsafe extern "C" fn(#(#fn_params),*) -> #status,
+                callback: unsafe extern "C" fn(#(#fn_params),*) #returned,
                 #registration_field,
             }
 

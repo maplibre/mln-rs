@@ -979,10 +979,9 @@ static void parent_first_disposal_retires_a_native_render_attachment(void) {
 
 static void lock_released(void* user_data) { (void)user_data; }
 
-static mln_status lock_nothing(void* user_data, bool locked) {
+static void lock_nothing(void* user_data, bool locked) {
   (void)user_data;
   (void)locked;
-  return MLN_STATUS_OK;
 }
 
 // Only a Vulkan device takes a queue lock, because only the Vulkan driver

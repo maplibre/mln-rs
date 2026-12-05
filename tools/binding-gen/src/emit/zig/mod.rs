@@ -1281,8 +1281,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
         let mut c_params = c_abi::callback_params(self.model, params)?;
         let out = c_abi::callback_out(self.model, def)?;
         c_params.extend(out.clone());
-        // A synchronous callback returns its status, and writes its result.
-        let c_returns = if synchronous { "c.mln_status".to_owned() } else { "void".to_owned() };
+        // A synchronous callback with a result returns its status, and
+        // writes its result.
+        let returns_status = c_abi::callback_returns_status(def);
+        let c_returns = if returns_status { "c.mln_status".to_owned() } else { "void".to_owned() };
         let returns_zig = match returns {
             Some(ty) => self.zig_type(ty)?,
             None => "void".to_owned(),
@@ -1399,7 +1401,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             (Some(ty), Some(out)) => {
                 format!("{}.* = {};\n        return c.MLN_STATUS_OK;", names::ident(&out.name), self.to_c(ty, &call)?)
             }
-            _ if synchronous => format!("{call};\n        return c.MLN_STATUS_OK;"),
+            _ if returns_status => format!("{call};\n        return c.MLN_STATUS_OK;"),
             _ => format!("{call};"),
         };
         let _ = write!(

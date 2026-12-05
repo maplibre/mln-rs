@@ -39,18 +39,17 @@ static void probe_queue_lock_give(probe_queue_lock* lock) {
 #endif
 }
 
-static mln_status session_sets_queue_lock(void* user_data, bool locked) {
+static void session_sets_queue_lock(void* user_data, bool locked) {
   probe_queue_lock* lock = user_data;
   if (!locked) {
     probe_queue_lock_give(lock);
-    return MLN_STATUS_OK;
+    return;
   }
   probe_queue_lock_take(lock);
   if (lock->closed) {
     (void)fprintf(stderr, "a session took the queue lock after abandon\n");
     _Exit(1);
   }
-  return MLN_STATUS_OK;
 }
 
 static void session_releases_queue_lock(void* user_data) {

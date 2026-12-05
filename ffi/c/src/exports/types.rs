@@ -1619,7 +1619,7 @@ pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider
 pub type mln_open_gl_context_provider_flags = u32;
 pub const KNOWN_OPEN_GL_CONTEXT_PROVIDER_FLAGS: mln_open_gl_context_provider_flags = 7;
 pub type mln_queue_lock_callback = Option<
-    unsafe extern "C" fn(user_data: *mut c_void, locked: bool) -> mln_status,
+    unsafe extern "C" fn(user_data: *mut c_void, locked: bool),
 >;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
