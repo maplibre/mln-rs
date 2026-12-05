@@ -1,7 +1,9 @@
 // The TurboModule's installation (install.h).
 
+#include <cstdint>
 #include <functional>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 
 #include "install.h"
@@ -38,28 +40,56 @@ class Host final : public napi::Host {
   std::shared_ptr<facebook::react::CallInvoker> invoker_;
 };
 
+/// An environment that a module instance installed, in its runtime.
+struct Installed {
+  jsi::Runtime* runtime;
+  std::unique_ptr<napi::Env> env;
+};
+
 std::mutex mutex;
-/// The environment of the app's runtime, while it's live.
-std::unique_ptr<napi::Env> environment;
+/// The environment of each module instance, by its owner key, while its
+/// runtime is live. A reload makes a new instance in a new runtime, whose
+/// installation may come before the old instance's cleanup.
+std::unordered_map<std::uintptr_t, Installed> environments;
 
 }  // namespace
 
 void install(
   jsi::Runtime& runtime,
-  const std::shared_ptr<facebook::react::CallInvoker>& invoker
+  const std::shared_ptr<facebook::react::CallInvoker>& invoker,
+  std::uintptr_t owner
 ) {
-  std::scoped_lock lock(mutex);
   auto env =
     std::make_unique<napi::Env>(runtime, std::make_shared<Host>(invoker));
   runtime.global().setProperty(runtime, "__mlnNative", env->load());
-  environment = std::move(env);
+  Installed previous{nullptr, nullptr};
+  {
+    std::scoped_lock lock(mutex);
+    auto& slot = environments[owner];
+    previous = std::move(slot);
+    slot = Installed{&runtime, std::move(env)};
+  }
+  if (previous.env) {
+    // An instance that installs again ends its earlier environment. Only
+    // one in this runtime may call into it: another runtime's may be gone,
+    // or busy on its own thread.
+    previous.env->teardown(previous.runtime == &runtime);
+  }
 }
 
-void cleanup() {
-  std::scoped_lock lock(mutex);
-  if (environment) {
-    environment->teardown();
-    environment.reset();
+void cleanup(std::uintptr_t owner) {
+  std::unique_ptr<napi::Env> env;
+  {
+    std::scoped_lock lock(mutex);
+    auto installed = environments.find(owner);
+    if (installed == environments.end()) {
+      return;
+    }
+    env = std::move(installed->second.env);
+    environments.erase(installed);
+  }
+  if (env) {
+    env->teardown();
   }
 }
 

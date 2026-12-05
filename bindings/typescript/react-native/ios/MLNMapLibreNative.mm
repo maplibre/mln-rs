@@ -21,6 +21,12 @@ using namespace facebook;
 
 RCT_EXPORT_MODULE(MapLibreNative)
 
+// The key of this instance's environment: a reload's new instance installs
+// its own, possibly before this one is invalidated.
+- (std::uintptr_t)owner {
+  return reinterpret_cast<std::uintptr_t>((__bridge void*)self);
+}
+
 // React Native invalidates a module on its method queue: the JavaScript
 // thread's runs it before React Native destroys the runtime.
 - (dispatch_queue_t)methodQueue {
@@ -36,11 +42,11 @@ RCT_EXPORT_MODULE(MapLibreNative)
   installJSIBindingsWithRuntime:(jsi::Runtime&)runtime
                     callInvoker:
                       (const std::shared_ptr<react::CallInvoker>&)callInvoker {
-  mln::react_native::install(runtime, callInvoker);
+  mln::react_native::install(runtime, callInvoker, [self owner]);
 }
 
 - (void)invalidate {
-  mln::react_native::cleanup();
+  mln::react_native::cleanup([self owner]);
 }
 
 @end

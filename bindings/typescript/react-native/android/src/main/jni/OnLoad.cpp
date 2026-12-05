@@ -1,5 +1,6 @@
 // The TurboModule's JNI half on Android (MapLibreNativeModule.kt).
 
+#include <cstdint>
 #include <memory>
 
 #include <ReactCommon/BindingsInstallerHolder.h>
@@ -18,14 +19,18 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_maplibre_mlnjs_MapLibreNativeModule_nativeBindingsInstaller(
-  JNIEnv*, jclass
+  JNIEnv*, jclass, jlong owner
 ) {
   try {
     return BindingsInstallerHolder::newObjectCxxArgs(
-             [](
+             [owner](
                jsi::Runtime& runtime,
                const std::shared_ptr<CallInvoker>& invoker
-             ) { mln::react_native::install(runtime, invoker); }
+             ) {
+               mln::react_native::install(
+                 runtime, invoker, static_cast<std::uintptr_t>(owner)
+               );
+             }
     ).release();
   } catch (...) {
     jni::translatePendingCppExceptionToJavaException();
@@ -34,9 +39,11 @@ Java_org_maplibre_mlnjs_MapLibreNativeModule_nativeBindingsInstaller(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_maplibre_mlnjs_MapLibreNativeModule_nativeCleanup(JNIEnv*, jclass) {
+Java_org_maplibre_mlnjs_MapLibreNativeModule_nativeCleanup(
+  JNIEnv*, jclass, jlong owner
+) {
   try {
-    mln::react_native::cleanup();
+    mln::react_native::cleanup(static_cast<std::uintptr_t>(owner));
   } catch (...) {
     jni::translatePendingCppExceptionToJavaException();
   }
