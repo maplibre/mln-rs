@@ -32,8 +32,9 @@ struct StyleCatalog: Sendable {
     case malformed(String)
   }
 
-  /// The catalog in the app's bundle. The styles that add terrain to
-  /// another style, which only the Rust apps draw, are left out.
+  /// The catalog in the app's bundle. The styles that only the Rust apps
+  /// draw are left out: those that add terrain to another style, and those in
+  /// a projection that a plugin of theirs registers, such as EPSG:3413.
   static func bundled() throws -> StyleCatalog {
     guard let url = Bundle.main.url(forResource: "styles", withExtension: "json") else {
       throw LoadError.missing
@@ -45,12 +46,25 @@ struct StyleCatalog: Sendable {
     guard let root = try JSONSerialization.jsonObject(with: json) as? [String: Any],
       let entries = root["styles"] as? [[String: Any]]
     else { throw LoadError.malformed("no list of styles") }
-    styles = try entries.filter { $0["terrain"] == nil }.map(MapStyle.init(entry:))
+    styles = try entries.filter(Self.drawable).map(MapStyle.init(entry:))
     let defaultID = root["default"] as? String
     guard let defaultStyle = styles.first(where: { $0.id == defaultID }) ?? styles.first else {
       throw LoadError.malformed("no styles")
     }
     self.defaultStyle = defaultStyle
+  }
+}
+
+extension StyleCatalog {
+  /// The style specification's projections, which every map draws.
+  private static let specProjections: Set<String> = ["mercator", "globe", "vertical-perspective"]
+
+  private static func drawable(_ entry: [String: Any]) -> Bool {
+    guard entry["terrain"] == nil else { return false }
+    let style = entry["json"] as? [String: Any]
+    let projection = style?["projection"] as? [String: Any]
+    guard let type = projection?["type"] as? String else { return true }
+    return specProjections.contains(type)
   }
 }
 
