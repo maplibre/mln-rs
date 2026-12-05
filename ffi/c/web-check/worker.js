@@ -1098,8 +1098,8 @@ async function showPluginSourceAndLayer() {
   const registry = view().getBigUint64(outHandle, true);
   wasm.mln_registry_builder_release(builder);
 
-  const runtimeOpts = alloc(32, 8);
-  view().setUint32(runtimeOpts + 0, 32, true);
+  const runtimeOpts = alloc(40, 8);
+  view().setUint32(runtimeOpts + 0, 40, true);
   view().setBigUint64(runtimeOpts + 24, registry, true);
   view().setBigUint64(outHandle, 0n, true);
   check(
@@ -1533,8 +1533,8 @@ async function showWebGlLend() {
   const registry = view().getBigUint64(outHandle, true);
   wasm.mln_registry_builder_release(builder);
 
-  const runtimeOpts = alloc(32, 8);
-  view().setUint32(runtimeOpts + 0, 32, true);
+  const runtimeOpts = alloc(40, 8);
+  view().setUint32(runtimeOpts + 0, 40, true);
   view().setBigUint64(runtimeOpts + 24, registry, true);
   view().setBigUint64(outHandle, 0n, true);
   check(
