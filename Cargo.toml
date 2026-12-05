@@ -10,6 +10,7 @@ members = [
   "crates/backends/*",
   "crates/plugin-sdk",
   "crates/plugins/*",
+  "bindings/gobject",
   "bindings/kotlin/android",
   "bindings/python",
   "bindings/typescript",

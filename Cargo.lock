@@ -3267,6 +3267,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-gobject"
+version = "0.0.23"
+dependencies = [
+ "gio",
+ "glib",
+ "mln-rs-engine",
+ "mln-rs-ffi-runtime",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "mln-rs-image-diff"
 version = "0.0.23"
 dependencies = [
