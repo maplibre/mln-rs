@@ -414,6 +414,12 @@ typedef struct mln_runtime_options {
    * `org.maplibre.location-puck`).
    */
   mln_registry registry;
+  /**
+   * The `User-Agent` header of the runtime's HTTP requests outside the
+   * browser, when a header transform doesn't set its own. Empty uses the
+   * library's default.
+   */
+  mln_buffer_view user_agent;
 } mln_runtime_options;
 
 /** Statistics about the frames that a map renders. */
@@ -670,12 +676,13 @@ typedef struct mln_resource_route {
 /**
  * An HTTP header.
  *
- * `name` can't be a header that the library or the platform manages:
+ * `Accept` and `User-Agent` replace the defaults the library sends for the
+ * request. `name` can't be a header that the library or the platform manages:
  * `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
  * `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
- * `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`,
- * or `User-Agent`. Header names ignore letter case, and a later header of a
- * name replaces an earlier one. The library drops a header with a name it
+ * `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, or
+ * `Upgrade`. Header names ignore letter case, and a later header of a name
+ * replaces an earlier one. The library drops a header with a name it
  * manages, a name that isn't an HTTP field name, or a value with control
  * characters other than tabs.
  */
@@ -1012,7 +1019,8 @@ typedef struct mln_resource_provider {
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when the cache database file that `options`
- *   names can't be opened or created.
+ *   names can't be opened or created, or when `options->user_agent` isn't a
+ *   valid HTTP `User-Agent` header value.
  * - MLN_STATUS_UNSUPPORTED in a browser for a cache path: the browser caches
  *   the runtime's requests.
  */

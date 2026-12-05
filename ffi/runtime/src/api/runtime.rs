@@ -215,6 +215,10 @@ pub struct RuntimeOptions {
     /// MapLibre Style Spec built-ins plus bundled layer plugins such as
     /// `org.maplibre.location-puck`).
     pub registry: Option<Registry>,
+    /// The `User-Agent` header of the runtime's HTTP requests outside the
+    /// browser, when a header transform doesn't set its own. Without one, the
+    /// library's default.
+    pub user_agent: Option<String>,
 }
 
 /// A runtime: maps, and the resource loading, cache, and offline regions that
@@ -281,7 +285,9 @@ impl Runtime {
     /// # Errors
     ///
     /// - [`ErrorKind::InvalidArgument`] when the cache database file that
-    ///   [`RuntimeOptions::cache_path`] names can't be opened or created.
+    ///   [`RuntimeOptions::cache_path`] names can't be opened or created, or
+    ///   when [`RuntimeOptions::user_agent`] isn't a valid HTTP `User-Agent`
+    ///   header value.
     /// - [`ErrorKind::Unsupported`] in a browser for a cache path: the browser
     ///   caches the runtime's requests.
     pub fn create(options: RuntimeOptions) -> Result<Self, Error> {
@@ -290,6 +296,7 @@ impl Runtime {
             asset_path: path(options.asset_path),
             cache_path: path(options.cache_path),
             network_status: Some(network::status()),
+            user_agent: options.user_agent.filter(|user_agent| !user_agent.is_empty()),
             #[cfg(target_family = "wasm")]
             fetch_preloads: None,
         };

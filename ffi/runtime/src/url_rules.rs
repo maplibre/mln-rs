@@ -412,6 +412,7 @@ mod tests {
     #[test]
     fn headers_must_be_fields_the_library_does_not_manage() {
         assert_eq!(http_header(b"X-Token", b"a b").unwrap(), ("X-Token".into(), "a b".into()));
+        assert_eq!(http_header(b"User-Agent", b"MyApp/1.0").unwrap(), ("User-Agent".into(), "MyApp/1.0".into()));
         let refused: [(&[u8], &[u8], &str); 7] = [
             (b"Bad Name", b"v", "HTTP header name is not a valid field name"),
             (b"", b"v", "HTTP header name is not a valid field name"),

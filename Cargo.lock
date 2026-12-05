@@ -3251,6 +3251,7 @@ dependencies = [
  "mln-rs-gl",
  "mln-rs-image-diff",
  "mln-rs-mtl",
+ "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",

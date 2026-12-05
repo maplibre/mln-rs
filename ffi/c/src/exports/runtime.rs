@@ -488,10 +488,15 @@ unsafe fn read_runtime_options(
     // SAFETY: the caller's contract: a member without a bit is initialized.
     let registry = unsafe { (*options).registry };
     let registry = handles::resolve_nullable::<Registry>(registry)?;
+    // SAFETY: the caller's contract: a member without a bit is initialized, and its view valid.
+    let user_agent = unsafe {
+        buffer::text((*options).user_agent, "mln_runtime_options.user_agent")
+    }?;
     Ok(RuntimeOptions {
         asset_path: (!asset_path.is_empty()).then(|| asset_path.to_owned()),
         cache_path: (!cache_path.is_empty()).then(|| cache_path.to_owned()),
         registry,
+        user_agent: (!user_agent.is_empty()).then(|| user_agent.to_owned()),
     })
 }
 

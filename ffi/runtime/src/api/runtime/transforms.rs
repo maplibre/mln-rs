@@ -91,12 +91,13 @@ pub struct ResourceTransform {
 
 /// An HTTP header.
 ///
-/// [`name`](Self::name) can't be a header that the library or the platform
-/// manages: `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
-/// `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
-/// `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`,
-/// `Upgrade`, or `User-Agent`. Header names ignore letter case, and a later
-/// header of a name replaces an earlier one. The library drops a header with
+/// `Accept` and `User-Agent` replace the defaults the library sends for the
+/// request. [`name`](Self::name) can't be a header that the library or the
+/// platform manages: `Accept-Encoding`, `Connection`, `Content-Length`,
+/// `Host`, `If-Modified-Since`, `If-None-Match`, `Keep-Alive`,
+/// `Proxy-Authorization`, `Proxy-Connection`, `Range`, `TE`, `Trailer`,
+/// `Transfer-Encoding`, or `Upgrade`. Header names ignore letter case, and a
+/// later header of a name replaces an earlier one. The library drops a header with
 /// a name it manages, a name that isn't an HTTP field name, or a value with
 /// control characters other than tabs.
 #[ffi::record]

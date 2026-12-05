@@ -1721,6 +1721,7 @@ pub const RuntimeOptions = struct {
     asset_path: ?[]const u8 = null,
     cache_path: ?[]const u8 = null,
     registry: ?Registry = null,
+    user_agent: ?[]const u8 = null,
     pub fn toC(self: RuntimeOptions) c.mln_runtime_options;
 };
 pub const Runtime = struct {

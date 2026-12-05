@@ -1003,8 +1003,11 @@ pub(crate) fn render_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 /// :param registry: A registry of layer types, source types, and expression functions. Without one,
 ///     the runtime uses the library's default registry (the MapLibre Style Spec built-ins plus
 ///     bundled layer plugins such as ``org.maplibre.location-puck``).
+/// :param user_agent: The ``User-Agent`` header of the runtime's HTTP requests outside the browser,
+///     when a header transform doesn't set its own. Without one, the library's default.
 /// :raises ~mln.errors.InvalidArgumentError: when the cache database file that :class:`cache_path
-///     <mln.runtime.Runtime>` names can't be opened or created.
+///     <mln.runtime.Runtime>` names can't be opened or created, or when :class:`user_agent
+///     <mln.runtime.Runtime>` isn't a valid HTTP ``User-Agent`` header value.
 /// :raises ~mln.errors.UnsupportedError: in a browser for a cache path: the browser caches the
 ///     runtime's requests.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "Runtime")]
@@ -1220,12 +1223,21 @@ impl PyRuntime {
     }
 
     #[new]
-    #[pyo3(signature = (*, asset_path = None, cache_path = None, registry = None))]
+    #[pyo3(
+        signature = (
+            *,
+            asset_path = None,
+            cache_path = None,
+            registry = None,
+            user_agent = None
+        )
+    )]
     fn new<'py>(
         py: Python<'py>,
         asset_path: Option<&Bound<'py, PyAny>>,
         cache_path: Option<&Bound<'py, PyAny>>,
         registry: Option<&Bound<'py, PyAny>>,
+        user_agent: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Self> {
         let asset_path = runtime::value::optional_arg(
             asset_path,
@@ -1242,10 +1254,15 @@ impl PyRuntime {
                 Name::Arg("registry"),
             ),
         )?;
+        let user_agent = runtime::value::optional_arg(
+            user_agent,
+            |value| runtime::value::text(value, Name::Arg("user_agent")),
+        )?;
         let param_options = api::runtime::RuntimeOptions {
             asset_path,
             cache_path,
             registry,
+            user_agent,
         };
         let created = runtime::call(
             py,

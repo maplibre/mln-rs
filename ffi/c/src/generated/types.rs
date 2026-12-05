@@ -436,6 +436,10 @@ pub struct mln_runtime_options {
  (the MapLibre Style Spec built-ins plus bundled layer plugins such as
  `org.maplibre.location-puck`).*/
     pub registry: mln_registry,
+    /** The `User-Agent` header of the runtime's HTTP requests outside the
+ browser, when a header transform doesn't set its own. Empty uses the
+ library's default.*/
+    pub user_agent: mln_buffer_view,
 }
 /// Statistics about the frames that a map renders.
 #[repr(C)]
@@ -659,12 +663,13 @@ pub struct mln_resource_route {
 }
 /** An HTTP header.
 
- `name` can't be a header that the library or the platform manages:
+ `Accept` and `User-Agent` replace the defaults the library sends for the
+ request. `name` can't be a header that the library or the platform manages:
  `Accept-Encoding`, `Connection`, `Content-Length`, `Host`,
  `If-Modified-Since`, `If-None-Match`, `Keep-Alive`, `Proxy-Authorization`,
- `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, `Upgrade`,
- or `User-Agent`. Header names ignore letter case, and a later header of a
- name replaces an earlier one. The library drops a header with a name it
+ `Proxy-Connection`, `Range`, `TE`, `Trailer`, `Transfer-Encoding`, or
+ `Upgrade`. Header names ignore letter case, and a later header of a name
+ replaces an earlier one. The library drops a header with a name it
  manages, a name that isn't an HTTP field name, or a value with control
  characters other than tabs.*/
 #[repr(C)]

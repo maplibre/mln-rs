@@ -5601,14 +5601,15 @@ class ResourceTransformRules:
 class HttpHeader:
     """An HTTP header.
 
-    :attr:``name` <mln.runtime.HttpHeader.name>` can't be a header that the
-    library or the platform manages: ``Accept-Encoding``, ``Connection``,
+    ``Accept`` and ``User-Agent`` replace the defaults the library sends for the
+    request. :attr:``name` <mln.runtime.HttpHeader.name>` can't be a header that
+    the library or the platform manages: ``Accept-Encoding``, ``Connection``,
     ``Content-Length``, ``Host``, ``If-Modified-Since``, ``If-None-Match``,
     ``Keep-Alive``, ``Proxy-Authorization``, ``Proxy-Connection``, ``Range``,
-    ``TE``, ``Trailer``, ``Transfer-Encoding``, ``Upgrade``, or ``User-Agent``.
-    Header names ignore letter case, and a later header of a name replaces an
-    earlier one. The library drops a header with a name it manages, a name that
-    isn't an HTTP field name, or a value with control characters other than tabs.
+    ``TE``, ``Trailer``, ``Transfer-Encoding``, or ``Upgrade``. Header names
+    ignore letter case, and a later header of a name replaces an earlier one. The
+    library drops a header with a name it manages, a name that isn't an HTTP field
+    name, or a value with control characters other than tabs.
     """
 
     name: str
@@ -5902,6 +5903,7 @@ class Runtime:
         asset_path: str | None = None,
         cache_path: str | None = None,
         registry: Registry | None = None,
+        user_agent: str | None = None,
     ) -> None:
         """Creates a runtime.
 
@@ -5918,9 +5920,13 @@ class Runtime:
             functions. Without one, the runtime uses the library's default
             registry (the MapLibre Style Spec built-ins plus bundled layer plugins
             such as ``org.maplibre.location-puck``).
+        :param user_agent: The ``User-Agent`` header of the runtime's HTTP
+            requests outside the browser, when a header transform doesn't set its
+            own. Without one, the library's default.
         :raises ~mln.errors.InvalidArgumentError: when the cache database file
             that :class:`cache_path <mln.runtime.Runtime>` names can't be opened
-            or created.
+            or created, or when :class:`user_agent <mln.runtime.Runtime>` isn't a
+            valid HTTP ``User-Agent`` header value.
         :raises ~mln.errors.UnsupportedError: in a browser for a cache path: the
             browser caches the runtime's requests.
         """
