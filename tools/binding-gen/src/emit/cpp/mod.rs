@@ -1695,7 +1695,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let Ok(wrapper) = self.function(function) else { continue };
             after.extend(wrapper.defaulted.iter().cloned());
             declaration.push('\n');
-            declaration.push_str(&indent(&wrapper.doc, 2));
+            declaration.push_str(&wrapper.doc);
             declaration.push_str(&member_declaration(&wrapper));
             definitions.push('\n');
             definitions.push_str(&member_definition(&name, &wrapper));
@@ -1727,7 +1727,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let value = self.decode(result, &format!("{}()", function.c))?;
             let extra = Extra { platforms: function.platforms.as_deref(), c: Some(&function.c), ..Extra::default() };
             return Ok(Wrapper {
-                doc: self.docs.comment(&function.doc, &extra, 0),
+                doc: self.docs.comment(&function.doc, &extra, member_indent(function)),
                 attributes: "[[nodiscard]] ".to_owned(),
                 returns,
                 name,
@@ -2039,7 +2039,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
             platforms: function.platforms.as_deref(),
             c: Some(&function.c),
         };
-        let doc = self.docs.comment(&function.doc, &extra, 0);
+        let doc = self.docs.comment(&function.doc, &extra, member_indent(function));
         let c_function = &function.c;
         let mut body = Vec::new();
         let uses_arena = statements.iter().chain(&args).any(|text| mentions(text, "arena"));
@@ -2125,6 +2125,13 @@ fn mentions(text: &str, word: &str) -> bool {
         let after = text[at + word.len()..].chars().next().is_none_or(|c| !ident(c));
         before && after
     })
+}
+
+/// The indent of `function`'s declaration, to which its doc comment wraps
+/// so that clang-format keeps the lines as they are: a method's in its
+/// class, a free function's at the namespace's.
+fn member_indent(function: &Function) -> usize {
+    if function.owner.is_some() { 2 } else { 0 }
 }
 
 /// `text` with each nonempty line indented by `by` spaces.

@@ -527,7 +527,7 @@ class Runtime {
   ///
   /// Completion errors:
   /// - `Errc::unsupported` when the runtime has no
-  /// `RuntimeOptions::cache_path`.
+  ///   `RuntimeOptions::cache_path`.
   ///
   /// C: `mln_runtime_run_cache_database_operation`
   void run_cache_database_operation(
@@ -1410,8 +1410,7 @@ class Frame {
   ///
   /// Errors:
   /// - `Errc::invalid_argument` when `times` is 0, which leaves the frame to
-  /// give
-  ///   back again.
+  ///   give back again.
   ///
   /// The call ends the object once it succeeds, and leaves it to call again
   /// after a failure.
