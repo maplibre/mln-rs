@@ -696,7 +696,7 @@ fn error_param() -> CParam {
 /// The receiver of a function of `id`.
 fn self_param(id: &str, constant: bool) -> CParam {
     let ty = if constant { format!("const {} *", names::type_name(id)) } else { format!("{} *", names::type_name(id)) };
-    CParam::new(ty, "self", &[], format!("a {}", docs::noun(id)))
+    CParam::new(ty, "self", &[], crate::emit::text::a_noun(id))
 }
 
 /// The functions of a type: a record's constructor and getters, a union's
@@ -850,7 +850,7 @@ fn getter(plan: &Plan<'_>, out: &mut String, def: &TypeDef, field: &Field) -> Re
             &symbol,
             Some(self_param(&def.id, true)),
             &[out_param],
-            Some(("gboolean".to_owned(), vec![], format!("whether @self has a {}", docs::noun(&field.name)))),
+            Some(("gboolean".to_owned(), vec![], format!("whether @self has {}", crate::emit::text::a_noun(&field.name)))),
             &body,
         );
         return Ok(());
@@ -883,7 +883,7 @@ fn copy_free(out: &mut String, def: &TypeDef) {
     prototype(
         out,
         &format!("{symbol}_free"),
-        Some(CParam::new(format!("{name} *"), "self", &[], format!("a {noun}"))),
+        Some(CParam::new(format!("{name} *"), "self", &[], a(&noun))),
         &[],
         None,
         &[format!("Frees {}.", a(&noun))],
@@ -983,8 +983,7 @@ pub(crate) fn tuple_list_code(fields: &[Field]) -> String {
 
 /// `noun` with its indefinite article.
 fn a(noun: &str) -> String {
-    let article = if noun.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-    format!("{article} {noun}")
+    format!("{} {noun}", crate::emit::text::article(noun))
 }
 
 /// The C parameters of a function's inputs, in their order: each value's,

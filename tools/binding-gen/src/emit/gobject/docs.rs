@@ -14,7 +14,7 @@ use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, TypeKind};
 
 use super::names::{self, CONSTANT_PREFIX, NAMESPACE};
 use super::plan::{GFunction, Plan, Returns, Shape};
-use crate::emit::text::{platform_list, reflow, words};
+use crate::emit::text::{platform_list, reflow};
 
 /// The longest line of the header, which its comments wrap within.
 const WIDTH: usize = 80;
@@ -277,7 +277,7 @@ pub(crate) fn stream(plan: &Plan<'_>, function: &GFunction<'_>) -> Vec<String> {
 
 /// The text of a value that names `id`'s type in prose, such as "runtime".
 pub(crate) fn noun(id: &str) -> String {
-    words(id)
+    crate::emit::text::noun(id)
 }
 
 /// `text` as a block comment can hold it: a code span that would open or

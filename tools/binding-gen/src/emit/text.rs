@@ -99,6 +99,69 @@ pub(crate) fn words(id: &str) -> String {
     id.replace('_', " ")
 }
 
+/// The names that prose spells as one word, by the words of an id.
+const COMPOUNDS: &[(&[&str], &str)] = &[
+    (&["open", "gl"], "OpenGL"),
+    (&["io", "surface"], "IOSurface"),
+    (&["geo", "json"], "GeoJSON"),
+    (&["web", "gl"], "WebGL"),
+    (&["web", "gpu"], "WebGPU"),
+    (&["dma", "buf"], "DMA-BUF"),
+    (&["lat", "lng"], "LatLng"),
+    (&["android"], "Android"),
+    (&["metal"], "Metal"),
+    (&["ohos"], "OpenHarmony"),
+    (&["vulkan"], "Vulkan"),
+    (&["wayland"], "Wayland"),
+    (&["win32"], "Win32"),
+    (&["xlib"], "Xlib"),
+    (&["crs"], "CRS"),
+    (&["fd"], "FD"),
+    (&["wgl"], "WGL"),
+];
+
+/// Prose that names type `id`, with its initialisms and names spelled as
+/// prose spells them: `gpu_device` is `GPU device`, and
+/// `open_gl_texture_frame` is `OpenGL texture frame`.
+pub(crate) fn noun(id: &str) -> String {
+    let words: Vec<&str> = id.split('_').filter(|word| !word.is_empty()).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < words.len() {
+        if let Some((parts, name)) = COMPOUNDS.iter().find(|(parts, _)| words[index..].starts_with(parts)) {
+            out.push((*name).to_owned());
+            index += parts.len();
+            continue;
+        }
+        let word = words[index];
+        out.push(if is_initialism(word) { word.to_ascii_uppercase() } else { word.to_owned() });
+        index += 1;
+    }
+    out.join(" ")
+}
+
+/// [`noun`] after its indefinite article: `an EGL context descriptor`, `a
+/// URL`.
+pub(crate) fn a_noun(id: &str) -> String {
+    let noun = noun(id);
+    format!("{} {noun}", article(&noun))
+}
+
+/// The indefinite article of `noun`, by the sound it starts with: an
+/// initialism by its first letter's name.
+pub(crate) fn article(noun: &str) -> &'static str {
+    let word = noun.split(' ').next().unwrap_or_default();
+    let initialism = word.len() > 1 && word.chars().take(2).all(|letter| letter.is_ascii_uppercase());
+    let vowel = if initialism {
+        word.starts_with(['A', 'E', 'F', 'H', 'I', 'L', 'M', 'N', 'O', 'R', 'S', 'X'])
+    } else {
+        let lower = word.to_ascii_lowercase();
+        lower.starts_with(['a', 'e', 'i', 'o'])
+            || (lower.starts_with('u') && !["uni", "use", "usa", "uti"].iter().any(|start| lower.starts_with(start)))
+    };
+    if vowel { "an" } else { "a" }
+}
+
 /// `items` as prose: `a`, `a and b`, `a, b and c`.
 pub(crate) fn join_and(items: &[impl AsRef<str>]) -> String {
     let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
@@ -200,6 +263,25 @@ mod tests {
                 vec!["A `code span` in", "`one piece`."],
             ]
         );
+    }
+
+    #[test]
+    fn nouns_spell_initialisms_and_take_their_article() {
+        let cases = [
+            ("acquired_frame", "an acquired frame"),
+            ("gpu_device", "a GPU device"),
+            ("egl_context_descriptor", "an EGL context descriptor"),
+            ("open_gl_texture_frame", "an OpenGL texture frame"),
+            ("io_surface_frame", "an IOSurface frame"),
+            ("wgl_context", "a WGL context"),
+            ("url_rewriter", "a URL rewriter"),
+            ("http_header", "an HTTP header"),
+            ("unit_bezier", "a unit bezier"),
+            ("runtime", "a runtime"),
+        ];
+        for (id, expected) in cases {
+            assert_eq!(a_noun(id), expected, "{id}");
+        }
     }
 
     #[test]

@@ -909,9 +909,9 @@ void maplibre_runtime_info_free(MapLibreRuntimeInfo* self);
  * maplibre_region_get_id:
  * @self: a region
  *
- * Reads the id of a region.
+ * Reads the ID of a region.
  *
- * Returns: the id
+ * Returns: the ID
  */
 gint64 maplibre_region_get_id(const MapLibreRegion* self);
 
@@ -1746,7 +1746,7 @@ guint64* maplibre_runtime_measure_regions(
 /**
  * maplibre_runtime_request:
  * @self: a runtime
- * @url: the url
+ * @url: the URL
  * @error: return location for a #GError, or %NULL
  *
  * Makes a request of `url`, which the runtime's `url_rewriter` rewrites, its
@@ -2130,9 +2130,9 @@ gboolean maplibre_request_question_block(
  * maplibre_request_info_get_url:
  * @self: a request info
  *
- * Reads the url of a request info.
+ * Reads the URL of a request info.
  *
- * Returns: (transfer none): the url
+ * Returns: (transfer none): the URL
  */
 const gchar* maplibre_request_info_get_url(const MapLibreRequestInfo* self);
 
@@ -2377,9 +2377,9 @@ guint32 maplibre_host_work_get_service_count(
 
 /**
  * maplibre_lat_lng_copy:
- * @self: a lat lng
+ * @self: a LatLng
  *
- * Copies a lat lng.
+ * Copies a LatLng.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -2387,9 +2387,9 @@ MapLibreLatLng* maplibre_lat_lng_copy(const MapLibreLatLng* self);
 
 /**
  * maplibre_lat_lng_free:
- * @self: a lat lng
+ * @self: a LatLng
  *
- * Frees a lat lng.
+ * Frees a LatLng.
  */
 void maplibre_lat_lng_free(MapLibreLatLng* self);
 
@@ -2444,7 +2444,7 @@ gboolean maplibre_source_state_get_zoom(
  *
  * Why the source failed, or none.
  *
- * Returns: whether @self has a error
+ * Returns: whether @self has an error
  */
 gboolean maplibre_source_state_get_error(
   const MapLibreSourceState* self, MapLibreError* error_
@@ -2757,7 +2757,7 @@ gboolean maplibre_map_get_zoom(
 /**
  * maplibre_map_get_source_state:
  * @self: a map
- * @id: the id
+ * @id: the ID
  * @error: return location for a #GError, or %NULL
  *
  * Reads a source's state, or none when the map has no such source.

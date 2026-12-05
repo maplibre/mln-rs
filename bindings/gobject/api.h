@@ -2288,7 +2288,7 @@ GType maplibre_screen_point_get_type(void);
 
 /**
  * MapLibreGesturePointerDown:
- * @id: the id
+ * @id: the ID
  * @kind: the kind
  * @position: the position
  * @drag_action: the drag action
@@ -2313,7 +2313,7 @@ GType maplibre_gesture_pointer_down_get_type(void);
 
 /**
  * MapLibreGesturePointer:
- * @id: the id
+ * @id: the ID
  * @position: Unused for [ctor@MapLibre.GestureInput.new_pointer_cancel].
  *
  * A pointer moved, went up, or was taken away.
@@ -2330,7 +2330,7 @@ GType maplibre_gesture_pointer_get_type(void);
 
 /**
  * MapLibreGestureDragDecision:
- * @id: the id
+ * @id: the ID
  * @drag_action: the drag action
  *
  * The host's decision for a pointer pressed with
@@ -2392,7 +2392,7 @@ GType maplibre_gesture_notch_event_get_type(void);
 
 /**
  * MapLibreGestureDragPending:
- * @id: the id
+ * @id: the ID
  * @origin: Where the pointer went down.
  * @position: Where the pointer was when it crossed its slop.
  *
@@ -9126,7 +9126,7 @@ MapLibreGestureResult* maplibre_gesture_recognizer_tick(
 
 /**
  * maplibre_gpu_device_create:
- * @options: (nullable): the gpu device options, or %NULL for their defaults
+ * @options: (nullable): the GPU device options, or %NULL for their defaults
  * @error: return location for a #GError, or %NULL
  *
  * Creates a GPU device that the library owns, for render sessions to share.
@@ -9157,7 +9157,7 @@ MapLibreGestureResult* maplibre_gesture_recognizer_tick(
  *   LUID.
  * - %MAPLIBRE_ERROR_FAILED when the platform can't create the device.
  *
- * Returns: (transfer full): a new gpu device
+ * Returns: (transfer full): a new GPU device
  */
 MapLibreGpuDevice* maplibre_gpu_device_create(
   MapLibreGpuDeviceOptions* options, GError** error
@@ -9166,7 +9166,7 @@ MapLibreGpuDevice* maplibre_gpu_device_create(
 /**
  * maplibre_gpu_device_wrap_vulkan:
  * @descriptor: the descriptor
- * @options: (nullable): the vulkan device options, or %NULL for their
+ * @options: (nullable): the Vulkan device options, or %NULL for their
  *   defaults
  * @error: return location for a #GError, or %NULL
  *
@@ -9200,7 +9200,7 @@ MapLibreGpuDevice* maplibre_gpu_device_create(
  *   %MAPLIBRE_RENDER_BACKEND_VULKAN.
  * - %MAPLIBRE_ERROR_FAILED when the library can't load the device's functions.
  *
- * Returns: (transfer full): a new gpu device
+ * Returns: (transfer full): a new GPU device
  */
 MapLibreGpuDevice* maplibre_gpu_device_wrap_vulkan(
   const MapLibreVulkanDeviceDescriptor* descriptor,
@@ -9226,7 +9226,7 @@ MapLibreGpuDevice* maplibre_gpu_device_wrap_vulkan(
  *   [type_func@MapLibre.RenderTarget.supported_render_backends] lacks
  *   %MAPLIBRE_RENDER_BACKEND_METAL.
  *
- * Returns: (transfer full): a new gpu device
+ * Returns: (transfer full): a new GPU device
  */
 MapLibreGpuDevice* maplibre_gpu_device_wrap_metal(
   const MapLibreMetalDeviceDescriptor* descriptor, GError** error
@@ -9256,7 +9256,7 @@ MapLibreGpuDevice* maplibre_gpu_device_wrap_metal(
  * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the device or the command queue isn't
  *   of its interface.
  *
- * Returns: (transfer full): a new gpu device
+ * Returns: (transfer full): a new GPU device
  */
 MapLibreGpuDevice* maplibre_gpu_device_wrap_d3d12(
   const MapLibreD3d12DeviceDescriptor* descriptor, GError** error
@@ -9289,7 +9289,7 @@ MapLibreGpuDevice* maplibre_gpu_device_wrap_d3d12(
  *   `WebGL2RenderingContext`.
  * - %MAPLIBRE_ERROR_FAILED when the platform rejects the context.
  *
- * Returns: (transfer full): a new gpu device
+ * Returns: (transfer full): a new GPU device
  */
 MapLibreGpuDevice* maplibre_gpu_device_wrap_open_gl(
   const MapLibreOpenGlContextDescriptor* descriptor, GError** error
@@ -9297,7 +9297,7 @@ MapLibreGpuDevice* maplibre_gpu_device_wrap_open_gl(
 
 /**
  * maplibre_gpu_device_get_capabilities:
- * @self: a gpu device
+ * @self: a GPU device
  * @error: return location for a #GError, or %NULL
  *
  * Reads what the device can do.
@@ -9314,7 +9314,7 @@ MapLibreGpuDeviceCapabilities* maplibre_gpu_device_get_capabilities(
 
 /**
  * maplibre_gpu_device_get_vulkan_context:
- * @self: a gpu device
+ * @self: a GPU device
  * @error: return location for a #GError, or %NULL
  *
  * Gets the Vulkan instance, device, and graphics queue of a Vulkan device.
@@ -9340,7 +9340,7 @@ MapLibreVulkanDeviceDescriptor* maplibre_gpu_device_get_vulkan_context(
 
 /**
  * maplibre_gpu_device_get_d3d12_context:
- * @self: a gpu device
+ * @self: a GPU device
  * @error: return location for a #GError, or %NULL
  *
  * Gets the D3D12 device and direct command queue of a D3D12 device.
@@ -9365,18 +9365,18 @@ MapLibreD3d12DeviceDescriptor* maplibre_gpu_device_get_d3d12_context(
 /**
  * maplibre_gpu_device_options_new:
  *
- * Creates gpu device options at their defaults, which its properties change.
+ * Creates GPU device options at their defaults, which its properties change.
  *
- * Returns: (transfer full): new gpu device options
+ * Returns: (transfer full): new GPU device options
  */
 MapLibreGpuDeviceOptions* maplibre_gpu_device_options_new(void);
 
 /**
  * maplibre_vulkan_device_options_new:
  *
- * Creates vulkan device options at their defaults, which its properties change.
+ * Creates Vulkan device options at their defaults, which its properties change.
  *
- * Returns: (transfer full): new vulkan device options
+ * Returns: (transfer full): new Vulkan device options
  */
 MapLibreVulkanDeviceOptions* maplibre_vulkan_device_options_new(void);
 
@@ -9396,9 +9396,9 @@ MapLibreVulkanDeviceOptions* maplibre_vulkan_device_options_new(void);
  *   look it up from the instance.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a vulkan device descriptor.
+ * Creates a Vulkan device descriptor.
  *
- * Returns: (transfer full): a new vulkan device descriptor
+ * Returns: (transfer full): a new Vulkan device descriptor
  */
 MapLibreVulkanDeviceDescriptor* maplibre_vulkan_device_descriptor_new(
   gpointer instance, gpointer physical_device, gpointer device,
@@ -9408,9 +9408,9 @@ MapLibreVulkanDeviceDescriptor* maplibre_vulkan_device_descriptor_new(
 
 /**
  * maplibre_vulkan_device_descriptor_get_instance:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the instance of a vulkan device descriptor.
+ * Reads the instance of a Vulkan device descriptor.
  *
  * A `VkInstance`.
  *
@@ -9422,9 +9422,9 @@ gpointer maplibre_vulkan_device_descriptor_get_instance(
 
 /**
  * maplibre_vulkan_device_descriptor_get_physical_device:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the physical device of a vulkan device descriptor.
+ * Reads the physical device of a Vulkan device descriptor.
  *
  * A `VkPhysicalDevice`.
  *
@@ -9436,9 +9436,9 @@ gpointer maplibre_vulkan_device_descriptor_get_physical_device(
 
 /**
  * maplibre_vulkan_device_descriptor_get_device:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the device of a vulkan device descriptor.
+ * Reads the device of a Vulkan device descriptor.
  *
  * A `VkDevice`.
  *
@@ -9450,9 +9450,9 @@ gpointer maplibre_vulkan_device_descriptor_get_device(
 
 /**
  * maplibre_vulkan_device_descriptor_get_graphics_queue:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the graphics queue of a vulkan device descriptor.
+ * Reads the graphics queue of a Vulkan device descriptor.
  *
  * A `VkQueue` from
  * [method@MapLibre.VulkanDeviceDescriptor.get_graphics_queue_family_index] that
@@ -9467,9 +9467,9 @@ gpointer maplibre_vulkan_device_descriptor_get_graphics_queue(
 
 /**
  * maplibre_vulkan_device_descriptor_get_graphics_queue_family_index:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the graphics queue family index of a vulkan device descriptor.
+ * Reads the graphics queue family index of a Vulkan device descriptor.
  *
  * Returns: the graphics queue family index
  */
@@ -9479,9 +9479,9 @@ guint32 maplibre_vulkan_device_descriptor_get_graphics_queue_family_index(
 
 /**
  * maplibre_vulkan_device_descriptor_get_get_instance_proc_addr:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the get instance proc addr of a vulkan device descriptor.
+ * Reads the get instance proc addr of a Vulkan device descriptor.
  *
  * Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
  *
@@ -9493,9 +9493,9 @@ gpointer maplibre_vulkan_device_descriptor_get_get_instance_proc_addr(
 
 /**
  * maplibre_vulkan_device_descriptor_get_get_device_proc_addr:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Reads the get device proc addr of a vulkan device descriptor.
+ * Reads the get device proc addr of a Vulkan device descriptor.
  *
  * Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
  *
@@ -9507,9 +9507,9 @@ gpointer maplibre_vulkan_device_descriptor_get_get_device_proc_addr(
 
 /**
  * maplibre_vulkan_device_descriptor_copy:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Copies a vulkan device descriptor.
+ * Copies a Vulkan device descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -9519,9 +9519,9 @@ MapLibreVulkanDeviceDescriptor* maplibre_vulkan_device_descriptor_copy(
 
 /**
  * maplibre_vulkan_device_descriptor_free:
- * @self: a vulkan device descriptor
+ * @self: a Vulkan device descriptor
  *
- * Frees a vulkan device descriptor.
+ * Frees a Vulkan device descriptor.
  */
 void maplibre_vulkan_device_descriptor_free(
   MapLibreVulkanDeviceDescriptor* self
@@ -9535,9 +9535,9 @@ void maplibre_vulkan_device_descriptor_free(
  *   %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a metal device descriptor.
+ * Creates a Metal device descriptor.
  *
- * Returns: (transfer full): a new metal device descriptor
+ * Returns: (transfer full): a new Metal device descriptor
  */
 MapLibreMetalDeviceDescriptor* maplibre_metal_device_descriptor_new(
   gpointer device, gpointer command_queue, GError** error
@@ -9545,9 +9545,9 @@ MapLibreMetalDeviceDescriptor* maplibre_metal_device_descriptor_new(
 
 /**
  * maplibre_metal_device_descriptor_get_device:
- * @self: a metal device descriptor
+ * @self: a Metal device descriptor
  *
- * Reads the device of a metal device descriptor.
+ * Reads the device of a Metal device descriptor.
  *
  * Your `MTLDevice`.
  *
@@ -9559,9 +9559,9 @@ gpointer maplibre_metal_device_descriptor_get_device(
 
 /**
  * maplibre_metal_device_descriptor_get_command_queue:
- * @self: a metal device descriptor
+ * @self: a Metal device descriptor
  *
- * Reads the command queue of a metal device descriptor.
+ * Reads the command queue of a Metal device descriptor.
  *
  * Your `MTLCommandQueue` on `device`, or none for a queue of the library's.
  * With your queue, borrowed rings can use %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
@@ -9574,9 +9574,9 @@ gpointer maplibre_metal_device_descriptor_get_command_queue(
 
 /**
  * maplibre_metal_device_descriptor_copy:
- * @self: a metal device descriptor
+ * @self: a Metal device descriptor
  *
- * Copies a metal device descriptor.
+ * Copies a Metal device descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -9586,9 +9586,9 @@ MapLibreMetalDeviceDescriptor* maplibre_metal_device_descriptor_copy(
 
 /**
  * maplibre_metal_device_descriptor_free:
- * @self: a metal device descriptor
+ * @self: a Metal device descriptor
  *
- * Frees a metal device descriptor.
+ * Frees a Metal device descriptor.
  */
 void maplibre_metal_device_descriptor_free(MapLibreMetalDeviceDescriptor* self);
 
@@ -9601,9 +9601,9 @@ void maplibre_metal_device_descriptor_free(MapLibreMetalDeviceDescriptor* self);
  *   %MAPLIBRE_GPU_SYNC_KIND_QUEUE_ORDER.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a d3d12 device descriptor.
+ * Creates a D3D12 device descriptor.
  *
- * Returns: (transfer full): a new d3d12 device descriptor
+ * Returns: (transfer full): a new D3D12 device descriptor
  */
 MapLibreD3d12DeviceDescriptor* maplibre_d3d12_device_descriptor_new(
   gpointer device, gpointer command_queue, GError** error
@@ -9611,9 +9611,9 @@ MapLibreD3d12DeviceDescriptor* maplibre_d3d12_device_descriptor_new(
 
 /**
  * maplibre_d3d12_device_descriptor_get_device:
- * @self: a d3d12 device descriptor
+ * @self: a D3D12 device descriptor
  *
- * Reads the device of a d3d12 device descriptor.
+ * Reads the device of a D3D12 device descriptor.
  *
  * Your `ID3D12Device`.
  *
@@ -9625,9 +9625,9 @@ gpointer maplibre_d3d12_device_descriptor_get_device(
 
 /**
  * maplibre_d3d12_device_descriptor_get_command_queue:
- * @self: a d3d12 device descriptor
+ * @self: a D3D12 device descriptor
  *
- * Reads the command queue of a d3d12 device descriptor.
+ * Reads the command queue of a D3D12 device descriptor.
  *
  * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
  * which sessions on the device submit to. Submit your reads of a borrowed
@@ -9641,9 +9641,9 @@ gpointer maplibre_d3d12_device_descriptor_get_command_queue(
 
 /**
  * maplibre_d3d12_device_descriptor_copy:
- * @self: a d3d12 device descriptor
+ * @self: a D3D12 device descriptor
  *
- * Copies a d3d12 device descriptor.
+ * Copies a D3D12 device descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -9653,17 +9653,17 @@ MapLibreD3d12DeviceDescriptor* maplibre_d3d12_device_descriptor_copy(
 
 /**
  * maplibre_d3d12_device_descriptor_free:
- * @self: a d3d12 device descriptor
+ * @self: a D3D12 device descriptor
  *
- * Frees a d3d12 device descriptor.
+ * Frees a D3D12 device descriptor.
  */
 void maplibre_d3d12_device_descriptor_free(MapLibreD3d12DeviceDescriptor* self);
 
 /**
  * maplibre_gpu_device_capabilities_get_backend:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the backend of a gpu device capabilities.
+ * Reads the backend of a GPU device capabilities.
  *
  * Returns: the backend
  */
@@ -9673,9 +9673,9 @@ MapLibreRenderBackend maplibre_gpu_device_capabilities_get_backend(
 
 /**
  * maplibre_gpu_device_capabilities_get_target_kinds:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the target kinds of a gpu device capabilities.
+ * Reads the target kinds of a GPU device capabilities.
  *
  * The kinds of render target that sessions on the device render to.
  *
@@ -9687,9 +9687,9 @@ MapLibreRenderTargetKinds maplibre_gpu_device_capabilities_get_target_kinds(
 
 /**
  * maplibre_gpu_device_capabilities_get_export_kinds:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the export kinds of a gpu device capabilities.
+ * Reads the export kinds of a GPU device capabilities.
  *
  * The ways that the device can share the textures of an exported ring. A kind
  * is here only once the device has exported a texture of it, so a driver that
@@ -9703,9 +9703,9 @@ MapLibreGpuExportKinds maplibre_gpu_device_capabilities_get_export_kinds(
 
 /**
  * maplibre_gpu_device_capabilities_get_sync_kinds:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the sync kinds of a gpu device capabilities.
+ * Reads the sync kinds of a GPU device capabilities.
  *
  * The kinds of GPU sync that the device can signal and wait on.
  *
@@ -9717,9 +9717,9 @@ MapLibreGpuSyncKinds maplibre_gpu_device_capabilities_get_sync_kinds(
 
 /**
  * maplibre_gpu_device_capabilities_get_depth_stencil_formats:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the depth stencil formats of a gpu device capabilities.
+ * Reads the depth stencil formats of a GPU device capabilities.
  *
  * The formats of the depth textures that a borrowed ring takes.
  *
@@ -9732,9 +9732,9 @@ maplibre_gpu_device_capabilities_get_depth_stencil_formats(
 
 /**
  * maplibre_gpu_device_capabilities_get_depth_export_kinds:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Reads the depth export kinds of a gpu device capabilities.
+ * Reads the depth export kinds of a GPU device capabilities.
  *
  * The kinds of [method@MapLibre.GpuDeviceCapabilities.get_export_kinds] whose
  * rings also share each frame's depth texture, when the session keeps it. An
@@ -9749,9 +9749,9 @@ MapLibreGpuExportKinds maplibre_gpu_device_capabilities_get_depth_export_kinds(
 
 /**
  * maplibre_gpu_device_capabilities_copy:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Copies a gpu device capabilities.
+ * Copies a GPU device capabilities.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -9761,9 +9761,9 @@ MapLibreGpuDeviceCapabilities* maplibre_gpu_device_capabilities_copy(
 
 /**
  * maplibre_gpu_device_capabilities_free:
- * @self: a gpu device capabilities
+ * @self: a GPU device capabilities
  *
- * Frees a gpu device capabilities.
+ * Frees a GPU device capabilities.
  */
 void maplibre_gpu_device_capabilities_free(MapLibreGpuDeviceCapabilities* self);
 
@@ -9863,14 +9863,14 @@ maplibre_offline_tile_pyramid_region_definition_new(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_style_url:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
- * Reads the style url of an offline tile pyramid region definition.
+ * Reads the style URL of an offline tile pyramid region definition.
  *
  * The style whose resources the region holds. Maps use the region when they
  * load the same style URL.
  *
- * Returns: (transfer none): the style url
+ * Returns: (transfer none): the style URL
  */
 const gchar* maplibre_offline_tile_pyramid_region_definition_get_style_url(
   const MapLibreOfflineTilePyramidRegionDefinition* self
@@ -9878,7 +9878,7 @@ const gchar* maplibre_offline_tile_pyramid_region_definition_get_style_url(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_bounds:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Reads the bounds of an offline tile pyramid region definition.
  *
@@ -9891,7 +9891,7 @@ maplibre_offline_tile_pyramid_region_definition_get_bounds(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_min_zoom:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Reads the min zoom of an offline tile pyramid region definition.
  *
@@ -9903,7 +9903,7 @@ gdouble maplibre_offline_tile_pyramid_region_definition_get_min_zoom(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_max_zoom:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Reads the max zoom of an offline tile pyramid region definition.
  *
@@ -9917,7 +9917,7 @@ gdouble maplibre_offline_tile_pyramid_region_definition_get_max_zoom(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_pixel_ratio:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Reads the pixel ratio of an offline tile pyramid region definition.
  *
@@ -9931,7 +9931,7 @@ gfloat maplibre_offline_tile_pyramid_region_definition_get_pixel_ratio(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_get_include_ideographs:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Reads the include ideographs of an offline tile pyramid region definition.
  *
@@ -9945,7 +9945,7 @@ gboolean maplibre_offline_tile_pyramid_region_definition_get_include_ideographs(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_copy:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Copies an offline tile pyramid region definition.
  *
@@ -9958,7 +9958,7 @@ maplibre_offline_tile_pyramid_region_definition_copy(
 
 /**
  * maplibre_offline_tile_pyramid_region_definition_free:
- * @self: a offline tile pyramid region definition
+ * @self: an offline tile pyramid region definition
  *
  * Frees an offline tile pyramid region definition.
  */
@@ -9968,7 +9968,7 @@ void maplibre_offline_tile_pyramid_region_definition_free(
 
 /**
  * maplibre_offline_geometry_region_definition_new:
- * @style_url: the style url
+ * @style_url: the style URL
  * @geometry: A GeoJSON geometry with at least one coordinate.
  * @min_zoom: the min zoom
  * @max_zoom: the max zoom
@@ -9989,11 +9989,11 @@ maplibre_offline_geometry_region_definition_new(
 
 /**
  * maplibre_offline_geometry_region_definition_get_style_url:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
- * Reads the style url of an offline geometry region definition.
+ * Reads the style URL of an offline geometry region definition.
  *
- * Returns: (transfer none): the style url
+ * Returns: (transfer none): the style URL
  */
 const gchar* maplibre_offline_geometry_region_definition_get_style_url(
   const MapLibreOfflineGeometryRegionDefinition* self
@@ -10001,7 +10001,7 @@ const gchar* maplibre_offline_geometry_region_definition_get_style_url(
 
 /**
  * maplibre_offline_geometry_region_definition_get_geometry:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Reads the geometry of an offline geometry region definition.
  *
@@ -10015,7 +10015,7 @@ GVariant* maplibre_offline_geometry_region_definition_get_geometry(
 
 /**
  * maplibre_offline_geometry_region_definition_get_min_zoom:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Reads the min zoom of an offline geometry region definition.
  *
@@ -10027,7 +10027,7 @@ gdouble maplibre_offline_geometry_region_definition_get_min_zoom(
 
 /**
  * maplibre_offline_geometry_region_definition_get_max_zoom:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Reads the max zoom of an offline geometry region definition.
  *
@@ -10039,7 +10039,7 @@ gdouble maplibre_offline_geometry_region_definition_get_max_zoom(
 
 /**
  * maplibre_offline_geometry_region_definition_get_pixel_ratio:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Reads the pixel ratio of an offline geometry region definition.
  *
@@ -10051,7 +10051,7 @@ gfloat maplibre_offline_geometry_region_definition_get_pixel_ratio(
 
 /**
  * maplibre_offline_geometry_region_definition_get_include_ideographs:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Reads the include ideographs of an offline geometry region definition.
  *
@@ -10063,7 +10063,7 @@ gboolean maplibre_offline_geometry_region_definition_get_include_ideographs(
 
 /**
  * maplibre_offline_geometry_region_definition_copy:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Copies an offline geometry region definition.
  *
@@ -10076,7 +10076,7 @@ maplibre_offline_geometry_region_definition_copy(
 
 /**
  * maplibre_offline_geometry_region_definition_free:
- * @self: a offline geometry region definition
+ * @self: an offline geometry region definition
  *
  * Frees an offline geometry region definition.
  */
@@ -10116,7 +10116,7 @@ maplibre_offline_region_definition_new_geometry(
 
 /**
  * maplibre_offline_region_definition_get_kind:
- * @self: a offline region definition
+ * @self: an offline region definition
  *
  * Reads the kind of an offline region definition.
  *
@@ -10128,7 +10128,7 @@ MapLibreOfflineRegionDefinitionKind maplibre_offline_region_definition_get_kind(
 
 /**
  * maplibre_offline_region_definition_get_tile_pyramid:
- * @self: a offline region definition
+ * @self: an offline region definition
  *
  * Reads the payload of an offline region definition of the kind
  * %MAPLIBRE_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID.
@@ -10143,7 +10143,7 @@ maplibre_offline_region_definition_get_tile_pyramid(
 
 /**
  * maplibre_offline_region_definition_get_geometry:
- * @self: a offline region definition
+ * @self: an offline region definition
  *
  * Reads the payload of an offline region definition of the kind
  * %MAPLIBRE_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY.
@@ -10158,7 +10158,7 @@ maplibre_offline_region_definition_get_geometry(
 
 /**
  * maplibre_offline_region_definition_copy:
- * @self: a offline region definition
+ * @self: an offline region definition
  *
  * Copies an offline region definition.
  *
@@ -10170,7 +10170,7 @@ MapLibreOfflineRegionDefinition* maplibre_offline_region_definition_copy(
 
 /**
  * maplibre_offline_region_definition_free:
- * @self: a offline region definition
+ * @self: an offline region definition
  *
  * Frees an offline region definition.
  */
@@ -10180,11 +10180,11 @@ void maplibre_offline_region_definition_free(
 
 /**
  * maplibre_offline_region_info_get_id:
- * @self: a offline region info
+ * @self: an offline region info
  *
- * Reads the id of an offline region info.
+ * Reads the ID of an offline region info.
  *
- * Returns: the id
+ * Returns: the ID
  */
 gint64 maplibre_offline_region_info_get_id(
   const MapLibreOfflineRegionInfo* self
@@ -10192,7 +10192,7 @@ gint64 maplibre_offline_region_info_get_id(
 
 /**
  * maplibre_offline_region_info_get_definition:
- * @self: a offline region info
+ * @self: an offline region info
  *
  * Reads the definition of an offline region info.
  *
@@ -10205,7 +10205,7 @@ maplibre_offline_region_info_get_definition(
 
 /**
  * maplibre_offline_region_info_get_metadata:
- * @self: a offline region info
+ * @self: an offline region info
  *
  * Reads the metadata of an offline region info.
  *
@@ -10219,7 +10219,7 @@ GBytes* maplibre_offline_region_info_get_metadata(
 
 /**
  * maplibre_offline_region_info_copy:
- * @self: a offline region info
+ * @self: an offline region info
  *
  * Copies an offline region info.
  *
@@ -10231,7 +10231,7 @@ MapLibreOfflineRegionInfo* maplibre_offline_region_info_copy(
 
 /**
  * maplibre_offline_region_info_free:
- * @self: a offline region info
+ * @self: an offline region info
  *
  * Frees an offline region info.
  */
@@ -10239,7 +10239,7 @@ void maplibre_offline_region_info_free(MapLibreOfflineRegionInfo* self);
 
 /**
  * maplibre_offline_region_expiry_get_stale_after_unix_ms:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  * @stale_after_unix_ms: (out) (optional): where the value goes
  *
  * Reads the stale after unix ms of an offline region expiry.
@@ -10257,7 +10257,7 @@ gboolean maplibre_offline_region_expiry_get_stale_after_unix_ms(
 
 /**
  * maplibre_offline_region_expiry_get_usable_offline_until_unix_ms:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  * @usable_offline_until_unix_ms: (out) (optional): where the value goes
  *
  * Reads the usable offline until unix ms of an offline region expiry.
@@ -10275,7 +10275,7 @@ gboolean maplibre_offline_region_expiry_get_usable_offline_until_unix_ms(
 
 /**
  * maplibre_offline_region_expiry_get_stale_resource_count:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  *
  * Reads the stale resource count of an offline region expiry.
  *
@@ -10289,7 +10289,7 @@ guint64 maplibre_offline_region_expiry_get_stale_resource_count(
 
 /**
  * maplibre_offline_region_expiry_get_unusable_resource_count:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  *
  * Reads the unusable resource count of an offline region expiry.
  *
@@ -10303,7 +10303,7 @@ guint64 maplibre_offline_region_expiry_get_unusable_resource_count(
 
 /**
  * maplibre_offline_region_expiry_copy:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  *
  * Copies an offline region expiry.
  *
@@ -10315,7 +10315,7 @@ MapLibreOfflineRegionExpiry* maplibre_offline_region_expiry_copy(
 
 /**
  * maplibre_offline_region_expiry_free:
- * @self: a offline region expiry
+ * @self: an offline region expiry
  *
  * Frees an offline region expiry.
  */
@@ -10343,9 +10343,9 @@ void maplibre_logical_size_free(MapLibreLogicalSize* self);
 
 /**
  * maplibre_lat_lng_copy:
- * @self: a lat lng
+ * @self: a LatLng
  *
- * Copies a lat lng.
+ * Copies a LatLng.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -10353,9 +10353,9 @@ MapLibreLatLng* maplibre_lat_lng_copy(const MapLibreLatLng* self);
 
 /**
  * maplibre_lat_lng_free:
- * @self: a lat lng
+ * @self: a LatLng
  *
- * Frees a lat lng.
+ * Frees a LatLng.
  */
 void maplibre_lat_lng_free(MapLibreLatLng* self);
 
@@ -10419,7 +10419,7 @@ void maplibre_screen_box_free(MapLibreScreenBox* self);
 
 /**
  * maplibre_edge_insets_copy:
- * @self: a edge insets
+ * @self: an edge insets
  *
  * Copies an edge insets.
  *
@@ -10429,7 +10429,7 @@ MapLibreEdgeInsets* maplibre_edge_insets_copy(const MapLibreEdgeInsets* self);
 
 /**
  * maplibre_edge_insets_free:
- * @self: a edge insets
+ * @self: an edge insets
  *
  * Frees an edge insets.
  */
@@ -10437,9 +10437,9 @@ void maplibre_edge_insets_free(MapLibreEdgeInsets* self);
 
 /**
  * maplibre_lat_lng_bounds_copy:
- * @self: a lat lng bounds
+ * @self: a LatLng bounds
  *
- * Copies a lat lng bounds.
+ * Copies a LatLng bounds.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -10449,9 +10449,9 @@ MapLibreLatLngBounds* maplibre_lat_lng_bounds_copy(
 
 /**
  * maplibre_lat_lng_bounds_free:
- * @self: a lat lng bounds
+ * @self: a LatLng bounds
  *
- * Frees a lat lng bounds.
+ * Frees a LatLng bounds.
  */
 void maplibre_lat_lng_bounds_free(MapLibreLatLngBounds* self);
 
@@ -10531,7 +10531,7 @@ void maplibre_quaternion_free(MapLibreQuaternion* self);
  * maplibre_unit_bezier_copy:
  * @self: a unit bezier
  *
- * Copies an unit bezier.
+ * Copies a unit bezier.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -10541,7 +10541,7 @@ MapLibreUnitBezier* maplibre_unit_bezier_copy(const MapLibreUnitBezier* self);
  * maplibre_unit_bezier_free:
  * @self: a unit bezier
  *
- * Frees an unit bezier.
+ * Frees a unit bezier.
  */
 void maplibre_unit_bezier_free(MapLibreUnitBezier* self);
 
@@ -10962,7 +10962,7 @@ MapLibreMapUpdate* maplibre_map_cancel_camera_transitions_finish(
 /**
  * maplibre_map_cancel_camera_transitions_with_id_async:
  * @self: a map
- * @transition_id: the transition id
+ * @transition_id: the transition ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -11962,7 +11962,7 @@ gboolean maplibre_map_request_still_image_finish(
 /**
  * maplibre_map_set_style_url_async:
  * @self: a map
- * @url: the url
+ * @url: the URL
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12012,7 +12012,7 @@ MapLibreMapUpdate* maplibre_map_set_style_url_finish(
 /**
  * maplibre_map_set_style_json_async:
  * @self: a map
- * @json: the json
+ * @json: the JSON
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12162,8 +12162,8 @@ MapLibreMapUpdate* maplibre_map_set_events_finish(
 /**
  * maplibre_map_invalidate_source_tile_async:
  * @self: a map
- * @source_id: the source id
- * @tile_id: the tile id
+ * @source_id: the source ID
+ * @tile_id: the tile ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12209,7 +12209,7 @@ MapLibreMapUpdate* maplibre_map_invalidate_source_tile_finish(
 /**
  * maplibre_map_invalidate_source_region_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @bounds: the bounds
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -12254,7 +12254,7 @@ MapLibreMapUpdate* maplibre_map_invalidate_source_region_finish(
 /**
  * maplibre_map_clear_source_tiles_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12438,8 +12438,8 @@ GVariant* maplibre_map_get_global_state_finish(
 /**
  * maplibre_map_add_style_source_json_async:
  * @self: a map
- * @source_id: the source id
- * @source_json: the source json
+ * @source_id: the source ID
+ * @source_json: the source JSON
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12486,7 +12486,7 @@ MapLibreMapUpdate* maplibre_map_add_style_source_json_finish(
 /**
  * maplibre_map_remove_style_source_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12529,7 +12529,7 @@ MapLibreMapUpdate* maplibre_map_remove_style_source_finish(
 /**
  * maplibre_map_get_style_source_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12571,7 +12571,7 @@ MapLibreStyleSourceInfo* maplibre_map_get_style_source_finish(
 /**
  * maplibre_map_set_style_source_volatile_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @is_volatile: the is volatile
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -12650,8 +12650,8 @@ MapLibreStyleSourceInfo** maplibre_map_list_style_sources_finish(
 /**
  * maplibre_map_add_geo_json_source_async:
  * @self: a map
- * @source_id: the source id
- * @options: (nullable): the geo json source options, or %NULL for their
+ * @source_id: the source ID
+ * @options: (nullable): the GeoJSON source options, or %NULL for their
  *   defaults
  * @attribution: (nullable): the attribution
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -12706,8 +12706,8 @@ MapLibreMapUpdate* maplibre_map_add_geo_json_source_finish(
 /**
  * maplibre_map_set_geo_json_source_url_async:
  * @self: a map
- * @source_id: the source id
- * @url: the url
+ * @source_id: the source ID
+ * @url: the URL
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12751,7 +12751,7 @@ MapLibreMapUpdate* maplibre_map_set_geo_json_source_url_finish(
 /**
  * maplibre_map_set_geo_json_source_data_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @data: the data
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -12811,7 +12811,7 @@ MapLibreMapUpdate* maplibre_map_set_geo_json_source_data_finish(
 /**
  * maplibre_map_set_geo_json_source_synchronous_tiling_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @enabled: the enabled
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -12860,7 +12860,7 @@ MapLibreMapUpdate* maplibre_map_set_geo_json_source_synchronous_tiling_finish(
 /**
  * maplibre_map_set_style_image_async:
  * @self: a map
- * @image_id: the image id
+ * @image_id: the image ID
  * @image: the image
  * @options: (nullable): the style image options, or %NULL for their defaults
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -12909,7 +12909,7 @@ MapLibreMapUpdate* maplibre_map_set_style_image_finish(
 /**
  * maplibre_map_remove_style_image_async:
  * @self: a map
- * @image_id: the image id
+ * @image_id: the image ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12951,7 +12951,7 @@ MapLibreMapUpdate* maplibre_map_remove_style_image_finish(
 /**
  * maplibre_map_get_style_image_async:
  * @self: a map
- * @image_id: the image id
+ * @image_id: the image ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -12990,7 +12990,7 @@ MapLibreStyleImageInfo* maplibre_map_get_style_image_finish(
 /**
  * maplibre_map_add_image_source_image_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @coordinates: (array length=n_coordinates) (nullable): the coordinates
  * @n_coordinates: the length of @coordinates
  * @image: the image
@@ -13042,8 +13042,8 @@ MapLibreMapUpdate* maplibre_map_add_image_source_image_finish(
 /**
  * maplibre_map_set_image_source_url_async:
  * @self: a map
- * @source_id: the source id
- * @url: the url
+ * @source_id: the source ID
+ * @url: the URL
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13087,7 +13087,7 @@ MapLibreMapUpdate* maplibre_map_set_image_source_url_finish(
 /**
  * maplibre_map_set_image_source_image_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @image: the image
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -13135,7 +13135,7 @@ MapLibreMapUpdate* maplibre_map_set_image_source_image_finish(
 /**
  * maplibre_map_set_image_source_coordinates_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @coordinates: (array length=n_coordinates) (nullable): the coordinates
  * @n_coordinates: the length of @coordinates
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -13185,7 +13185,7 @@ MapLibreMapUpdate* maplibre_map_set_image_source_coordinates_finish(
 /**
  * maplibre_map_get_image_source_coordinates_async:
  * @self: a map
- * @source_id: the source id
+ * @source_id: the source ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13228,8 +13228,8 @@ MapLibreLatLng* maplibre_map_get_image_source_coordinates_finish(
 /**
  * maplibre_map_add_style_layer_json_async:
  * @self: a map
- * @layer_json: the layer json
- * @before_layer_id: (nullable): the before layer id
+ * @layer_json: the layer JSON
+ * @before_layer_id: (nullable): the before layer ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13278,7 +13278,7 @@ MapLibreMapUpdate* maplibre_map_add_style_layer_json_finish(
 /**
  * maplibre_map_remove_style_layer_async:
  * @self: a map
- * @layer_id: the layer id
+ * @layer_id: the layer ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13320,7 +13320,7 @@ MapLibreMapUpdate* maplibre_map_remove_style_layer_finish(
 /**
  * maplibre_map_get_style_layer_async:
  * @self: a map
- * @layer_id: the layer id
+ * @layer_id: the layer ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13393,8 +13393,8 @@ MapLibreStyleLayerInfo** maplibre_map_list_style_layers_finish(
 /**
  * maplibre_map_move_style_layer_async:
  * @self: a map
- * @layer_id: the layer id
- * @before_layer_id: (nullable): the before layer id
+ * @layer_id: the layer ID
+ * @before_layer_id: (nullable): the before layer ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13438,7 +13438,7 @@ MapLibreMapUpdate* maplibre_map_move_style_layer_finish(
 /**
  * maplibre_map_get_style_layer_json_async:
  * @self: a map
- * @layer_id: the layer id
+ * @layer_id: the layer ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -13661,7 +13661,7 @@ maplibre_map_get_style_transition_options_finish(
 /**
  * maplibre_map_set_style_layer_property_async:
  * @self: a map
- * @layer_id: the layer id
+ * @layer_id: the layer ID
  * @property_name: the property name
  * @property_value: the property value
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -13715,7 +13715,7 @@ MapLibreMapUpdate* maplibre_map_set_style_layer_property_finish(
 /**
  * maplibre_map_get_style_layer_property_async:
  * @self: a map
- * @layer_id: the layer id
+ * @layer_id: the layer ID
  * @property_name: the property name
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -14029,9 +14029,9 @@ void maplibre_map_snapshot_free(MapLibreMapSnapshot* self);
  * @string: the payload
  * @error: return location for a #GError, or %NULL
  *
- * Creates a feature id of the kind %MAPLIBRE_FEATURE_ID_KIND_STRING.
+ * Creates a feature ID of the kind %MAPLIBRE_FEATURE_ID_KIND_STRING.
  *
- * Returns: (transfer full): a new feature id
+ * Returns: (transfer full): a new feature ID
  */
 MapLibreFeatureId* maplibre_feature_id_new_string(
   const gchar* string, GError** error
@@ -14042,9 +14042,9 @@ MapLibreFeatureId* maplibre_feature_id_new_string(
  * @unsigned_integer: the payload
  * @error: return location for a #GError, or %NULL
  *
- * Creates a feature id of the kind %MAPLIBRE_FEATURE_ID_KIND_UNSIGNED_INTEGER.
+ * Creates a feature ID of the kind %MAPLIBRE_FEATURE_ID_KIND_UNSIGNED_INTEGER.
  *
- * Returns: (transfer full): a new feature id
+ * Returns: (transfer full): a new feature ID
  */
 MapLibreFeatureId* maplibre_feature_id_new_unsigned_integer(
   guint64 unsigned_integer, GError** error
@@ -14055,9 +14055,9 @@ MapLibreFeatureId* maplibre_feature_id_new_unsigned_integer(
  * @signed_integer: the payload
  * @error: return location for a #GError, or %NULL
  *
- * Creates a feature id of the kind %MAPLIBRE_FEATURE_ID_KIND_SIGNED_INTEGER.
+ * Creates a feature ID of the kind %MAPLIBRE_FEATURE_ID_KIND_SIGNED_INTEGER.
  *
- * Returns: (transfer full): a new feature id
+ * Returns: (transfer full): a new feature ID
  */
 MapLibreFeatureId* maplibre_feature_id_new_signed_integer(
   gint64 signed_integer, GError** error
@@ -14068,11 +14068,11 @@ MapLibreFeatureId* maplibre_feature_id_new_signed_integer(
  * @number: A finite number.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a feature id of the kind %MAPLIBRE_FEATURE_ID_KIND_NUMBER.
+ * Creates a feature ID of the kind %MAPLIBRE_FEATURE_ID_KIND_NUMBER.
  *
  * A finite number.
  *
- * Returns: (transfer full): a new feature id
+ * Returns: (transfer full): a new feature ID
  */
 MapLibreFeatureId* maplibre_feature_id_new_number(
   gdouble number, GError** error
@@ -14080,9 +14080,9 @@ MapLibreFeatureId* maplibre_feature_id_new_number(
 
 /**
  * maplibre_feature_id_get_kind:
- * @self: a feature id
+ * @self: a feature ID
  *
- * Reads the kind of a feature id.
+ * Reads the kind of a feature ID.
  *
  * Returns: the kind of @self
  */
@@ -14092,9 +14092,9 @@ MapLibreFeatureIdKind maplibre_feature_id_get_kind(
 
 /**
  * maplibre_feature_id_get_string:
- * @self: a feature id
+ * @self: a feature ID
  *
- * Reads the payload of a feature id of the kind
+ * Reads the payload of a feature ID of the kind
  * %MAPLIBRE_FEATURE_ID_KIND_STRING.
  *
  * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
@@ -14104,10 +14104,10 @@ const gchar* maplibre_feature_id_get_string(const MapLibreFeatureId* self);
 
 /**
  * maplibre_feature_id_get_unsigned_integer:
- * @self: a feature id
+ * @self: a feature ID
  * @unsigned_integer: (out) (optional): where the payload goes
  *
- * Reads the payload of a feature id of the kind
+ * Reads the payload of a feature ID of the kind
  * %MAPLIBRE_FEATURE_ID_KIND_UNSIGNED_INTEGER.
  *
  * Returns: whether @self is of the kind
@@ -14119,10 +14119,10 @@ gboolean maplibre_feature_id_get_unsigned_integer(
 
 /**
  * maplibre_feature_id_get_signed_integer:
- * @self: a feature id
+ * @self: a feature ID
  * @signed_integer: (out) (optional): where the payload goes
  *
- * Reads the payload of a feature id of the kind
+ * Reads the payload of a feature ID of the kind
  * %MAPLIBRE_FEATURE_ID_KIND_SIGNED_INTEGER.
  *
  * Returns: whether @self is of the kind
@@ -14134,10 +14134,10 @@ gboolean maplibre_feature_id_get_signed_integer(
 
 /**
  * maplibre_feature_id_get_number:
- * @self: a feature id
+ * @self: a feature ID
  * @number: (out) (optional): where the payload goes
  *
- * Reads the payload of a feature id of the kind
+ * Reads the payload of a feature ID of the kind
  * %MAPLIBRE_FEATURE_ID_KIND_NUMBER.
  *
  * Returns: whether @self is of the kind %MAPLIBRE_FEATURE_ID_KIND_NUMBER
@@ -14148,9 +14148,9 @@ gboolean maplibre_feature_id_get_number(
 
 /**
  * maplibre_feature_id_copy:
- * @self: a feature id
+ * @self: a feature ID
  *
- * Copies a feature id.
+ * Copies a feature ID.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -14158,15 +14158,15 @@ MapLibreFeatureId* maplibre_feature_id_copy(const MapLibreFeatureId* self);
 
 /**
  * maplibre_feature_id_free:
- * @self: a feature id
+ * @self: a feature ID
  *
- * Frees a feature id.
+ * Frees a feature ID.
  */
 void maplibre_feature_id_free(MapLibreFeatureId* self);
 
 /**
  * maplibre_feature_state_selector_new:
- * @source_id: the source id
+ * @source_id: the source ID
  * @source_layer_id: (nullable): The source layer, for a vector source. Other
  *   sources have none.
  * @feature_id: (nullable): The feature's ID. Setting or reading state needs
@@ -14191,9 +14191,9 @@ MapLibreFeatureStateSelector* maplibre_feature_state_selector_new(
  * maplibre_feature_state_selector_get_source_id:
  * @self: a feature state selector
  *
- * Reads the source id of a feature state selector.
+ * Reads the source ID of a feature state selector.
  *
- * Returns: (transfer none): the source id
+ * Returns: (transfer none): the source ID
  */
 const gchar* maplibre_feature_state_selector_get_source_id(
   const MapLibreFeatureStateSelector* self
@@ -14203,11 +14203,11 @@ const gchar* maplibre_feature_state_selector_get_source_id(
  * maplibre_feature_state_selector_get_source_layer_id:
  * @self: a feature state selector
  *
- * Reads the source layer id of a feature state selector.
+ * Reads the source layer ID of a feature state selector.
  *
  * The source layer, for a vector source. Other sources have none.
  *
- * Returns: (transfer none) (nullable): the source layer id
+ * Returns: (transfer none) (nullable): the source layer ID
  */
 const gchar* maplibre_feature_state_selector_get_source_layer_id(
   const MapLibreFeatureStateSelector* self
@@ -14217,13 +14217,13 @@ const gchar* maplibre_feature_state_selector_get_source_layer_id(
  * maplibre_feature_state_selector_get_feature_id:
  * @self: a feature state selector
  *
- * Reads the feature id of a feature state selector.
+ * Reads the feature ID of a feature state selector.
  *
  * The feature's ID. Setting or reading state needs it. Without it,
  * [method@MapLibre.Map.remove_feature_state_async] removes the state of every
  * feature in the source layer.
  *
- * Returns: (transfer none) (nullable): the feature id
+ * Returns: (transfer none) (nullable): the feature ID
  */
 const MapLibreFeatureId* maplibre_feature_state_selector_get_feature_id(
   const MapLibreFeatureStateSelector* self
@@ -14416,11 +14416,11 @@ MapLibrePluginSourceTypeOptions* maplibre_plugin_source_type_options_new(void);
  * maplibre_plugin_tile_fetch_info_get_source_id:
  * @self: a plugin tile fetch info
  *
- * Reads the source id of a plugin tile fetch info.
+ * Reads the source ID of a plugin tile fetch info.
  *
  * The source's ID in the map's style.
  *
- * Returns: (transfer none): the source id
+ * Returns: (transfer none): the source ID
  */
 const gchar* maplibre_plugin_tile_fetch_info_get_source_id(
   const MapLibrePluginTileFetchInfo* self
@@ -14430,11 +14430,11 @@ const gchar* maplibre_plugin_tile_fetch_info_get_source_id(
  * maplibre_plugin_tile_fetch_info_get_options_json:
  * @self: a plugin tile fetch info
  *
- * Reads the options json of a plugin tile fetch info.
+ * Reads the options JSON of a plugin tile fetch info.
  *
  * The source's object in the style, as it is.
  *
- * Returns: (transfer none): the options json
+ * Returns: (transfer none): the options JSON
  */
 GVariant* maplibre_plugin_tile_fetch_info_get_options_json(
   const MapLibrePluginTileFetchInfo* self
@@ -14444,12 +14444,12 @@ GVariant* maplibre_plugin_tile_fetch_info_get_options_json(
  * maplibre_plugin_tile_fetch_info_get_tile_id:
  * @self: a plugin tile fetch info
  *
- * Reads the tile id of a plugin tile fetch info.
+ * Reads the tile ID of a plugin tile fetch info.
  *
  * The tile, whose rows count as the source's scheme
  * ([property@MapLibre.PluginSourceTypeOptions:scheme]) says.
  *
- * Returns: (transfer none): the tile id
+ * Returns: (transfer none): the tile ID
  */
 const MapLibreCanonicalTileId* maplibre_plugin_tile_fetch_info_get_tile_id(
   const MapLibrePluginTileFetchInfo* self
@@ -14552,7 +14552,7 @@ gboolean maplibre_plugin_tile_times_get_modified_unix_ms(
  *
  * Reads the expires unix ms of a plugin tile times.
  *
- * Returns: whether @self has a expires unix ms
+ * Returns: whether @self has an expires unix ms
  */
 gboolean maplibre_plugin_tile_times_get_expires_unix_ms(
   const MapLibrePluginTileTimes* self, gint64* expires_unix_ms
@@ -14580,13 +14580,13 @@ void maplibre_plugin_tile_times_free(MapLibrePluginTileTimes* self);
 
 /**
  * maplibre_plugin_tile_json_new:
- * @json: the json
+ * @json: the JSON
  * @times: the times
  * @error: return location for a #GError, or %NULL
  *
- * Creates a plugin tile json.
+ * Creates a plugin tile JSON.
  *
- * Returns: (transfer full): a new plugin tile json
+ * Returns: (transfer full): a new plugin tile JSON
  */
 MapLibrePluginTileJson* maplibre_plugin_tile_json_new(
   GVariant* json, const MapLibrePluginTileTimes* times, GError** error
@@ -14594,11 +14594,11 @@ MapLibrePluginTileJson* maplibre_plugin_tile_json_new(
 
 /**
  * maplibre_plugin_tile_json_get_json:
- * @self: a plugin tile json
+ * @self: a plugin tile JSON
  *
- * Reads the json of a plugin tile json.
+ * Reads the JSON of a plugin tile JSON.
  *
- * Returns: (transfer none): the json
+ * Returns: (transfer none): the JSON
  */
 GVariant* maplibre_plugin_tile_json_get_json(
   const MapLibrePluginTileJson* self
@@ -14606,9 +14606,9 @@ GVariant* maplibre_plugin_tile_json_get_json(
 
 /**
  * maplibre_plugin_tile_json_get_times:
- * @self: a plugin tile json
+ * @self: a plugin tile JSON
  *
- * Reads the times of a plugin tile json.
+ * Reads the times of a plugin tile JSON.
  *
  * Returns: (transfer none): the times
  */
@@ -14618,9 +14618,9 @@ const MapLibrePluginTileTimes* maplibre_plugin_tile_json_get_times(
 
 /**
  * maplibre_plugin_tile_json_copy:
- * @self: a plugin tile json
+ * @self: a plugin tile JSON
  *
- * Copies a plugin tile json.
+ * Copies a plugin tile JSON.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -14630,9 +14630,9 @@ MapLibrePluginTileJson* maplibre_plugin_tile_json_copy(
 
 /**
  * maplibre_plugin_tile_json_free:
- * @self: a plugin tile json
+ * @self: a plugin tile JSON
  *
- * Frees a plugin tile json.
+ * Frees a plugin tile JSON.
  */
 void maplibre_plugin_tile_json_free(MapLibrePluginTileJson* self);
 
@@ -15127,9 +15127,9 @@ void maplibre_projected_meters_free(MapLibreProjectedMeters* self);
 
 /**
  * maplibre_crs_point_copy:
- * @self: a crs point
+ * @self: a CRS point
  *
- * Copies a crs point.
+ * Copies a CRS point.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -15137,17 +15137,17 @@ MapLibreCrsPoint* maplibre_crs_point_copy(const MapLibreCrsPoint* self);
 
 /**
  * maplibre_crs_point_free:
- * @self: a crs point
+ * @self: a CRS point
  *
- * Frees a crs point.
+ * Frees a CRS point.
  */
 void maplibre_crs_point_free(MapLibreCrsPoint* self);
 
 /**
  * maplibre_crs_bounds_copy:
- * @self: a crs bounds
+ * @self: a CRS bounds
  *
- * Copies a crs bounds.
+ * Copies a CRS bounds.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -15155,9 +15155,9 @@ MapLibreCrsBounds* maplibre_crs_bounds_copy(const MapLibreCrsBounds* self);
 
 /**
  * maplibre_crs_bounds_free:
- * @self: a crs bounds
+ * @self: a CRS bounds
  *
- * Frees a crs bounds.
+ * Frees a CRS bounds.
  */
 void maplibre_crs_bounds_free(MapLibreCrsBounds* self);
 
@@ -15631,11 +15631,11 @@ GVariant* maplibre_rendered_feature_get_feature(
  * maplibre_rendered_feature_get_layer_id:
  * @self: a rendered feature
  *
- * Reads the layer id of a rendered feature.
+ * Reads the layer ID of a rendered feature.
  *
  * The layer that drew the feature.
  *
- * Returns: (transfer none): the layer id
+ * Returns: (transfer none): the layer ID
  */
 const gchar* maplibre_rendered_feature_get_layer_id(
   const MapLibreRenderedFeature* self
@@ -15645,9 +15645,9 @@ const gchar* maplibre_rendered_feature_get_layer_id(
  * maplibre_rendered_feature_get_source_id:
  * @self: a rendered feature
  *
- * Reads the source id of a rendered feature.
+ * Reads the source ID of a rendered feature.
  *
- * Returns: (transfer none): the source id
+ * Returns: (transfer none): the source ID
  */
 const gchar* maplibre_rendered_feature_get_source_id(
   const MapLibreRenderedFeature* self
@@ -15657,11 +15657,11 @@ const gchar* maplibre_rendered_feature_get_source_id(
  * maplibre_rendered_feature_get_source_layer_id:
  * @self: a rendered feature
  *
- * Reads the source layer id of a rendered feature.
+ * Reads the source layer ID of a rendered feature.
  *
  * The feature's source layer, or none when its source has none.
  *
- * Returns: (transfer none) (nullable): the source layer id
+ * Returns: (transfer none) (nullable): the source layer ID
  */
 const gchar* maplibre_rendered_feature_get_source_layer_id(
   const MapLibreRenderedFeature* self
@@ -15719,11 +15719,11 @@ GVariant* maplibre_source_feature_get_feature(
  * maplibre_source_feature_get_source_layer_id:
  * @self: a source feature
  *
- * Reads the source layer id of a source feature.
+ * Reads the source layer ID of a source feature.
  *
  * The feature's source layer, or none when its source has none.
  *
- * Returns: (transfer none) (nullable): the source layer id
+ * Returns: (transfer none) (nullable): the source layer ID
  */
 const gchar* maplibre_source_feature_get_source_layer_id(
   const MapLibreSourceFeature* self
@@ -15915,7 +15915,7 @@ maplibre_render_session_query_rendered_features_finish(
 /**
  * maplibre_render_session_query_source_features_async:
  * @self: a render session
- * @source_id: the source id
+ * @source_id: the source ID
  * @options: (nullable): the source feature query options, or %NULL for their
  *   defaults
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -15967,8 +15967,8 @@ MapLibreSourceFeature** maplibre_render_session_query_source_features_finish(
 /**
  * maplibre_render_session_get_cluster_children_async:
  * @self: a render session
- * @source_id: the source id
- * @cluster_id: the cluster id
+ * @source_id: the source ID
+ * @cluster_id: the cluster ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -16026,8 +16026,8 @@ GVariant* maplibre_render_session_get_cluster_children_finish(
 /**
  * maplibre_render_session_get_cluster_leaves_async:
  * @self: a render session
- * @source_id: the source id
- * @cluster_id: the cluster id
+ * @source_id: the source ID
+ * @cluster_id: the cluster ID
  * @limit: the limit
  * @offset: the offset
  * @cancellable: (nullable): a #GCancellable, or %NULL
@@ -16084,8 +16084,8 @@ GVariant* maplibre_render_session_get_cluster_leaves_finish(
 /**
  * maplibre_render_session_get_cluster_expansion_zoom_async:
  * @self: a render session
- * @source_id: the source id
- * @cluster_id: the cluster id
+ * @source_id: the source ID
+ * @cluster_id: the cluster ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -17267,7 +17267,7 @@ void maplibre_render_session_snapshot_free(MapLibreRenderSessionSnapshot* self);
 
 /**
  * maplibre_acquired_frame_get_result:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Reads the frame result of the frame.
@@ -17286,7 +17286,7 @@ MapLibreRenderFrameResult* maplibre_acquired_frame_get_result(
 
 /**
  * maplibre_acquired_frame_get_producer_sync:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Reads what to wait for before you read the frame's texture.
@@ -17309,7 +17309,7 @@ MapLibreGpuSync* maplibre_acquired_frame_get_producer_sync(
 
 /**
  * maplibre_acquired_frame_release:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @consumer_completion: the consumer completion
  * @error: return location for a #GError, or %NULL
  *
@@ -17347,7 +17347,7 @@ gboolean maplibre_acquired_frame_release(
 
 /**
  * maplibre_acquired_frame_discard:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gives up the frame without saying when your GPU stops reading it.
@@ -17373,7 +17373,7 @@ gboolean maplibre_acquired_frame_discard(
 
 /**
  * maplibre_acquired_frame_view_begin:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Keeps the frame's texture and sync objects in place while you use them.
@@ -17396,7 +17396,7 @@ MapLibreAcquiredFrameView* maplibre_acquired_frame_view_begin(
 
 /**
  * maplibre_acquired_frame_get_metal_texture:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the Metal texture of the frame.
@@ -17428,7 +17428,7 @@ MapLibreMetalTextureFrame* maplibre_acquired_frame_get_metal_texture(
 
 /**
  * maplibre_acquired_frame_get_vulkan_texture:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the Vulkan image of the frame.
@@ -17461,7 +17461,7 @@ MapLibreVulkanTextureFrame* maplibre_acquired_frame_get_vulkan_texture(
 
 /**
  * maplibre_acquired_frame_get_open_gl_texture:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the OpenGL texture of the frame.
@@ -17493,7 +17493,7 @@ MapLibreOpenGlTextureFrame* maplibre_acquired_frame_get_open_gl_texture(
 
 /**
  * maplibre_acquired_frame_get_io_surface:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the IOSurface of an exported ring's frame.
@@ -17526,7 +17526,7 @@ MapLibreIoSurfaceFrame* maplibre_acquired_frame_get_io_surface(
 
 /**
  * maplibre_acquired_frame_get_dma_buf:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the dmabuf of an exported ring's frame.
@@ -17561,7 +17561,7 @@ MapLibreDmaBufFrame* maplibre_acquired_frame_get_dma_buf(
 
 /**
  * maplibre_acquired_frame_get_android_hardware_buffer:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the Android hardware buffer of an exported ring's frame.
@@ -17592,7 +17592,7 @@ maplibre_acquired_frame_get_android_hardware_buffer(
 
 /**
  * maplibre_acquired_frame_get_d3d12_texture:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the D3D12 texture of the frame.
@@ -17621,7 +17621,7 @@ MapLibreD3d12TextureFrame* maplibre_acquired_frame_get_d3d12_texture(
 
 /**
  * maplibre_acquired_frame_get_dxgi_shared_texture:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the DXGI shared texture of an exported ring's frame.
@@ -17654,7 +17654,7 @@ MapLibreDxgiSharedTextureFrame* maplibre_acquired_frame_get_dxgi_shared_texture(
 
 /**
  * maplibre_acquired_frame_get_opaque_fd:
- * @self: a acquired frame
+ * @self: an acquired frame
  * @error: return location for a #GError, or %NULL
  *
  * Gets the memory of an exported ring's frame, as an opaque file descriptor.
@@ -17687,7 +17687,7 @@ MapLibreOpaqueFdFrame* maplibre_acquired_frame_get_opaque_fd(
 
 /**
  * maplibre_acquired_frame_view_close:
- * @self: a acquired frame view
+ * @self: an acquired frame view
  *
  * Ends the scope that an acquired frame view holds. Dropping its last reference
  * ends it too; later calls of its methods fail with
@@ -17830,9 +17830,9 @@ void maplibre_render_session_capabilities_free(
  * @value: the value
  * @error: return location for a #GError, or %NULL
  *
- * Creates a gpu sync.
+ * Creates a GPU sync.
  *
- * Returns: (transfer full): a new gpu sync
+ * Returns: (transfer full): a new GPU sync
  */
 MapLibreGpuSync* maplibre_gpu_sync_new(
   MapLibreGpuSyncKind kind, guint64 handle, guint64 value, GError** error
@@ -17840,9 +17840,9 @@ MapLibreGpuSync* maplibre_gpu_sync_new(
 
 /**
  * maplibre_gpu_sync_get_kind:
- * @self: a gpu sync
+ * @self: a GPU sync
  *
- * Reads the kind of a gpu sync.
+ * Reads the kind of a GPU sync.
  *
  * Returns: the kind
  */
@@ -17850,9 +17850,9 @@ MapLibreGpuSyncKind maplibre_gpu_sync_get_kind(const MapLibreGpuSync* self);
 
 /**
  * maplibre_gpu_sync_get_handle:
- * @self: a gpu sync
+ * @self: a GPU sync
  *
- * Reads the handle of a gpu sync.
+ * Reads the handle of a GPU sync.
  *
  * The object to wait on, for the kinds that name one.
  *
@@ -17862,9 +17862,9 @@ guint64 maplibre_gpu_sync_get_handle(const MapLibreGpuSync* self);
 
 /**
  * maplibre_gpu_sync_get_value:
- * @self: a gpu sync
+ * @self: a GPU sync
  *
- * Reads the value of a gpu sync.
+ * Reads the value of a GPU sync.
  *
  * Returns: the value
  */
@@ -17872,9 +17872,9 @@ guint64 maplibre_gpu_sync_get_value(const MapLibreGpuSync* self);
 
 /**
  * maplibre_gpu_sync_copy:
- * @self: a gpu sync
+ * @self: a GPU sync
  *
- * Copies a gpu sync.
+ * Copies a GPU sync.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -17882,9 +17882,9 @@ MapLibreGpuSync* maplibre_gpu_sync_copy(const MapLibreGpuSync* self);
 
 /**
  * maplibre_gpu_sync_free:
- * @self: a gpu sync
+ * @self: a GPU sync
  *
- * Frees a gpu sync.
+ * Frees a GPU sync.
  */
 void maplibre_gpu_sync_free(MapLibreGpuSync* self);
 
@@ -17897,9 +17897,9 @@ void maplibre_gpu_sync_free(MapLibreGpuSync* self);
  *   system's.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a wgl context descriptor.
+ * Creates a WGL context descriptor.
  *
- * Returns: (transfer full): a new wgl context descriptor
+ * Returns: (transfer full): a new WGL context descriptor
  */
 MapLibreWglContextDescriptor* maplibre_wgl_context_descriptor_new(
   gpointer device_context, gpointer share_context, gpointer get_proc_address,
@@ -17908,9 +17908,9 @@ MapLibreWglContextDescriptor* maplibre_wgl_context_descriptor_new(
 
 /**
  * maplibre_wgl_context_descriptor_get_device_context:
- * @self: a wgl context descriptor
+ * @self: a WGL context descriptor
  *
- * Reads the device context of a wgl context descriptor.
+ * Reads the device context of a WGL context descriptor.
  *
  * An `HDC` with the pixel format of
  * [method@MapLibre.WglContextDescriptor.get_share_context].
@@ -17923,9 +17923,9 @@ gpointer maplibre_wgl_context_descriptor_get_device_context(
 
 /**
  * maplibre_wgl_context_descriptor_get_share_context:
- * @self: a wgl context descriptor
+ * @self: a WGL context descriptor
  *
- * Reads the share context of a wgl context descriptor.
+ * Reads the share context of a WGL context descriptor.
  *
  * Your `HGLRC`.
  *
@@ -17937,9 +17937,9 @@ gpointer maplibre_wgl_context_descriptor_get_share_context(
 
 /**
  * maplibre_wgl_context_descriptor_get_get_proc_address:
- * @self: a wgl context descriptor
+ * @self: a WGL context descriptor
  *
- * Reads the get proc address of a wgl context descriptor.
+ * Reads the get proc address of a WGL context descriptor.
  *
  * Your `wglGetProcAddress`, or none to use the system's.
  *
@@ -17951,9 +17951,9 @@ gpointer maplibre_wgl_context_descriptor_get_get_proc_address(
 
 /**
  * maplibre_wgl_context_descriptor_copy:
- * @self: a wgl context descriptor
+ * @self: a WGL context descriptor
  *
- * Copies a wgl context descriptor.
+ * Copies a WGL context descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -17963,9 +17963,9 @@ MapLibreWglContextDescriptor* maplibre_wgl_context_descriptor_copy(
 
 /**
  * maplibre_wgl_context_descriptor_free:
- * @self: a wgl context descriptor
+ * @self: a WGL context descriptor
  *
- * Frees a wgl context descriptor.
+ * Frees a WGL context descriptor.
  */
 void maplibre_wgl_context_descriptor_free(MapLibreWglContextDescriptor* self);
 
@@ -17979,9 +17979,9 @@ void maplibre_wgl_context_descriptor_free(MapLibreWglContextDescriptor* self);
  *   system's.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an egl context descriptor.
+ * Creates an EGL context descriptor.
  *
- * Returns: (transfer full): a new egl context descriptor
+ * Returns: (transfer full): a new EGL context descriptor
  */
 MapLibreEglContextDescriptor* maplibre_egl_context_descriptor_new(
   gpointer display, gpointer config, gpointer share_context,
@@ -17990,9 +17990,9 @@ MapLibreEglContextDescriptor* maplibre_egl_context_descriptor_new(
 
 /**
  * maplibre_egl_context_descriptor_get_display:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Reads the display of an egl context descriptor.
+ * Reads the display of an EGL context descriptor.
  *
  * An `EGLDisplay`, which you initialized.
  *
@@ -18004,9 +18004,9 @@ gpointer maplibre_egl_context_descriptor_get_display(
 
 /**
  * maplibre_egl_context_descriptor_get_config:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Reads the config of an egl context descriptor.
+ * Reads the config of an EGL context descriptor.
  *
  * The `EGLConfig` of [method@MapLibre.EglContextDescriptor.get_share_context].
  *
@@ -18018,9 +18018,9 @@ gpointer maplibre_egl_context_descriptor_get_config(
 
 /**
  * maplibre_egl_context_descriptor_get_share_context:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Reads the share context of an egl context descriptor.
+ * Reads the share context of an EGL context descriptor.
  *
  * Your `EGLContext`.
  *
@@ -18032,9 +18032,9 @@ gpointer maplibre_egl_context_descriptor_get_share_context(
 
 /**
  * maplibre_egl_context_descriptor_get_get_proc_address:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Reads the get proc address of an egl context descriptor.
+ * Reads the get proc address of an EGL context descriptor.
  *
  * Your `eglGetProcAddress`, or none to use the system's.
  *
@@ -18046,9 +18046,9 @@ gpointer maplibre_egl_context_descriptor_get_get_proc_address(
 
 /**
  * maplibre_egl_context_descriptor_copy:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Copies an egl context descriptor.
+ * Copies an EGL context descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18058,9 +18058,9 @@ MapLibreEglContextDescriptor* maplibre_egl_context_descriptor_copy(
 
 /**
  * maplibre_egl_context_descriptor_free:
- * @self: a egl context descriptor
+ * @self: an EGL context descriptor
  *
- * Frees an egl context descriptor.
+ * Frees an EGL context descriptor.
  */
 void maplibre_egl_context_descriptor_free(MapLibreEglContextDescriptor* self);
 
@@ -18069,14 +18069,14 @@ void maplibre_egl_context_descriptor_free(MapLibreEglContextDescriptor* self);
  * @wgl: A WGL context, on Windows.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an open gl context descriptor of the kind
+ * Creates an OpenGL context descriptor of the kind
  * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL.
  *
  * A WGL context, on Windows.
  *
  * Only on Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
  *
- * Returns: (transfer full): a new open gl context descriptor
+ * Returns: (transfer full): a new OpenGL context descriptor
  */
 MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_wgl(
   const MapLibreWglContextDescriptor* wgl, GError** error
@@ -18087,7 +18087,7 @@ MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_wgl(
  * @egl: An EGL context.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an open gl context descriptor of the kind
+ * Creates an OpenGL context descriptor of the kind
  * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL.
  *
  * An EGL context.
@@ -18095,7 +18095,7 @@ MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_wgl(
  * Only on Android, FreeBSD, Linux, macOS and OpenHarmony. Elsewhere, it fails
  * with %MAPLIBRE_ERROR_UNSUPPORTED.
  *
- * Returns: (transfer full): a new open gl context descriptor
+ * Returns: (transfer full): a new OpenGL context descriptor
  */
 MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_egl(
   const MapLibreEglContextDescriptor* egl, GError** error
@@ -18103,9 +18103,9 @@ MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_new_egl(
 
 /**
  * maplibre_open_gl_context_descriptor_get_kind:
- * @self: a open gl context descriptor
+ * @self: an OpenGL context descriptor
  *
- * Reads the kind of an open gl context descriptor.
+ * Reads the kind of an OpenGL context descriptor.
  *
  * Returns: the kind of @self
  */
@@ -18116,9 +18116,9 @@ maplibre_open_gl_context_descriptor_get_kind(
 
 /**
  * maplibre_open_gl_context_descriptor_get_wgl:
- * @self: a open gl context descriptor
+ * @self: an OpenGL context descriptor
  *
- * Reads the payload of an open gl context descriptor of the kind
+ * Reads the payload of an OpenGL context descriptor of the kind
  * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_WGL.
  *
  * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
@@ -18130,9 +18130,9 @@ const MapLibreWglContextDescriptor* maplibre_open_gl_context_descriptor_get_wgl(
 
 /**
  * maplibre_open_gl_context_descriptor_get_egl:
- * @self: a open gl context descriptor
+ * @self: an OpenGL context descriptor
  *
- * Reads the payload of an open gl context descriptor of the kind
+ * Reads the payload of an OpenGL context descriptor of the kind
  * %MAPLIBRE_OPEN_GL_CONTEXT_DESCRIPTOR_KIND_EGL.
  *
  * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
@@ -18144,9 +18144,9 @@ const MapLibreEglContextDescriptor* maplibre_open_gl_context_descriptor_get_egl(
 
 /**
  * maplibre_open_gl_context_descriptor_copy:
- * @self: a open gl context descriptor
+ * @self: an OpenGL context descriptor
  *
- * Copies an open gl context descriptor.
+ * Copies an OpenGL context descriptor.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18156,9 +18156,9 @@ MapLibreOpenGlContextDescriptor* maplibre_open_gl_context_descriptor_copy(
 
 /**
  * maplibre_open_gl_context_descriptor_free:
- * @self: a open gl context descriptor
+ * @self: an OpenGL context descriptor
  *
- * Frees an open gl context descriptor.
+ * Frees an OpenGL context descriptor.
  */
 void maplibre_open_gl_context_descriptor_free(
   MapLibreOpenGlContextDescriptor* self
@@ -18683,7 +18683,7 @@ void maplibre_render_target_free(MapLibreRenderTarget* self);
 
 /**
  * maplibre_offscreen_target_copy:
- * @self: a offscreen target
+ * @self: an offscreen target
  *
  * Copies an offscreen target.
  *
@@ -18695,7 +18695,7 @@ MapLibreOffscreenTarget* maplibre_offscreen_target_copy(
 
 /**
  * maplibre_offscreen_target_free:
- * @self: a offscreen target
+ * @self: an offscreen target
  *
  * Frees an offscreen target.
  */
@@ -18707,9 +18707,9 @@ void maplibre_offscreen_target_free(MapLibreOffscreenTarget* self);
  * @layer: Your `CAMetalLayer*`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a metal layer target.
+ * Creates a Metal layer target.
  *
- * Returns: (transfer full): a new metal layer target
+ * Returns: (transfer full): a new Metal layer target
  */
 MapLibreMetalLayerTarget* maplibre_metal_layer_target_new(
   const MapLibreLogicalSize* logical_size, gpointer layer, GError** error
@@ -18717,9 +18717,9 @@ MapLibreMetalLayerTarget* maplibre_metal_layer_target_new(
 
 /**
  * maplibre_metal_layer_target_get_logical_size:
- * @self: a metal layer target
+ * @self: a Metal layer target
  *
- * Reads the logical size of a metal layer target.
+ * Reads the logical size of a Metal layer target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -18729,9 +18729,9 @@ const MapLibreLogicalSize* maplibre_metal_layer_target_get_logical_size(
 
 /**
  * maplibre_metal_layer_target_get_layer:
- * @self: a metal layer target
+ * @self: a Metal layer target
  *
- * Reads the layer of a metal layer target.
+ * Reads the layer of a Metal layer target.
  *
  * Your `CAMetalLayer*`.
  *
@@ -18743,9 +18743,9 @@ gpointer maplibre_metal_layer_target_get_layer(
 
 /**
  * maplibre_metal_layer_target_copy:
- * @self: a metal layer target
+ * @self: a Metal layer target
  *
- * Copies a metal layer target.
+ * Copies a Metal layer target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18755,9 +18755,9 @@ MapLibreMetalLayerTarget* maplibre_metal_layer_target_copy(
 
 /**
  * maplibre_metal_layer_target_free:
- * @self: a metal layer target
+ * @self: a Metal layer target
  *
- * Frees a metal layer target.
+ * Frees a Metal layer target.
  */
 void maplibre_metal_layer_target_free(MapLibreMetalLayerTarget* self);
 
@@ -18767,9 +18767,9 @@ void maplibre_metal_layer_target_free(MapLibreMetalLayerTarget* self);
  * @window: Your `HWND`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a win32 window target.
+ * Creates a Win32 window target.
  *
- * Returns: (transfer full): a new win32 window target
+ * Returns: (transfer full): a new Win32 window target
  */
 MapLibreWin32WindowTarget* maplibre_win32_window_target_new(
   const MapLibreLogicalSize* logical_size, gpointer window, GError** error
@@ -18777,9 +18777,9 @@ MapLibreWin32WindowTarget* maplibre_win32_window_target_new(
 
 /**
  * maplibre_win32_window_target_get_logical_size:
- * @self: a win32 window target
+ * @self: a Win32 window target
  *
- * Reads the logical size of a win32 window target.
+ * Reads the logical size of a Win32 window target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -18789,9 +18789,9 @@ const MapLibreLogicalSize* maplibre_win32_window_target_get_logical_size(
 
 /**
  * maplibre_win32_window_target_get_window:
- * @self: a win32 window target
+ * @self: a Win32 window target
  *
- * Reads the window of a win32 window target.
+ * Reads the window of a Win32 window target.
  *
  * Your `HWND`.
  *
@@ -18803,9 +18803,9 @@ gpointer maplibre_win32_window_target_get_window(
 
 /**
  * maplibre_win32_window_target_copy:
- * @self: a win32 window target
+ * @self: a Win32 window target
  *
- * Copies a win32 window target.
+ * Copies a Win32 window target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18815,9 +18815,9 @@ MapLibreWin32WindowTarget* maplibre_win32_window_target_copy(
 
 /**
  * maplibre_win32_window_target_free:
- * @self: a win32 window target
+ * @self: a Win32 window target
  *
- * Frees a win32 window target.
+ * Frees a Win32 window target.
  */
 void maplibre_win32_window_target_free(MapLibreWin32WindowTarget* self);
 
@@ -18828,9 +18828,9 @@ void maplibre_win32_window_target_free(MapLibreWin32WindowTarget* self);
  * @window: Your `Window`, on `display`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a xlib window target.
+ * Creates a Xlib window target.
  *
- * Returns: (transfer full): a new xlib window target
+ * Returns: (transfer full): a new Xlib window target
  */
 MapLibreXlibWindowTarget* maplibre_xlib_window_target_new(
   const MapLibreLogicalSize* logical_size, gpointer display, guint64 window,
@@ -18839,9 +18839,9 @@ MapLibreXlibWindowTarget* maplibre_xlib_window_target_new(
 
 /**
  * maplibre_xlib_window_target_get_logical_size:
- * @self: a xlib window target
+ * @self: a Xlib window target
  *
- * Reads the logical size of a xlib window target.
+ * Reads the logical size of a Xlib window target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -18851,9 +18851,9 @@ const MapLibreLogicalSize* maplibre_xlib_window_target_get_logical_size(
 
 /**
  * maplibre_xlib_window_target_get_display:
- * @self: a xlib window target
+ * @self: a Xlib window target
  *
- * Reads the display of a xlib window target.
+ * Reads the display of a Xlib window target.
  *
  * Your `Display*`.
  *
@@ -18865,9 +18865,9 @@ gpointer maplibre_xlib_window_target_get_display(
 
 /**
  * maplibre_xlib_window_target_get_window:
- * @self: a xlib window target
+ * @self: a Xlib window target
  *
- * Reads the window of a xlib window target.
+ * Reads the window of a Xlib window target.
  *
  * Your `Window`, on `display`.
  *
@@ -18879,9 +18879,9 @@ guint64 maplibre_xlib_window_target_get_window(
 
 /**
  * maplibre_xlib_window_target_copy:
- * @self: a xlib window target
+ * @self: a Xlib window target
  *
- * Copies a xlib window target.
+ * Copies a Xlib window target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18891,9 +18891,9 @@ MapLibreXlibWindowTarget* maplibre_xlib_window_target_copy(
 
 /**
  * maplibre_xlib_window_target_free:
- * @self: a xlib window target
+ * @self: a Xlib window target
  *
- * Frees a xlib window target.
+ * Frees a Xlib window target.
  */
 void maplibre_xlib_window_target_free(MapLibreXlibWindowTarget* self);
 
@@ -18904,9 +18904,9 @@ void maplibre_xlib_window_target_free(MapLibreXlibWindowTarget* self);
  * @surface: Your `wl_surface*`, on `display`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a wayland surface target.
+ * Creates a Wayland surface target.
  *
- * Returns: (transfer full): a new wayland surface target
+ * Returns: (transfer full): a new Wayland surface target
  */
 MapLibreWaylandSurfaceTarget* maplibre_wayland_surface_target_new(
   const MapLibreLogicalSize* logical_size, gpointer display, gpointer surface,
@@ -18915,9 +18915,9 @@ MapLibreWaylandSurfaceTarget* maplibre_wayland_surface_target_new(
 
 /**
  * maplibre_wayland_surface_target_get_logical_size:
- * @self: a wayland surface target
+ * @self: a Wayland surface target
  *
- * Reads the logical size of a wayland surface target.
+ * Reads the logical size of a Wayland surface target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -18927,9 +18927,9 @@ const MapLibreLogicalSize* maplibre_wayland_surface_target_get_logical_size(
 
 /**
  * maplibre_wayland_surface_target_get_display:
- * @self: a wayland surface target
+ * @self: a Wayland surface target
  *
- * Reads the display of a wayland surface target.
+ * Reads the display of a Wayland surface target.
  *
  * Your `wl_display*`.
  *
@@ -18941,9 +18941,9 @@ gpointer maplibre_wayland_surface_target_get_display(
 
 /**
  * maplibre_wayland_surface_target_get_surface:
- * @self: a wayland surface target
+ * @self: a Wayland surface target
  *
- * Reads the surface of a wayland surface target.
+ * Reads the surface of a Wayland surface target.
  *
  * Your `wl_surface*`, on `display`.
  *
@@ -18955,9 +18955,9 @@ gpointer maplibre_wayland_surface_target_get_surface(
 
 /**
  * maplibre_wayland_surface_target_copy:
- * @self: a wayland surface target
+ * @self: a Wayland surface target
  *
- * Copies a wayland surface target.
+ * Copies a Wayland surface target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -18967,9 +18967,9 @@ MapLibreWaylandSurfaceTarget* maplibre_wayland_surface_target_copy(
 
 /**
  * maplibre_wayland_surface_target_free:
- * @self: a wayland surface target
+ * @self: a Wayland surface target
  *
- * Frees a wayland surface target.
+ * Frees a Wayland surface target.
  */
 void maplibre_wayland_surface_target_free(MapLibreWaylandSurfaceTarget* self);
 
@@ -18979,9 +18979,9 @@ void maplibre_wayland_surface_target_free(MapLibreWaylandSurfaceTarget* self);
  * @window: Your `ANativeWindow*`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an android window target.
+ * Creates an Android window target.
  *
- * Returns: (transfer full): a new android window target
+ * Returns: (transfer full): a new Android window target
  */
 MapLibreAndroidWindowTarget* maplibre_android_window_target_new(
   const MapLibreLogicalSize* logical_size, gpointer window, GError** error
@@ -18989,9 +18989,9 @@ MapLibreAndroidWindowTarget* maplibre_android_window_target_new(
 
 /**
  * maplibre_android_window_target_get_logical_size:
- * @self: a android window target
+ * @self: an Android window target
  *
- * Reads the logical size of an android window target.
+ * Reads the logical size of an Android window target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19001,9 +19001,9 @@ const MapLibreLogicalSize* maplibre_android_window_target_get_logical_size(
 
 /**
  * maplibre_android_window_target_get_window:
- * @self: a android window target
+ * @self: an Android window target
  *
- * Reads the window of an android window target.
+ * Reads the window of an Android window target.
  *
  * Your `ANativeWindow*`.
  *
@@ -19015,9 +19015,9 @@ gpointer maplibre_android_window_target_get_window(
 
 /**
  * maplibre_android_window_target_copy:
- * @self: a android window target
+ * @self: an Android window target
  *
- * Copies an android window target.
+ * Copies an Android window target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19027,9 +19027,9 @@ MapLibreAndroidWindowTarget* maplibre_android_window_target_copy(
 
 /**
  * maplibre_android_window_target_free:
- * @self: a android window target
+ * @self: an Android window target
  *
- * Frees an android window target.
+ * Frees an Android window target.
  */
 void maplibre_android_window_target_free(MapLibreAndroidWindowTarget* self);
 
@@ -19039,9 +19039,9 @@ void maplibre_android_window_target_free(MapLibreAndroidWindowTarget* self);
  * @window: Your `OHNativeWindow*`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an ohos window target.
+ * Creates an OpenHarmony window target.
  *
- * Returns: (transfer full): a new ohos window target
+ * Returns: (transfer full): a new OpenHarmony window target
  */
 MapLibreOhosWindowTarget* maplibre_ohos_window_target_new(
   const MapLibreLogicalSize* logical_size, gpointer window, GError** error
@@ -19049,9 +19049,9 @@ MapLibreOhosWindowTarget* maplibre_ohos_window_target_new(
 
 /**
  * maplibre_ohos_window_target_get_logical_size:
- * @self: a ohos window target
+ * @self: an OpenHarmony window target
  *
- * Reads the logical size of an ohos window target.
+ * Reads the logical size of an OpenHarmony window target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19061,9 +19061,9 @@ const MapLibreLogicalSize* maplibre_ohos_window_target_get_logical_size(
 
 /**
  * maplibre_ohos_window_target_get_window:
- * @self: a ohos window target
+ * @self: an OpenHarmony window target
  *
- * Reads the window of an ohos window target.
+ * Reads the window of an OpenHarmony window target.
  *
  * Your `OHNativeWindow*`.
  *
@@ -19075,9 +19075,9 @@ gpointer maplibre_ohos_window_target_get_window(
 
 /**
  * maplibre_ohos_window_target_copy:
- * @self: a ohos window target
+ * @self: an OpenHarmony window target
  *
- * Copies an ohos window target.
+ * Copies an OpenHarmony window target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19087,9 +19087,9 @@ MapLibreOhosWindowTarget* maplibre_ohos_window_target_copy(
 
 /**
  * maplibre_ohos_window_target_free:
- * @self: a ohos window target
+ * @self: an OpenHarmony window target
  *
- * Frees an ohos window target.
+ * Frees an OpenHarmony window target.
  */
 void maplibre_ohos_window_target_free(MapLibreOhosWindowTarget* self);
 
@@ -19099,9 +19099,9 @@ void maplibre_ohos_window_target_free(MapLibreOhosWindowTarget* self);
  * @surface: Your `VkSurfaceKHR`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a vulkan surface target.
+ * Creates a Vulkan surface target.
  *
- * Returns: (transfer full): a new vulkan surface target
+ * Returns: (transfer full): a new Vulkan surface target
  */
 MapLibreVulkanSurfaceTarget* maplibre_vulkan_surface_target_new(
   const MapLibreLogicalSize* logical_size, guint64 surface, GError** error
@@ -19109,9 +19109,9 @@ MapLibreVulkanSurfaceTarget* maplibre_vulkan_surface_target_new(
 
 /**
  * maplibre_vulkan_surface_target_get_logical_size:
- * @self: a vulkan surface target
+ * @self: a Vulkan surface target
  *
- * Reads the logical size of a vulkan surface target.
+ * Reads the logical size of a Vulkan surface target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19121,9 +19121,9 @@ const MapLibreLogicalSize* maplibre_vulkan_surface_target_get_logical_size(
 
 /**
  * maplibre_vulkan_surface_target_get_surface:
- * @self: a vulkan surface target
+ * @self: a Vulkan surface target
  *
- * Reads the surface of a vulkan surface target.
+ * Reads the surface of a Vulkan surface target.
  *
  * Your `VkSurfaceKHR`.
  *
@@ -19135,9 +19135,9 @@ guint64 maplibre_vulkan_surface_target_get_surface(
 
 /**
  * maplibre_vulkan_surface_target_copy:
- * @self: a vulkan surface target
+ * @self: a Vulkan surface target
  *
- * Copies a vulkan surface target.
+ * Copies a Vulkan surface target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19147,9 +19147,9 @@ MapLibreVulkanSurfaceTarget* maplibre_vulkan_surface_target_copy(
 
 /**
  * maplibre_vulkan_surface_target_free:
- * @self: a vulkan surface target
+ * @self: a Vulkan surface target
  *
- * Frees a vulkan surface target.
+ * Frees a Vulkan surface target.
  */
 void maplibre_vulkan_surface_target_free(MapLibreVulkanSurfaceTarget* self);
 
@@ -19160,9 +19160,9 @@ void maplibre_vulkan_surface_target_free(MapLibreVulkanSurfaceTarget* self);
  *   your `HDC` with the context's pixel format.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an open gl surface target.
+ * Creates an OpenGL surface target.
  *
- * Returns: (transfer full): a new open gl surface target
+ * Returns: (transfer full): a new OpenGL surface target
  */
 MapLibreOpenGlSurfaceTarget* maplibre_open_gl_surface_target_new(
   const MapLibreLogicalSize* logical_size, gpointer surface, GError** error
@@ -19170,9 +19170,9 @@ MapLibreOpenGlSurfaceTarget* maplibre_open_gl_surface_target_new(
 
 /**
  * maplibre_open_gl_surface_target_get_logical_size:
- * @self: a open gl surface target
+ * @self: an OpenGL surface target
  *
- * Reads the logical size of an open gl surface target.
+ * Reads the logical size of an OpenGL surface target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19182,9 +19182,9 @@ const MapLibreLogicalSize* maplibre_open_gl_surface_target_get_logical_size(
 
 /**
  * maplibre_open_gl_surface_target_get_surface:
- * @self: a open gl surface target
+ * @self: an OpenGL surface target
  *
- * Reads the surface of an open gl surface target.
+ * Reads the surface of an OpenGL surface target.
  *
  * Your `EGLSurface` on the context's display, with its config, or your `HDC`
  * with the context's pixel format.
@@ -19197,9 +19197,9 @@ gpointer maplibre_open_gl_surface_target_get_surface(
 
 /**
  * maplibre_open_gl_surface_target_copy:
- * @self: a open gl surface target
+ * @self: an OpenGL surface target
  *
- * Copies an open gl surface target.
+ * Copies an OpenGL surface target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19209,9 +19209,9 @@ MapLibreOpenGlSurfaceTarget* maplibre_open_gl_surface_target_copy(
 
 /**
  * maplibre_open_gl_surface_target_free:
- * @self: a open gl surface target
+ * @self: an OpenGL surface target
  *
- * Frees an open gl surface target.
+ * Frees an OpenGL surface target.
  */
 void maplibre_open_gl_surface_target_free(MapLibreOpenGlSurfaceTarget* self);
 
@@ -19220,9 +19220,9 @@ void maplibre_open_gl_surface_target_free(MapLibreOpenGlSurfaceTarget* self);
  * @texture: Your `MTLTexture`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a metal borrowed texture.
+ * Creates a Metal borrowed texture.
  *
- * Returns: (transfer full): a new metal borrowed texture
+ * Returns: (transfer full): a new Metal borrowed texture
  */
 MapLibreMetalBorrowedTexture* maplibre_metal_borrowed_texture_new(
   gpointer texture, GError** error
@@ -19230,9 +19230,9 @@ MapLibreMetalBorrowedTexture* maplibre_metal_borrowed_texture_new(
 
 /**
  * maplibre_metal_borrowed_texture_get_texture:
- * @self: a metal borrowed texture
+ * @self: a Metal borrowed texture
  *
- * Reads the texture of a metal borrowed texture.
+ * Reads the texture of a Metal borrowed texture.
  *
  * Your `MTLTexture`.
  *
@@ -19244,9 +19244,9 @@ gpointer maplibre_metal_borrowed_texture_get_texture(
 
 /**
  * maplibre_metal_borrowed_texture_copy:
- * @self: a metal borrowed texture
+ * @self: a Metal borrowed texture
  *
- * Copies a metal borrowed texture.
+ * Copies a Metal borrowed texture.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19256,9 +19256,9 @@ MapLibreMetalBorrowedTexture* maplibre_metal_borrowed_texture_copy(
 
 /**
  * maplibre_metal_borrowed_texture_free:
- * @self: a metal borrowed texture
+ * @self: a Metal borrowed texture
  *
- * Frees a metal borrowed texture.
+ * Frees a Metal borrowed texture.
  */
 void maplibre_metal_borrowed_texture_free(MapLibreMetalBorrowedTexture* self);
 
@@ -19274,9 +19274,9 @@ void maplibre_metal_borrowed_texture_free(MapLibreMetalBorrowedTexture* self);
  * @n_depth_textures: the length of @depth_textures
  * @error: return location for a #GError, or %NULL
  *
- * Creates a metal borrowed textures target.
+ * Creates a Metal borrowed textures target.
  *
- * Returns: (transfer full): a new metal borrowed textures target
+ * Returns: (transfer full): a new Metal borrowed textures target
  */
 MapLibreMetalBorrowedTexturesTarget*
 maplibre_metal_borrowed_textures_target_new(
@@ -19288,9 +19288,9 @@ maplibre_metal_borrowed_textures_target_new(
 
 /**
  * maplibre_metal_borrowed_textures_target_get_logical_size:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  *
- * Reads the logical size of a metal borrowed textures target.
+ * Reads the logical size of a Metal borrowed textures target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19301,9 +19301,9 @@ maplibre_metal_borrowed_textures_target_get_logical_size(
 
 /**
  * maplibre_metal_borrowed_textures_target_get_physical_width:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  *
- * Reads the physical width of a metal borrowed textures target.
+ * Reads the physical width of a Metal borrowed textures target.
  *
  * Returns: the physical width
  */
@@ -19313,9 +19313,9 @@ guint32 maplibre_metal_borrowed_textures_target_get_physical_width(
 
 /**
  * maplibre_metal_borrowed_textures_target_get_physical_height:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  *
- * Reads the physical height of a metal borrowed textures target.
+ * Reads the physical height of a Metal borrowed textures target.
  *
  * Returns: the physical height
  */
@@ -19325,10 +19325,10 @@ guint32 maplibre_metal_borrowed_textures_target_get_physical_height(
 
 /**
  * maplibre_metal_borrowed_textures_target_get_textures:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  * @n_textures: (out): where the list's length goes
  *
- * Reads the textures of a metal borrowed textures target.
+ * Reads the textures of a Metal borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_textures): the textures
  */
@@ -19339,10 +19339,10 @@ maplibre_metal_borrowed_textures_target_get_textures(
 
 /**
  * maplibre_metal_borrowed_textures_target_get_depth_textures:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  * @n_depth_textures: (out): where the list's length goes
  *
- * Reads the depth textures of a metal borrowed textures target.
+ * Reads the depth textures of a Metal borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_depth_textures): the depth
  *   textures
@@ -19354,9 +19354,9 @@ maplibre_metal_borrowed_textures_target_get_depth_textures(
 
 /**
  * maplibre_metal_borrowed_textures_target_copy:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  *
- * Copies a metal borrowed textures target.
+ * Copies a Metal borrowed textures target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19367,9 +19367,9 @@ maplibre_metal_borrowed_textures_target_copy(
 
 /**
  * maplibre_metal_borrowed_textures_target_free:
- * @self: a metal borrowed textures target
+ * @self: a Metal borrowed textures target
  *
- * Frees a metal borrowed textures target.
+ * Frees a Metal borrowed textures target.
  */
 void maplibre_metal_borrowed_textures_target_free(
   MapLibreMetalBorrowedTexturesTarget* self
@@ -19382,9 +19382,9 @@ void maplibre_metal_borrowed_textures_target_free(
  *   layer.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a vulkan borrowed texture.
+ * Creates a Vulkan borrowed texture.
  *
- * Returns: (transfer full): a new vulkan borrowed texture
+ * Returns: (transfer full): a new Vulkan borrowed texture
  */
 MapLibreVulkanBorrowedTexture* maplibre_vulkan_borrowed_texture_new(
   guint64 image, guint64 image_view, GError** error
@@ -19392,9 +19392,9 @@ MapLibreVulkanBorrowedTexture* maplibre_vulkan_borrowed_texture_new(
 
 /**
  * maplibre_vulkan_borrowed_texture_get_image:
- * @self: a vulkan borrowed texture
+ * @self: a Vulkan borrowed texture
  *
- * Reads the image of a vulkan borrowed texture.
+ * Reads the image of a Vulkan borrowed texture.
  *
  * Your `VkImage`.
  *
@@ -19406,9 +19406,9 @@ guint64 maplibre_vulkan_borrowed_texture_get_image(
 
 /**
  * maplibre_vulkan_borrowed_texture_get_image_view:
- * @self: a vulkan borrowed texture
+ * @self: a Vulkan borrowed texture
  *
- * Reads the image view of a vulkan borrowed texture.
+ * Reads the image view of a Vulkan borrowed texture.
  *
  * A 2D `VkImageView` of `image` with one mip level and one layer.
  *
@@ -19420,9 +19420,9 @@ guint64 maplibre_vulkan_borrowed_texture_get_image_view(
 
 /**
  * maplibre_vulkan_borrowed_texture_copy:
- * @self: a vulkan borrowed texture
+ * @self: a Vulkan borrowed texture
  *
- * Copies a vulkan borrowed texture.
+ * Copies a Vulkan borrowed texture.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19432,9 +19432,9 @@ MapLibreVulkanBorrowedTexture* maplibre_vulkan_borrowed_texture_copy(
 
 /**
  * maplibre_vulkan_borrowed_texture_free:
- * @self: a vulkan borrowed texture
+ * @self: a Vulkan borrowed texture
  *
- * Frees a vulkan borrowed texture.
+ * Frees a Vulkan borrowed texture.
  */
 void maplibre_vulkan_borrowed_texture_free(MapLibreVulkanBorrowedTexture* self);
 
@@ -19457,9 +19457,9 @@ void maplibre_vulkan_borrowed_texture_free(MapLibreVulkanBorrowedTexture* self);
  *   image in.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a vulkan borrowed textures target.
+ * Creates a Vulkan borrowed textures target.
  *
- * Returns: (transfer full): a new vulkan borrowed textures target
+ * Returns: (transfer full): a new Vulkan borrowed textures target
  */
 MapLibreVulkanBorrowedTexturesTarget*
 maplibre_vulkan_borrowed_textures_target_new(
@@ -19473,9 +19473,9 @@ maplibre_vulkan_borrowed_textures_target_new(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_logical_size:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the logical size of a vulkan borrowed textures target.
+ * Reads the logical size of a Vulkan borrowed textures target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19486,9 +19486,9 @@ maplibre_vulkan_borrowed_textures_target_get_logical_size(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_physical_width:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the physical width of a vulkan borrowed textures target.
+ * Reads the physical width of a Vulkan borrowed textures target.
  *
  * Returns: the physical width
  */
@@ -19498,9 +19498,9 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_physical_width(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_physical_height:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the physical height of a vulkan borrowed textures target.
+ * Reads the physical height of a Vulkan borrowed textures target.
  *
  * Returns: the physical height
  */
@@ -19510,10 +19510,10 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_physical_height(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_textures:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  * @n_textures: (out): where the list's length goes
  *
- * Reads the textures of a vulkan borrowed textures target.
+ * Reads the textures of a Vulkan borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_textures): the textures
  */
@@ -19524,9 +19524,9 @@ maplibre_vulkan_borrowed_textures_target_get_textures(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_format:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the format of a vulkan borrowed textures target.
+ * Reads the format of a Vulkan borrowed textures target.
  *
  * The images' `VkFormat`.
  *
@@ -19538,9 +19538,9 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_format(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_final_layout:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the final layout of a vulkan borrowed textures target.
+ * Reads the final layout of a Vulkan borrowed textures target.
  *
  * The `VkImageLayout` that each frame leaves its image in.
  *
@@ -19552,9 +19552,9 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_final_layout(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_owner:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the owner of a vulkan borrowed textures target.
+ * Reads the owner of a Vulkan borrowed textures target.
  *
  * Returns: the owner
  */
@@ -19564,10 +19564,10 @@ MapLibreVulkanImageOwner maplibre_vulkan_borrowed_textures_target_get_owner(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_depth_textures:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  * @n_depth_textures: (out): where the list's length goes
  *
- * Reads the depth textures of a vulkan borrowed textures target.
+ * Reads the depth textures of a Vulkan borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_depth_textures): the depth
  *   textures
@@ -19579,9 +19579,9 @@ maplibre_vulkan_borrowed_textures_target_get_depth_textures(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_depth_format:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the depth format of a vulkan borrowed textures target.
+ * Reads the depth format of a Vulkan borrowed textures target.
  *
  * The depth images' `VkFormat`, one of the depth and stencil formats that the
  * device's capabilities report.
@@ -19594,9 +19594,9 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_depth_format(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_get_depth_final_layout:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Reads the depth final layout of a vulkan borrowed textures target.
+ * Reads the depth final layout of a Vulkan borrowed textures target.
  *
  * The `VkImageLayout` that each frame leaves its depth image in.
  *
@@ -19608,9 +19608,9 @@ guint32 maplibre_vulkan_borrowed_textures_target_get_depth_final_layout(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_copy:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Copies a vulkan borrowed textures target.
+ * Copies a Vulkan borrowed textures target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19621,9 +19621,9 @@ maplibre_vulkan_borrowed_textures_target_copy(
 
 /**
  * maplibre_vulkan_borrowed_textures_target_free:
- * @self: a vulkan borrowed textures target
+ * @self: a Vulkan borrowed textures target
  *
- * Frees a vulkan borrowed textures target.
+ * Frees a Vulkan borrowed textures target.
  */
 void maplibre_vulkan_borrowed_textures_target_free(
   MapLibreVulkanBorrowedTexturesTarget* self
@@ -19634,9 +19634,9 @@ void maplibre_vulkan_borrowed_textures_target_free(
  * @texture: Your texture name.
  * @error: return location for a #GError, or %NULL
  *
- * Creates an open gl borrowed texture.
+ * Creates an OpenGL borrowed texture.
  *
- * Returns: (transfer full): a new open gl borrowed texture
+ * Returns: (transfer full): a new OpenGL borrowed texture
  */
 MapLibreOpenGlBorrowedTexture* maplibre_open_gl_borrowed_texture_new(
   guint32 texture, GError** error
@@ -19644,9 +19644,9 @@ MapLibreOpenGlBorrowedTexture* maplibre_open_gl_borrowed_texture_new(
 
 /**
  * maplibre_open_gl_borrowed_texture_get_texture:
- * @self: a open gl borrowed texture
+ * @self: an OpenGL borrowed texture
  *
- * Reads the texture of an open gl borrowed texture.
+ * Reads the texture of an OpenGL borrowed texture.
  *
  * Your texture name.
  *
@@ -19658,9 +19658,9 @@ guint32 maplibre_open_gl_borrowed_texture_get_texture(
 
 /**
  * maplibre_open_gl_borrowed_texture_copy:
- * @self: a open gl borrowed texture
+ * @self: an OpenGL borrowed texture
  *
- * Copies an open gl borrowed texture.
+ * Copies an OpenGL borrowed texture.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19670,9 +19670,9 @@ MapLibreOpenGlBorrowedTexture* maplibre_open_gl_borrowed_texture_copy(
 
 /**
  * maplibre_open_gl_borrowed_texture_free:
- * @self: a open gl borrowed texture
+ * @self: an OpenGL borrowed texture
  *
- * Frees an open gl borrowed texture.
+ * Frees an OpenGL borrowed texture.
  */
 void maplibre_open_gl_borrowed_texture_free(
   MapLibreOpenGlBorrowedTexture* self
@@ -19691,9 +19691,9 @@ void maplibre_open_gl_borrowed_texture_free(
  * @n_depth_textures: the length of @depth_textures
  * @error: return location for a #GError, or %NULL
  *
- * Creates an open gl borrowed textures target.
+ * Creates an OpenGL borrowed textures target.
  *
- * Returns: (transfer full): a new open gl borrowed textures target
+ * Returns: (transfer full): a new OpenGL borrowed textures target
  */
 MapLibreOpenGlBorrowedTexturesTarget*
 maplibre_open_gl_borrowed_textures_target_new(
@@ -19706,9 +19706,9 @@ maplibre_open_gl_borrowed_textures_target_new(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_logical_size:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Reads the logical size of an open gl borrowed textures target.
+ * Reads the logical size of an OpenGL borrowed textures target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19719,9 +19719,9 @@ maplibre_open_gl_borrowed_textures_target_get_logical_size(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_physical_width:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Reads the physical width of an open gl borrowed textures target.
+ * Reads the physical width of an OpenGL borrowed textures target.
  *
  * Returns: the physical width
  */
@@ -19731,9 +19731,9 @@ guint32 maplibre_open_gl_borrowed_textures_target_get_physical_width(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_physical_height:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Reads the physical height of an open gl borrowed textures target.
+ * Reads the physical height of an OpenGL borrowed textures target.
  *
  * Returns: the physical height
  */
@@ -19743,10 +19743,10 @@ guint32 maplibre_open_gl_borrowed_textures_target_get_physical_height(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_textures:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  * @n_textures: (out): where the list's length goes
  *
- * Reads the textures of an open gl borrowed textures target.
+ * Reads the textures of an OpenGL borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_textures): the textures
  */
@@ -19757,9 +19757,9 @@ maplibre_open_gl_borrowed_textures_target_get_textures(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_target:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Reads the target of an open gl borrowed textures target.
+ * Reads the target of an OpenGL borrowed textures target.
  *
  * The textures' target. It must be `GL_TEXTURE_2D`.
  *
@@ -19771,10 +19771,10 @@ guint32 maplibre_open_gl_borrowed_textures_target_get_target(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_get_depth_textures:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  * @n_depth_textures: (out): where the list's length goes
  *
- * Reads the depth textures of an open gl borrowed textures target.
+ * Reads the depth textures of an OpenGL borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_depth_textures): the depth
  *   textures
@@ -19786,9 +19786,9 @@ maplibre_open_gl_borrowed_textures_target_get_depth_textures(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_copy:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Copies an open gl borrowed textures target.
+ * Copies an OpenGL borrowed textures target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19799,9 +19799,9 @@ maplibre_open_gl_borrowed_textures_target_copy(
 
 /**
  * maplibre_open_gl_borrowed_textures_target_free:
- * @self: a open gl borrowed textures target
+ * @self: an OpenGL borrowed textures target
  *
- * Frees an open gl borrowed textures target.
+ * Frees an OpenGL borrowed textures target.
  */
 void maplibre_open_gl_borrowed_textures_target_free(
   MapLibreOpenGlBorrowedTexturesTarget* self
@@ -19812,9 +19812,9 @@ void maplibre_open_gl_borrowed_textures_target_free(
  * @resource: Your `ID3D12Resource`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a d3d12 borrowed texture.
+ * Creates a D3D12 borrowed texture.
  *
- * Returns: (transfer full): a new d3d12 borrowed texture
+ * Returns: (transfer full): a new D3D12 borrowed texture
  */
 MapLibreD3d12BorrowedTexture* maplibre_d3d12_borrowed_texture_new(
   gpointer resource, GError** error
@@ -19822,9 +19822,9 @@ MapLibreD3d12BorrowedTexture* maplibre_d3d12_borrowed_texture_new(
 
 /**
  * maplibre_d3d12_borrowed_texture_get_resource:
- * @self: a d3d12 borrowed texture
+ * @self: a D3D12 borrowed texture
  *
- * Reads the resource of a d3d12 borrowed texture.
+ * Reads the resource of a D3D12 borrowed texture.
  *
  * Your `ID3D12Resource`.
  *
@@ -19836,9 +19836,9 @@ gpointer maplibre_d3d12_borrowed_texture_get_resource(
 
 /**
  * maplibre_d3d12_borrowed_texture_copy:
- * @self: a d3d12 borrowed texture
+ * @self: a D3D12 borrowed texture
  *
- * Copies a d3d12 borrowed texture.
+ * Copies a D3D12 borrowed texture.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19848,9 +19848,9 @@ MapLibreD3d12BorrowedTexture* maplibre_d3d12_borrowed_texture_copy(
 
 /**
  * maplibre_d3d12_borrowed_texture_free:
- * @self: a d3d12 borrowed texture
+ * @self: a D3D12 borrowed texture
  *
- * Frees a d3d12 borrowed texture.
+ * Frees a D3D12 borrowed texture.
  */
 void maplibre_d3d12_borrowed_texture_free(MapLibreD3d12BorrowedTexture* self);
 
@@ -19868,9 +19868,9 @@ void maplibre_d3d12_borrowed_texture_free(MapLibreD3d12BorrowedTexture* self);
  * @depth_state: The depth textures' `D3D12_RESOURCE_STATES`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a d3d12 borrowed textures target.
+ * Creates a D3D12 borrowed textures target.
  *
- * Returns: (transfer full): a new d3d12 borrowed textures target
+ * Returns: (transfer full): a new D3D12 borrowed textures target
  */
 MapLibreD3d12BorrowedTexturesTarget*
 maplibre_d3d12_borrowed_textures_target_new(
@@ -19883,9 +19883,9 @@ maplibre_d3d12_borrowed_textures_target_new(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_logical_size:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Reads the logical size of a d3d12 borrowed textures target.
+ * Reads the logical size of a D3D12 borrowed textures target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -19896,9 +19896,9 @@ maplibre_d3d12_borrowed_textures_target_get_logical_size(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_physical_width:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Reads the physical width of a d3d12 borrowed textures target.
+ * Reads the physical width of a D3D12 borrowed textures target.
  *
  * Returns: the physical width
  */
@@ -19908,9 +19908,9 @@ guint32 maplibre_d3d12_borrowed_textures_target_get_physical_width(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_physical_height:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Reads the physical height of a d3d12 borrowed textures target.
+ * Reads the physical height of a D3D12 borrowed textures target.
  *
  * Returns: the physical height
  */
@@ -19920,10 +19920,10 @@ guint32 maplibre_d3d12_borrowed_textures_target_get_physical_height(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_textures:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  * @n_textures: (out): where the list's length goes
  *
- * Reads the textures of a d3d12 borrowed textures target.
+ * Reads the textures of a D3D12 borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_textures): the textures
  */
@@ -19934,9 +19934,9 @@ maplibre_d3d12_borrowed_textures_target_get_textures(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_state:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Reads the state of a d3d12 borrowed textures target.
+ * Reads the state of a D3D12 borrowed textures target.
  *
  * The textures' `D3D12_RESOURCE_STATES`.
  *
@@ -19948,10 +19948,10 @@ guint32 maplibre_d3d12_borrowed_textures_target_get_state(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_depth_textures:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  * @n_depth_textures: (out): where the list's length goes
  *
- * Reads the depth textures of a d3d12 borrowed textures target.
+ * Reads the depth textures of a D3D12 borrowed textures target.
  *
  * Returns: (transfer container) (array length=n_depth_textures): the depth
  *   textures
@@ -19963,9 +19963,9 @@ maplibre_d3d12_borrowed_textures_target_get_depth_textures(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_get_depth_state:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Reads the depth state of a d3d12 borrowed textures target.
+ * Reads the depth state of a D3D12 borrowed textures target.
  *
  * The depth textures' `D3D12_RESOURCE_STATES`.
  *
@@ -19977,9 +19977,9 @@ guint32 maplibre_d3d12_borrowed_textures_target_get_depth_state(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_copy:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Copies a d3d12 borrowed textures target.
+ * Copies a D3D12 borrowed textures target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -19990,9 +19990,9 @@ maplibre_d3d12_borrowed_textures_target_copy(
 
 /**
  * maplibre_d3d12_borrowed_textures_target_free:
- * @self: a d3d12 borrowed textures target
+ * @self: a D3D12 borrowed textures target
  *
- * Frees a d3d12 borrowed textures target.
+ * Frees a D3D12 borrowed textures target.
  */
 void maplibre_d3d12_borrowed_textures_target_free(
   MapLibreD3d12BorrowedTexturesTarget* self
@@ -20005,9 +20005,9 @@ void maplibre_d3d12_borrowed_textures_target_free(
  * @object: Your `IDCompositionVisual*` or `ISwapChainPanelNative*`.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a d3d12 composition target.
+ * Creates a D3D12 composition target.
  *
- * Returns: (transfer full): a new d3d12 composition target
+ * Returns: (transfer full): a new D3D12 composition target
  */
 MapLibreD3d12CompositionTarget* maplibre_d3d12_composition_target_new(
   const MapLibreLogicalSize* logical_size, MapLibreD3d12CompositionKind kind,
@@ -20016,9 +20016,9 @@ MapLibreD3d12CompositionTarget* maplibre_d3d12_composition_target_new(
 
 /**
  * maplibre_d3d12_composition_target_get_logical_size:
- * @self: a d3d12 composition target
+ * @self: a D3D12 composition target
  *
- * Reads the logical size of a d3d12 composition target.
+ * Reads the logical size of a D3D12 composition target.
  *
  * Returns: (transfer none): the logical size
  */
@@ -20028,9 +20028,9 @@ const MapLibreLogicalSize* maplibre_d3d12_composition_target_get_logical_size(
 
 /**
  * maplibre_d3d12_composition_target_get_kind:
- * @self: a d3d12 composition target
+ * @self: a D3D12 composition target
  *
- * Reads the kind of a d3d12 composition target.
+ * Reads the kind of a D3D12 composition target.
  *
  * Returns: the kind
  */
@@ -20040,9 +20040,9 @@ MapLibreD3d12CompositionKind maplibre_d3d12_composition_target_get_kind(
 
 /**
  * maplibre_d3d12_composition_target_get_object:
- * @self: a d3d12 composition target
+ * @self: a D3D12 composition target
  *
- * Reads the object of a d3d12 composition target.
+ * Reads the object of a D3D12 composition target.
  *
  * Your `IDCompositionVisual*` or `ISwapChainPanelNative*`.
  *
@@ -20054,9 +20054,9 @@ gpointer maplibre_d3d12_composition_target_get_object(
 
 /**
  * maplibre_d3d12_composition_target_copy:
- * @self: a d3d12 composition target
+ * @self: a D3D12 composition target
  *
- * Copies a d3d12 composition target.
+ * Copies a D3D12 composition target.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -20066,9 +20066,9 @@ MapLibreD3d12CompositionTarget* maplibre_d3d12_composition_target_copy(
 
 /**
  * maplibre_d3d12_composition_target_free:
- * @self: a d3d12 composition target
+ * @self: a D3D12 composition target
  *
- * Frees a d3d12 composition target.
+ * Frees a D3D12 composition target.
  */
 void maplibre_d3d12_composition_target_free(
   MapLibreD3d12CompositionTarget* self
@@ -20076,9 +20076,9 @@ void maplibre_d3d12_composition_target_free(
 
 /**
  * maplibre_dma_buf_format_copy:
- * @self: a dma buf format
+ * @self: a DMA-BUF format
  *
- * Copies a dma buf format.
+ * Copies a DMA-BUF format.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -20088,9 +20088,9 @@ MapLibreDmaBufFormat* maplibre_dma_buf_format_copy(
 
 /**
  * maplibre_dma_buf_format_free:
- * @self: a dma buf format
+ * @self: a DMA-BUF format
  *
- * Frees a dma buf format.
+ * Frees a DMA-BUF format.
  */
 void maplibre_dma_buf_format_free(MapLibreDmaBufFormat* self);
 
@@ -20128,7 +20128,7 @@ MapLibreExportedRingTarget* maplibre_exported_ring_target_new(
 
 /**
  * maplibre_exported_ring_target_get_logical_size:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
  * Reads the logical size of an exported ring target.
  *
@@ -20140,7 +20140,7 @@ const MapLibreLogicalSize* maplibre_exported_ring_target_get_logical_size(
 
 /**
  * maplibre_exported_ring_target_get_texture_count:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
  * Reads the texture count of an exported ring target.
  *
@@ -20155,7 +20155,7 @@ guint32 maplibre_exported_ring_target_get_texture_count(
 
 /**
  * maplibre_exported_ring_target_get_export_kinds:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
  * Reads the export kinds of an exported ring target.
  *
@@ -20169,10 +20169,10 @@ MapLibreGpuExportKinds maplibre_exported_ring_target_get_export_kinds(
 
 /**
  * maplibre_exported_ring_target_get_dma_buf_formats:
- * @self: a exported ring target
+ * @self: an exported ring target
  * @n_dma_buf_formats: (out): where the list's length goes
  *
- * Reads the dma buf formats of an exported ring target.
+ * Reads the DMA-BUF formats of an exported ring target.
  *
  * The dmabuf formats and modifiers that you import, most preferred first, such
  * as those that `eglQueryDmaBufModifiersEXT()` reports. A ring exports dmabufs
@@ -20183,7 +20183,7 @@ MapLibreGpuExportKinds maplibre_exported_ring_target_get_export_kinds(
  * no implicit modifier: it skips `DRM_FORMAT_MOD_INVALID`, so a list of only
  * that one gets no dmabuf.
  *
- * Returns: (transfer none) (array length=n_dma_buf_formats): the dma buf
+ * Returns: (transfer none) (array length=n_dma_buf_formats): the DMA-BUF
  *   formats
  */
 const MapLibreDmaBufFormat* maplibre_exported_ring_target_get_dma_buf_formats(
@@ -20192,14 +20192,14 @@ const MapLibreDmaBufFormat* maplibre_exported_ring_target_get_dma_buf_formats(
 
 /**
  * maplibre_exported_ring_target_get_android_hardware_buffer_usage:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
- * Reads the android hardware buffer usage of an exported ring target.
+ * Reads the Android hardware buffer usage of an exported ring target.
  *
  * More `AHARDWAREBUFFER_USAGE_*` bits that your reads of a hardware buffer
  * need, such as `AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN`, or zero.
  *
- * Returns: the android hardware buffer usage
+ * Returns: the Android hardware buffer usage
  */
 guint64 maplibre_exported_ring_target_get_android_hardware_buffer_usage(
   const MapLibreExportedRingTarget* self
@@ -20207,7 +20207,7 @@ guint64 maplibre_exported_ring_target_get_android_hardware_buffer_usage(
 
 /**
  * maplibre_exported_ring_target_copy:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
  * Copies an exported ring target.
  *
@@ -20219,7 +20219,7 @@ MapLibreExportedRingTarget* maplibre_exported_ring_target_copy(
 
 /**
  * maplibre_exported_ring_target_free:
- * @self: a exported ring target
+ * @self: an exported ring target
  *
  * Frees an exported ring target.
  */
@@ -20315,9 +20315,9 @@ void maplibre_runtime_event_loading_failed_free(
  * maplibre_runtime_event_style_image_get_image_id:
  * @self: a runtime event style image
  *
- * Reads the image id of a runtime event style image.
+ * Reads the image ID of a runtime event style image.
  *
- * Returns: (transfer none): the image id
+ * Returns: (transfer none): the image ID
  */
 const gchar* maplibre_runtime_event_style_image_get_image_id(
   const MapLibreRuntimeEventStyleImage* self
@@ -20349,9 +20349,9 @@ void maplibre_runtime_event_style_image_free(
  * maplibre_runtime_event_source_changed_get_source_id:
  * @self: a runtime event source changed
  *
- * Reads the source id of a runtime event source changed.
+ * Reads the source ID of a runtime event source changed.
  *
- * Returns: (transfer none): the source id
+ * Returns: (transfer none): the source ID
  */
 const gchar* maplibre_runtime_event_source_changed_get_source_id(
   const MapLibreRuntimeEventSourceChanged* self
@@ -20381,9 +20381,9 @@ void maplibre_runtime_event_source_changed_free(
 
 /**
  * maplibre_tile_id_copy:
- * @self: a tile id
+ * @self: a tile ID
  *
- * Copies a tile id.
+ * Copies a tile ID.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -20391,9 +20391,9 @@ MapLibreTileId* maplibre_tile_id_copy(const MapLibreTileId* self);
 
 /**
  * maplibre_tile_id_free:
- * @self: a tile id
+ * @self: a tile ID
  *
- * Frees a tile id.
+ * Frees a tile ID.
  */
 void maplibre_tile_id_free(MapLibreTileId* self);
 
@@ -20401,11 +20401,11 @@ void maplibre_tile_id_free(MapLibreTileId* self);
  * maplibre_runtime_event_tile_action_get_source_id:
  * @self: a runtime event tile action
  *
- * Reads the source id of a runtime event tile action.
+ * Reads the source ID of a runtime event tile action.
  *
  * The source that the tile belongs to.
  *
- * Returns: (transfer none): the source id
+ * Returns: (transfer none): the source ID
  */
 const gchar* maplibre_runtime_event_tile_action_get_source_id(
   const MapLibreRuntimeEventTileAction* self
@@ -20427,9 +20427,9 @@ MapLibreTileOperation maplibre_runtime_event_tile_action_get_operation(
  * maplibre_runtime_event_tile_action_get_tile_id:
  * @self: a runtime event tile action
  *
- * Reads the tile id of a runtime event tile action.
+ * Reads the tile ID of a runtime event tile action.
  *
- * Returns: (transfer none): the tile id
+ * Returns: (transfer none): the tile ID
  */
 const MapLibreTileId* maplibre_runtime_event_tile_action_get_tile_id(
   const MapLibreRuntimeEventTileAction* self
@@ -20531,9 +20531,9 @@ void maplibre_runtime_event_glyphs_free(MapLibreRuntimeEventGlyphs* self);
  * maplibre_runtime_event_sprite_get_id:
  * @self: a runtime event sprite
  *
- * Reads the id of a runtime event sprite.
+ * Reads the ID of a runtime event sprite.
  *
- * Returns: (transfer none): the id
+ * Returns: (transfer none): the ID
  */
 const gchar* maplibre_runtime_event_sprite_get_id(
   const MapLibreRuntimeEventSprite* self
@@ -20543,9 +20543,9 @@ const gchar* maplibre_runtime_event_sprite_get_id(
  * maplibre_runtime_event_sprite_get_url:
  * @self: a runtime event sprite
  *
- * Reads the url of a runtime event sprite.
+ * Reads the URL of a runtime event sprite.
  *
- * Returns: (transfer none): the url
+ * Returns: (transfer none): the URL
  */
 const gchar* maplibre_runtime_event_sprite_get_url(
   const MapLibreRuntimeEventSprite* self
@@ -20575,9 +20575,9 @@ void maplibre_runtime_event_sprite_free(MapLibreRuntimeEventSprite* self);
  * maplibre_runtime_event_offline_region_status_get_region_id:
  * @self: a runtime event offline region status
  *
- * Reads the region id of a runtime event offline region status.
+ * Reads the region ID of a runtime event offline region status.
  *
- * Returns: the region id
+ * Returns: the region ID
  */
 gint64 maplibre_runtime_event_offline_region_status_get_region_id(
   const MapLibreRuntimeEventOfflineRegionStatus* self
@@ -20623,9 +20623,9 @@ void maplibre_runtime_event_offline_region_status_free(
  * maplibre_runtime_event_offline_region_response_error_get_region_id:
  * @self: a runtime event offline region response error
  *
- * Reads the region id of a runtime event offline region response error.
+ * Reads the region ID of a runtime event offline region response error.
  *
- * Returns: the region id
+ * Returns: the region ID
  */
 gint64 maplibre_runtime_event_offline_region_response_error_get_region_id(
   const MapLibreRuntimeEventOfflineRegionResponseError* self
@@ -21098,7 +21098,7 @@ void maplibre_runtime_event_free(MapLibreRuntimeEvent* self);
 
 /**
  * maplibre_offline_region_status_copy:
- * @self: a offline region status
+ * @self: an offline region status
  *
  * Copies an offline region status.
  *
@@ -21110,7 +21110,7 @@ MapLibreOfflineRegionStatus* maplibre_offline_region_status_copy(
 
 /**
  * maplibre_offline_region_status_free:
- * @self: a offline region status
+ * @self: an offline region status
  *
  * Frees an offline region status.
  */
@@ -21140,11 +21140,11 @@ void maplibre_resource_range_free(MapLibreResourceRange* self);
  * maplibre_resource_request_info_get_requested_url:
  * @self: a resource request info
  *
- * Reads the requested url of a resource request info.
+ * Reads the requested URL of a resource request info.
  *
  * The URL as the style names it.
  *
- * Returns: (transfer none): the requested url
+ * Returns: (transfer none): the requested URL
  */
 const gchar* maplibre_resource_request_info_get_requested_url(
   const MapLibreResourceRequestInfo* self
@@ -21154,13 +21154,13 @@ const gchar* maplibre_resource_request_info_get_requested_url(
  * maplibre_resource_request_info_get_resolved_url:
  * @self: a resource request info
  *
- * Reads the resolved url of a resource request info.
+ * Reads the resolved URL of a resource request info.
  *
  * The URL to load, after the library expands any shorthand in
  * [method@MapLibre.ResourceRequestInfo.get_requested_url] and before any
  * resource transform. Routes match this URL.
  *
- * Returns: (transfer none): the resolved url
+ * Returns: (transfer none): the resolved URL
  */
 const gchar* maplibre_resource_request_info_get_resolved_url(
   const MapLibreResourceRequestInfo* self
@@ -21443,7 +21443,7 @@ gboolean maplibre_resource_response_get_modified_unix_ms(
  *
  * When this copy stops being fresh. Without it, the copy never expires.
  *
- * Returns: whether @self has a expires unix ms
+ * Returns: whether @self has an expires unix ms
  */
 gboolean maplibre_resource_response_get_expires_unix_ms(
   const MapLibreResourceResponse* self, gint64* expires_unix_ms
@@ -21619,7 +21619,7 @@ gboolean maplibre_resource_request_wait_for_cancellation_finish(
  * @kinds: The kinds of resource that the route covers. None covers every
  *   kind.
  * @flags: the flags
- * @url: the url
+ * @url: the URL
  * @error: return location for a #GError, or %NULL
  *
  * Creates a resource route.
@@ -21661,9 +21661,9 @@ MapLibreUrlMatchFlags maplibre_resource_route_get_flags(
  * maplibre_resource_route_get_url:
  * @self: a resource route
  *
- * Reads the url of a resource route.
+ * Reads the URL of a resource route.
  *
- * Returns: (transfer none): the url
+ * Returns: (transfer none): the URL
  */
 const gchar* maplibre_resource_route_get_url(const MapLibreResourceRoute* self);
 
@@ -21741,9 +21741,9 @@ void maplibre_resource_requested_free(MapLibreResourceRequested* self);
  * @value: the value
  * @error: return location for a #GError, or %NULL
  *
- * Creates an url query parameter.
+ * Creates a URL query parameter.
  *
- * Returns: (transfer full): a new url query parameter
+ * Returns: (transfer full): a new URL query parameter
  */
 MapLibreUrlQueryParameter* maplibre_url_query_parameter_new(
   const gchar* name, const gchar* value, GError** error
@@ -21751,9 +21751,9 @@ MapLibreUrlQueryParameter* maplibre_url_query_parameter_new(
 
 /**
  * maplibre_url_query_parameter_get_name:
- * @self: a url query parameter
+ * @self: a URL query parameter
  *
- * Reads the name of an url query parameter.
+ * Reads the name of a URL query parameter.
  *
  * Returns: (transfer none): the name
  */
@@ -21763,9 +21763,9 @@ const gchar* maplibre_url_query_parameter_get_name(
 
 /**
  * maplibre_url_query_parameter_get_value:
- * @self: a url query parameter
+ * @self: a URL query parameter
  *
- * Reads the value of an url query parameter.
+ * Reads the value of a URL query parameter.
  *
  * Returns: (transfer none): the value
  */
@@ -21775,9 +21775,9 @@ const gchar* maplibre_url_query_parameter_get_value(
 
 /**
  * maplibre_url_query_parameter_copy:
- * @self: a url query parameter
+ * @self: a URL query parameter
  *
- * Copies an url query parameter.
+ * Copies a URL query parameter.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -21787,9 +21787,9 @@ MapLibreUrlQueryParameter* maplibre_url_query_parameter_copy(
 
 /**
  * maplibre_url_query_parameter_free:
- * @self: a url query parameter
+ * @self: a URL query parameter
  *
- * Frees an url query parameter.
+ * Frees a URL query parameter.
  */
 void maplibre_url_query_parameter_free(MapLibreUrlQueryParameter* self);
 
@@ -21797,7 +21797,7 @@ void maplibre_url_query_parameter_free(MapLibreUrlQueryParameter* self);
  * maplibre_resource_transform_rule_new:
  * @kinds: The kinds of resource that the rule covers. None covers every kind.
  * @flags: the flags
- * @url: the url
+ * @url: the URL
  * @parameters: (array length=n_parameters) (nullable): the parameters
  * @n_parameters: the length of @parameters
  * @error: return location for a #GError, or %NULL
@@ -21841,9 +21841,9 @@ MapLibreUrlMatchFlags maplibre_resource_transform_rule_get_flags(
  * maplibre_resource_transform_rule_get_url:
  * @self: a resource transform rule
  *
- * Reads the url of a resource transform rule.
+ * Reads the URL of a resource transform rule.
  *
- * Returns: (transfer none): the url
+ * Returns: (transfer none): the URL
  */
 const gchar* maplibre_resource_transform_rule_get_url(
   const MapLibreResourceTransformRule* self
@@ -21937,9 +21937,9 @@ void maplibre_resource_transform_rules_free(
  * @value: the value
  * @error: return location for a #GError, or %NULL
  *
- * Creates a http header.
+ * Creates an HTTP header.
  *
- * Returns: (transfer full): a new http header
+ * Returns: (transfer full): a new HTTP header
  */
 MapLibreHttpHeader* maplibre_http_header_new(
   const gchar* name, const gchar* value, GError** error
@@ -21947,9 +21947,9 @@ MapLibreHttpHeader* maplibre_http_header_new(
 
 /**
  * maplibre_http_header_get_name:
- * @self: a http header
+ * @self: an HTTP header
  *
- * Reads the name of a http header.
+ * Reads the name of an HTTP header.
  *
  * Returns: (transfer none): the name
  */
@@ -21957,9 +21957,9 @@ const gchar* maplibre_http_header_get_name(const MapLibreHttpHeader* self);
 
 /**
  * maplibre_http_header_get_value:
- * @self: a http header
+ * @self: an HTTP header
  *
- * Reads the value of a http header.
+ * Reads the value of an HTTP header.
  *
  * Returns: (transfer none): the value
  */
@@ -21967,9 +21967,9 @@ const gchar* maplibre_http_header_get_value(const MapLibreHttpHeader* self);
 
 /**
  * maplibre_http_header_copy:
- * @self: a http header
+ * @self: an HTTP header
  *
- * Copies a http header.
+ * Copies an HTTP header.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -21977,9 +21977,9 @@ MapLibreHttpHeader* maplibre_http_header_copy(const MapLibreHttpHeader* self);
 
 /**
  * maplibre_http_header_free:
- * @self: a http header
+ * @self: an HTTP header
  *
- * Frees a http header.
+ * Frees an HTTP header.
  */
 void maplibre_http_header_free(MapLibreHttpHeader* self);
 
@@ -21987,14 +21987,14 @@ void maplibre_http_header_free(MapLibreHttpHeader* self);
  * maplibre_http_header_rule_new:
  * @kinds: The kinds of resource that the rule covers. None covers every kind.
  * @flags: the flags
- * @url: the url
+ * @url: the URL
  * @headers: (array length=n_headers) (nullable): the headers
  * @n_headers: the length of @headers
  * @error: return location for a #GError, or %NULL
  *
- * Creates a http header rule.
+ * Creates an HTTP header rule.
  *
- * Returns: (transfer full): a new http header rule
+ * Returns: (transfer full): a new HTTP header rule
  */
 MapLibreHttpHeaderRule* maplibre_http_header_rule_new(
   MapLibreResourceKinds kinds, MapLibreUrlMatchFlags flags, const gchar* url,
@@ -22003,9 +22003,9 @@ MapLibreHttpHeaderRule* maplibre_http_header_rule_new(
 
 /**
  * maplibre_http_header_rule_get_kinds:
- * @self: a http header rule
+ * @self: an HTTP header rule
  *
- * Reads the kinds of a http header rule.
+ * Reads the kinds of an HTTP header rule.
  *
  * The kinds of resource that the rule covers. None covers every kind.
  *
@@ -22017,9 +22017,9 @@ MapLibreResourceKinds maplibre_http_header_rule_get_kinds(
 
 /**
  * maplibre_http_header_rule_get_flags:
- * @self: a http header rule
+ * @self: an HTTP header rule
  *
- * Reads the flags of a http header rule.
+ * Reads the flags of an HTTP header rule.
  *
  * Returns: the flags
  */
@@ -22029,11 +22029,11 @@ MapLibreUrlMatchFlags maplibre_http_header_rule_get_flags(
 
 /**
  * maplibre_http_header_rule_get_url:
- * @self: a http header rule
+ * @self: an HTTP header rule
  *
- * Reads the url of a http header rule.
+ * Reads the URL of an HTTP header rule.
  *
- * Returns: (transfer none): the url
+ * Returns: (transfer none): the URL
  */
 const gchar* maplibre_http_header_rule_get_url(
   const MapLibreHttpHeaderRule* self
@@ -22041,10 +22041,10 @@ const gchar* maplibre_http_header_rule_get_url(
 
 /**
  * maplibre_http_header_rule_get_headers:
- * @self: a http header rule
+ * @self: an HTTP header rule
  * @n_headers: (out): where the list's length goes
  *
- * Reads the headers of a http header rule.
+ * Reads the headers of an HTTP header rule.
  *
  * Returns: (transfer container) (array length=n_headers): the headers
  */
@@ -22054,9 +22054,9 @@ MapLibreHttpHeader** maplibre_http_header_rule_get_headers(
 
 /**
  * maplibre_http_header_rule_copy:
- * @self: a http header rule
+ * @self: an HTTP header rule
  *
- * Copies a http header rule.
+ * Copies an HTTP header rule.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -22066,9 +22066,9 @@ MapLibreHttpHeaderRule* maplibre_http_header_rule_copy(
 
 /**
  * maplibre_http_header_rule_free:
- * @self: a http header rule
+ * @self: an HTTP header rule
  *
- * Frees a http header rule.
+ * Frees an HTTP header rule.
  */
 void maplibre_http_header_rule_free(MapLibreHttpHeaderRule* self);
 
@@ -22078,9 +22078,9 @@ void maplibre_http_header_rule_free(MapLibreHttpHeaderRule* self);
  * @n_rules: the length of @rules
  * @error: return location for a #GError, or %NULL
  *
- * Creates a http header rules.
+ * Creates an HTTP header rules.
  *
- * Returns: (transfer full): a new http header rules
+ * Returns: (transfer full): a new HTTP header rules
  */
 MapLibreHttpHeaderRules* maplibre_http_header_rules_new(
   MapLibreHttpHeaderRule** rules, gsize n_rules, GError** error
@@ -22088,10 +22088,10 @@ MapLibreHttpHeaderRules* maplibre_http_header_rules_new(
 
 /**
  * maplibre_http_header_rules_get_rules:
- * @self: a http header rules
+ * @self: an HTTP header rules
  * @n_rules: (out): where the list's length goes
  *
- * Reads the rules of a http header rules.
+ * Reads the rules of an HTTP header rules.
  *
  * Returns: (transfer container) (array length=n_rules): the rules
  */
@@ -22101,9 +22101,9 @@ MapLibreHttpHeaderRule** maplibre_http_header_rules_get_rules(
 
 /**
  * maplibre_http_header_rules_copy:
- * @self: a http header rules
+ * @self: an HTTP header rules
  *
- * Copies a http header rules.
+ * Copies an HTTP header rules.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -22113,9 +22113,9 @@ MapLibreHttpHeaderRules* maplibre_http_header_rules_copy(
 
 /**
  * maplibre_http_header_rules_free:
- * @self: a http header rules
+ * @self: an HTTP header rules
  *
- * Frees a http header rules.
+ * Frees an HTTP header rules.
  */
 void maplibre_http_header_rules_free(MapLibreHttpHeaderRules* self);
 
@@ -22181,7 +22181,7 @@ MapLibreOfflineRegionInfo* maplibre_runtime_create_offline_region_finish(
 /**
  * maplibre_runtime_get_offline_region_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -22307,7 +22307,7 @@ MapLibreOfflineRegionInfo** maplibre_runtime_merge_offline_regions_finish(
 /**
  * maplibre_runtime_update_offline_region_metadata_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @metadata: the metadata
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -22350,7 +22350,7 @@ maplibre_runtime_update_offline_region_metadata_finish(
 /**
  * maplibre_runtime_get_offline_region_status_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -22396,7 +22396,7 @@ MapLibreOfflineRegionStatus* maplibre_runtime_get_offline_region_status_finish(
 /**
  * maplibre_runtime_get_offline_region_expiry_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -22437,7 +22437,7 @@ MapLibreOfflineRegionExpiry* maplibre_runtime_get_offline_region_expiry_finish(
 /**
  * maplibre_runtime_set_offline_region_observed_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @events: the events
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -22485,7 +22485,7 @@ gboolean maplibre_runtime_set_offline_region_observed_finish(
 /**
  * maplibre_runtime_set_offline_region_download_state_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @state: the state
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
@@ -22533,7 +22533,7 @@ gboolean maplibre_runtime_set_offline_region_download_state_finish(
 /**
  * maplibre_runtime_invalidate_offline_region_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -22582,7 +22582,7 @@ gboolean maplibre_runtime_invalidate_offline_region_finish(
 /**
  * maplibre_runtime_delete_offline_region_async:
  * @self: a runtime
- * @region_id: the region id
+ * @region_id: the region ID
  * @cancellable: (nullable): a #GCancellable, or %NULL
  * @callback: (scope async): what to call once the result is ready
  * @user_data: the data to pass to @callback
@@ -23128,9 +23128,9 @@ gboolean maplibre_runtime_dispose(MapLibreRuntime* self, GError** error);
 
 /**
  * maplibre_canonical_tile_id_copy:
- * @self: a canonical tile id
+ * @self: a canonical tile ID
  *
- * Copies a canonical tile id.
+ * Copies a canonical tile ID.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -23140,15 +23140,15 @@ MapLibreCanonicalTileId* maplibre_canonical_tile_id_copy(
 
 /**
  * maplibre_canonical_tile_id_free:
- * @self: a canonical tile id
+ * @self: a canonical tile ID
  *
- * Frees a canonical tile id.
+ * Frees a canonical tile ID.
  */
 void maplibre_canonical_tile_id_free(MapLibreCanonicalTileId* self);
 
 /**
  * maplibre_image_stretch_copy:
- * @self: a image stretch
+ * @self: an image stretch
  *
  * Copies an image stretch.
  *
@@ -23160,7 +23160,7 @@ MapLibreImageStretch* maplibre_image_stretch_copy(
 
 /**
  * maplibre_image_stretch_free:
- * @self: a image stretch
+ * @self: an image stretch
  *
  * Frees an image stretch.
  */
@@ -23168,7 +23168,7 @@ void maplibre_image_stretch_free(MapLibreImageStretch* self);
 
 /**
  * maplibre_image_content_copy:
- * @self: a image content
+ * @self: an image content
  *
  * Copies an image content.
  *
@@ -23180,7 +23180,7 @@ MapLibreImageContent* maplibre_image_content_copy(
 
 /**
  * maplibre_image_content_free:
- * @self: a image content
+ * @self: an image content
  *
  * Frees an image content.
  */
@@ -23257,18 +23257,18 @@ void maplibre_style_source_tile_info_free(MapLibreStyleSourceTileInfo* self);
 /**
  * maplibre_geo_json_source_options_new:
  *
- * Creates geo json source options at their defaults, which its properties
+ * Creates GeoJSON source options at their defaults, which its properties
  * change.
  *
- * Returns: (transfer full): new geo json source options
+ * Returns: (transfer full): new GeoJSON source options
  */
 MapLibreGeoJsonSourceOptions* maplibre_geo_json_source_options_new(void);
 
 /**
  * maplibre_geo_json_source_info_get_min_zoom:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the min zoom of a geo json source info.
+ * Reads the min zoom of a GeoJSON source info.
  *
  * Returns: the min zoom
  */
@@ -23278,9 +23278,9 @@ gdouble maplibre_geo_json_source_info_get_min_zoom(
 
 /**
  * maplibre_geo_json_source_info_get_max_zoom:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the max zoom of a geo json source info.
+ * Reads the max zoom of a GeoJSON source info.
  *
  * Returns: the max zoom
  */
@@ -23290,9 +23290,9 @@ gdouble maplibre_geo_json_source_info_get_max_zoom(
 
 /**
  * maplibre_geo_json_source_info_get_tolerance:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the tolerance of a geo json source info.
+ * Reads the tolerance of a GeoJSON source info.
  *
  * Returns: the tolerance
  */
@@ -23302,9 +23302,9 @@ gdouble maplibre_geo_json_source_info_get_tolerance(
 
 /**
  * maplibre_geo_json_source_info_get_cluster_max_zoom:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the cluster max zoom of a geo json source info.
+ * Reads the cluster max zoom of a GeoJSON source info.
  *
  * Returns: the cluster max zoom
  */
@@ -23314,9 +23314,9 @@ gdouble maplibre_geo_json_source_info_get_cluster_max_zoom(
 
 /**
  * maplibre_geo_json_source_info_get_cluster_properties:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the cluster properties of a geo json source info.
+ * Reads the cluster properties of a GeoJSON source info.
  *
  * The `clusterProperties` object, or none.
  *
@@ -23328,9 +23328,9 @@ GVariant* maplibre_geo_json_source_info_get_cluster_properties(
 
 /**
  * maplibre_geo_json_source_info_get_buffer:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the buffer of a geo json source info.
+ * Reads the buffer of a GeoJSON source info.
  *
  * Returns: the buffer
  */
@@ -23340,9 +23340,9 @@ guint32 maplibre_geo_json_source_info_get_buffer(
 
 /**
  * maplibre_geo_json_source_info_get_cluster_radius:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the cluster radius of a geo json source info.
+ * Reads the cluster radius of a GeoJSON source info.
  *
  * Returns: the cluster radius
  */
@@ -23352,9 +23352,9 @@ guint32 maplibre_geo_json_source_info_get_cluster_radius(
 
 /**
  * maplibre_geo_json_source_info_get_cluster_min_points:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the cluster min points of a geo json source info.
+ * Reads the cluster min points of a GeoJSON source info.
  *
  * Returns: the cluster min points
  */
@@ -23364,9 +23364,9 @@ guint64 maplibre_geo_json_source_info_get_cluster_min_points(
 
 /**
  * maplibre_geo_json_source_info_get_line_metrics:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the line metrics of a geo json source info.
+ * Reads the line metrics of a GeoJSON source info.
  *
  * Returns: the line metrics
  */
@@ -23376,9 +23376,9 @@ gboolean maplibre_geo_json_source_info_get_line_metrics(
 
 /**
  * maplibre_geo_json_source_info_get_cluster:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Reads the cluster of a geo json source info.
+ * Reads the cluster of a GeoJSON source info.
  *
  * Returns: the cluster
  */
@@ -23388,9 +23388,9 @@ gboolean maplibre_geo_json_source_info_get_cluster(
 
 /**
  * maplibre_geo_json_source_info_copy:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Copies a geo json source info.
+ * Copies a GeoJSON source info.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -23400,9 +23400,9 @@ MapLibreGeoJsonSourceInfo* maplibre_geo_json_source_info_copy(
 
 /**
  * maplibre_geo_json_source_info_free:
- * @self: a geo json source info
+ * @self: a GeoJSON source info
  *
- * Frees a geo json source info.
+ * Frees a GeoJSON source info.
  */
 void maplibre_geo_json_source_info_free(MapLibreGeoJsonSourceInfo* self);
 
@@ -23410,9 +23410,9 @@ void maplibre_geo_json_source_info_free(MapLibreGeoJsonSourceInfo* self);
  * maplibre_style_source_info_get_id:
  * @self: a style source info
  *
- * Reads the id of a style source info.
+ * Reads the ID of a style source info.
  *
- * Returns: (transfer none): the id
+ * Returns: (transfer none): the ID
  */
 const gchar* maplibre_style_source_info_get_id(
   const MapLibreStyleSourceInfo* self
@@ -23460,11 +23460,11 @@ const gchar* maplibre_style_source_info_get_attribution(
  * maplibre_style_source_info_get_url:
  * @self: a style source info
  *
- * Reads the url of a style source info.
+ * Reads the URL of a style source info.
  *
  * The URL of the source's TileJSON or data, if any.
  *
- * Returns: (transfer none) (nullable): the url
+ * Returns: (transfer none) (nullable): the URL
  */
 const gchar* maplibre_style_source_info_get_url(
   const MapLibreStyleSourceInfo* self
@@ -23474,11 +23474,11 @@ const gchar* maplibre_style_source_info_get_url(
  * maplibre_style_source_info_get_tile_json:
  * @self: a style source info
  *
- * Reads the tile json of a style source info.
+ * Reads the tile JSON of a style source info.
  *
  * The tiles that the style lists in the source itself, instead of at a URL.
  *
- * Returns: (transfer none) (nullable): the tile json
+ * Returns: (transfer none) (nullable): the tile JSON
  */
 const MapLibreStyleSourceTileInfo* maplibre_style_source_info_get_tile_json(
   const MapLibreStyleSourceInfo* self
@@ -23541,11 +23541,11 @@ gboolean maplibre_style_source_info_get_raster_encoding(
  * maplibre_style_source_info_get_geo_json:
  * @self: a style source info
  *
- * Reads the geo json of a style source info.
+ * Reads the GeoJSON of a style source info.
  *
  * A GeoJSON source's options.
  *
- * Returns: (transfer none) (nullable): the geo json
+ * Returns: (transfer none) (nullable): the GeoJSON
  */
 const MapLibreGeoJsonSourceInfo* maplibre_style_source_info_get_geo_json(
   const MapLibreStyleSourceInfo* self
@@ -23575,9 +23575,9 @@ void maplibre_style_source_info_free(MapLibreStyleSourceInfo* self);
  * maplibre_style_layer_info_get_id:
  * @self: a style layer info
  *
- * Reads the id of a style layer info.
+ * Reads the ID of a style layer info.
  *
- * Returns: (transfer none): the id
+ * Returns: (transfer none): the ID
  */
 const gchar* maplibre_style_layer_info_get_id(
   const MapLibreStyleLayerInfo* self
@@ -23602,11 +23602,11 @@ const gchar* maplibre_style_layer_info_get_layer_type(
  * maplibre_style_layer_info_get_source_id:
  * @self: a style layer info
  *
- * Reads the source id of a style layer info.
+ * Reads the source ID of a style layer info.
  *
  * The ID of the layer's source, for a layer that has one.
  *
- * Returns: (transfer none) (nullable): the source id
+ * Returns: (transfer none) (nullable): the source ID
  */
 const gchar* maplibre_style_layer_info_get_source_id(
   const MapLibreStyleLayerInfo* self
@@ -23697,9 +23697,9 @@ void maplibre_style_layer_info_free(MapLibreStyleLayerInfo* self);
  * @pixels: The rows of pixels, `stride` bytes apart, from the top row down.
  * @error: return location for a #GError, or %NULL
  *
- * Creates a premultiplied rgba8 image.
+ * Creates a premultiplied RGBA8 image.
  *
- * Returns: (transfer full): a new premultiplied rgba8 image
+ * Returns: (transfer full): a new premultiplied RGBA8 image
  */
 MapLibrePremultipliedRgba8Image* maplibre_premultiplied_rgba8_image_new(
   guint32 width, guint32 height, guint32 stride, GBytes* pixels, GError** error
@@ -23707,9 +23707,9 @@ MapLibrePremultipliedRgba8Image* maplibre_premultiplied_rgba8_image_new(
 
 /**
  * maplibre_premultiplied_rgba8_image_get_width:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Reads the width of a premultiplied rgba8 image.
+ * Reads the width of a premultiplied RGBA8 image.
  *
  * Returns: the width
  */
@@ -23719,9 +23719,9 @@ guint32 maplibre_premultiplied_rgba8_image_get_width(
 
 /**
  * maplibre_premultiplied_rgba8_image_get_height:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Reads the height of a premultiplied rgba8 image.
+ * Reads the height of a premultiplied RGBA8 image.
  *
  * Returns: the height
  */
@@ -23731,9 +23731,9 @@ guint32 maplibre_premultiplied_rgba8_image_get_height(
 
 /**
  * maplibre_premultiplied_rgba8_image_get_stride:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Reads the stride of a premultiplied rgba8 image.
+ * Reads the stride of a premultiplied RGBA8 image.
  *
  * The number of bytes from the start of one row to the start of the next, at
  * least `width` * 4.
@@ -23746,9 +23746,9 @@ guint32 maplibre_premultiplied_rgba8_image_get_stride(
 
 /**
  * maplibre_premultiplied_rgba8_image_get_pixels:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Reads the pixels of a premultiplied rgba8 image.
+ * Reads the pixels of a premultiplied RGBA8 image.
  *
  * The rows of pixels, `stride` bytes apart, from the top row down.
  *
@@ -23760,9 +23760,9 @@ GBytes* maplibre_premultiplied_rgba8_image_get_pixels(
 
 /**
  * maplibre_premultiplied_rgba8_image_copy:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Copies a premultiplied rgba8 image.
+ * Copies a premultiplied RGBA8 image.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -23772,9 +23772,9 @@ MapLibrePremultipliedRgba8Image* maplibre_premultiplied_rgba8_image_copy(
 
 /**
  * maplibre_premultiplied_rgba8_image_free:
- * @self: a premultiplied rgba8 image
+ * @self: a premultiplied RGBA8 image
  *
- * Frees a premultiplied rgba8 image.
+ * Frees a premultiplied RGBA8 image.
  */
 void maplibre_premultiplied_rgba8_image_free(
   MapLibrePremultipliedRgba8Image* self
@@ -24128,9 +24128,9 @@ GVariant* maplibre_style_expression_evaluate(
 
 /**
  * maplibre_metal_texture_frame_get_width:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the width of a metal texture frame.
+ * Reads the width of a Metal texture frame.
  *
  * Returns: the width
  */
@@ -24140,9 +24140,9 @@ guint32 maplibre_metal_texture_frame_get_width(
 
 /**
  * maplibre_metal_texture_frame_get_height:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the height of a metal texture frame.
+ * Reads the height of a Metal texture frame.
  *
  * Returns: the height
  */
@@ -24152,9 +24152,9 @@ guint32 maplibre_metal_texture_frame_get_height(
 
 /**
  * maplibre_metal_texture_frame_get_scale_factor:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the scale factor of a metal texture frame.
+ * Reads the scale factor of a Metal texture frame.
  *
  * Returns: the scale factor
  */
@@ -24164,9 +24164,9 @@ gdouble maplibre_metal_texture_frame_get_scale_factor(
 
 /**
  * maplibre_metal_texture_frame_get_slot:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the slot of a metal texture frame.
+ * Reads the slot of a Metal texture frame.
  *
  * The texture's index in the descriptor's `textures`.
  *
@@ -24178,9 +24178,9 @@ guint32 maplibre_metal_texture_frame_get_slot(
 
 /**
  * maplibre_metal_texture_frame_get_texture:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the texture of a metal texture frame.
+ * Reads the texture of a Metal texture frame.
  *
  * The `MTLTexture`.
  *
@@ -24192,9 +24192,9 @@ gpointer maplibre_metal_texture_frame_get_texture(
 
 /**
  * maplibre_metal_texture_frame_get_device:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the device of a metal texture frame.
+ * Reads the device of a Metal texture frame.
  *
  * The texture's `MTLDevice`.
  *
@@ -24206,9 +24206,9 @@ gpointer maplibre_metal_texture_frame_get_device(
 
 /**
  * maplibre_metal_texture_frame_get_pixel_format:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the pixel format of a metal texture frame.
+ * Reads the pixel format of a Metal texture frame.
  *
  * The texture's `MTLPixelFormat`.
  *
@@ -24220,9 +24220,9 @@ guint64 maplibre_metal_texture_frame_get_pixel_format(
 
 /**
  * maplibre_metal_texture_frame_get_depth_texture:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the depth texture of a metal texture frame.
+ * Reads the depth texture of a Metal texture frame.
  *
  * The `MTLTexture` that holds the frame's depth and stencil.
  *
@@ -24234,9 +24234,9 @@ gpointer maplibre_metal_texture_frame_get_depth_texture(
 
 /**
  * maplibre_metal_texture_frame_get_depth_pixel_format:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Reads the depth pixel format of a metal texture frame.
+ * Reads the depth pixel format of a Metal texture frame.
  *
  * The depth texture's `MTLPixelFormat`.
  *
@@ -24248,9 +24248,9 @@ guint64 maplibre_metal_texture_frame_get_depth_pixel_format(
 
 /**
  * maplibre_metal_texture_frame_copy:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Copies a metal texture frame.
+ * Copies a Metal texture frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24260,17 +24260,17 @@ MapLibreMetalTextureFrame* maplibre_metal_texture_frame_copy(
 
 /**
  * maplibre_metal_texture_frame_free:
- * @self: a metal texture frame
+ * @self: a Metal texture frame
  *
- * Frees a metal texture frame.
+ * Frees a Metal texture frame.
  */
 void maplibre_metal_texture_frame_free(MapLibreMetalTextureFrame* self);
 
 /**
  * maplibre_vulkan_texture_frame_get_width:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the width of a vulkan texture frame.
+ * Reads the width of a Vulkan texture frame.
  *
  * Returns: the width
  */
@@ -24280,9 +24280,9 @@ guint32 maplibre_vulkan_texture_frame_get_width(
 
 /**
  * maplibre_vulkan_texture_frame_get_height:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the height of a vulkan texture frame.
+ * Reads the height of a Vulkan texture frame.
  *
  * Returns: the height
  */
@@ -24292,9 +24292,9 @@ guint32 maplibre_vulkan_texture_frame_get_height(
 
 /**
  * maplibre_vulkan_texture_frame_get_scale_factor:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the scale factor of a vulkan texture frame.
+ * Reads the scale factor of a Vulkan texture frame.
  *
  * Returns: the scale factor
  */
@@ -24304,9 +24304,9 @@ gdouble maplibre_vulkan_texture_frame_get_scale_factor(
 
 /**
  * maplibre_vulkan_texture_frame_get_slot:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the slot of a vulkan texture frame.
+ * Reads the slot of a Vulkan texture frame.
  *
  * The image's index in the descriptor's `textures`.
  *
@@ -24318,9 +24318,9 @@ guint32 maplibre_vulkan_texture_frame_get_slot(
 
 /**
  * maplibre_vulkan_texture_frame_get_image:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the image of a vulkan texture frame.
+ * Reads the image of a Vulkan texture frame.
  *
  * The `VkImage`.
  *
@@ -24332,9 +24332,9 @@ guint64 maplibre_vulkan_texture_frame_get_image(
 
 /**
  * maplibre_vulkan_texture_frame_get_image_view:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the image view of a vulkan texture frame.
+ * Reads the image view of a Vulkan texture frame.
  *
  * The `VkImageView`.
  *
@@ -24346,9 +24346,9 @@ guint64 maplibre_vulkan_texture_frame_get_image_view(
 
 /**
  * maplibre_vulkan_texture_frame_get_device:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the device of a vulkan texture frame.
+ * Reads the device of a Vulkan texture frame.
  *
  * The image's `VkDevice`.
  *
@@ -24360,9 +24360,9 @@ gpointer maplibre_vulkan_texture_frame_get_device(
 
 /**
  * maplibre_vulkan_texture_frame_get_format:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the format of a vulkan texture frame.
+ * Reads the format of a Vulkan texture frame.
  *
  * The image's `VkFormat`.
  *
@@ -24374,9 +24374,9 @@ guint32 maplibre_vulkan_texture_frame_get_format(
 
 /**
  * maplibre_vulkan_texture_frame_get_layout:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the layout of a vulkan texture frame.
+ * Reads the layout of a Vulkan texture frame.
  *
  * The `VkImageLayout` that the frame left the image in.
  *
@@ -24388,9 +24388,9 @@ guint32 maplibre_vulkan_texture_frame_get_layout(
 
 /**
  * maplibre_vulkan_texture_frame_get_depth_image:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the depth image of a vulkan texture frame.
+ * Reads the depth image of a Vulkan texture frame.
  *
  * The `VkImage` that holds the frame's depth and stencil.
  *
@@ -24402,9 +24402,9 @@ guint64 maplibre_vulkan_texture_frame_get_depth_image(
 
 /**
  * maplibre_vulkan_texture_frame_get_depth_image_view:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the depth image view of a vulkan texture frame.
+ * Reads the depth image view of a Vulkan texture frame.
  *
  * A `VkImageView` of the depth image's depth and stencil aspects.
  *
@@ -24416,9 +24416,9 @@ guint64 maplibre_vulkan_texture_frame_get_depth_image_view(
 
 /**
  * maplibre_vulkan_texture_frame_get_depth_format:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the depth format of a vulkan texture frame.
+ * Reads the depth format of a Vulkan texture frame.
  *
  * The depth image's `VkFormat`.
  *
@@ -24430,9 +24430,9 @@ guint32 maplibre_vulkan_texture_frame_get_depth_format(
 
 /**
  * maplibre_vulkan_texture_frame_get_depth_layout:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Reads the depth layout of a vulkan texture frame.
+ * Reads the depth layout of a Vulkan texture frame.
  *
  * The `VkImageLayout` that the frame left the depth image in.
  *
@@ -24444,9 +24444,9 @@ guint32 maplibre_vulkan_texture_frame_get_depth_layout(
 
 /**
  * maplibre_vulkan_texture_frame_copy:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Copies a vulkan texture frame.
+ * Copies a Vulkan texture frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24456,17 +24456,17 @@ MapLibreVulkanTextureFrame* maplibre_vulkan_texture_frame_copy(
 
 /**
  * maplibre_vulkan_texture_frame_free:
- * @self: a vulkan texture frame
+ * @self: a Vulkan texture frame
  *
- * Frees a vulkan texture frame.
+ * Frees a Vulkan texture frame.
  */
 void maplibre_vulkan_texture_frame_free(MapLibreVulkanTextureFrame* self);
 
 /**
  * maplibre_open_gl_texture_frame_get_width:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the width of an open gl texture frame.
+ * Reads the width of an OpenGL texture frame.
  *
  * Returns: the width
  */
@@ -24476,9 +24476,9 @@ guint32 maplibre_open_gl_texture_frame_get_width(
 
 /**
  * maplibre_open_gl_texture_frame_get_height:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the height of an open gl texture frame.
+ * Reads the height of an OpenGL texture frame.
  *
  * Returns: the height
  */
@@ -24488,9 +24488,9 @@ guint32 maplibre_open_gl_texture_frame_get_height(
 
 /**
  * maplibre_open_gl_texture_frame_get_scale_factor:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the scale factor of an open gl texture frame.
+ * Reads the scale factor of an OpenGL texture frame.
  *
  * Returns: the scale factor
  */
@@ -24500,9 +24500,9 @@ gdouble maplibre_open_gl_texture_frame_get_scale_factor(
 
 /**
  * maplibre_open_gl_texture_frame_get_slot:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the slot of an open gl texture frame.
+ * Reads the slot of an OpenGL texture frame.
  *
  * The texture's index in the descriptor's `textures`.
  *
@@ -24514,9 +24514,9 @@ guint32 maplibre_open_gl_texture_frame_get_slot(
 
 /**
  * maplibre_open_gl_texture_frame_get_texture:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the texture of an open gl texture frame.
+ * Reads the texture of an OpenGL texture frame.
  *
  * Returns: the texture
  */
@@ -24526,9 +24526,9 @@ guint32 maplibre_open_gl_texture_frame_get_texture(
 
 /**
  * maplibre_open_gl_texture_frame_get_target:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the target of an open gl texture frame.
+ * Reads the target of an OpenGL texture frame.
  *
  * Returns: the target
  */
@@ -24538,9 +24538,9 @@ guint32 maplibre_open_gl_texture_frame_get_target(
 
 /**
  * maplibre_open_gl_texture_frame_get_depth_texture:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the depth texture of an open gl texture frame.
+ * Reads the depth texture of an OpenGL texture frame.
  *
  * The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil.
  *
@@ -24552,9 +24552,9 @@ guint32 maplibre_open_gl_texture_frame_get_depth_texture(
 
 /**
  * maplibre_open_gl_texture_frame_get_depth_internal_format:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Reads the depth internal format of an open gl texture frame.
+ * Reads the depth internal format of an OpenGL texture frame.
  *
  * The depth texture's internal format, such as `GL_DEPTH24_STENCIL8`, or zero
  * for a borrowed ring's.
@@ -24567,9 +24567,9 @@ guint32 maplibre_open_gl_texture_frame_get_depth_internal_format(
 
 /**
  * maplibre_open_gl_texture_frame_copy:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Copies an open gl texture frame.
+ * Copies an OpenGL texture frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24579,17 +24579,17 @@ MapLibreOpenGlTextureFrame* maplibre_open_gl_texture_frame_copy(
 
 /**
  * maplibre_open_gl_texture_frame_free:
- * @self: a open gl texture frame
+ * @self: an OpenGL texture frame
  *
- * Frees an open gl texture frame.
+ * Frees an OpenGL texture frame.
  */
 void maplibre_open_gl_texture_frame_free(MapLibreOpenGlTextureFrame* self);
 
 /**
  * maplibre_io_surface_frame_get_width:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Reads the width of an io surface frame.
+ * Reads the width of an IOSurface frame.
  *
  * Returns: the width
  */
@@ -24597,9 +24597,9 @@ guint32 maplibre_io_surface_frame_get_width(const MapLibreIoSurfaceFrame* self);
 
 /**
  * maplibre_io_surface_frame_get_height:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Reads the height of an io surface frame.
+ * Reads the height of an IOSurface frame.
  *
  * Returns: the height
  */
@@ -24609,9 +24609,9 @@ guint32 maplibre_io_surface_frame_get_height(
 
 /**
  * maplibre_io_surface_frame_get_scale_factor:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Reads the scale factor of an io surface frame.
+ * Reads the scale factor of an IOSurface frame.
  *
  * Returns: the scale factor
  */
@@ -24621,9 +24621,9 @@ gdouble maplibre_io_surface_frame_get_scale_factor(
 
 /**
  * maplibre_io_surface_frame_get_slot:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Reads the slot of an io surface frame.
+ * Reads the slot of an IOSurface frame.
  *
  * The surface's index in the ring.
  *
@@ -24633,9 +24633,9 @@ guint32 maplibre_io_surface_frame_get_slot(const MapLibreIoSurfaceFrame* self);
 
 /**
  * maplibre_io_surface_frame_get_surface:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Reads the surface of an io surface frame.
+ * Reads the surface of an IOSurface frame.
  *
  * The `IOSurfaceRef`.
  *
@@ -24647,9 +24647,9 @@ gpointer maplibre_io_surface_frame_get_surface(
 
 /**
  * maplibre_io_surface_frame_copy:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Copies an io surface frame.
+ * Copies an IOSurface frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24659,17 +24659,17 @@ MapLibreIoSurfaceFrame* maplibre_io_surface_frame_copy(
 
 /**
  * maplibre_io_surface_frame_free:
- * @self: a io surface frame
+ * @self: an IOSurface frame
  *
- * Frees an io surface frame.
+ * Frees an IOSurface frame.
  */
 void maplibre_io_surface_frame_free(MapLibreIoSurfaceFrame* self);
 
 /**
  * maplibre_dma_buf_plane_copy:
- * @self: a dma buf plane
+ * @self: a DMA-BUF plane
  *
- * Copies a dma buf plane.
+ * Copies a DMA-BUF plane.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24679,17 +24679,17 @@ MapLibreDmaBufPlane* maplibre_dma_buf_plane_copy(
 
 /**
  * maplibre_dma_buf_plane_free:
- * @self: a dma buf plane
+ * @self: a DMA-BUF plane
  *
- * Frees a dma buf plane.
+ * Frees a DMA-BUF plane.
  */
 void maplibre_dma_buf_plane_free(MapLibreDmaBufPlane* self);
 
 /**
  * maplibre_dma_buf_frame_get_width:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the width of a dma buf frame.
+ * Reads the width of a DMA-BUF frame.
  *
  * Returns: the width
  */
@@ -24697,9 +24697,9 @@ guint32 maplibre_dma_buf_frame_get_width(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_height:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the height of a dma buf frame.
+ * Reads the height of a DMA-BUF frame.
  *
  * Returns: the height
  */
@@ -24707,9 +24707,9 @@ guint32 maplibre_dma_buf_frame_get_height(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_scale_factor:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the scale factor of a dma buf frame.
+ * Reads the scale factor of a DMA-BUF frame.
  *
  * Returns: the scale factor
  */
@@ -24719,9 +24719,9 @@ gdouble maplibre_dma_buf_frame_get_scale_factor(
 
 /**
  * maplibre_dma_buf_frame_get_slot:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the slot of a dma buf frame.
+ * Reads the slot of a DMA-BUF frame.
  *
  * The buffer's index in the ring.
  *
@@ -24731,9 +24731,9 @@ guint32 maplibre_dma_buf_frame_get_slot(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_fourcc:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the fourcc of a dma buf frame.
+ * Reads the fourcc of a DMA-BUF frame.
  *
  * Returns: the fourcc
  */
@@ -24741,9 +24741,9 @@ guint32 maplibre_dma_buf_frame_get_fourcc(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_modifier:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Reads the modifier of a dma buf frame.
+ * Reads the modifier of a DMA-BUF frame.
  *
  * Returns: the modifier
  */
@@ -24751,10 +24751,10 @@ guint64 maplibre_dma_buf_frame_get_modifier(const MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_dma_buf_frame_get_planes:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  * @n_planes: (out): where the list's length goes
  *
- * Reads the planes of a dma buf frame.
+ * Reads the planes of a DMA-BUF frame.
  *
  * The buffer's planes, in the order that its fourcc and modifier define. Import
  * all of them, as `EGL_EXT_image_dma_buf_import_modifiers` planes 0 and up, or
@@ -24768,9 +24768,9 @@ const MapLibreDmaBufPlane* maplibre_dma_buf_frame_get_planes(
 
 /**
  * maplibre_dma_buf_frame_copy:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Copies a dma buf frame.
+ * Copies a DMA-BUF frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24780,17 +24780,17 @@ MapLibreDmaBufFrame* maplibre_dma_buf_frame_copy(
 
 /**
  * maplibre_dma_buf_frame_free:
- * @self: a dma buf frame
+ * @self: a DMA-BUF frame
  *
- * Frees a dma buf frame.
+ * Frees a DMA-BUF frame.
  */
 void maplibre_dma_buf_frame_free(MapLibreDmaBufFrame* self);
 
 /**
  * maplibre_android_hardware_buffer_frame_get_width:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Reads the width of an android hardware buffer frame.
+ * Reads the width of an Android hardware buffer frame.
  *
  * Returns: the width
  */
@@ -24800,9 +24800,9 @@ guint32 maplibre_android_hardware_buffer_frame_get_width(
 
 /**
  * maplibre_android_hardware_buffer_frame_get_height:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Reads the height of an android hardware buffer frame.
+ * Reads the height of an Android hardware buffer frame.
  *
  * Returns: the height
  */
@@ -24812,9 +24812,9 @@ guint32 maplibre_android_hardware_buffer_frame_get_height(
 
 /**
  * maplibre_android_hardware_buffer_frame_get_scale_factor:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Reads the scale factor of an android hardware buffer frame.
+ * Reads the scale factor of an Android hardware buffer frame.
  *
  * Returns: the scale factor
  */
@@ -24824,9 +24824,9 @@ gdouble maplibre_android_hardware_buffer_frame_get_scale_factor(
 
 /**
  * maplibre_android_hardware_buffer_frame_get_slot:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Reads the slot of an android hardware buffer frame.
+ * Reads the slot of an Android hardware buffer frame.
  *
  * The buffer's index in the ring.
  *
@@ -24838,9 +24838,9 @@ guint32 maplibre_android_hardware_buffer_frame_get_slot(
 
 /**
  * maplibre_android_hardware_buffer_frame_get_buffer:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Reads the buffer of an android hardware buffer frame.
+ * Reads the buffer of an Android hardware buffer frame.
  *
  * The `AHardwareBuffer*`.
  *
@@ -24852,9 +24852,9 @@ gpointer maplibre_android_hardware_buffer_frame_get_buffer(
 
 /**
  * maplibre_android_hardware_buffer_frame_copy:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Copies an android hardware buffer frame.
+ * Copies an Android hardware buffer frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -24864,9 +24864,9 @@ MapLibreAndroidHardwareBufferFrame* maplibre_android_hardware_buffer_frame_copy(
 
 /**
  * maplibre_android_hardware_buffer_frame_free:
- * @self: a android hardware buffer frame
+ * @self: an Android hardware buffer frame
  *
- * Frees an android hardware buffer frame.
+ * Frees an Android hardware buffer frame.
  */
 void maplibre_android_hardware_buffer_frame_free(
   MapLibreAndroidHardwareBufferFrame* self
@@ -24874,9 +24874,9 @@ void maplibre_android_hardware_buffer_frame_free(
 
 /**
  * maplibre_d3d12_texture_frame_get_width:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the width of a d3d12 texture frame.
+ * Reads the width of a D3D12 texture frame.
  *
  * Returns: the width
  */
@@ -24886,9 +24886,9 @@ guint32 maplibre_d3d12_texture_frame_get_width(
 
 /**
  * maplibre_d3d12_texture_frame_get_height:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the height of a d3d12 texture frame.
+ * Reads the height of a D3D12 texture frame.
  *
  * Returns: the height
  */
@@ -24898,9 +24898,9 @@ guint32 maplibre_d3d12_texture_frame_get_height(
 
 /**
  * maplibre_d3d12_texture_frame_get_scale_factor:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the scale factor of a d3d12 texture frame.
+ * Reads the scale factor of a D3D12 texture frame.
  *
  * Returns: the scale factor
  */
@@ -24910,9 +24910,9 @@ gdouble maplibre_d3d12_texture_frame_get_scale_factor(
 
 /**
  * maplibre_d3d12_texture_frame_get_slot:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the slot of a d3d12 texture frame.
+ * Reads the slot of a D3D12 texture frame.
  *
  * The texture's index in the descriptor's `textures`, or in the ring.
  *
@@ -24924,9 +24924,9 @@ guint32 maplibre_d3d12_texture_frame_get_slot(
 
 /**
  * maplibre_d3d12_texture_frame_get_resource:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the resource of a d3d12 texture frame.
+ * Reads the resource of a D3D12 texture frame.
  *
  * The `ID3D12Resource`.
  *
@@ -24938,9 +24938,9 @@ gpointer maplibre_d3d12_texture_frame_get_resource(
 
 /**
  * maplibre_d3d12_texture_frame_get_device:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the device of a d3d12 texture frame.
+ * Reads the device of a D3D12 texture frame.
  *
  * The resource's `ID3D12Device`.
  *
@@ -24952,9 +24952,9 @@ gpointer maplibre_d3d12_texture_frame_get_device(
 
 /**
  * maplibre_d3d12_texture_frame_get_format:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the format of a d3d12 texture frame.
+ * Reads the format of a D3D12 texture frame.
  *
  * The resource's `DXGI_FORMAT`.
  *
@@ -24966,9 +24966,9 @@ guint32 maplibre_d3d12_texture_frame_get_format(
 
 /**
  * maplibre_d3d12_texture_frame_get_state:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the state of a d3d12 texture frame.
+ * Reads the state of a D3D12 texture frame.
  *
  * The `D3D12_RESOURCE_STATES` that the frame left the resource in.
  *
@@ -24980,9 +24980,9 @@ guint32 maplibre_d3d12_texture_frame_get_state(
 
 /**
  * maplibre_d3d12_texture_frame_get_depth_resource:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the depth resource of a d3d12 texture frame.
+ * Reads the depth resource of a D3D12 texture frame.
  *
  * The `ID3D12Resource` that holds the frame's depth and stencil.
  *
@@ -24994,9 +24994,9 @@ gpointer maplibre_d3d12_texture_frame_get_depth_resource(
 
 /**
  * maplibre_d3d12_texture_frame_get_depth_format:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the depth format of a d3d12 texture frame.
+ * Reads the depth format of a D3D12 texture frame.
  *
  * The depth resource's `DXGI_FORMAT`.
  *
@@ -25008,9 +25008,9 @@ guint32 maplibre_d3d12_texture_frame_get_depth_format(
 
 /**
  * maplibre_d3d12_texture_frame_get_depth_state:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Reads the depth state of a d3d12 texture frame.
+ * Reads the depth state of a D3D12 texture frame.
  *
  * The `D3D12_RESOURCE_STATES` that the frame left the depth resource in.
  *
@@ -25022,9 +25022,9 @@ guint32 maplibre_d3d12_texture_frame_get_depth_state(
 
 /**
  * maplibre_d3d12_texture_frame_copy:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Copies a d3d12 texture frame.
+ * Copies a D3D12 texture frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -25034,17 +25034,17 @@ MapLibreD3d12TextureFrame* maplibre_d3d12_texture_frame_copy(
 
 /**
  * maplibre_d3d12_texture_frame_free:
- * @self: a d3d12 texture frame
+ * @self: a D3D12 texture frame
  *
- * Frees a d3d12 texture frame.
+ * Frees a D3D12 texture frame.
  */
 void maplibre_d3d12_texture_frame_free(MapLibreD3d12TextureFrame* self);
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_width:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the width of a dxgi shared texture frame.
+ * Reads the width of a DXGI shared texture frame.
  *
  * Returns: the width
  */
@@ -25054,9 +25054,9 @@ guint32 maplibre_dxgi_shared_texture_frame_get_width(
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_height:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the height of a dxgi shared texture frame.
+ * Reads the height of a DXGI shared texture frame.
  *
  * Returns: the height
  */
@@ -25066,9 +25066,9 @@ guint32 maplibre_dxgi_shared_texture_frame_get_height(
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_scale_factor:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the scale factor of a dxgi shared texture frame.
+ * Reads the scale factor of a DXGI shared texture frame.
  *
  * Returns: the scale factor
  */
@@ -25078,9 +25078,9 @@ gdouble maplibre_dxgi_shared_texture_frame_get_scale_factor(
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_slot:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the slot of a dxgi shared texture frame.
+ * Reads the slot of a DXGI shared texture frame.
  *
  * The texture's index in the ring.
  *
@@ -25092,9 +25092,9 @@ guint32 maplibre_dxgi_shared_texture_frame_get_slot(
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_format:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the format of a dxgi shared texture frame.
+ * Reads the format of a DXGI shared texture frame.
  *
  * The texture's `DXGI_FORMAT`.
  *
@@ -25106,9 +25106,9 @@ guint32 maplibre_dxgi_shared_texture_frame_get_format(
 
 /**
  * maplibre_dxgi_shared_texture_frame_get_handle:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Reads the handle of a dxgi shared texture frame.
+ * Reads the handle of a DXGI shared texture frame.
  *
  * The texture's shared NT `HANDLE`.
  *
@@ -25120,9 +25120,9 @@ gpointer maplibre_dxgi_shared_texture_frame_get_handle(
 
 /**
  * maplibre_dxgi_shared_texture_frame_copy:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Copies a dxgi shared texture frame.
+ * Copies a DXGI shared texture frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -25132,9 +25132,9 @@ MapLibreDxgiSharedTextureFrame* maplibre_dxgi_shared_texture_frame_copy(
 
 /**
  * maplibre_dxgi_shared_texture_frame_free:
- * @self: a dxgi shared texture frame
+ * @self: a DXGI shared texture frame
  *
- * Frees a dxgi shared texture frame.
+ * Frees a DXGI shared texture frame.
  */
 void maplibre_dxgi_shared_texture_frame_free(
   MapLibreDxgiSharedTextureFrame* self
@@ -25142,9 +25142,9 @@ void maplibre_dxgi_shared_texture_frame_free(
 
 /**
  * maplibre_opaque_fd_frame_get_width:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the width of an opaque fd frame.
+ * Reads the width of an opaque FD frame.
  *
  * Returns: the width
  */
@@ -25152,9 +25152,9 @@ guint32 maplibre_opaque_fd_frame_get_width(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_height:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the height of an opaque fd frame.
+ * Reads the height of an opaque FD frame.
  *
  * Returns: the height
  */
@@ -25162,9 +25162,9 @@ guint32 maplibre_opaque_fd_frame_get_height(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_scale_factor:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the scale factor of an opaque fd frame.
+ * Reads the scale factor of an opaque FD frame.
  *
  * Returns: the scale factor
  */
@@ -25174,9 +25174,9 @@ gdouble maplibre_opaque_fd_frame_get_scale_factor(
 
 /**
  * maplibre_opaque_fd_frame_get_slot:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the slot of an opaque fd frame.
+ * Reads the slot of an opaque FD frame.
  *
  * The texture's index in the ring.
  *
@@ -25186,21 +25186,21 @@ guint32 maplibre_opaque_fd_frame_get_slot(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_fd:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the fd of an opaque fd frame.
+ * Reads the FD of an opaque FD frame.
  *
  * The file descriptor of the image's memory.
  *
- * Returns: the fd
+ * Returns: the FD
  */
 gint32 maplibre_opaque_fd_frame_get_fd(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_allocation_size:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the allocation size of an opaque fd frame.
+ * Reads the allocation size of an opaque FD frame.
  *
  * The size of the memory in bytes.
  *
@@ -25212,9 +25212,9 @@ guint64 maplibre_opaque_fd_frame_get_allocation_size(
 
 /**
  * maplibre_opaque_fd_frame_get_dedicated:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the dedicated of an opaque fd frame.
+ * Reads the dedicated of an opaque FD frame.
  *
  * Whether the memory is the image's own, which an import says, such as with
  * `GL_DEDICATED_MEMORY_OBJECT_EXT`.
@@ -25227,9 +25227,9 @@ gboolean maplibre_opaque_fd_frame_get_dedicated(
 
 /**
  * maplibre_opaque_fd_frame_get_format:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the format of an opaque fd frame.
+ * Reads the format of an opaque FD frame.
  *
  * The image's `VkFormat`: `VK_FORMAT_R8G8B8A8_UNORM`, OpenGL's `GL_RGBA8`.
  *
@@ -25239,9 +25239,9 @@ guint32 maplibre_opaque_fd_frame_get_format(const MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_frame_get_depth:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Reads the depth of an opaque fd frame.
+ * Reads the depth of an opaque FD frame.
  *
  * The memory of the frame's depth image, with
  * [property@MapLibre.RenderSessionAttachOptions:keep-depth] on a device whose
@@ -25256,9 +25256,9 @@ const MapLibreOpaqueFdDepth* maplibre_opaque_fd_frame_get_depth(
 
 /**
  * maplibre_opaque_fd_frame_copy:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Copies an opaque fd frame.
+ * Copies an opaque FD frame.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -25268,17 +25268,17 @@ MapLibreOpaqueFdFrame* maplibre_opaque_fd_frame_copy(
 
 /**
  * maplibre_opaque_fd_frame_free:
- * @self: a opaque fd frame
+ * @self: an opaque FD frame
  *
- * Frees an opaque fd frame.
+ * Frees an opaque FD frame.
  */
 void maplibre_opaque_fd_frame_free(MapLibreOpaqueFdFrame* self);
 
 /**
  * maplibre_opaque_fd_depth_copy:
- * @self: a opaque fd depth
+ * @self: an opaque FD depth
  *
- * Copies an opaque fd depth.
+ * Copies an opaque FD depth.
  *
  * Returns: (transfer full): a copy of @self
  */
@@ -25288,9 +25288,9 @@ MapLibreOpaqueFdDepth* maplibre_opaque_fd_depth_copy(
 
 /**
  * maplibre_opaque_fd_depth_free:
- * @self: a opaque fd depth
+ * @self: an opaque FD depth
  *
- * Frees an opaque fd depth.
+ * Frees an opaque FD depth.
  */
 void maplibre_opaque_fd_depth_free(MapLibreOpaqueFdDepth* self);
 
