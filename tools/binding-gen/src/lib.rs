@@ -5,12 +5,13 @@
 //! [`generate`] writes as `ffi/runtime/api.json`, with the outputs of the
 //! emitters ([`emit`]) that are committed: the C library's headers of the
 //! model's modules in `ffi/c/include` and its exports in
-//! `ffi/c/src/exports`, the Python binding's extension module in
-//! `bindings/python/src/generated`, and the Python, Zig, C++, Go, Swift,
-//! .NET and Dart bindings' public API dumps. Emitters read only that model,
+//! `ffi/c/src/exports`, the `GObject` binding's adapter in
+//! `bindings/gobject/src/generated`, the Python binding's extension module in
+//! `bindings/python/src/generated`, and the `GObject`, Python, Zig, C++, Go,
+//! Swift, .NET and Dart bindings' public API dumps. Emitters read only that model,
 //! never the Rust sources. The generated Rust is formatted with the nightly
-//! rustfmt that dprint runs ([`rustfmt`]), and the generated C++ with
-//! dprint's clang-format ([`cppfmt`]).
+//! rustfmt that dprint runs ([`rustfmt`]), and the generated C++ and the
+//! `GObject` binding's header with dprint's clang-format ([`cppfmt`]).
 
 pub mod cppfmt;
 pub mod emit;
@@ -34,6 +35,7 @@ pub const API_JSON: &str = "ffi/runtime/api.json";
 /// holds the modules that its build writes.
 const OWNED_DIRS: &[(&str, Option<&str>)] = &[
     (emit::c::EXPORTS_DIR, None),
+    (emit::gobject::ADAPTER_DIR, None),
     (emit::kotlin::ADAPTER_DIR, None),
     (emit::python::ADAPTER_DIR, None),
     (emit::typescript::ADAPTER_DIR, Some("rs")),
@@ -66,8 +68,9 @@ pub fn api_json(api: &Api) -> String {
 }
 
 /// Every file that the generator writes for the repository at `repo`, its
-/// Rust formatted as [`rustfmt::format`] does, and its TypeScript as
-/// [`cppfmt::format_typescript`] does.
+/// Rust formatted as [`rustfmt::format`] does, its TypeScript as
+/// [`cppfmt::format_typescript`] does, and the `GObject` binding's header as
+/// [`cppfmt::format_where`] does.
 ///
 /// # Errors
 ///
@@ -77,7 +80,15 @@ pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let mut outputs = emit_all(repo)?;
     rustfmt::format(repo, &mut outputs).map_err(|error| extract::Errors(vec![error.to_string()]))?;
     cppfmt::format_typescript(repo, &mut outputs).map_err(|error| extract::Errors(vec![error.to_string()]))?;
+    cppfmt::format_where(repo, &mut outputs, formatted_header, "C")
+        .map_err(|error| extract::Errors(vec![error.to_string()]))?;
     Ok(outputs)
+}
+
+/// Whether `path` is a generated C header that dprint formats: the `GObject`
+/// binding's API dump, which is the header that its build formats.
+fn formatted_header(path: &Path) -> bool {
+    path == Path::new(emit::gobject::API_DUMP)
 }
 
 /// Every file that the generator writes for the repository at `repo`, its
@@ -100,6 +111,8 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
             .map(|output| Output { path: Path::new(emit::c::INCLUDE_DIR).join(output.path), contents: output.contents })
             .collect();
         outputs.extend(emit::c::exports(&api)?);
+        outputs.extend(emit::gobject::adapter(&api)?);
+        outputs.push(emit::gobject::api_dump(&api)?);
         outputs.extend(emit::kotlin::adapter(&api)?);
         outputs.extend(emit::python::adapter(&api)?);
         outputs.push(emit::python::api_dump(&api)?);
@@ -188,7 +201,9 @@ pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
         Err(rustfmt::Error::Missing(_)) => false,
         Err(error @ rustfmt::Error::Failed(_)) => return Err(extract::Errors(vec![error.to_string()])),
     };
-    let exact_ts = match cppfmt::format_typescript(repo, &mut outputs) {
+    let exact_dprint = match cppfmt::format_typescript(repo, &mut outputs)
+        .and_then(|()| cppfmt::format_where(repo, &mut outputs, formatted_header, "C"))
+    {
         Ok(()) => true,
         Err(cppfmt::Error::Missing(_)) => false,
         Err(error @ cppfmt::Error::Failed(_)) => return Err(extract::Errors(vec![error.to_string()])),
@@ -203,7 +218,7 @@ pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
             match committed {
                 Some(committed) if rust && !exact => rustfmt::normalized(&committed)
                     .is_none_or(|committed| Some(committed) != rustfmt::normalized(&output.contents)),
-                Some(committed) if typescript && !exact_ts => {
+                Some(committed) if (typescript || formatted_header(&output.path)) && !exact_dprint => {
                     cppfmt::normalized(&committed) != cppfmt::normalized(&output.contents)
                 }
                 committed => committed.as_deref() != Some(&output.contents),
