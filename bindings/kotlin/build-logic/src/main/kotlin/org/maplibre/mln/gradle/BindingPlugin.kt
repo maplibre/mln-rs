@@ -6,11 +6,13 @@ import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.create
 import org.gradle.kotlin.dsl.getByType
+import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.the
 import org.gradle.kotlin.dsl.withType
@@ -147,6 +149,9 @@ public class BindingPlugin : Plugin<Project> {
         // their packages (gradle.properties' kotlin.js.yarn).
         project.plugins.withType<NodeJsPlugin> { project.the<NodeJsEnvSpec>().download.set(false) }
         project.plugins.withType<WasmNodeJsPlugin> { project.the<WasmNodeJsEnvSpec>().download.set(false) }
+        // The JVM's library holds the Java bindings that its Kotlin calls, which an app that uses
+        // the binding has no other way to load.
+        project.tasks.named<Jar>("jvmJar") { from(compileJextract) }
         project.tasks.withType<Test>().configureEach {
             testLogging {
                 exceptionFormat = TestExceptionFormat.FULL
