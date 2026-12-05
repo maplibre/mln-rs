@@ -730,7 +730,8 @@ jobs:
   # bundled by Vite, and the suite in a hypium test HAP on the OpenHarmony
   # emulator (`typescript:arkts-test`). The OpenHarmony SDK's own tools pack
   # and sign the HAP; nothing runs DevEco Studio's hvigor, which needs its
-  # IDE's installation.
+  # IDE's installation. The ArkUI example (examples/arkui) builds over the
+  # HAR the same way.
   typescript-ohos:
     name: typescript-ohos
     needs: plan
@@ -750,6 +751,13 @@ jobs:
 
       - name: Pack the HAR
         run: mise run typescript:ohpm
+
+      # The ArkUI example over the HAR (examples/arkui), its HAP built and
+      # signed with the SDK's own tools, as the suite's is.
+      - name: Build the ArkUI example
+        run:
+          mise run arkui:build --har
+          bindings/typescript/build/ohpm/maplibre-native-0.0.0.har
 
       - name: Boot OpenHarmony emulator
         run: mise exec -- devices-cli get ohos

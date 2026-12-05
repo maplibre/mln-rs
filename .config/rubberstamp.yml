@@ -419,9 +419,11 @@ ci:
         its TypeScript bundled by Vite, and runs its tests in a hypium test HAP
         on the OpenHarmony emulator (`mise run typescript:arkts-test`): its
         promises, async iterators, objects, values, errors and offscreen
-        rendering on ArkTS's Node-API. Catches breakage in the native module's
-        OpenHarmony registration and build, the ArkTS entry, the HAR's packing,
-        and binding surface changes on ArkTS.
+        rendering on ArkTS's Node-API, and builds the ArkUI example's HAP over
+        the HAR (`mise run arkui:build`). Catches breakage in the native
+        module's OpenHarmony registration and build, the ArkTS entry, the HAR's
+        packing, binding surface changes on ArkTS, and the example's ArkTS
+        against the HAR's declarations.
       rules:
         - if:
             files:
@@ -431,6 +433,9 @@ ci:
               - ffi/runtime/**
               - .config/mise/config.target-ohos.toml
               - .config/mise/tasks/typescript/**
+              - examples/arkui/**
+              - examples/styles.json
+              - .config/mise/tasks/arkui/**
           then: apply
     typescript-web:
       covers: >-
