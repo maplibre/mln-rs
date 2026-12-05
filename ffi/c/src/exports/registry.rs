@@ -3,11 +3,81 @@
 //! `registry.h`: build registries of layer types, source types, expression functions, and
 //! projections for runtimes.
 
-use mln_ffi_runtime::api::registry::Registry;
+use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
 
 use crate::export::catch_and_log;
-use crate::generated::types::mln_registry;
+use crate::generated::types::{
+    mln_diagnostic, mln_registry, mln_registry_builder, mln_status,
+};
 use crate::handles;
+
+/// Creates an empty registry builder.
+///
+/// Register the MapLibre Style Spec's built-ins and any other layer or source types, and then build
+/// the registry.
+///
+/// # Safety
+///
+/// `out_builder` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_registry_builder_create(
+    out_builder: *mut mln_registry_builder,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_builder = unsafe { handles::out_handle(out_builder, "out_builder") }?;
+        let builder = RegistryBuilder::create();
+        *out_builder = handles::insert(builder)?;
+        Ok(())
+    })
+}
+
+/// Releases a `mln_registry_builder`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_registry_builder_release(builder: mln_registry_builder) {
+    catch_and_log(|| drop(handles::remove::<RegistryBuilder>(builder)));
+}
+
+/// Registers the MapLibre Style Spec's built-in layer types, source types, expression functions,
+/// and projections, and the layer plugins bundled with the library (`org.maplibre.location-puck`).
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_registry_builder_register_builtins(
+    builder: mln_registry_builder,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let builder = handles::resolve::<RegistryBuilder>(builder)?;
+        builder.register_builtins()?;
+        Ok(())
+    })
+}
+
+/// Builds an immutable registry of the builder's registrations, which move into it. The builder
+/// takes no more registrations after.
+///
+/// # Safety
+///
+/// `out_registry` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_registry_builder_build(
+    builder: mln_registry_builder,
+    out_registry: *mut mln_registry,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_registry = unsafe { handles::out_handle(out_registry, "out_registry") }?;
+        let builder = handles::resolve::<RegistryBuilder>(builder)?;
+        let registry = builder.build()?;
+        *out_registry = handles::insert(registry)?;
+        Ok(())
+    })
+}
 
 /// Releases a `mln_registry`.
 #[unsafe(no_mangle)]

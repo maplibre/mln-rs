@@ -4,6 +4,7 @@
 
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
 
 use crate::runtime::{self, Name};
 
@@ -11,6 +12,23 @@ use crate::runtime::{self, Name};
 /// runtimes and style expressions use.
 #[pyclass(frozen, weakref, module = "mln.registry", name = "Registry")]
 pub(crate) struct PyRegistry(runtime::object::Handle<api::registry::Registry>);
+
+/// The Python object of each registry.
+static REGISTRY_OBJECTS: runtime::object::Identity<api::registry::Registry> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `Registry` that holds it, or a new one.
+pub(crate) fn encode_registry(
+    py: Python<'_>,
+    object: api::registry::Registry,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = REGISTRY_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyRegistry(runtime::object::Handle::new(object, "registry")),
+        )?;
+    Ok(python.into_any())
+}
 
 /// The registry that `value`, a `Registry`, holds.
 pub(crate) fn decode_registry(
@@ -23,9 +41,77 @@ pub(crate) fn decode_registry(
     python.get().0.get(value.py())
 }
 
+/// Builds a :class:`~mln.registry.Registry`: a host registers the built-ins and its own layer
+/// types, source types, expression functions, and projections on it, and then builds the registry,
+/// after which the builder takes no more.
+///
+/// Creates an empty registry builder.
+///
+/// :meth:`Register the MapLibre Style Spec's built-ins <mln.registry.RegistryBuilder.register_builtins>`
+/// and any other layer or source types, and then
+/// :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
+#[pyclass(frozen, weakref, module = "mln.registry", name = "RegistryBuilder")]
+pub(crate) struct PyRegistryBuilder(
+    runtime::object::Handle<api::registry::RegistryBuilder>,
+);
+
+/// The Python object of each registry builder.
+static REGISTRY_BUILDER_OBJECTS: runtime::object::Identity<
+    api::registry::RegistryBuilder,
+> = runtime::object::Identity::new();
+
+#[pymethods]
+impl PyRegistryBuilder {
+    #[new]
+    #[pyo3(signature = ())]
+    fn new<'py>(py: Python<'py>) -> PyResult<Self> {
+        let created = runtime::call(
+            py,
+            move || Ok(api::registry::RegistryBuilder::create()),
+        )?;
+        Ok(Self(runtime::object::Handle::new(created, "registry builder")))
+    }
+
+    /// Makes the new object the Python object of its object.
+    #[pyo3(signature = (*_args, **_kwargs))]
+    fn __init__(
+        slf: &Bound<'_, Self>,
+        _args: &Bound<'_, PyTuple>,
+        _kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<()> {
+        let object = slf.get().0.get(slf.py())?;
+        REGISTRY_BUILDER_OBJECTS.register(slf, object)
+    }
+
+    /// Registers the MapLibre Style Spec's built-in layer types, source types, expression functions,
+    /// and projections, and the layer plugins bundled with the library
+    /// (``org.maplibre.location-puck``).
+    ///
+    /// :raises ~mln.errors.StateError: when the builder was built.
+    /// :raises ~mln.errors.AlreadyExistsError: when the built-ins were registered already, or one of
+    ///     them has the name of a type or function that the builder has. The builder is left as it was.
+    #[pyo3(signature = ())]
+    fn register_builtins(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.register_builtins())
+    }
+
+    /// Builds an immutable registry of the builder's registrations, which move into it. The builder
+    /// takes no more registrations after.
+    ///
+    /// :raises ~mln.errors.StateError: when the builder was built.
+    #[pyo3(signature = ())]
+    fn build<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.build())?;
+        encode_registry(py, result)
+    }
+}
+
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.registry")?;
     module.add_class::<PyRegistry>()?;
+    module.add_class::<PyRegistryBuilder>()?;
     parent.add("registry", module)
 }

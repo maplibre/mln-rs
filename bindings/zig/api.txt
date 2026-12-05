@@ -556,6 +556,13 @@ pub const Registry = struct {
     handle: c.mln_registry,
     pub fn deinit(self: Registry) void;
 };
+pub const RegistryBuilder = struct {
+    handle: c.mln_registry_builder,
+    pub fn create() RegistryBuilder;
+    pub fn deinit(self: RegistryBuilder) void;
+    pub fn registerBuiltins(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!void;
+    pub fn build(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!Registry;
+};
 pub const RenderSession = struct {
     handle: c.mln_render_session,
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

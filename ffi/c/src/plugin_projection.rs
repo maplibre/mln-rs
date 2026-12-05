@@ -233,7 +233,7 @@ mod tests {
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_buffer_view, mln_crs_bounds, mln_plugin_distance_metric, mln_plugin_tile_matrix_set, mln_registry,
     };
-    use crate::registry::{mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_release};
+    use crate::exports::registry::{mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_release};
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -362,12 +362,9 @@ mod tests {
             assert_eq!((back.latitude(), back.longitude()), (45.0, 45.0));
         }
 
-        // SAFETY: valid handles.
-        unsafe {
-            mln_registry_builder_release(builder);
-            assert_eq!(drops.load(Ordering::SeqCst), 0);
-            mln_registry_release(reg);
-        }
+        mln_registry_builder_release(builder);
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        mln_registry_release(reg);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 }

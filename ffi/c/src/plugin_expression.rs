@@ -668,7 +668,7 @@ mod tests {
     };
     use crate::handles;
     use crate::map::tests::{create_map, options as map_options, release_map};
-    use crate::registry::{
+    use crate::exports::registry::{
         mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
         mln_registry_builder_release,
     };
@@ -795,7 +795,7 @@ mod tests {
             },
             MLN_STATUS_INVALID_STATE
         );
-        unsafe { mln_registry_builder_release(builder) };
+        mln_registry_builder_release(builder);
 
         let expr_opts = mln_style_expression_options {
             size: size_of::<mln_style_expression_options>() as u32,
@@ -912,10 +912,8 @@ mod tests {
         let entry = handles::resolve::<mln_ffi_runtime::api::registry::Registry>(registry).unwrap();
         assert!(entry.functions().contains("sin"));
         assert!(!entry.functions().contains("cos"));
-        unsafe {
-            mln_registry_release(registry);
-            mln_registry_builder_release(builder);
-        }
+        mln_registry_release(registry);
+        mln_registry_builder_release(builder);
     }
 
     #[test]

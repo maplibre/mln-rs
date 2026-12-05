@@ -2970,6 +2970,21 @@
       "phases": "one"
     },
     {
+      "id": "registry_builder",
+      "module": "registry",
+      "rust": "registry::RegistryBuilder",
+      "c": {
+        "name": "mln_registry_builder",
+        "receiver": "builder",
+        "release": "mln_registry_builder_release"
+      },
+      "doc": {
+        "summary": "Builds a [[registry]]: a host registers the built-ins and its own layer types, source types, expression functions, and projections on it, and then builds the registry, after which the builder takes no more."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
       "id": "render_session",
       "module": "render_session",
       "rust": "render_session::RenderSession",
@@ -7775,6 +7790,77 @@
       ],
       "doc": {
         "summary": "Converts meters in the Web Mercator projection to a coordinate."
+      }
+    },
+    {
+      "id": "registry_builder.create",
+      "name": "create",
+      "module": "registry",
+      "owner": "registry_builder",
+      "rust": "registry::RegistryBuilder::create",
+      "c": "mln_registry_builder_create",
+      "role": "constructor",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "registry_builder"
+      },
+      "fallible": false,
+      "c_result": "builder",
+      "doc": {
+        "summary": "Creates an empty registry builder.",
+        "body": "[[registry_builder.register_builtins|Register the MapLibre Style Spec's built-ins]]\nand any other layer or source types, and then\n[[registry_builder.build|build the registry]]."
+      }
+    },
+    {
+      "id": "registry_builder.register_builtins",
+      "name": "register_builtins",
+      "module": "registry",
+      "owner": "registry_builder",
+      "rust": "registry::RegistryBuilder::register_builtins",
+      "c": "mln_registry_builder_register_builtins",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the builder was built."
+        },
+        {
+          "kind": "already_exists",
+          "doc": "when the built-ins were registered already, or one of them has the name of a type or function that the builder has. The builder is left as it was."
+        }
+      ],
+      "doc": {
+        "summary": "Registers the MapLibre Style Spec's built-in layer types, source types, expression functions, and projections, and the layer plugins bundled with the library (`org.maplibre.location-puck`)."
+      }
+    },
+    {
+      "id": "registry_builder.build",
+      "name": "build",
+      "module": "registry",
+      "owner": "registry_builder",
+      "rust": "registry::RegistryBuilder::build",
+      "c": "mln_registry_builder_build",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "registry"
+      },
+      "fallible": true,
+      "c_result": "registry",
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the builder was built."
+        }
+      ],
+      "doc": {
+        "summary": "Builds an immutable registry of the builder's registrations, which move into it. The builder takes no more registrations after."
       }
     },
     {

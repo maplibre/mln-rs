@@ -67,7 +67,7 @@ use crate::gpu_device::{
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 use crate::plugin_layer::resources::mln_plugin_draws_lend;
-use crate::registry::{
+use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release,
 };

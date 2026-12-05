@@ -102,7 +102,7 @@ use crate::plugin_source::{
     mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
 use crate::query::mln_render_session_query_rendered_features;
-use crate::registry::{
+use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release,
 };

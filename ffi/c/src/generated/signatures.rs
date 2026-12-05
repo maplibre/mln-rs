@@ -1572,12 +1572,12 @@ const _: unsafe extern "C" fn(
     mln_registry_builder,
     *mut mln_registry,
     *mut mln_diagnostic,
-) -> mln_status = crate::registry::mln_registry_builder_build;
+) -> mln_status = crate::exports::registry::mln_registry_builder_build;
 const _: unsafe extern "C" fn(
     *mut mln_registry_builder,
     *mut mln_diagnostic,
-) -> mln_status = crate::registry::mln_registry_builder_create;
-const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_diagnostic) -> mln_status = crate::registry::mln_registry_builder_register_builtins;
+) -> mln_status = crate::exports::registry::mln_registry_builder_create;
+const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_diagnostic) -> mln_status = crate::exports::registry::mln_registry_builder_register_builtins;
 const _: unsafe extern "C" fn(
     mln_registry_builder,
     *const mln_plugin_expr_function_desc,
@@ -1609,7 +1609,7 @@ const _: unsafe extern "C" fn(
     *const mln_plugin_source_handler,
     *mut mln_diagnostic,
 ) -> mln_status = crate::plugin_source::mln_registry_builder_register_source_type;
-const _: unsafe extern "C" fn(mln_registry_builder) = crate::registry::mln_registry_builder_release;
+const _: unsafe extern "C" fn(mln_registry_builder) = crate::exports::registry::mln_registry_builder_release;
 const _: unsafe extern "C" fn(mln_registry) = crate::exports::registry::mln_registry_release;
 const _: unsafe extern "C" fn(mln_render_frame_batch) = crate::render_session::mln_render_frame_batch_release;
 const _: unsafe extern "C" fn(

@@ -4,7 +4,7 @@
 
 use core::ffi::c_void;
 
-use mln_ffi_runtime::api::registry::Registry;
+use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
 use mln_ffi_runtime::api::style_expression::StyleExpression;
 
 use crate::error::Error;
@@ -92,7 +92,7 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::StyleExpression => handles::remove::<StyleExpression>(handle).map(drop),
         HandleKind::GpuDevice => gpu_device::release(handle),
         HandleKind::GestureRecognizer => gesture::release(handle),
-        HandleKind::RegistryBuilder => crate::registry::release_builder(handle),
+        HandleKind::RegistryBuilder => handles::remove::<RegistryBuilder>(handle).map(drop),
         HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
         HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
         HandleKind::TileRequest => crate::plugin_source::release_request(handle),

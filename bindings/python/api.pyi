@@ -1990,6 +1990,7 @@ from typing import final
 
 __all__ = [
     "Registry",
+    "RegistryBuilder",
 ]
 
 @final
@@ -1997,6 +1998,39 @@ class Registry:
     """An immutable set of layer types, source types, expression functions, and
     projections, which runtimes and style expressions use.
     """
+
+@final
+class RegistryBuilder:
+    """Builds a :class:`~mln.registry.Registry`: a host registers the built-ins and
+    its own layer types, source types, expression functions, and projections on
+    it, and then builds the registry, after which the builder takes no more.
+    """
+
+    def __init__(self) -> None:
+        """Creates an empty registry builder.
+
+        :meth:`Register the MapLibre Style Spec's built-ins <mln.registry.RegistryBuilder.register_builtins>`
+        and any other layer or source types, and then
+        :meth:`build the registry <mln.registry.RegistryBuilder.build>`.
+        """
+
+    def register_builtins(self) -> None:
+        """Registers the MapLibre Style Spec's built-in layer types, source types,
+        expression functions, and projections, and the layer plugins bundled with
+        the library (``org.maplibre.location-puck``).
+
+        :raises ~mln.errors.StateError: when the builder was built.
+        :raises ~mln.errors.AlreadyExistsError: when the built-ins were registered
+            already, or one of them has the name of a type or function that the
+            builder has. The builder is left as it was.
+        """
+
+    def build(self) -> Registry:
+        """Builds an immutable registry of the builder's registrations, which move
+        into it. The builder takes no more registrations after.
+
+        :raises ~mln.errors.StateError: when the builder was built.
+        """
 
 # ---- mln.render_session ----
 
