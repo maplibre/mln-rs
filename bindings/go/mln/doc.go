@@ -9,13 +9,15 @@
 // hides:
 //
 //   - A method whose work completes later blocks until it completes, or
-//     until its context is done, which leaves the work to go on.
+//     until its context is done, which leaves the work to go on. A context
+//     that is done before the call starts nothing.
 //   - A callback that the library delivers items through, such as log
 //     messages, is a [Stream] of the items.
 //   - A callback that the library waits for is a func, which it calls on
 //     its own threads: it returns soon, and is safe to call from several
-//     goroutines at once.
-//   - A wake is a channel, which the library signals without blocking.
+//     goroutines at once. A panic in it counts as the callback's failure.
+//   - A wake is a channel, which the library signals without blocking: a
+//     signal that finds the channel full is dropped.
 //
 // An object holds the library's handle, which its Close, or its Release or
 // Dispose for an object torn down in two phases, releases. An object that

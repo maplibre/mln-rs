@@ -101,23 +101,19 @@ func goListOfErr[R, T any](items []R, convert func(*R) (T, error)) ([]T, error) 
 }
 
 // goOptionalString returns a copy of the text that view lends, or nil for
-// none: a view without data.
+// none: empty text, as C holds none.
 func goOptionalString(view C.mln_buffer_view) *string {
-	if view.data == nil {
+	if view.data == nil || view.size == 0 {
 		return nil
 	}
 	return new(goString(view))
 }
 
 // optionalView returns a view of a copy of text, or the empty view, which
-// is none, for nil.
+// is none in C, for nil or empty text.
 func (a *arena) optionalView(text *string) C.mln_buffer_view {
 	if text == nil {
 		return C.mln_buffer_view{}
-	}
-	if *text == "" {
-		// Text that is empty but some points somewhere.
-		return C.mln_buffer_view{data: a.alloc(1)}
 	}
 	return a.view(*text)
 }

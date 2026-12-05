@@ -181,6 +181,7 @@ func (s *streamSink[T]) push(item T) {
 			s.dropped++
 		case failOnOverflow:
 			dropped = append(dropped, item)
+			s.dropped++
 			s.ended = true
 			s.err = ErrStreamOverflow
 		}
