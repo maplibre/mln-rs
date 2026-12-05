@@ -37,7 +37,10 @@ use crate::acquired_frame::{
     mln_render_session_acquire_frame,
 };
 use crate::exports::map::mln_map_set_style_json;
-use crate::exports::registry::mln_registry_release;
+use crate::exports::registry::{
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+    mln_registry_builder_release, mln_registry_release,
+};
 use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
@@ -67,10 +70,6 @@ use crate::gpu_device::{
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
 use crate::plugin_layer::resources::mln_plugin_draws_lend;
-use crate::exports::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release,
-};
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };

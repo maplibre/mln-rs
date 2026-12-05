@@ -8,7 +8,10 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::delivery::{mln_delivery_queue_create, mln_delivery_queue_dispatch, mln_delivery_queue_release};
 use crate::exports::map::mln_map_set_style_json;
-use crate::exports::registry::mln_registry_release;
+use crate::exports::registry::{
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
+    mln_registry_builder_release, mln_registry_release,
+};
 use crate::exports::runtime::mln_runtime_create;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
@@ -102,10 +105,6 @@ use crate::plugin_source::{
     mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
 use crate::query::mln_render_session_query_rendered_features;
-use crate::exports::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release,
-};
 use crate::render_session::mln_render_session_abandon;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
