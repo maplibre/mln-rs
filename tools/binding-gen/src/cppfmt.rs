@@ -46,7 +46,7 @@ fn cpp(path: &Path) -> bool {
 /// [`Error::Missing`] when dprint doesn't run, and [`Error::Failed`] when it
 /// rejects a file.
 pub fn format(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
-    format_matching(repo, outputs, cpp, "C++")
+    format_where(repo, outputs, cpp, "C++")
 }
 
 /// Whether `path` is TypeScript that the formatter formats.
@@ -61,16 +61,27 @@ fn typescript(path: &Path) -> bool {
 ///
 /// As [`format()`]'s.
 pub fn format_typescript(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
-    format_matching(repo, outputs, typescript, "TypeScript")
+    format_where(repo, outputs, typescript, "TypeScript")
 }
 
-/// Formats each file of `outputs` that `matches`, of the language `what`.
-fn format_matching(repo: &Path, outputs: &mut [Output], matches: fn(&Path) -> bool, what: &str) -> Result<(), Error> {
-    if !outputs.iter().any(|output| matches(&output.path)) {
+/// Formats each C header (`.h`) of `outputs` in place, as [`format()`] does
+/// the C++, for an emitter whose headers dprint checks.
+///
+/// # Errors
+///
+/// As [`format()`]'s.
+pub fn format_headers(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
+    format_where(repo, outputs, |path| path.extension().is_some_and(|extension| extension == "h"), "C")
+}
+
+/// Formats each file of `outputs` whose path `formats` picks, of the language
+/// `what`.
+fn format_where(repo: &Path, outputs: &mut [Output], formats: fn(&Path) -> bool, what: &str) -> Result<(), Error> {
+    if !outputs.iter().any(|output| formats(&output.path)) {
         return Ok(());
     }
     installed(what)?;
-    for output in outputs.iter_mut().filter(|output| matches(&output.path)) {
+    for output in outputs.iter_mut().filter(|output| formats(&output.path)) {
         output.contents = format_text(repo, &output.path, &output.contents)
             .map_err(|error| Error::Failed(format!("{}: {error}", output.path.display())))?;
     }
