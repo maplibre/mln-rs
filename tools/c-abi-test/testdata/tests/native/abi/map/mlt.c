@@ -56,7 +56,7 @@ typedef struct mlt_tile {
 } mlt_tile;
 
 static void serve_recorded_tile(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   const mlt_tile* tile = user_data;
@@ -80,7 +80,7 @@ typedef struct mlt_map {
 // Runs on a MapLibre worker thread, where tile delivery may be called
 // directly.
 static void deliver_recorded_tile(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   const mlt_tile* tile = user_data;

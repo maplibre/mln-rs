@@ -181,11 +181,11 @@ static inline void probe_write_points(void) {
 // Serves the style and its GeoJSON data, and fails every other request, from
 // inside the callback on the file source thread that asks.
 static inline void probe_provide(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
-  const char* url = info.requested_url.data;
+  const char* url = info->requested_url.data;
   const char* body = NULL;
   if (strcmp(url, "custom://style.json") == 0) {
     body = probe_style_json;

@@ -317,6 +317,7 @@ typedef struct mln_url_rewriting {
 
 /** What a mln_request_callback learns of a request. */
 typedef struct mln_request_info {
+  uint32_t size;
   mln_buffer_view url;
   /** The zoom levels that the runtime downloads. */
   mln_zoom_levels levels;
@@ -334,7 +335,7 @@ typedef struct mln_request_info {
  * mln_request_question_release().
  */
 typedef void (*mln_request_callback)(
-  void* user_data, mln_request_info info, mln_request_question question,
+  void* user_data, const mln_request_info* info, mln_request_question question,
   mln_runtime source
 );
 

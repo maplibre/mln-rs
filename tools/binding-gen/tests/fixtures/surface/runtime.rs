@@ -369,7 +369,7 @@ impl RequestQuestion {
 }
 
 /// What a [`RequestCallback`] learns of a request.
-#[ffi::record]
+#[ffi::record(sized)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RequestInfo {
     pub url: String,

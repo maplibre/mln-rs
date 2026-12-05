@@ -996,6 +996,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
             let decoded = self.decoded_value(inner, &format!("{value}.*"))?;
             return Ok(format!("if ({value} == null) null else {decoded}"));
         }
+        // A sized record or union comes behind a pointer.
+        if let CType::Pointer { .. } = c_abi::value(self.model, ty, Place::CallbackParam)? {
+            return self.decoded_value(ty, &format!("{value}.*"));
+        }
         self.decoded_value(ty, value)
     }
 

@@ -23,7 +23,7 @@ static void start_case(void) {
 }
 
 static void record_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;

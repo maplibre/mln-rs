@@ -80,18 +80,18 @@ static void probe_watch_cancel(
 }
 
 static void probe_fetch_tile(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   custom_probe* probe = user_data;
-  probe_check_name(probe, info.source_id);
+  probe_check_name(probe, info->source_id);
   atomic_fetch_add(&probe->fetch_count, 1);
-  if (info.tile_id.z == 0) {
+  if (info->tile_id.z == 0) {
     probe_watch_cancel(request, &probe->root_cancels);
     probe_store_request(&probe->root_request, request);
     atomic_fetch_add(&probe->root_fetches, 1);
-  } else if (info.tile_id.z == 1) {
-    const size_t idx = info.tile_id.y * 2 + info.tile_id.x;
+  } else if (info->tile_id.z == 1) {
+    const size_t idx = info->tile_id.y * 2 + info->tile_id.x;
     probe_watch_cancel(request, &probe->zoom_one_cancels[idx]);
     probe_store_request(&probe->zoom_one_requests[idx], request);
     atomic_fetch_add(&probe->zoom_one_fetches[idx], 1);
@@ -551,7 +551,7 @@ static void a_region_invalidation_refetches_the_tiles_it_intersects(void) {
 
 // Answers each fetch with a point whose "source" property is info.source_id.
 static void answer_with_source_id(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   (void)user_data;
@@ -561,7 +561,7 @@ static void answer_with_source_id(
     "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\","
     "\"geometry\":{\"type\":\"Point\",\"coordinates\":[0,0]},"
     "\"properties\":{\"source\":\"%.*s\"}}]}",
-    (int)info.source_id.size, (const char*)info.source_id.data
+    (int)info->source_id.size, (const char*)info->source_id.data
   );
   const mln_plugin_tile_response response = {
     .size = sizeof(mln_plugin_tile_response),
@@ -1057,7 +1057,7 @@ static void a_geometry_tile_takes_one_feature_or_a_bare_geometry(void) {
 
 // Answers each fetch with the box from 0 to 20 E and 20 to 40 N, in lng/lat.
 static void answer_with_a_box(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   (void)user_data;

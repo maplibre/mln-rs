@@ -153,7 +153,7 @@ mod tests {
     fn register_builtins_precheck_leaves_builder_unchanged_on_collision() {
         unsafe extern "C" fn noop_fetch(
             _: *mut core::ffi::c_void,
-            _: crate::generated::types::mln_plugin_tile_fetch_info,
+            _: *const crate::generated::types::mln_plugin_tile_fetch_info,
             req: crate::generated::types::mln_tile_request,
         ) {
             crate::exports::plugin_source::mln_tile_request_release(req);

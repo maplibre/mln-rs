@@ -49,11 +49,11 @@ static void record_cancel_tile(
 }
 
 static void record_fetch(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   const size_t fetch = mln_test_calls.count;
-  record_tile_call('f', user_data, info.source_id, info.tile_id);
+  record_tile_call('f', user_data, info->source_id, info->tile_id);
   if (held_tile_request_count >= mln_test_max_calls ||
       fetch >= mln_test_max_calls) {
     mln_tile_request_release(request);
@@ -216,7 +216,7 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
 }
 
 static void keep_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;

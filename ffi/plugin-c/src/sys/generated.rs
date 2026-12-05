@@ -2903,7 +2903,7 @@ pub struct mln_plugin_tile_response {
 pub type mln_plugin_source_fetch_tile_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
-        info: mln_plugin_tile_fetch_info,
+        info: *const mln_plugin_tile_fetch_info,
         request: mln_tile_request,
     ),
 >;

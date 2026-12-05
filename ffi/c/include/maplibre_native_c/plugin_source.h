@@ -311,7 +311,8 @@ typedef struct mln_plugin_tile_response {
  * mln_tile_request_release().
  */
 typedef void (*mln_plugin_source_fetch_tile_callback)(
-  void* user_data, mln_plugin_tile_fetch_info info, mln_tile_request request
+  void* user_data, const mln_plugin_tile_fetch_info* info,
+  mln_tile_request request
 );
 
 /**

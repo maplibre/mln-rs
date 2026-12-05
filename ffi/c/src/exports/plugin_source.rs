@@ -72,7 +72,7 @@ const KNOWN_PLUGIN_TILE_TIMES_FIELDS: mln_plugin_tile_times_fields = MLN_PLUGIN_
 struct CPluginSourceFetchTileCallback {
     callback: unsafe extern "C" fn(
         *mut c_void,
-        mln_plugin_tile_fetch_info,
+        *const mln_plugin_tile_fetch_info,
         mln_tile_request,
     ),
     registration: Arc<Registration>,
@@ -99,7 +99,7 @@ impl PluginSourceFetchTileCallback for CPluginSourceFetchTileCallback {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), info.items().read(), request.give());
+                    callback(user_data.get(), info.items(), request.give());
                 }
             });
     }

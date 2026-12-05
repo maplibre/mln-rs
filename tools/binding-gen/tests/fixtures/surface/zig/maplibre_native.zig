@@ -1144,6 +1144,7 @@ pub const RequestInfo = struct {
     /// The C value of `self`.
     pub fn toC(self: RequestInfo) c.mln_request_info {
         var raw = std.mem.zeroes(c.mln_request_info);
+        raw.size = @sizeOf(c.mln_request_info);
         raw.url = support.view(self.url);
         raw.levels = self.levels.toC();
         return raw;
@@ -1196,9 +1197,9 @@ pub const RequestCallback = struct {
         };
     }
 
-    fn trampoline(user_data: ?*anyopaque, info: c.mln_request_info, question: c.mln_request_question, source: c.mln_runtime) callconv(.c) void {
+    fn trampoline(user_data: ?*anyopaque, info: [*c]const c.mln_request_info, question: c.mln_request_question, source: c.mln_runtime) callconv(.c) void {
         const self = support.callback(RequestCallback, user_data);
-        self.ask(self.context, RequestInfo.fromC(info), .{ .handle = question }, .{ .handle = source });
+        self.ask(self.context, RequestInfo.fromC(info.*), .{ .handle = question }, .{ .handle = source });
     }
 };
 

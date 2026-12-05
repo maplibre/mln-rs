@@ -15,7 +15,7 @@ static const char inline_style_json[] =
   "{\"version\":8,\"sources\":{},\"layers\":[]}";
 
 static void pass_through_provider(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
@@ -140,7 +140,7 @@ static void submit_provider_from_thread(void* user_data) {
 }
 
 static void recording_resource_provider(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;
@@ -193,7 +193,7 @@ typedef struct dropped_request_probe {
 } dropped_request_probe;
 
 static void claim_resource_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;
@@ -249,7 +249,7 @@ static const mln_resource_response invalid_etag_response = {
 
 // Answers its request inline with a response that native refuses.
 static void refuse_inline(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;
@@ -304,7 +304,7 @@ static atomic_int completed_handle_reuse = MLN_STATUS_OK;
 // Completes its request inline, then tries to answer it again through the
 // consumed handle.
 static void complete_inline(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
@@ -472,7 +472,7 @@ static bool rejects_invalid_completions(mln_resource_request handle) {
 }
 
 static void cancel_probe_resource_provider(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;
@@ -892,7 +892,7 @@ static void a_usable_cached_style_loads_before_the_provider_answers(void) {
 
 #if MLN_TEST_PLATFORM_HTTP
 static void hand_back_inline(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;

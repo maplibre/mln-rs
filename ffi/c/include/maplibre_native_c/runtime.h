@@ -613,7 +613,8 @@ typedef struct mln_resource_route {
  * mln_resource_request_release().
  */
 typedef void (*mln_resource_provider_callback)(
-  void* user_data, mln_resource_request_info info, mln_resource_request request
+  void* user_data, const mln_resource_request_info* info,
+  mln_resource_request request
 );
 
 /** A resource provider, for mln_runtime_set_resource_provider(). */

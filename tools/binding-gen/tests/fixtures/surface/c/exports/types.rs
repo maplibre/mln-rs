@@ -276,13 +276,18 @@ unsafe impl crate::abi::Versioned for mln_url_rewriting {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_request_info {
+    pub size: u32,
     pub url: mln_buffer_view,
     pub levels: mln_zoom_levels,
+}
+const _: () = assert!(core::mem::offset_of!(mln_request_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_request_info {
+    const NAME: &'static str = "mln_request_info";
 }
 pub type mln_request_callback = Option<
     unsafe extern "C" fn(
         user_data: *mut c_void,
-        info: mln_request_info,
+        info: *const mln_request_info,
         question: mln_request_question,
         source: mln_runtime,
     ),

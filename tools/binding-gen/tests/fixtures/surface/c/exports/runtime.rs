@@ -362,7 +362,7 @@ unsafe fn read_url_rewriting(
 struct CRequestCallback {
     callback: unsafe extern "C" fn(
         *mut c_void,
-        mln_request_info,
+        *const mln_request_info,
         mln_request_question,
         mln_runtime,
     ),
@@ -380,7 +380,14 @@ impl RequestCallback for CRequestCallback {
         if !callback::fits(checked) {
             return;
         }
-        let info = LentList::new(vec![info], encode_request_info);
+        let info = LentList::new(
+            vec![info],
+            |value, memory| {
+                let mut encoded = encode_request_info(value, memory);
+                encoded.size = size_of::<mln_request_info>() as u32;
+                encoded
+            },
+        );
         // A call without a handle for the host drops the object.
         let Ok(question) = handles::Given::new(question) else { return };
         let source = handles::lend(source);
@@ -393,7 +400,7 @@ impl RequestCallback for CRequestCallback {
                 unsafe {
                     callback(
                         user_data.get(),
-                        info.items().read(),
+                        info.items(),
                         question.give(),
                         source.get(),
                     );
@@ -874,10 +881,12 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
     }
 }
 
-/// Encodes a `mln_request_info` for the caller, copying what it points to into `memory`.
+/// Encodes a `mln_request_info` for the caller, copying what it points to into `memory`. Its `size`
+/// stays the caller's, as `abi::write_sized` writes it.
 fn encode_request_info(value: RequestInfo, memory: &mut Memory) -> mln_request_info {
     let RequestInfo { url, levels } = value;
     mln_request_info {
+        size: 0,
         url: memory.text(&url),
         levels: encode_zoom_levels(levels),
     }

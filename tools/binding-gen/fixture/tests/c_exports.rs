@@ -335,9 +335,9 @@ struct Asker {
     released: AtomicUsize,
 }
 
-unsafe extern "C" fn ask(user_data: *mut c_void, info: mln_request_info, question: mln_request_question, source: u64) {
+unsafe extern "C" fn ask(user_data: *mut c_void, info: *const mln_request_info, question: mln_request_question, source: u64) {
     // SAFETY: the `Asker` that the test registered, and a URL valid until the callback returns.
-    let (asker, url) = unsafe { (&*user_data.cast::<Asker>(), text(info.url)) };
+    let (asker, url) = unsafe { (&*user_data.cast::<Asker>(), text((*info).url)) };
     asker.asked.lock().push((url, source));
     if asker.block {
         // SAFETY: the host's question.

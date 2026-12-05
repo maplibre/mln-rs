@@ -157,7 +157,9 @@ own terms:
   tears nothing down. A method that consumes its receiver has no receiver to
   lend its result from (below), so it returns no value that lends memory. A
   callback lends its text, lists, bytes and `&Object`s, which stay valid until
-  it returns, and gives records by value. C passes a callback's list of records
+  it returns, and gives its records as values: C passes an unsized one by value
+  and a sized one behind a pointer, valid until the callback returns, as a
+  function takes them. C passes a callback's list of records
   as a pointer to its list view, `mln_<item>_list`, as it returns one, and any
   other list as a pointer to its items and their count. An object that a
   callback takes by value, such as a question that the host answers, becomes the
@@ -178,7 +180,8 @@ own terms:
   function whose `null` means something else returns `Json` and fails with
   `ErrorKind::NotFound` when there is none.
 - C passes a record that has no size by value, and a sized record, options, a
-  union and a registration by pointer. A record of plain values, such as
+  union and a registration by pointer, to a function or a callback alike, as a
+  struct passed by value could never grow. A record of plain values, such as
   numbers, enums and flags, derives `Copy`, as the bindings that encode it read
   it by value. Options with `unsized` have no size of their own, so they cross
   only inside what holds them, as a field or a union's payload. A union is sized

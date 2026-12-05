@@ -101,10 +101,10 @@ pub(crate) fn register_source_type<P: SourcePlugin>(builder: sys::mln_registry_b
 
 unsafe extern "C" fn trampoline_fetch_tile<P: SourcePlugin>(
     user_data: *mut c_void,
-    info: sys::mln_plugin_tile_fetch_info,
+    info: *const sys::mln_plugin_tile_fetch_info,
     request: sys::mln_tile_request,
 ) {
-    if user_data.is_null() {
+    if user_data.is_null() || info.is_null() {
         if request != sys::MLN_HANDLE_NULL {
             // SAFETY: Host transferred ownership of `request`.
             unsafe { sys::mln_tile_request_release(request) };
@@ -119,6 +119,8 @@ unsafe extern "C" fn trampoline_fetch_tile<P: SourcePlugin>(
             Arc::increment_strong_count(registration);
             Arc::from_raw(registration)
         };
+        // SAFETY: the library lends `info` until the callback returns.
+        let info = unsafe { &*info };
         let fetch_info = TileFetchInfo {
             source_id: buffer_view_to_str(info.source_id),
             options_json: buffer_view_to_str(info.options_json),

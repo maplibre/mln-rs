@@ -202,19 +202,19 @@ typedef struct fetch_capture {
 } fetch_capture;
 
 static void record_tile_fetch(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   fetch_capture* cap = user_data;
   if (!atomic_load(&cap->captured)) {
-    const size_t n = info.projection_name.size < sizeof(cap->projection_name) - 1
-                       ? info.projection_name.size
+    const size_t n = info->projection_name.size < sizeof(cap->projection_name) - 1
+                       ? info->projection_name.size
                        : sizeof(cap->projection_name) - 1;
-    if (n > 0 && info.projection_name.data != NULL) {
-      memcpy(cap->projection_name, info.projection_name.data, n);
+    if (n > 0 && info->projection_name.data != NULL) {
+      memcpy(cap->projection_name, info->projection_name.data, n);
     }
     cap->projection_name[n] = '\0';
-    cap->tile_bounds = info.tile_bounds;
+    cap->tile_bounds = info->tile_bounds;
     atomic_store(&cap->captured, true);
   }
   const mln_plugin_tile_response response = {

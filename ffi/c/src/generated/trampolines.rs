@@ -32,14 +32,14 @@ unsafe extern "C" fn mln_runtime_event_callback(
 /// `mln_resource_provider_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_resource_provider_callback(
     user_data: *mut ::core::ffi::c_void,
-    info: mln_resource_request_info,
+    info: *const mln_resource_request_info,
     request: mln_resource_request,
 ) {
     let _ = dispatch(
         "mln_resource_provider_callback",
         &[
             JsValue::from(user_data as usize),
-            JsValue::from(&raw const info as usize),
+            JsValue::from(info as usize),
             JsValue::from(request),
         ],
     );
@@ -456,14 +456,14 @@ unsafe extern "C" fn mln_plugin_projection_inverse_fn(
 /// `mln_plugin_source_fetch_tile_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_plugin_source_fetch_tile_callback(
     user_data: *mut ::core::ffi::c_void,
-    info: mln_plugin_tile_fetch_info,
+    info: *const mln_plugin_tile_fetch_info,
     request: mln_tile_request,
 ) {
     let _ = dispatch(
         "mln_plugin_source_fetch_tile_callback",
         &[
             JsValue::from(user_data as usize),
-            JsValue::from(&raw const info as usize),
+            JsValue::from(info as usize),
             JsValue::from(request),
         ],
     );

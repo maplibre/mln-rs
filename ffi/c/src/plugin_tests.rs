@@ -630,7 +630,7 @@ unsafe extern "C" fn dummy_decode_resource(
 
 unsafe extern "C" fn dummy_source_fetch(
     _ud: *mut c_void,
-    _info: mln_plugin_tile_fetch_info,
+    _info: *const mln_plugin_tile_fetch_info,
     request: mln_tile_request,
 ) {
     mln_tile_request_release(request);
@@ -2052,11 +2052,11 @@ struct TestSourceState {
     saw_color_tag: AtomicBool,
 }
 
-unsafe extern "C" fn test_source_fetch(ud: *mut c_void, info: mln_plugin_tile_fetch_info, request: mln_tile_request) {
+unsafe extern "C" fn test_source_fetch(ud: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request) {
     // SAFETY: `ud` is `&TestSourceState`, `info` is valid for this call.
     unsafe {
         let state = &*ud.cast::<TestSourceState>();
-        let info = &info;
+        let info = &*info;
         state.fetches.fetch_add(1, Ordering::SeqCst);
         if !info.options_json.data.is_null() && info.options_json.size > 0 {
             let text = core::str::from_utf8(core::slice::from_raw_parts(
@@ -2682,11 +2682,11 @@ struct QueuedSourceState {
     releases: AtomicUsize,
 }
 
-unsafe extern "C" fn queued_fetch(ud: *mut c_void, info: mln_plugin_tile_fetch_info, request: mln_tile_request) {
+unsafe extern "C" fn queued_fetch(ud: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request) {
     // SAFETY: `ud` is `&QueuedSourceState`, `info` is valid for this call.
     unsafe {
         let state = &*ud.cast::<QueuedSourceState>();
-        state.pending.lock().push((info.tile_id, request));
+        state.pending.lock().push(((*info).tile_id, request));
     }
 }
 
@@ -2883,7 +2883,7 @@ struct RasterSourceState {
 
 unsafe extern "C" fn raster_source_fetch(
     ud: *mut c_void,
-    _info: mln_plugin_tile_fetch_info,
+    _info: *const mln_plugin_tile_fetch_info,
     request: mln_tile_request,
 ) {
     // SAFETY: `ud` is `&RasterSourceState`.
@@ -2968,10 +2968,10 @@ fn plugin_source_raster_delivers_encoded_image() {
 // 8. Restyling a plugin source with changed custom JSON properties
 // ---------------------------------------------------------------------------
 
-unsafe extern "C" fn custom_json_fetch(_ud: *mut c_void, info: mln_plugin_tile_fetch_info, request: mln_tile_request) {
+unsafe extern "C" fn custom_json_fetch(_ud: *mut c_void, info: *const mln_plugin_tile_fetch_info, request: mln_tile_request) {
     // SAFETY: `info` is valid for this call.
     unsafe {
-        let info = &info;
+        let info = &*info;
         let opts = if !info.options_json.data.is_null() && info.options_json.size > 0 {
             core::str::from_utf8(core::slice::from_raw_parts(
                 info.options_json.data.cast::<u8>(),

@@ -332,11 +332,11 @@ typedef struct query_fetch_state {
 } query_fetch_state;
 
 static void hold_root_fetch(
-  void* user_data, mln_plugin_tile_fetch_info info,
+  void* user_data, const mln_plugin_tile_fetch_info* info,
   mln_tile_request request
 ) {
   query_fetch_state* state = user_data;
-  if (info.tile_id.z == 0) {
+  if (info->tile_id.z == 0) {
     const mln_tile_request previous =
       atomic_exchange(&state->root_request, request);
     if (previous != MLN_HANDLE_NULL) {

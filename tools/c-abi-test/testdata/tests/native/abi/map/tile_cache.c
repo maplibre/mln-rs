@@ -26,13 +26,13 @@ typedef struct tile_server {
 } tile_server;
 
 static void serve_tile(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   tile_server* server = user_data;
   const bool revalidation =
-    (info.fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS) != 0U;
-  if (info.kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
+    (info->fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS) != 0U;
+  if (info->kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
     atomic_fetch_add(&server->tile_loads, 1);
   }
   const mln_resource_response response = {

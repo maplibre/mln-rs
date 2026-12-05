@@ -29,23 +29,23 @@ static kept_request kept;
 
 // Keeps the request's handle for the case to answer after dispatch returns.
 static void keep_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   kept.calls += 1;
   kept.user_data = user_data;
   kept.handle = handle;
-  kept.size = info.size;
-  kept.kind = info.kind;
+  kept.size = info->size;
+  kept.kind = info->kind;
   kept.urls_terminated =
-    mln_test_lent_text_is_terminated(info.requested_url) &&
-    mln_test_lent_text_is_terminated(info.resolved_url) &&
-    mln_test_lent_text_is_terminated(info.prior_etag);
-  kept.prior_etag_size = info.prior_etag.size;
-  const size_t size = info.requested_url.size < sizeof(kept.requested_url)
-                        ? info.requested_url.size
+    mln_test_lent_text_is_terminated(info->requested_url) &&
+    mln_test_lent_text_is_terminated(info->resolved_url) &&
+    mln_test_lent_text_is_terminated(info->prior_etag);
+  kept.prior_etag_size = info->prior_etag.size;
+  const size_t size = info->requested_url.size < sizeof(kept.requested_url)
+                        ? info->requested_url.size
                         : sizeof(kept.requested_url) - 1;
-  memcpy(kept.requested_url, info.requested_url.data, size);
+  memcpy(kept.requested_url, info->requested_url.data, size);
   kept.requested_url[size] = '\0';
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
@@ -120,7 +120,7 @@ typedef struct completing_wake {
 } completing_wake;
 
 static void complete_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;
@@ -434,7 +434,7 @@ static void routes_step_by_their_declared_size(void) {
 #if MLN_TEST_PLATFORM_HTTP
 
 static void answer_with_style(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;

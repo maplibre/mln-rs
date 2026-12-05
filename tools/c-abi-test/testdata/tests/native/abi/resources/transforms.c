@@ -498,15 +498,15 @@ static char provided_url[256];
 static atomic_bool provided;
 
 static void record_and_pass_through(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
   if (!atomic_load(&provided)) {
-    const size_t size = info.requested_url.size < sizeof(provided_url)
-                          ? info.requested_url.size
+    const size_t size = info->requested_url.size < sizeof(provided_url)
+                          ? info->requested_url.size
                           : sizeof(provided_url) - 1;
-    memcpy(provided_url, info.requested_url.data, size);
+    memcpy(provided_url, info->requested_url.data, size);
     provided_url[size] = '\0';
     mln_test_flag_set(&provided);
   }

@@ -20,8 +20,9 @@
 //! | record, union or unsized options in a field | the struct by value |
 //! | text or JSON parameter, field or callback parameter | `mln_buffer_view` |
 //! | optional field | its value's type, set by its bit or as none |
+//! | unsized record or union parameter of a callback | the struct by value |
 //! | unsized record parameter | the struct by value |
-//! | sized record, union or registration parameter | `const T*`, never null |
+//! | sized record, union or registration parameter, a callback's too | `const T*`, never null |
 //! | options parameter | `const T*`, where null means the defaults |
 //! | optional object, text or JSON parameter | its value's form: a null handle or empty text is none |
 //! | other optional parameter | `const T*` of its value's field form, null for none |
@@ -229,7 +230,8 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
                     | TypeKind::Object { .. },
                     _,
                 )
-                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field | Place::CallbackParam)
+                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field)
+                | (TypeKind::Union { sized: false, .. }, Place::CallbackParam)
                 | (TypeKind::Options { sized: false, .. }, Place::Field) => Ok(name()),
                 (
                     TypeKind::Record { .. }
@@ -238,6 +240,9 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
                     | TypeKind::Registration { .. },
                     Place::Param,
                 )
+                // A sized value that a callback takes, which can grow only
+                // behind a pointer.
+                | (TypeKind::Record { sized: true, .. } | TypeKind::Union { sized: true, .. }, Place::CallbackParam)
                 // An options type's registration, null for none, which keeps
                 // a size of its own.
                 | (TypeKind::Registration { .. }, Place::Field) => Ok(CType::pointer(name(), false)),

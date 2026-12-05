@@ -167,7 +167,7 @@ static void events_and_their_completion_run_in_push_order(void) {
 }
 
 static void pass_request(
-  void* user_data, mln_resource_request_info info,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)info;

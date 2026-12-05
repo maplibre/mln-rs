@@ -937,7 +937,7 @@ static void release_rejects_a_session_whose_frame_the_host_holds(void) {
 }
 
 static void retirement_provider(
-  void* context, mln_resource_request_info info,
+  void* context, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)context;

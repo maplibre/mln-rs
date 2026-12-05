@@ -945,7 +945,7 @@
         "summary": "What a [[request_callback]] learns of a request."
       },
       "kind": "record",
-      "sized": false,
+      "sized": true,
       "fields": [
         {
           "name": "url",

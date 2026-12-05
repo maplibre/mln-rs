@@ -1282,7 +1282,7 @@ unsafe impl crate::abi::Versioned for mln_plugin_tile_response {
 pub type mln_plugin_source_fetch_tile_callback = Option<
     unsafe extern "C" fn(
         user_data: *mut c_void,
-        info: mln_plugin_tile_fetch_info,
+        info: *const mln_plugin_tile_fetch_info,
         request: mln_tile_request,
     ),
 >;
@@ -2298,7 +2298,7 @@ unsafe impl crate::abi::Versioned for mln_resource_route {
 pub type mln_resource_provider_callback = Option<
     unsafe extern "C" fn(
         user_data: *mut c_void,
-        info: mln_resource_request_info,
+        info: *const mln_resource_request_info,
         request: mln_resource_request,
     ),
 >;

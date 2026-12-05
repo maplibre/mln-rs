@@ -129,7 +129,7 @@ unsafe fn read_runtime_event_handler(
 struct CResourceProviderCallback {
     callback: unsafe extern "C" fn(
         *mut c_void,
-        mln_resource_request_info,
+        *const mln_resource_request_info,
         mln_resource_request,
     ),
     registration: Arc<Registration>,
@@ -156,7 +156,7 @@ impl ResourceProviderCallback for CResourceProviderCallback {
                 // SAFETY: the host's callback, with its user data, and arguments that live until it
                 // returns.
                 unsafe {
-                    callback(user_data.get(), info.items().read(), request.give());
+                    callback(user_data.get(), info.items(), request.give());
                 }
             });
     }
