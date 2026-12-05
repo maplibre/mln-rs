@@ -1097,16 +1097,15 @@ impl Generator<'_, '_> {
             }
             Returns::Completion(value) if function.is_command() => {
                 let encode = if let Some(ty) = value {
-                    self.encode(ty, &quote!(value))
+                    closure(&["py", "value"], &self.encode(ty, &quote!(value)))
                 } else {
-                    quote!(Ok(py.None().into_bound(py)))
+                    quote!(|py, ()| Ok(py.None().into_bound(py)))
                 };
-                let value = if value.is_some() { quote!(value) } else { quote!(()) };
                 (
                     quote!(PyResult<Bound<#lifetime, PyAny>>),
                     quote! {
                         let started = runtime::call(py, move || #call)?;
-                        runtime::completion::sent(py, started, |py, #value| #encode)
+                        runtime::completion::sent(py, started, #encode)
                     },
                 )
             }

@@ -536,11 +536,8 @@ impl<'a> Plan<'a> {
                         Ok(())
                     }
                     TypeKind::Newtype { inner } => self.walk(inner, found),
-                    TypeKind::Flags { of: Some(of), .. } => {
-                        found.insert(self.index.ty(of)?.id.as_str());
-                        Ok(())
-                    }
-                    TypeKind::Flags { of: None, .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
+                    // A flags value crosses as its bits, without its enum.
+                    TypeKind::Flags { .. } | TypeKind::Object { .. } | TypeKind::Enum { .. } => Ok(()),
                     TypeKind::Registration { .. } | TypeKind::Callback { .. } => Err(format!(
                         "`{}`: the Python emitter generates no form for a value of the {} kind yet",
                         def.id,

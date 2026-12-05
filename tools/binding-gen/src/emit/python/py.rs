@@ -437,7 +437,8 @@ impl Writer<'_, '_> {
         self.imports.dataclass = true;
         let _ = write!(self.body, "{}@dataclass(frozen=True, slots=True)\nclass {name}:\n", self.gap());
         docstring(&mut self.body, 1, doc);
-        if !fields.is_empty() {
+        // A blank line separates the docstring from the fields.
+        if !doc.is_empty() && !fields.is_empty() {
             self.body.push('\n');
         }
         for (field, ty, doc) in fields {
@@ -456,7 +457,8 @@ impl Writer<'_, '_> {
         self.imports.dataclass = true;
         let _ = write!(self.body, "{}@dataclass(frozen=True, slots=True, kw_only=True)\nclass {name}:\n", self.gap());
         docstring(&mut self.body, 1, doc);
-        if !fields.is_empty() {
+        // A blank line separates the docstring from the fields.
+        if !doc.is_empty() && !fields.is_empty() {
             self.body.push('\n');
         }
         for (field, ty, doc, default) in fields {
