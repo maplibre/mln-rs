@@ -791,13 +791,13 @@ pub struct mln_resource_range {
     pub start: u64,
     pub end: u64,
 }
-pub const MLN_RESOURCE_REQUEST_RANGE: mln_resource_request_field = 1;
-pub const MLN_RESOURCE_REQUEST_PRIOR_MODIFIED: mln_resource_request_field = 2;
-pub const MLN_RESOURCE_REQUEST_PRIOR_EXPIRES: mln_resource_request_field = 4;
+pub const MLN_RESOURCE_REQUEST_INFO_RANGE: mln_resource_request_info_field = 1;
+pub const MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS: mln_resource_request_info_field = 2;
+pub const MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS: mln_resource_request_info_field = 4;
 /// The fields that mln_resource_request_info sets.
-pub type mln_resource_request_field = u32;
-/// A set of mln_resource_request_field bits.
-pub type mln_resource_request_fields = u32;
+pub type mln_resource_request_info_field = u32;
+/// A set of mln_resource_request_info_field bits.
+pub type mln_resource_request_info_fields = u32;
 /** A request that a resource provider serves.
 
  When the cache holds an earlier copy of the resource, the `prior_` fields
@@ -806,7 +806,7 @@ pub type mln_resource_request_fields = u32;
 #[derive(Debug, Copy, Clone)]
 pub struct mln_resource_request_info {
     pub size: u32,
-    pub fields: mln_resource_request_fields,
+    pub fields: mln_resource_request_info_fields,
     /// The URL as the style names it.
     pub requested_url: mln_buffer_view,
     /** The URL to load, after the library expands any shorthand in

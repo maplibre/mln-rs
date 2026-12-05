@@ -847,14 +847,16 @@ typedef struct mln_resource_range {
 } mln_resource_range;
 
 /** The fields that mln_resource_request_info sets. */
-typedef enum MLN_BINDING("kind=bitmask") mln_resource_request_field : uint32_t {
-  MLN_RESOURCE_REQUEST_RANGE = 1U << 0U,
-  MLN_RESOURCE_REQUEST_PRIOR_MODIFIED = 1U << 1U,
-  MLN_RESOURCE_REQUEST_PRIOR_EXPIRES = 1U << 2U,
-} mln_resource_request_field;
+typedef enum MLN_BINDING(
+  "kind=bitmask"
+) mln_resource_request_info_field : uint32_t {
+  MLN_RESOURCE_REQUEST_INFO_RANGE = 1U << 0U,
+  MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS = 1U << 1U,
+  MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS = 1U << 2U,
+} mln_resource_request_info_field;
 
-/** A set of mln_resource_request_field bits. */
-typedef uint32_t mln_resource_request_fields;
+/** A set of mln_resource_request_info_field bits. */
+typedef uint32_t mln_resource_request_info_fields;
 
 /**
  * A request that a resource provider serves.
@@ -864,7 +866,7 @@ typedef uint32_t mln_resource_request_fields;
  */
 typedef struct mln_resource_request_info {
   uint32_t size;
-  mln_resource_request_fields fields;
+  mln_resource_request_info_fields fields;
   /** The URL as the style names it. */
   mln_buffer_view requested_url;
   /**
@@ -879,11 +881,13 @@ typedef struct mln_resource_request_info {
   mln_resource_storage_policy storage_policy;
   /** The only bytes of the resource that the request wants. */
   mln_resource_range range
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_REQUEST_RANGE");
-  int64_t prior_modified_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_REQUEST_PRIOR_MODIFIED");
-  int64_t prior_expires_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_REQUEST_PRIOR_EXPIRES");
+    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_REQUEST_INFO_RANGE");
+  int64_t prior_modified_unix_ms MLN_BINDING(
+    "mask=fields;bit=MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS"
+  );
+  int64_t prior_expires_unix_ms MLN_BINDING(
+    "mask=fields;bit=MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS"
+  );
   /** Empty when the earlier copy has no ETag. */
   mln_buffer_view prior_etag;
   const uint8_t* prior_data

@@ -711,13 +711,13 @@ static void a_pmtiles_request_carries_its_byte_range(void) {
     mln_test_provider_request_at(provider, style_url, 0);
   TEST_ASSERT_NOT_NULL(style);
   TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_KIND_STYLE, style->kind);
-  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_RANGE, style->fields);
+  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_INFO_RANGE, style->fields);
 
   const mln_test_provider_request* archive =
     mln_test_provider_request_at(provider, archive_url, 0);
   TEST_ASSERT_NOT_NULL(archive);
   TEST_ASSERT_EQUAL_UINT32(MLN_RESOURCE_KIND_SOURCE, archive->kind);
-  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_RANGE, archive->fields);
+  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_INFO_RANGE, archive->fields);
   TEST_ASSERT_EQUAL_UINT64(0, archive->range.start);
   TEST_ASSERT_GREATER_THAN_UINT64(archive->range.start, archive->range.end);
   mln_test_destroy_map(map);
@@ -878,7 +878,7 @@ static void expect_revalidation_of_cached_style(
   TEST_ASSERT_EQUAL_STRING("\"v1\"", request->prior_etag);
   TEST_ASSERT_TRUE(request->text_terminated);
   TEST_ASSERT_BITS_HIGH(
-    MLN_RESOURCE_REQUEST_PRIOR_MODIFIED | MLN_RESOURCE_REQUEST_PRIOR_EXPIRES,
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS | MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS,
     request->fields
   );
   TEST_ASSERT_EQUAL_INT64(
@@ -914,7 +914,7 @@ static void a_not_modified_answer_delivers_the_cached_style(void) {
   // An absent entity tag is empty lent text.
   TEST_ASSERT_FALSE(initial->has_prior_etag);
   TEST_ASSERT_TRUE(initial->text_terminated);
-  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_PRIOR_MODIFIED, initial->fields);
+  TEST_ASSERT_BITS_LOW(MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS, initial->fields);
   TEST_ASSERT_EQUAL_size_t(0, initial->prior_data_size);
 
   mln_map second = load_style(runtime, cached_style_url);

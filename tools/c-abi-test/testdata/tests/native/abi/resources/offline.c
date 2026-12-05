@@ -823,7 +823,7 @@ static void a_download_completes_from_provider_served_resources(void) {
     mln_test_provider_request_at(provider, offline_style_url, 1);
   TEST_ASSERT_NOT_NULL(revalidation);
   TEST_ASSERT_BITS_LOW(
-    MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, revalidation->fields
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, revalidation->fields
   );
   TEST_ASSERT_EQUAL_size_t(0, revalidation->prior_data_size);
   // An answer would refresh the cached copy, and could land after the
@@ -843,7 +843,7 @@ static void a_download_completes_from_provider_served_resources(void) {
   const mln_test_provider_request* refetch =
     mln_test_provider_request_at(provider, offline_style_url, 2);
   TEST_ASSERT_NOT_NULL(refetch);
-  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, refetch->fields);
+  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, refetch->fields);
   TEST_ASSERT_LESS_OR_EQUAL_INT64(
     invalidated_unix_ms, refetch->prior_expires_unix_ms
   );

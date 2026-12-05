@@ -31,7 +31,7 @@ static void serve_tile(
 ) {
   tile_server* server = user_data;
   const bool revalidation =
-    (request->fields & MLN_RESOURCE_REQUEST_PRIOR_EXPIRES) != 0U;
+    (request->fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS) != 0U;
   if (request->kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
     atomic_fetch_add(&server->tile_loads, 1);
   }

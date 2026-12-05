@@ -153,7 +153,7 @@ static void ambient_cache_changes_reach_the_next_request(void) {
     }
     if (row->entry == ENTRY_INVALIDATED) {
       TEST_ASSERT_BITS_HIGH_MESSAGE(
-        MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, next->fields, row->label
+        MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, next->fields, row->label
       );
       TEST_ASSERT_LESS_OR_EQUAL_INT64_MESSAGE(
         changed_unix_ms, next->prior_expires_unix_ms, row->label
@@ -214,7 +214,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
     mln_test_provider_request_at(provider, cached_style_url, 2);
   const bool kept_etag = next != NULL && next->has_prior_etag;
   const bool kept_modified =
-    next != NULL && (next->fields & MLN_RESOURCE_REQUEST_PRIOR_MODIFIED) != 0;
+    next != NULL && (next->fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS) != 0;
   mln_test_destroy_map(third);
   mln_test_destroy_map(second);
   mln_test_destroy_map(first);
