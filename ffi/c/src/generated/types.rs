@@ -3141,13 +3141,6 @@ pub struct mln_gpu_sync {
     pub handle: u64,
     pub value: u64,
 }
-/// The Metal device that a render session uses.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_context_descriptor {
-    /// An `MTLDevice`.
-    pub device: *mut ::core::ffi::c_void,
-}
 /** The Vulkan device and queue that a render session uses.
 
  Keep these objects alive until a detach or release of the session

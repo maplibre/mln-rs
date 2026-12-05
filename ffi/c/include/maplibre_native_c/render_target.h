@@ -325,12 +325,6 @@ typedef struct mln_gpu_sync {
   uint64_t value;
 } mln_gpu_sync;
 
-/** The Metal device that a render session uses. */
-typedef struct mln_metal_context_descriptor {
-  /** An `MTLDevice`. */
-  void* device;
-} mln_metal_context_descriptor;
-
 /**
  * The Vulkan device and queue that a render session uses.
  *
