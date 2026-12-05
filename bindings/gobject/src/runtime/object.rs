@@ -326,12 +326,19 @@ impl<T: Clone + Eq + Hash + Send + Sync + 'static, W: ObjectType + Send + Sync> 
     /// Removes `object`'s entry as its `GObject` is finalized, unless another
     /// `GObject` holds it by now.
     pub(crate) fn forget(&self, object: &T) {
-        let removed = {
+        let (removed, holder) = {
             let mut objects = self.objects.lock();
-            let stale = objects.get(object).is_some_and(|weak| weak.upgrade().is_none());
-            if stale { objects.remove_entry(object) } else { None }
+            // The holder's strong reference outlives the lock: if it's the
+            // last one, its finalize forgets its object, which takes the lock.
+            let holder = objects.get(object).map(glib::WeakRef::upgrade);
+            let removed = match holder {
+                Some(None) => objects.remove_entry(object),
+                _ => None,
+            };
+            (removed, holder)
         };
-        // Outside the lock: the object's drop may run its teardown.
-        drop(removed);
+        // Outside the lock: the object's drop may run its teardown, and the
+        // holder's its finalize.
+        drop((removed, holder));
     }
 }
