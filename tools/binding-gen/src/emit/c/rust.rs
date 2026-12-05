@@ -1934,7 +1934,7 @@ impl<'a> Generator<'a> {
         let mut arms = Vec::new();
         for variant in variants {
             let constant = self.c(&variant.c);
-            let member = format_ident!("{}", variant.name);
+            let member = member_ident(&variant.name);
             let rust_variant = format_ident!("{}", camel(&variant.name));
             let Some(payload) = &variant.payload else {
                 arms.push(quote!(#constant => Ok(#rust_type::#rust_variant),));
@@ -2008,7 +2008,7 @@ impl<'a> Generator<'a> {
             let what = format!("{id}.{}", variant.name);
             let data = match (&variant.payload, &data_type) {
                 (Some(payload), Some(data_type)) => {
-                    let member = format_ident!("{}", variant.name);
+                    let member = member_ident(&variant.name);
                     let encoded = self.encode_field(payload, &quote!(payload), &what)?;
                     // The bytes past a smaller variant are zeros, not whatever
                     // the stack held.
@@ -3160,6 +3160,12 @@ fn callback_struct(def: &TypeDef) -> TokenStream {
     let name = def.rust.rsplit("::").next().unwrap_or(&def.rust);
     let ident = format_ident!("C{name}");
     quote!(#ident)
+}
+
+/// The name that bindgen gives the C member `name` in Rust: a Rust keyword,
+/// such as a union's `box`, gains a trailing underscore.
+fn member_ident(name: &str) -> syn::Ident {
+    if syn::parse_str::<syn::Ident>(name).is_ok() { format_ident!("{name}") } else { format_ident!("{name}_") }
 }
 
 /// A variant's Rust name from its snake case name: `web_canvas` is
