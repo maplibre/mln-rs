@@ -331,10 +331,14 @@ __all__ = [
     "D3d12BorrowedTexturesTarget",
     "D3d12CompositionKind",
     "D3d12CompositionTarget",
+    "DepthStencilFormats",
     "DmaBufFormat",
     "ExportedRingTarget",
     "GpuExportKind",
     "GpuExportKinds",
+    "GpuSync",
+    "GpuSyncKind",
+    "GpuSyncKinds",
     "MetalBorrowedTexture",
     "MetalBorrowedTexturesTarget",
     "MetalLayerTarget",
@@ -342,8 +346,16 @@ __all__ = [
     "OhosWindowTarget",
     "OpenGlBorrowedTexture",
     "OpenGlBorrowedTexturesTarget",
+    "OpenGlClientApi",
+    "OpenGlContextProviders",
     "OpenGlSurfaceTarget",
+    "PhysicalSize",
+    "RenderBackend",
+    "RenderBackends",
+    "RenderDriverKind",
+    "RenderSessionCapabilities",
     "RenderTarget",
+    "RenderTargetKinds",
     "TEXTURE_RING_MAX_DEPTH",
     "VulkanBorrowedTexture",
     "VulkanBorrowedTexturesTarget",
@@ -362,6 +374,195 @@ __all__ = [
 
 VulkanNonDispatchableHandle = NewType("VulkanNonDispatchableHandle", int)
 """A Vulkan non-dispatchable handle, such as a ``VkImage``, as an integer."""
+
+@dataclass(frozen=True, slots=True)
+class PhysicalSize:
+    """A size in physical pixels."""
+
+    width: int
+    height: int
+
+class RenderBackend(enum.IntEnum):
+    """A render backend."""
+
+    METAL = 1
+    VULKAN = 2
+    OPEN_GL = 3
+    WEB_GPU = 4
+    D3D12 = 5
+    """D3D12, on Windows. It compiles its shaders at run time with DXC, which your
+    app ships: ``dxcompiler.dll``, 1.8.2502 or later, beside your app's executable
+    or in another directory of the DLL search path, which doesn't take the
+    library's own directory. Without it, the library renders on another backend.
+    """
+
+class RenderBackends(enum.IntFlag):
+    """A set of render backends."""
+
+    METAL = 1
+    VULKAN = 2
+    OPEN_GL = 4
+    WEB_GPU = 8
+    D3D12 = 16
+    """D3D12, on Windows. It compiles its shaders at run time with DXC, which your
+    app ships: ``dxcompiler.dll``, 1.8.2502 or later, beside your app's executable
+    or in another directory of the DLL search path, which doesn't take the
+    library's own directory. Without it, the library renders on another backend.
+    """
+
+class RenderDriverKind(enum.IntEnum):
+    """The thread that runs a render session's graphics work."""
+
+    CORE_WORKER = 1
+    """A library thread."""
+    CALLER_GRAPHICS_THREAD = 2
+    """Your thread, when it services the session's driver work."""
+
+class RenderSessionCapabilities(enum.IntFlag):
+    """What a render session can do."""
+
+    FRAME_ACQUISITION = 1
+    """Acquiring the frames that it renders."""
+    READBACK = 2
+    """Copying its texture to memory."""
+    PRESENTATION = 4
+    """Showing frames on a surface."""
+
+class GpuSyncKind(enum.IntEnum):
+    """How one side waits for the other's GPU work on a shared texture.
+
+    A sync file descriptor or an OpenGL fence signals once, so a release of an
+    acquired frame that succeeds takes the one you pass. A Vulkan timeline
+    semaphore, Metal shared event, or D3D12 fence counts up with each frame, so
+    the one you pass stays yours. Keep it valid until a detach or release of the
+    session completes.
+    """
+
+    CPU_COMPLETE = 0
+    """The work has already finished, so there is nothing to wait for."""
+    OPEN_GL_FENCE = 1
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a ``GLsync`` in the
+    session's share group.
+    """
+    QUEUE_ORDER = 2
+    """The work was submitted to the queue that both sides share, so work submitted
+    to that queue later runs after it.
+    """
+    VULKAN_TIMELINE_SEMAPHORE = 3
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a ``VkSemaphore``.
+    Wait until it reaches the :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+    SYNC_FD = 4
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a sync file
+    descriptor. A descriptor of -1, as Vulkan exports for a semaphore that has
+    already signaled, counts as
+    :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE`.
+    """
+    METAL_SHARED_EVENT = 5
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is an
+    ``MTLSharedEvent``. Wait until it reaches the
+    :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+    D3D12_FENCE = 6
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a shared Windows
+    handle to an ``ID3D12Fence``. Wait until it reaches the
+    :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+
+class GpuSyncKinds(enum.IntFlag):
+    """A set of GPU sync kinds."""
+
+    CPU_COMPLETE = 1
+    """The work has already finished, so there is nothing to wait for."""
+    OPEN_GL_FENCE = 2
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a ``GLsync`` in the
+    session's share group.
+    """
+    QUEUE_ORDER = 4
+    """The work was submitted to the queue that both sides share, so work submitted
+    to that queue later runs after it.
+    """
+    VULKAN_TIMELINE_SEMAPHORE = 8
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a ``VkSemaphore``.
+    Wait until it reaches the :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+    SYNC_FD = 16
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a sync file
+    descriptor. A descriptor of -1, as Vulkan exports for a semaphore that has
+    already signaled, counts as
+    :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE`.
+    """
+    METAL_SHARED_EVENT = 32
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is an
+    ``MTLSharedEvent``. Wait until it reaches the
+    :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+    D3D12_FENCE = 64
+    """The :attr:`handle <mln.render_target.GpuSync.handle>` is a shared Windows
+    handle to an ``ID3D12Fence``. Wait until it reaches the
+    :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class GpuSync:
+    """A point in GPU work that the other side waits for before using a texture."""
+
+    kind: GpuSyncKind
+    handle: int
+    """The object to wait on, for the kinds that name one."""
+    value: int
+
+class DepthStencilFormats(enum.IntFlag):
+    """A set of formats of depth and stencil textures."""
+
+    DEPTH24_STENCIL8 = 1
+    """24-bit normalized depth and 8-bit stencil: ``VK_FORMAT_D24_UNORM_S8_UINT``,
+    ``MTLPixelFormatDepth24Unorm_Stencil8``, ``GL_DEPTH24_STENCIL8``, or
+    ``WGPUTextureFormat_Depth24PlusStencil8`` (``depth24plus-stencil8``).
+    """
+    DEPTH32_FLOAT_STENCIL8 = 2
+    """32-bit float depth and 8-bit stencil: ``VK_FORMAT_D32_SFLOAT_S8_UINT``,
+    ``MTLPixelFormatDepth32Float_Stencil8``, ``GL_DEPTH32F_STENCIL8``, or
+    ``WGPUTextureFormat_Depth32FloatStencil8`` (``depth32float-stencil8``).
+    """
+
+class RenderTargetKinds(enum.IntFlag):
+    """A set of kinds of :data:`render targets <mln.render_target.RenderTarget>`,
+    each the bit of its kind's value less one.
+    """
+
+    OFFSCREEN = 1
+    METAL_LAYER = 2
+    WIN32_WINDOW = 4
+    XLIB_WINDOW = 8
+    WAYLAND_SURFACE = 16
+    ANDROID_WINDOW = 32
+    OHOS_WINDOW = 64
+    VULKAN_SURFACE = 512
+    OPEN_GL_SURFACE = 1024
+    METAL_BORROWED_TEXTURES = 2048
+    VULKAN_BORROWED_TEXTURES = 4096
+    OPEN_GL_BORROWED_TEXTURES = 8192
+    WEB_GPU_BORROWED_TEXTURES = 16384
+    EXPORTED_RING = 32768
+    WEB_CANVAS = 65536
+    D3D12_BORROWED_TEXTURES = 131072
+    D3D12_COMPOSITION = 262144
+    WEB_GL_BORROWED_TEXTURES = 524288
+
+class OpenGlClientApi(enum.IntEnum):
+    """The OpenGL API that a context renders with."""
+
+    UNSPECIFIED = 0
+    GL = 1
+    GLES = 2
+
+class OpenGlContextProviders(enum.IntFlag):
+    """A set of platform APIs that provide OpenGL contexts."""
+
+    WGL = 1
+    EGL = 2
+    WEB_GL = 4
 
 class GpuExportKind(enum.IntEnum):
     """A way to share a texture's memory with another API or process."""

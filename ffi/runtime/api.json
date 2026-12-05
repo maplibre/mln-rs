@@ -428,6 +428,517 @@
       }
     },
     {
+      "id": "physical_size",
+      "module": "render_target",
+      "rust": "render_target::PhysicalSize",
+      "c": {
+        "name": "mln_physical_size",
+        "receiver": "size"
+      },
+      "doc": {
+        "summary": "A size in physical pixels."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_backend",
+      "module": "render_target",
+      "rust": "render_target::RenderBackend",
+      "c": {
+        "name": "mln_render_backend"
+      },
+      "doc": {
+        "summary": "A render backend."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "metal",
+          "value": 1,
+          "c": "MLN_RENDER_BACKEND_METAL"
+        },
+        {
+          "name": "vulkan",
+          "value": 2,
+          "c": "MLN_RENDER_BACKEND_VULKAN"
+        },
+        {
+          "name": "open_gl",
+          "value": 3,
+          "c": "MLN_RENDER_BACKEND_OPEN_GL"
+        },
+        {
+          "name": "web_gpu",
+          "value": 4,
+          "c": "MLN_RENDER_BACKEND_WEB_GPU"
+        },
+        {
+          "name": "d3d12",
+          "value": 5,
+          "c": "MLN_RENDER_BACKEND_D3D12",
+          "doc": {
+            "summary": "D3D12, on Windows. It compiles its shaders at run time with DXC, which your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's executable or in another directory of the DLL search path, which doesn't take the library's own directory. Without it, the library renders on another backend."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_backends",
+      "module": "render_target",
+      "rust": "render_target::RenderBackends",
+      "c": {
+        "name": "mln_render_backend_flags",
+        "flag": "mln_render_backend_flag",
+        "bits": {
+          "metal": "MLN_RENDER_BACKEND_FLAG_METAL",
+          "vulkan": "MLN_RENDER_BACKEND_FLAG_VULKAN",
+          "open_gl": "MLN_RENDER_BACKEND_FLAG_OPEN_GL",
+          "web_gpu": "MLN_RENDER_BACKEND_FLAG_WEB_GPU",
+          "d3d12": "MLN_RENDER_BACKEND_FLAG_D3D12"
+        }
+      },
+      "doc": {
+        "summary": "A set of render backends."
+      },
+      "kind": "flags",
+      "of": "render_backend",
+      "offset": 1,
+      "repr": "u32",
+      "constants": []
+    },
+    {
+      "id": "render_driver_kind",
+      "module": "render_target",
+      "rust": "render_target::RenderDriverKind",
+      "c": {
+        "name": "mln_render_driver_kind"
+      },
+      "doc": {
+        "summary": "The thread that runs a render session's graphics work."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "core_worker",
+          "value": 1,
+          "c": "MLN_RENDER_DRIVER_KIND_CORE_WORKER",
+          "doc": {
+            "summary": "A library thread."
+          }
+        },
+        {
+          "name": "caller_graphics_thread",
+          "value": 2,
+          "c": "MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD",
+          "doc": {
+            "summary": "Your thread, when it services the session's driver work."
+          }
+        }
+      ]
+    },
+    {
+      "id": "render_session_capabilities",
+      "module": "render_target",
+      "rust": "render_target::RenderSessionCapabilities",
+      "c": {
+        "name": "mln_render_session_capability_flags",
+        "flag": "mln_render_session_capability_flag",
+        "bits": {
+          "frame_acquisition": "MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION",
+          "readback": "MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK",
+          "presentation": "MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION"
+        }
+      },
+      "doc": {
+        "summary": "What a render session can do."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "frame_acquisition",
+          "bit": 0,
+          "doc": {
+            "summary": "Acquiring the frames that it renders."
+          }
+        },
+        {
+          "name": "readback",
+          "bit": 1,
+          "doc": {
+            "summary": "Copying its texture to memory."
+          }
+        },
+        {
+          "name": "presentation",
+          "bit": 2,
+          "doc": {
+            "summary": "Showing frames on a surface."
+          }
+        }
+      ],
+      "constants": []
+    },
+    {
+      "id": "gpu_sync_kind",
+      "module": "render_target",
+      "rust": "render_target::GpuSyncKind",
+      "c": {
+        "name": "mln_gpu_sync_kind"
+      },
+      "doc": {
+        "summary": "How one side waits for the other's GPU work on a shared texture.",
+        "body": "A sync file descriptor or an OpenGL fence signals once, so a release of an\nacquired frame that succeeds takes the one you pass. A Vulkan timeline\nsemaphore, Metal shared event, or D3D12 fence counts up with each frame,\nso the one you pass stays yours. Keep it valid until a detach or release\nof the session completes."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "cpu_complete",
+          "value": 0,
+          "c": "MLN_GPU_SYNC_KIND_CPU_COMPLETE",
+          "doc": {
+            "summary": "The work has already finished, so there is nothing to wait for."
+          }
+        },
+        {
+          "name": "open_gl_fence",
+          "value": 1,
+          "c": "MLN_GPU_SYNC_KIND_OPEN_GL_FENCE",
+          "doc": {
+            "summary": "The [[gpu_sync.handle|handle]] is a `GLsync` in the session's share group."
+          }
+        },
+        {
+          "name": "queue_order",
+          "value": 2,
+          "c": "MLN_GPU_SYNC_KIND_QUEUE_ORDER",
+          "doc": {
+            "summary": "The work was submitted to the queue that both sides share, so work submitted to that queue later runs after it."
+          }
+        },
+        {
+          "name": "vulkan_timeline_semaphore",
+          "value": 3,
+          "c": "MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE",
+          "doc": {
+            "summary": "The [[gpu_sync.handle|handle]] is a `VkSemaphore`. Wait until it reaches the [[gpu_sync.value|value]]."
+          }
+        },
+        {
+          "name": "sync_fd",
+          "value": 4,
+          "c": "MLN_GPU_SYNC_KIND_SYNC_FD",
+          "doc": {
+            "summary": "The [[gpu_sync.handle|handle]] is a sync file descriptor. A descriptor of -1, as Vulkan exports for a semaphore that has already signaled, counts as [[gpu_sync_kind.cpu_complete]]."
+          }
+        },
+        {
+          "name": "metal_shared_event",
+          "value": 5,
+          "c": "MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT",
+          "doc": {
+            "summary": "The [[gpu_sync.handle|handle]] is an `MTLSharedEvent`. Wait until it reaches the [[gpu_sync.value|value]]."
+          }
+        },
+        {
+          "name": "d3d12_fence",
+          "value": 6,
+          "c": "MLN_GPU_SYNC_KIND_D3D12_FENCE",
+          "doc": {
+            "summary": "The [[gpu_sync.handle|handle]] is a shared Windows handle to an `ID3D12Fence`. Wait until it reaches the [[gpu_sync.value|value]]."
+          }
+        }
+      ]
+    },
+    {
+      "id": "gpu_sync_kinds",
+      "module": "render_target",
+      "rust": "render_target::GpuSyncKinds",
+      "c": {
+        "name": "mln_gpu_sync_kind_flags",
+        "flag": "mln_gpu_sync_kind_flag",
+        "bits": {
+          "cpu_complete": "MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE",
+          "open_gl_fence": "MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE",
+          "queue_order": "MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER",
+          "vulkan_timeline_semaphore": "MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE",
+          "sync_fd": "MLN_GPU_SYNC_KIND_FLAG_SYNC_FD",
+          "metal_shared_event": "MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT",
+          "d3d12_fence": "MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE"
+        }
+      },
+      "doc": {
+        "summary": "A set of GPU sync kinds."
+      },
+      "kind": "flags",
+      "of": "gpu_sync_kind",
+      "repr": "u32",
+      "constants": []
+    },
+    {
+      "id": "gpu_sync",
+      "module": "render_target",
+      "rust": "render_target::GpuSync",
+      "c": {
+        "name": "mln_gpu_sync",
+        "receiver": "sync"
+      },
+      "doc": {
+        "summary": "A point in GPU work that the other side waits for before using a texture."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "kind",
+          "type": {
+            "ref": "gpu_sync_kind"
+          }
+        },
+        {
+          "name": "handle",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The object to wait on, for the kinds that name one."
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "prim": "u64"
+          }
+        }
+      ]
+    },
+    {
+      "id": "depth_stencil_formats",
+      "module": "render_target",
+      "rust": "render_target::DepthStencilFormats",
+      "c": {
+        "name": "mln_depth_stencil_format_flags",
+        "flag": "mln_depth_stencil_format_flag",
+        "bits": {
+          "depth24_stencil8": "MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8",
+          "depth32_float_stencil8": "MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8"
+        }
+      },
+      "doc": {
+        "summary": "A set of formats of depth and stencil textures."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "depth24_stencil8",
+          "bit": 0,
+          "doc": {
+            "summary": "24-bit normalized depth and 8-bit stencil: `VK_FORMAT_D24_UNORM_S8_UINT`, `MTLPixelFormatDepth24Unorm_Stencil8`, `GL_DEPTH24_STENCIL8`, or `WGPUTextureFormat_Depth24PlusStencil8` (`depth24plus-stencil8`)."
+          }
+        },
+        {
+          "name": "depth32_float_stencil8",
+          "bit": 1,
+          "doc": {
+            "summary": "32-bit float depth and 8-bit stencil: `VK_FORMAT_D32_SFLOAT_S8_UINT`, `MTLPixelFormatDepth32Float_Stencil8`, `GL_DEPTH32F_STENCIL8`, or `WGPUTextureFormat_Depth32FloatStencil8` (`depth32float-stencil8`)."
+          }
+        }
+      ],
+      "constants": []
+    },
+    {
+      "id": "render_target_kinds",
+      "module": "render_target",
+      "rust": "render_target::RenderTargetKinds",
+      "c": {
+        "name": "mln_render_target_kind_flags",
+        "flag": "mln_render_target_kind_flag",
+        "bits": {
+          "offscreen": "MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN",
+          "metal_layer": "MLN_RENDER_TARGET_KIND_FLAG_METAL_LAYER",
+          "win32_window": "MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW",
+          "xlib_window": "MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW",
+          "wayland_surface": "MLN_RENDER_TARGET_KIND_FLAG_WAYLAND_SURFACE",
+          "android_window": "MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW",
+          "ohos_window": "MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW",
+          "vulkan_surface": "MLN_RENDER_TARGET_KIND_FLAG_VULKAN_SURFACE",
+          "open_gl_surface": "MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE",
+          "metal_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_METAL_BORROWED_TEXTURES",
+          "vulkan_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_VULKAN_BORROWED_TEXTURES",
+          "open_gl_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES",
+          "web_gpu_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_WEB_GPU_BORROWED_TEXTURES",
+          "exported_ring": "MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING",
+          "web_canvas": "MLN_RENDER_TARGET_KIND_FLAG_WEB_CANVAS",
+          "d3d12_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES",
+          "d3d12_composition": "MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION",
+          "web_gl_borrowed_textures": "MLN_RENDER_TARGET_KIND_FLAG_WEB_GL_BORROWED_TEXTURES"
+        }
+      },
+      "doc": {
+        "summary": "A set of kinds of [[render_target|render targets]], each the bit of its kind's value less one."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "offscreen",
+          "bit": 0
+        },
+        {
+          "name": "metal_layer",
+          "bit": 1
+        },
+        {
+          "name": "win32_window",
+          "bit": 2
+        },
+        {
+          "name": "xlib_window",
+          "bit": 3
+        },
+        {
+          "name": "wayland_surface",
+          "bit": 4
+        },
+        {
+          "name": "android_window",
+          "bit": 5
+        },
+        {
+          "name": "ohos_window",
+          "bit": 6
+        },
+        {
+          "name": "vulkan_surface",
+          "bit": 9
+        },
+        {
+          "name": "open_gl_surface",
+          "bit": 10
+        },
+        {
+          "name": "metal_borrowed_textures",
+          "bit": 11
+        },
+        {
+          "name": "vulkan_borrowed_textures",
+          "bit": 12
+        },
+        {
+          "name": "open_gl_borrowed_textures",
+          "bit": 13
+        },
+        {
+          "name": "web_gpu_borrowed_textures",
+          "bit": 14
+        },
+        {
+          "name": "exported_ring",
+          "bit": 15
+        },
+        {
+          "name": "web_canvas",
+          "bit": 16
+        },
+        {
+          "name": "d3d12_borrowed_textures",
+          "bit": 17
+        },
+        {
+          "name": "d3d12_composition",
+          "bit": 18
+        },
+        {
+          "name": "web_gl_borrowed_textures",
+          "bit": 19
+        }
+      ],
+      "constants": []
+    },
+    {
+      "id": "open_gl_client_api",
+      "module": "render_target",
+      "rust": "render_target::OpenGlClientApi",
+      "c": {
+        "name": "mln_open_gl_client_api"
+      },
+      "doc": {
+        "summary": "The OpenGL API that a context renders with."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "unspecified",
+          "value": 0,
+          "c": "MLN_OPEN_GL_CLIENT_API_UNSPECIFIED"
+        },
+        {
+          "name": "gl",
+          "value": 1,
+          "c": "MLN_OPEN_GL_CLIENT_API_GL"
+        },
+        {
+          "name": "gles",
+          "value": 2,
+          "c": "MLN_OPEN_GL_CLIENT_API_GLES"
+        }
+      ]
+    },
+    {
+      "id": "open_gl_context_providers",
+      "module": "render_target",
+      "rust": "render_target::OpenGlContextProviders",
+      "c": {
+        "name": "mln_open_gl_context_provider_flags",
+        "flag": "mln_open_gl_context_provider_flag",
+        "bits": {
+          "wgl": "MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL",
+          "egl": "MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL",
+          "web_gl": "MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL"
+        }
+      },
+      "doc": {
+        "summary": "A set of platform APIs that provide OpenGL contexts."
+      },
+      "kind": "flags",
+      "repr": "u32",
+      "bits": [
+        {
+          "name": "wgl",
+          "bit": 0
+        },
+        {
+          "name": "egl",
+          "bit": 1
+        },
+        {
+          "name": "web_gl",
+          "bit": 2
+        }
+      ],
+      "constants": []
+    },
+    {
       "id": "gpu_export_kind",
       "module": "render_target",
       "rust": "render_target::GpuExportKind",

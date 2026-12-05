@@ -161,6 +161,96 @@ pub const Registry = struct {
 };
 pub const texture_ring_max_depth: u32 = 8;
 pub const VulkanNonDispatchableHandle = enum(u64) { _ };
+pub const PhysicalSize = struct {
+    width: u32,
+    height: u32,
+    pub fn toC(self: PhysicalSize) c.mln_physical_size;
+};
+pub const RenderBackend = enum(u32) {
+    metal = 1,
+    vulkan = 2,
+    open_gl = 3,
+    web_gpu = 4,
+    d3d12 = 5,
+    _,
+};
+pub const RenderBackends = packed struct(u32) {
+    metal: bool = false, // bit 0
+    vulkan: bool = false, // bit 1
+    open_gl: bool = false, // bit 2
+    web_gpu: bool = false, // bit 3
+    d3d12: bool = false, // bit 4
+};
+pub const RenderDriverKind = enum(u32) {
+    core_worker = 1,
+    caller_graphics_thread = 2,
+    _,
+};
+pub const RenderSessionCapabilities = packed struct(u32) {
+    frame_acquisition: bool = false, // bit 0
+    readback: bool = false, // bit 1
+    presentation: bool = false, // bit 2
+};
+pub const GpuSyncKind = enum(u32) {
+    cpu_complete = 0,
+    open_gl_fence = 1,
+    queue_order = 2,
+    vulkan_timeline_semaphore = 3,
+    sync_fd = 4,
+    metal_shared_event = 5,
+    d3d12_fence = 6,
+    _,
+};
+pub const GpuSyncKinds = packed struct(u32) {
+    cpu_complete: bool = false, // bit 0
+    open_gl_fence: bool = false, // bit 1
+    queue_order: bool = false, // bit 2
+    vulkan_timeline_semaphore: bool = false, // bit 3
+    sync_fd: bool = false, // bit 4
+    metal_shared_event: bool = false, // bit 5
+    d3d12_fence: bool = false, // bit 6
+};
+pub const GpuSync = struct {
+    kind: GpuSyncKind,
+    handle: u64,
+    value: u64,
+    pub fn toC(self: GpuSync) c.mln_gpu_sync;
+};
+pub const DepthStencilFormats = packed struct(u32) {
+    depth24_stencil8: bool = false, // bit 0
+    depth32_float_stencil8: bool = false, // bit 1
+};
+pub const RenderTargetKinds = packed struct(u32) {
+    offscreen: bool = false, // bit 0
+    metal_layer: bool = false, // bit 1
+    win32_window: bool = false, // bit 2
+    xlib_window: bool = false, // bit 3
+    wayland_surface: bool = false, // bit 4
+    android_window: bool = false, // bit 5
+    ohos_window: bool = false, // bit 6
+    vulkan_surface: bool = false, // bit 9
+    open_gl_surface: bool = false, // bit 10
+    metal_borrowed_textures: bool = false, // bit 11
+    vulkan_borrowed_textures: bool = false, // bit 12
+    open_gl_borrowed_textures: bool = false, // bit 13
+    web_gpu_borrowed_textures: bool = false, // bit 14
+    exported_ring: bool = false, // bit 15
+    web_canvas: bool = false, // bit 16
+    d3d12_borrowed_textures: bool = false, // bit 17
+    d3d12_composition: bool = false, // bit 18
+    web_gl_borrowed_textures: bool = false, // bit 19
+};
+pub const OpenGlClientApi = enum(u32) {
+    unspecified = 0,
+    gl = 1,
+    gles = 2,
+    _,
+};
+pub const OpenGlContextProviders = packed struct(u32) {
+    wgl: bool = false, // bit 0
+    egl: bool = false, // bit 1
+    web_gl: bool = false, // bit 2
+};
 pub const GpuExportKind = enum(u32) {
     none = 0,
     io_surface = 1,

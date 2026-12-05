@@ -14,6 +14,191 @@ pub const TEXTURE_RING_MAX_DEPTH: u32 = 8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct VulkanNonDispatchableHandle(pub u64);
 
+/// A size in physical pixels.
+#[ffi::record]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PhysicalSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A render backend.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RenderBackend {
+    Metal = 1,
+    Vulkan = 2,
+    OpenGl = 3,
+    WebGpu = 4,
+    /// D3D12, on Windows. It compiles its shaders at run time with DXC, which
+    /// your app ships: `dxcompiler.dll`, 1.8.2502 or later, beside your app's
+    /// executable or in another directory of the DLL search path, which
+    /// doesn't take the library's own directory. Without it, the library
+    /// renders on another backend.
+    D3d12 = 5,
+}
+
+/// A set of render backends.
+#[ffi::flags(of = RenderBackend, offset = 1)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RenderBackends(u32);
+
+/// The thread that runs a render session's graphics work.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum RenderDriverKind {
+    /// A library thread.
+    #[default]
+    CoreWorker = 1,
+    /// Your thread, when it services the session's driver work.
+    CallerGraphicsThread = 2,
+}
+
+/// What a render session can do.
+#[ffi::flags(
+    bits(
+        /// Acquiring the frames that it renders.
+        FRAME_ACQUISITION = 0,
+        /// Copying its texture to memory.
+        READBACK = 1,
+        /// Showing frames on a surface.
+        PRESENTATION = 2,
+    ),
+    c_bit_prefix = "render_session_capability",
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RenderSessionCapabilities(u32);
+
+/// How one side waits for the other's GPU work on a shared texture.
+///
+/// A sync file descriptor or an OpenGL fence signals once, so a release of an
+/// acquired frame that succeeds takes the one you pass. A Vulkan timeline
+/// semaphore, Metal shared event, or D3D12 fence counts up with each frame,
+/// so the one you pass stays yours. Keep it valid until a detach or release
+/// of the session completes.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum GpuSyncKind {
+    /// The work has already finished, so there is nothing to wait for.
+    #[default]
+    CpuComplete = 0,
+    /// The [handle](GpuSync::handle) is a `GLsync` in the session's share
+    /// group.
+    OpenGlFence = 1,
+    /// The work was submitted to the queue that both sides share, so work
+    /// submitted to that queue later runs after it.
+    QueueOrder = 2,
+    /// The [handle](GpuSync::handle) is a `VkSemaphore`. Wait until it
+    /// reaches the [value](GpuSync::value).
+    VulkanTimelineSemaphore = 3,
+    /// The [handle](GpuSync::handle) is a sync file descriptor. A descriptor
+    /// of -1, as Vulkan exports for a semaphore that has already signaled,
+    /// counts as [`GpuSyncKind::CpuComplete`].
+    SyncFd = 4,
+    /// The [handle](GpuSync::handle) is an `MTLSharedEvent`. Wait until it
+    /// reaches the [value](GpuSync::value).
+    MetalSharedEvent = 5,
+    /// The [handle](GpuSync::handle) is a shared Windows handle to an
+    /// `ID3D12Fence`. Wait until it reaches the [value](GpuSync::value).
+    D3d12Fence = 6,
+}
+
+/// A set of GPU sync kinds.
+#[ffi::flags(of = GpuSyncKind, offset = 0)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GpuSyncKinds(u32);
+
+/// Maps each kind to the runtime's and back.
+macro_rules! sync_kinds {
+    ($($kind:ident),* $(,)?) => {
+        impl From<GpuSyncKind> for mln_runtime::SyncKind {
+            fn from(kind: GpuSyncKind) -> Self {
+                match kind {
+                    $(GpuSyncKind::$kind => Self::$kind,)*
+                }
+            }
+        }
+
+        impl From<mln_runtime::SyncKind> for GpuSyncKind {
+            fn from(kind: mln_runtime::SyncKind) -> Self {
+                match kind {
+                    $(mln_runtime::SyncKind::$kind => Self::$kind,)*
+                }
+            }
+        }
+    };
+}
+
+sync_kinds!(CpuComplete, OpenGlFence, QueueOrder, VulkanTimelineSemaphore, SyncFd, MetalSharedEvent, D3d12Fence);
+
+/// A point in GPU work that the other side waits for before using a texture.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GpuSync {
+    pub kind: GpuSyncKind,
+    /// The object to wait on, for the kinds that name one.
+    pub handle: u64,
+    pub value: u64,
+}
+
+/// A set of formats of depth and stencil textures.
+#[ffi::flags(bits(
+    /// 24-bit normalized depth and 8-bit stencil: `VK_FORMAT_D24_UNORM_S8_UINT`,
+    /// `MTLPixelFormatDepth24Unorm_Stencil8`, `GL_DEPTH24_STENCIL8`, or
+    /// `WGPUTextureFormat_Depth24PlusStencil8` (`depth24plus-stencil8`).
+    DEPTH24_STENCIL8 = 0,
+    /// 32-bit float depth and 8-bit stencil: `VK_FORMAT_D32_SFLOAT_S8_UINT`,
+    /// `MTLPixelFormatDepth32Float_Stencil8`, `GL_DEPTH32F_STENCIL8`, or
+    /// `WGPUTextureFormat_Depth32FloatStencil8` (`depth32float-stencil8`).
+    DEPTH32_FLOAT_STENCIL8 = 1,
+))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DepthStencilFormats(u32);
+
+/// A set of kinds of [render targets](RenderTarget), each the bit of its
+/// kind's value less one.
+#[ffi::flags(bits(
+    OFFSCREEN = 0,
+    METAL_LAYER = 1,
+    WIN32_WINDOW = 2,
+    XLIB_WINDOW = 3,
+    WAYLAND_SURFACE = 4,
+    ANDROID_WINDOW = 5,
+    OHOS_WINDOW = 6,
+    VULKAN_SURFACE = 9,
+    OPEN_GL_SURFACE = 10,
+    METAL_BORROWED_TEXTURES = 11,
+    VULKAN_BORROWED_TEXTURES = 12,
+    OPEN_GL_BORROWED_TEXTURES = 13,
+    WEB_GPU_BORROWED_TEXTURES = 14,
+    EXPORTED_RING = 15,
+    WEB_CANVAS = 16,
+    D3D12_BORROWED_TEXTURES = 17,
+    D3D12_COMPOSITION = 18,
+    WEB_GL_BORROWED_TEXTURES = 19,
+))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RenderTargetKinds(u32);
+
+/// The OpenGL API that a context renders with.
+#[ffi::enumeration]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum OpenGlClientApi {
+    #[default]
+    Unspecified = 0,
+    Gl = 1,
+    Gles = 2,
+}
+
+/// A set of platform APIs that provide OpenGL contexts.
+#[ffi::flags(bits(WGL = 0, EGL = 1, WEB_GL = 2))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OpenGlContextProviders(u32);
+
 /// A way to share a texture's memory with another API or process.
 #[ffi::enumeration]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
