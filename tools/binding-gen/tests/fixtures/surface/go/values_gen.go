@@ -356,11 +356,11 @@ func (f *Frame) Images() (FrameImages, error) {
 	return frameImagesFromC(&out), nil
 }
 
-// Present gives the frame back once the host has shown it `times` times.
+// Present gives the frame back once the host has shown it times times.
 //
 // Errors:
-//   - [ErrInvalidArgument] when `times` is 0, which leaves the frame to give
-//     back again.
+//   - [ErrInvalidArgument] when times is 0, which leaves the frame to give back
+//     again.
 //
 // Once it succeeds, the call ends f, which no other call takes after it; after
 // a failure, it can call again.
@@ -718,8 +718,8 @@ func (m *Map) Window() (NativeWindow, error) {
 	return nativeWindowFromC(&out), nil
 }
 
-// AcquireFrame lends the map's next frame, drawn into `images`, or none while
-// the map has no surface to draw.
+// AcquireFrame lends the map's next frame, drawn into images, or none while the
+// map has no surface to draw.
 //
 // The result is the caller's, which the binding releases once it's unreachable.
 func (m *Map) AcquireFrame(images FrameImages) (*Frame, error) {

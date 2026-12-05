@@ -463,7 +463,7 @@ impl Emitter<'_, '_> {
             if !lent.is_empty() {
                 notes.push(format!("{} lives only until it returns.", join_and(&lent)));
             }
-            let mut source = self.doc(&func, &def.doc, &Extra { notes, ..Extra::default() }, 0);
+            let mut source = self.doc(&func, &def.doc, &Extra { notes, function: true, ..Extra::default() }, 0);
             if !method_doc.summary.is_empty() {
                 source.push_str("//\n");
                 source.push_str(&docs::comment(self.model, &self.links, None, method_doc, &Extra::default(), 0));

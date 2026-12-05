@@ -172,7 +172,7 @@ func (r *Registry) raw() C.mln_registry {
 	return r.handle
 }
 
-// LoadRegistry loads the plugins at `path`, which the registry holds once it's
+// LoadRegistry loads the plugins at path, which the registry holds once it's
 // ready.
 //
 // It returns the registry at once, which is the caller's whether or not it
@@ -478,7 +478,7 @@ func (r *Runtime) Restore(snapshot []byte) error {
 	return nil
 }
 
-// SetLabel names the runtime in its log messages, and shares `registry`'s
+// SetLabel names the runtime in its log messages, and shares registry's
 // plugins.
 func (r *Runtime) SetLabel(label string, registry *Registry) error {
 	a := new(arena)
@@ -494,7 +494,7 @@ func (r *Runtime) SetLabel(label string, registry *Registry) error {
 	return nil
 }
 
-// MergeInto hands the runtime's maps to `other` and releases the runtime.
+// MergeInto hands the runtime's maps to other and releases the runtime.
 //
 // The call takes r and other, which no other call takes after it, whatever it
 // returns.
@@ -528,7 +528,7 @@ func (r *Runtime) BeginCacheView() (*CacheView, error) {
 	return newCacheView(out), nil
 }
 
-// Take takes over `registry`'s plugins, if there is one.
+// Take takes over registry's plugins, if there is one.
 //
 // The call takes registry, which no other call takes after it, whatever it
 // returns.
@@ -545,7 +545,7 @@ func (r *Runtime) Take(registry *Registry) error {
 	return nil
 }
 
-// CreateMap creates a map on `surface`, a union of another module.
+// CreateMap creates a map on surface, a union of another module.
 //
 // The result is the caller's, which its Close releases, or the binding once
 // it's unreachable.
@@ -590,8 +590,8 @@ func (r *Runtime) SetRequestFilter(handler RequestHandler) error {
 // until the work ends.
 //
 // Errors:
-//   - [ErrInvalidArgument] when `services` is the largest count, which no
-//     service can count past.
+//   - [ErrInvalidArgument] when services is the largest count, which no service
+//     can count past.
 //
 // The result is the caller's, which its Release or Dispose tears down.
 func (r *Runtime) CreateWork(services uint32, handler RequestHandler) (*HostWork, error) {
@@ -776,7 +776,7 @@ func (r *Runtime) ClearEventHandler(ctx context.Context) error {
 	return err
 }
 
-// SetCacheLimit limits the runtime's cache database to `bytes`.
+// SetCacheLimit limits the runtime's cache database to bytes.
 //
 // It blocks until the work completes, or until ctx is done, which leaves the
 // work to go on.
@@ -802,7 +802,7 @@ func (r *Runtime) SetCacheLimit(ctx context.Context, bytes uint64) error {
 	return err
 }
 
-// FindRegion finds the region named `name`, if there is one.
+// FindRegion finds the region named name, if there is one.
 //
 // It blocks until the work completes, or until ctx is done, which leaves the
 // work to go on.
@@ -911,7 +911,7 @@ func (r *Runtime) ZoomLevels() ZoomLevels {
 	return zoomLevelsFromC(&out)
 }
 
-// DownloadZoomLevels downloads `levels` from now on.
+// DownloadZoomLevels downloads levels from now on.
 func (r *Runtime) DownloadZoomLevels(levels ZoomLevels) error {
 	a := new(arena)
 	defer a.free()
@@ -929,7 +929,7 @@ func (r *Runtime) DownloadZoomLevels(levels ZoomLevels) error {
 	return nil
 }
 
-// MeasureRegions is the size of each region of `ids` in the cache database, in
+// MeasureRegions is the size of each region of ids in the cache database, in
 // bytes.
 func (r *Runtime) MeasureRegions(ids []int64) ([]uint64, error) {
 	a := new(arena)
@@ -946,7 +946,7 @@ func (r *Runtime) MeasureRegions(ids []int64) ([]uint64, error) {
 	return goNumbers[uint64](out), nil
 }
 
-// Request makes a request of `url`, which the runtime's [URLRewriter] rewrites,
+// Request makes a request of url, which the runtime's [URLRewriter] rewrites,
 // its [RequestFilter] allows or not, with the headers of its [HeaderSource],
 // and which its [RequestCallback] asks about.
 //
@@ -1518,7 +1518,7 @@ func (hw *HostWork) raw() C.mln_host_work {
 }
 
 // NewHostWork creates work that no thread has serviced yet, whose count of
-// services starts at `services`.
+// services starts at services.
 func NewHostWork(services uint32) (*HostWork, error) {
 	var out C.mln_host_work
 	err := call(func(diagnostic *C.mln_diagnostic) C.mln_status {

@@ -82,7 +82,7 @@ impl Emitter<'_, '_> {
             Some(def) => format!("func ({} *{}) {name}", names::receiver(&def.id), names::pascal(&def.id)),
             None => format!("func {name}"),
         };
-        let extra_base = Extra { platforms: function.platforms.as_deref(), ..Extra::default() };
+        let extra_base = Extra { platforms: function.platforms.as_deref(), function: true, ..Extra::default() };
         if let (c_abi::Returns::Value(_), Some(result)) = (&signature.returns, &function.result) {
             let returns = self.go_type(result)?;
             let conv = self.decode(result, &CValue::value(format!("C.{}()", function.c)), true)?;
@@ -624,6 +624,8 @@ impl Emitter<'_, '_> {
             completion_errors: &function.completion_errors,
             notes,
             platforms: function.platforms.as_deref(),
+            params: function.params.iter().map(|param| (param.name.clone(), names::param(&param.name))).collect(),
+            function: true,
         };
         let mut source = self.doc(&name, &function.doc, &extra, 0);
         let signature_line = format!("{head}({}){results}", params.join(", "));

@@ -33,6 +33,12 @@ pub(crate) struct Extra<'a> {
     /// Paragraphs after the sections, such as how long a result lives.
     pub(crate) notes: Vec<String>,
     pub(crate) platforms: Option<&'a [Platform]>,
+    /// The function's parameters, by the model's name and the Go name that a
+    /// code span of the model's name becomes.
+    pub(crate) params: Vec<(String, String)>,
+    /// Whether the item is a function, whose summary that starts with a
+    /// verb in the third person reads as the function's: "Resize resizes".
+    pub(crate) function: bool,
 }
 
 /// The Go name of a failure of `kind`, as `errors_gen.go` declares it.
@@ -80,10 +86,38 @@ pub(crate) fn text(model: &Model<'_>, links: &Links, text: &str) -> String {
     out
 }
 
+/// The words after which the first word of a summary of a type, field or
+/// value is a verb: "Grows with each change", not "Headers to add".
+const OBJECTS: &[&str] = &[
+    "a",
+    "all",
+    "an",
+    "any",
+    "as",
+    "continually",
+    "each",
+    "every",
+    "how",
+    "its",
+    "no",
+    "one",
+    "some",
+    "that",
+    "the",
+    "their",
+    "these",
+    "this",
+    "what",
+    "whether",
+    "which",
+    "with",
+];
+
 /// `summary` as the first sentence of the doc comment of `name`: "Name
 /// reads ..." for a verb, "Name is a ..." for an article, and the summary
-/// as it is otherwise.
-fn lead(name: &str, summary: &str) -> String {
+/// as it is otherwise. Only a function's summary reads as a verb whatever
+/// follows it.
+fn lead(name: &str, summary: &str, function: bool) -> String {
     let mut words = summary.splitn(2, ' ');
     let first = words.next().unwrap_or_default();
     let rest = words.next().unwrap_or_default();
@@ -104,7 +138,8 @@ fn lead(name: &str, summary: &str) -> String {
         && word.ends_with('s')
         && !word.ends_with("ss")
         && word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-        && word.chars().skip(1).all(|c| c.is_ascii_lowercase());
+        && word.chars().skip(1).all(|c| c.is_ascii_lowercase())
+        && (function || rest.is_empty() || rest.split(' ').next().is_some_and(|next| OBJECTS.contains(&next)));
     if verb { format!("{name} {} {rest}", lower(first)).trim_end().to_owned() } else { summary.to_owned() }
 }
 
@@ -121,22 +156,22 @@ pub(crate) fn comment(
 ) -> String {
     let width = WIDTH - indent * 4 - 3;
     let mut paragraphs: Vec<Vec<String>> = Vec::new();
-    let summary = text(model, links, &doc.summary);
+    let mut definitions: Vec<String> = Vec::new();
+    let mut prose = |raw: &str| prose(&text(model, links, raw), &extra.params, &mut definitions);
+    let summary = prose(&doc.summary);
     let summary = match name {
-        Some(name) => lead(name, &summary),
+        Some(name) => lead(name, &summary, extra.function),
         None => summary,
     };
-    for part in [&summary, &text(model, links, &doc.body)] {
+    for part in [&summary, &prose(&doc.body)] {
         paragraphs.extend(reflow(part, width).into_iter().map(listed));
     }
-    let bullets = |title: &str, errors: &[ErrorDoc], paragraphs: &mut Vec<Vec<String>>| {
+    let mut bullets = |title: &str, errors: &[ErrorDoc], paragraphs: &mut Vec<Vec<String>>| {
         if errors.is_empty() {
             return;
         }
-        let items: Vec<String> = errors
-            .iter()
-            .map(|error| format!("- [{}] {}", error_name(error.kind), text(model, links, &error.doc)))
-            .collect();
+        let items: Vec<String> =
+            errors.iter().map(|error| format!("- [{}] {}", error_name(error.kind), prose(&error.doc))).collect();
         let mut lines = vec![format!("{title}:")];
         for paragraph in reflow(&items.join("\n"), width - 2) {
             lines.extend(listed(paragraph));
@@ -153,6 +188,9 @@ pub(crate) fn comment(
     }
     for note in &extra.notes {
         paragraphs.extend(reflow(note, width).into_iter().map(listed));
+    }
+    if !definitions.is_empty() {
+        paragraphs.push(definitions);
     }
     let pad = "\t".repeat(indent);
     let mut out = String::new();
@@ -172,6 +210,47 @@ pub(crate) fn comment(
             }
         }
     }
+    out
+}
+
+/// `text` as Go's doc comments write it: a code span of a parameter's name
+/// is the parameter's Go name, and a Markdown link `[label](url)` is the doc
+/// link `[label]`, whose definition, `[label]: url`, joins `definitions`.
+fn prose(text: &str, params: &[(String, String)], definitions: &mut Vec<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(['`', '[']) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        if let Some(span) = rest.strip_prefix('`')
+            && let Some(end) = span.find('`')
+            && let Some((_, go)) = params.iter().find(|(name, _)| *name == span[..end])
+        {
+            out.push_str(go);
+            rest = &span[end + 1..];
+            continue;
+        }
+        if let Some(label) = rest.strip_prefix('[')
+            && let Some(close) = label.find(']')
+            && let Some(target) = label[close + 1..].strip_prefix('(')
+            && let Some(end) = target.find(')')
+            && !target[..end].contains(char::is_whitespace)
+        {
+            let (label, url) = (&label[..close], &target[..end]);
+            out.push('[');
+            out.push_str(label);
+            out.push(']');
+            let definition = format!("[{label}]: {url}");
+            if !definitions.contains(&definition) {
+                definitions.push(definition);
+            }
+            rest = &target[end + 1..];
+            continue;
+        }
+        out.push_str(&rest[..1]);
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -206,15 +285,31 @@ mod tests {
     #[test]
     fn a_summary_starts_with_its_items_name() {
         let cases = [
-            ("Map", "A map that draws.", "Map is a map that draws."),
-            ("Resize", "Resizes the map.", "Resize resizes the map."),
-            ("Process", "Process a thing.", "Process a thing."),
-            ("Options", "How a camera change animates.", "How a camera change animates."),
-            ("Pass", "Passes.", "Pass passes."),
+            ("Map", "A map that draws.", false, "Map is a map that draws."),
+            ("Resize", "Resizes the map.", true, "Resize resizes the map."),
+            ("Wrap", "Wraps your device.", true, "Wrap wraps your device."),
+            ("Process", "Process a thing.", true, "Process a thing."),
+            ("Options", "How a camera change animates.", false, "How a camera change animates."),
+            ("Pass", "Passes.", false, "Pass passes."),
+            ("Rule", "Headers to add.", false, "Headers to add."),
+            ("Generation", "Grows with each change.", false, "Generation grows with each change."),
         ];
-        for (name, summary, expected) in cases {
-            assert_eq!(lead(name, summary), expected);
+        for (name, summary, function, expected) in cases {
+            assert_eq!(lead(name, summary, function), expected);
         }
+    }
+
+    #[test]
+    fn parameters_take_their_go_names_and_links_their_definitions() {
+        let params = [("source_id".to_owned(), "sourceID".to_owned())];
+        let mut definitions = Vec::new();
+        let text = prose(
+            "Parses an [expression](https://example.com/e) of `source_id`, not `other` or [Map].",
+            &params,
+            &mut definitions,
+        );
+        assert_eq!(text, "Parses an [expression] of sourceID, not `other` or [Map].");
+        assert_eq!(definitions, ["[expression]: https://example.com/e"]);
     }
 
     #[test]
