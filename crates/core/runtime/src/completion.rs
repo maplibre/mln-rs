@@ -208,11 +208,13 @@ impl<T: Send + 'static> Completion<T> {
     }
 
     /// Calls `callback` with the result once it arrives, on the thread that
-    /// resolves the completion. When the result is already there, a render
-    /// session's completion that a driver call delivered calls back in the
-    /// session's next driver call, or where the session's work drops once
-    /// the session has ended. Otherwise it calls back at once on this
-    /// thread.
+    /// resolves the completion. When the result is already there, the
+    /// completion of a runtime's or map's command that the runtime's thread
+    /// delivered calls back on that thread, after the work sent to it
+    /// before, unless the runtime's thread has ended. A render session's
+    /// completion that a driver call delivered calls back in the session's
+    /// next driver call, or where the session's work drops once the session
+    /// has ended. Otherwise it calls back at once on this thread.
     pub fn on_complete(self, callback: impl FnOnce(Result<T, Error>) + Send + 'static) {
         let shared = self.shared.clone();
         if let Some((callback, result)) = self.on_complete_unless_ready(callback) {

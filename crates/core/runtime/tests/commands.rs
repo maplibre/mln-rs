@@ -110,6 +110,21 @@ fn waiting_on_the_runtimes_thread_fails_instead_of_hanging() {
 }
 
 #[test]
+fn a_callback_that_comes_after_its_result_runs_on_the_runtimes_thread() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let repainted = map.request_repaint().unwrap();
+    // Commands run in order, so the repaint is done once this is.
+    let runtime_thread = wait(map.with_core(|_| std::thread::current().id()));
+    assert!(repainted.is_complete());
+    let (tx, rx) = channel();
+    repainted.map(|applied| applied.sequence).on_complete(move |result| {
+        tx.send((result.is_ok(), std::thread::current().id())).unwrap();
+    });
+    assert_eq!((true, runtime_thread), rx.recv().unwrap());
+}
+
+#[test]
 fn host_code_can_call_back_into_the_library() {
     let runtime = runtime();
     let map = map(&runtime);

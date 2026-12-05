@@ -10,7 +10,7 @@ use std::thread::ThreadId;
 
 use mln_engine::Registry;
 use mln_engine::exec::pool::Pool;
-use mln_engine::exec::queue::{Queue, TimedTask};
+use mln_engine::exec::queue::{Queue, TimedTask, WeakQueue};
 use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
@@ -25,7 +25,7 @@ use mln_style::error::Error;
 use mln_style::time::Instant;
 use parking_lot::Mutex;
 
-use crate::completion::{Completion, Resolver};
+use crate::completion::{Completion, Home, LateCallback, Redeliver, Redelivery, Resolver};
 use crate::event::{EventHandler, RuntimeEvent};
 use crate::log_target;
 use crate::map::{Applied, Map, MapEntry, MapId, MapOptions, MapShared, Published};
@@ -111,6 +111,9 @@ pub(crate) struct RuntimeShared {
     /// The tasks that [`post`](Self::post) sent and the thread hasn't run.
     queued: Arc<AtomicUsize>,
     thread: ThreadId,
+    /// Where the callbacks go that come after the results of the runtime's
+    /// commands.
+    redeliver: Redeliver,
     lifecycle: Mutex<Lifecycle>,
     /// Why the runtime stopped, once a panic in its work stopped it.
     failure: Arc<OnceLock<Error>>,
@@ -195,9 +198,10 @@ impl RuntimeShared {
         self.thread
     }
 
-    /// A completion that the runtime's thread resolves.
+    /// A completion that the runtime's thread resolves, and whose callback
+    /// runs there even when it comes after the result.
     pub(crate) fn completion<T: Send + 'static>(&self) -> (Completion<T>, Resolver<T>) {
-        Completion::new(Some(self.thread))
+        Completion::redelivered(Home::Thread(self.thread), Some(Arc::clone(&self.redeliver)))
     }
 
     /// Leaves the runtime's thread to end alone, for a release or disposal,
@@ -247,6 +251,35 @@ impl RuntimeShared {
             }
             queue.stop();
         });
+    }
+}
+
+/// Runs a callback that comes after its command's result on the runtime's
+/// thread, where the result arrived. A caller that attaches a callback just
+/// after it sends the command can't tell whether the result came first, so
+/// either way the callback runs on the runtime's thread, never inside the
+/// caller's own call: a host whose callback blocks on its own thread's
+/// progress would otherwise deadlock.
+struct OnRuntimeThread {
+    thread: ThreadId,
+    queue: WeakQueue<Option<RuntimeCore>>,
+}
+
+impl Redelivery for OnRuntimeThread {
+    fn holds_late_callbacks(&self) -> bool {
+        std::thread::current().id() == self.thread
+    }
+
+    fn redeliver(&self, callback: LateCallback) {
+        if std::thread::current().id() == self.thread {
+            return callback.run();
+        }
+        // It runs whatever the runtime's state, after what was sent before.
+        // A queue that is gone or closed drops the callback, which runs as
+        // it drops.
+        if let Some(queue) = self.queue.upgrade() {
+            queue.post(move |_| callback.run());
+        }
     }
 }
 
@@ -732,11 +765,13 @@ impl Runtime {
             Arc::clone(&registry),
             pool.clone(),
         )?;
+        let redeliver = Arc::new(OnRuntimeThread { thread, queue: queue.downgrade() });
         Ok(Runtime {
             shared: Arc::new(RuntimeShared {
                 queue,
                 queued,
                 thread,
+                redeliver,
                 lifecycle: Mutex::new(Lifecycle { released: false, live_maps: 0, shut_down: false }),
                 failure,
                 next_map_id: AtomicU64::new(1),
