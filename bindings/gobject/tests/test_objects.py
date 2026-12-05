@@ -75,6 +75,20 @@ def test_a_second_release_fails_and_a_second_dispose_does_nothing() -> None:
     run(teardowns())
 
 
+def test_a_refused_release_leaves_the_object_live() -> None:
+    async def releases() -> None:
+        rt = runtime()
+        the_map = await rt.create_map_async(map_options(), None)
+        # A runtime releases only once its maps are released.
+        with pytest.raises(GLib.Error) as raised:
+            await rt.release_async(None)
+        assert raised.value.code == MapLibre.Error.INVALID_STATE
+        assert await the_map.release_async(None)
+        assert await rt.release_async(None)
+
+    run(releases())
+
+
 def test_a_torn_down_object_fails_every_call_with_invalid_state() -> None:
     async def calls() -> None:
         rt = runtime()

@@ -1618,8 +1618,8 @@ pub(crate) unsafe extern "C" fn maplibre_runtime_release_async(
         let this = this?;
         let object = this.imp().0.get()?;
         let handle = this.imp().0.handle()?;
-        handle.begin_release();
         let released = object.release()?;
+        handle.begin_release();
         Ok(handle.released_by(released))
     };
     unsafe {
@@ -2620,8 +2620,8 @@ pub(crate) unsafe extern "C" fn maplibre_host_work_release_async(
         let this = this?;
         let object = this.imp().0.get()?;
         let handle = this.imp().0.handle()?;
-        handle.begin_release();
         let released = object.release()?;
+        handle.begin_release();
         Ok(handle.released_by(released))
     };
     unsafe {

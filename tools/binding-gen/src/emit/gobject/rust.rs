@@ -1937,7 +1937,7 @@ impl<'a> Emitter<'_, 'a> {
                 "let started = {call}{fallible};\nlet object = started.object;\nOk(started.ready.map(move |()| object))"
             ),
             _ if model.role == Role::Release => format!(
-                "let handle = this.imp().0.handle()?;\nhandle.begin_release();\nlet released = {call}{fallible};\nOk(handle.released_by(released))"
+                "let handle = this.imp().0.handle()?;\nlet released = {call}{fallible};\nhandle.begin_release();\nOk(handle.released_by(released))"
             ),
             _ if model.fallible => call.to_owned(),
             _ => format!("Ok({call})"),
