@@ -44,6 +44,13 @@ pub(crate) fn go_runtime() -> Vec<(String, String)> {
     crate::go_runtime(&repo).unwrap()
 }
 
+/// The Dart binding's handwritten public runtime, whose declarations its
+/// API dump lists.
+pub(crate) fn dart_runtime() -> String {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    std::fs::read_to_string(repo.join(crate::emit::dart::PUBLIC_RUNTIME)).unwrap()
+}
+
 fn blessing() -> bool {
     std::env::var_os("BINDING_GEN_BLESS").is_some()
 }

@@ -1,0 +1,5 @@
+# What `mise run dart:build` writes: the packages and the C library, the
+# libraries that binding-gen generates, and the fixture surface's.
+/.dart_tool/
+/lib/src/generated/
+/test/fixture/

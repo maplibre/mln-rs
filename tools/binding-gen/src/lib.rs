@@ -6,11 +6,11 @@
 //! emitters ([`emit`]) that are committed: the C library's headers of the
 //! model's modules in `ffi/c/include` and its exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
-//! `bindings/python/src/generated`, and the Python, Zig, C++, Go, Swift and
-//! .NET bindings' public API dumps. Emitters read only that model, never the
-//! Rust sources. The generated Rust is formatted with the nightly rustfmt
-//! that dprint runs ([`rustfmt`]), and the generated C++ with dprint's
-//! clang-format ([`cppfmt`]).
+//! `bindings/python/src/generated`, and the Python, Zig, C++, Go, Swift,
+//! .NET and Dart bindings' public API dumps. Emitters read only that model,
+//! never the Rust sources. The generated Rust is formatted with the nightly
+//! rustfmt that dprint runs ([`rustfmt`]), and the generated C++ with
+//! dprint's clang-format ([`cppfmt`]).
 
 pub mod cppfmt;
 pub mod emit;
@@ -82,6 +82,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let cpp_support = read(emit::cpp::SUPPORT)?;
     let go_runtime = go_runtime(repo).map_err(|error| extract::Errors(vec![error]))?;
     let dotnet = emit::dotnet::read_runtime(repo).map_err(|error| extract::Errors(vec![error]))?;
+    let dart_runtime = read(emit::dart::PUBLIC_RUNTIME)?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
         let mut outputs: Vec<Output> = emit::c::headers(&api)?
@@ -96,6 +97,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
         outputs.push(emit::go::api_dump(&api, &go_runtime)?);
         outputs.push(emit::swift::api_dump(&api, &emit::swift::runtime_sources(repo)?)?);
         outputs.push(emit::dotnet::api_dump(&api, &dotnet)?);
+        outputs.push(emit::dart::api_dump(&api, &dart_runtime)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);

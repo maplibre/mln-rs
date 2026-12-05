@@ -7,12 +7,12 @@
 //! source and API dump to `<dir>`; `binding-gen emit cpp --out <dir>`
 //! writes the C++ binding's generated headers and API dump to `<dir>`,
 //! formatted with dprint where it runs; `binding-gen emit dotnet --out <dir>`
-//! writes the .NET binding's generated C# and API dump to `<dir>`, which it
-//! owns; and `binding-gen emit go --out <dir>` and `binding-gen emit swift
-//! --out <dir>` write the Go and Swift bindings' generated sources to
-//! `<dir>`. The emitters of files that `<dir>` holds alone remove the ones
-//! they no longer write. Each reads api.json, or the model that
-//! `--model <path>` names.
+//! writes the .NET binding's generated C# and API dump to `<dir>`; and
+//! `binding-gen emit go --out <dir>`, `binding-gen emit swift --out <dir>`
+//! and `binding-gen emit dart --out <dir>` write the Go, Swift and Dart
+//! bindings' generated sources to `<dir>`. The emitters of files that
+//! `<dir>` holds alone remove the ones they no longer write. Each reads
+//! api.json, or the model that `--model <path>` names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,8 +20,8 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dotnet | go | swift) \
-                     --out <dir> [--model <api.json>]";
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go \
+                     | swift) --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
 fn main() -> ExitCode {
@@ -64,6 +64,10 @@ fn main() -> ExitCode {
         }
         ["emit", "dotnet", "--out", dir, "--model", model] => {
             (emit_dotnet(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "dart", "--out", dir] => (emit_dart(&repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
+        ["emit", "dart", "--out", dir, "--model", model] => {
+            (emit_dart(Path::new(model), Path::new(dir)), PathBuf::from(dir))
         }
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
@@ -163,6 +167,14 @@ fn emit_dotnet(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, Str
     let api = read_api(model)?;
     let outputs = binding_gen::emit::dotnet::emit(&api, &runtime)?;
     remove_stale(dir, &outputs, &["cs"])?;
+    Ok(outputs)
+}
+
+/// The Dart binding's generated libraries of the model at `model`, once the
+/// Dart files of `dir` that they leave out are deleted.
+fn emit_dart(model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
+    let outputs = binding_gen::emit::dart::emit(&read_api(model)?)?;
+    remove_stale(dir, &outputs, &["dart"])?;
     Ok(outputs)
 }
 
