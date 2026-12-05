@@ -690,9 +690,9 @@ jobs:
 
   # The TypeScript binding (`mise run typescript:test`,
   # bindings/typescript/README.md): its native module, its modules generated
-  # from the binding model, tsc and oxlint, and its tests on Node, which
-  # include the process's exit with the library live. Its tests render
-  # offscreen with Vulkan, on lavapipe.
+  # from the binding model, tsc and oxlint, and its tests on Node, Bun and
+  # Deno, which include the process's exit with the library live on each.
+  # Its tests render offscreen with Vulkan, on lavapipe.
   typescript:
     name: typescript
     needs: plan
