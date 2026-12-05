@@ -60,22 +60,63 @@ impl Router for &'static dyn Router {
     }
 }
 
+/// How a shared render target's pixel dimensions scale with the map view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TargetScale {
+    /// Texels per logical pixel (clamped to the map's `pixel_ratio`).
+    Logical(f32),
+    /// Exact device pixel dimensions of the map framebuffer (`pixel_ratio`).
+    Device,
+}
+
+impl TargetScale {
+    /// Computes a shared target's pixel size from the frame's device pixel
+    /// `frame_size` and `pixel_ratio`, clamped to at least `1×1` and never
+    /// supersampling above `frame_size` for `Logical` scales.
+    #[must_use]
+    pub(crate) fn resolve(self, frame_size: Size, pixel_ratio: f32) -> Size {
+        let ratio = if pixel_ratio.is_finite() && pixel_ratio > 0.0 { pixel_ratio } else { 1.0 };
+        match self {
+            Self::Device => Size::new(frame_size.width.max(1), frame_size.height.max(1)),
+            Self::Logical(factor) => {
+                let factor = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
+                let effective = factor.min(ratio);
+                let rel = effective / ratio;
+                if (rel - 1.0).abs() <= 1e-6 {
+                    Size::new(frame_size.width.max(1), frame_size.height.max(1))
+                } else {
+                    let w = ((frame_size.width as f32 * rel).round() as u32).max(1);
+                    let h = ((frame_size.height as f32 * rel).round() as u32).max(1);
+                    Size::new(w, h)
+                }
+            }
+        }
+    }
+}
+
 /// What the routers declare for the frames of a style: the shared targets,
 /// and the layers routed into them.
 #[derive(Default)]
 pub struct Routes {
-    targets: Vec<(Arc<str>, TextureChannelDataType)>,
+    targets: Vec<(Arc<str>, TextureChannelDataType, TargetScale)>,
     /// Each route by layer id, the last given for a layer.
     routes: VecMap<Box<str>, Arc<str>>,
 }
 
 impl Routes {
     /// Declares the shared target `name`, whose texture's channels are of
-    /// `kind`, or of the type the backend draws into for it. A second
-    /// declaration of a name changes nothing.
+    /// `kind`, at full device resolution. A second declaration of a name
+    /// changes nothing.
     pub fn target(&mut self, name: &str, kind: TextureChannelDataType) {
-        if !self.targets.iter().any(|(declared, _)| **declared == *name) {
-            self.targets.push((Arc::from(name), kind));
+        self.target_scaled(name, kind, TargetScale::Device);
+    }
+
+    /// Declares the shared target `name`, whose texture's channels are of
+    /// `kind` and whose pixel dimensions follow `scale`. A second declaration
+    /// of a name changes nothing.
+    pub fn target_scaled(&mut self, name: &str, kind: TextureChannelDataType, scale: TargetScale) {
+        if !self.targets.iter().any(|(declared, _, _)| **declared == *name) {
+            self.targets.push((Arc::from(name), kind, scale));
         }
     }
 
@@ -89,7 +130,7 @@ impl Routes {
 /// The routers' routes of a version of the style, by layer index.
 #[derive(Default)]
 pub(crate) struct Routing {
-    targets: Vec<(Arc<str>, TextureChannelDataType)>,
+    targets: Vec<(Arc<str>, TextureChannelDataType, TargetScale)>,
     /// Each routed layer's index, with its target's index, or the name of a
     /// target the routers didn't declare; in index order.
     routes: Vec<(usize, Result<usize, Arc<str>>)>,
@@ -104,8 +145,9 @@ impl Routing {
             router.route(style, &mut routes);
         }
         let Routes { targets, routes } = routes;
-        let target =
-            |name: &Arc<str>| targets.iter().position(|(declared, _)| declared == name).ok_or_else(|| Arc::clone(name));
+        let target = |name: &Arc<str>| {
+            targets.iter().position(|(declared, _, _)| declared == name).ok_or_else(|| Arc::clone(name))
+        };
         // In the style's order, which is the render layers'.
         let routes = style
             .layers()
@@ -237,14 +279,24 @@ struct FrameLayer {
     route: Option<usize>,
 }
 
+struct SharedTargetEntry {
+    name: Arc<str>,
+    kind: TextureChannelDataType,
+    scale: TargetScale,
+    size: Size,
+    target: Target,
+}
+
 /// The renderer's shared targets, and the routes and reads of the frame's
 /// layers.
 #[derive(Default)]
 pub struct SharedTargets {
-    /// The targets the routing declares, each with its texture.
-    targets: Vec<(Arc<str>, TextureChannelDataType, Target)>,
-    /// The depth and stencil of the targets' passes, with its size.
-    depth_stencil: Option<(Size, GpuTexture)>,
+    /// The targets the routing declares, each with its texture and resolved
+    /// pixel dimensions.
+    targets: Vec<SharedTargetEntry>,
+    /// Depth and stencil attachments cached by target pixel size, pruned each
+    /// frame to active target sizes so mixed-scale targets don't thrash.
+    depth_stencils: Vec<(Size, GpuTexture)>,
     warnings: Warnings,
     /// Whether the frame has targets or routes; without, the frame orders
     /// nothing.
@@ -264,10 +316,10 @@ pub struct SharedTargets {
 }
 
 impl SharedTargets {
-    /// Begins the frame's routes of `routing`, with the targets of `size`
-    /// device pixels. A target of a name and channel type that the last
-    /// frame had keeps its texture.
-    pub(crate) fn begin_frame(&mut self, res: &mut Resources<'_>, routing: &Routing, size: Size) {
+    /// Begins the frame's routes of `routing`, with the frame's device pixel
+    /// `size` and `pixel_ratio`. A target of a name and channel type that the
+    /// last frame had keeps its texture.
+    pub(crate) fn begin_frame(&mut self, res: &mut Resources<'_>, routing: &Routing, size: Size, pixel_ratio: f32) {
         self.warnings.end_frame();
         self.layers.clear();
         self.reads.clear();
@@ -275,27 +327,32 @@ impl SharedTargets {
         self.order.clear();
         self.active = !routing.is_empty();
         let same = self.targets.len() == routing.targets.len()
-            && self
-                .targets
-                .iter()
-                .zip(&routing.targets)
-                .all(|((name, kind, _), declared)| (name, kind) == (&declared.0, &declared.1));
+            && self.targets.iter().zip(&routing.targets).all(|(entry, declared)| {
+                (&entry.name, entry.kind, entry.scale) == (&declared.0, declared.1, declared.2)
+            });
         if !same {
             let mut kept = std::mem::take(&mut self.targets);
-            for (name, kind) in &routing.targets {
-                let target = match kept.iter().position(|(held, held_type, _)| (held, held_type) == (name, kind)) {
-                    Some(index) => kept.swap_remove(index).2,
-                    None => res.target(size, *kind, Rgba::TRANSPARENT),
+            for (name, kind, scale) in &routing.targets {
+                let target_size = scale.resolve(size, pixel_ratio);
+                let target = match kept.iter().position(|entry| (&entry.name, entry.kind) == (name, *kind)) {
+                    Some(index) => kept.swap_remove(index).target,
+                    None => res.target(target_size, *kind, Rgba::TRANSPARENT),
                 };
-                self.targets.push((Arc::clone(name), *kind, target));
-            }
-            if self.targets.is_empty() {
-                self.depth_stencil = None;
+                self.targets.push(SharedTargetEntry {
+                    name: Arc::clone(name),
+                    kind: *kind,
+                    scale: *scale,
+                    size: target_size,
+                    target,
+                });
             }
         }
-        for (_, _, target) in &self.targets {
-            target.set_size(res, size);
+        for entry in &mut self.targets {
+            let target_size = entry.scale.resolve(size, pixel_ratio);
+            entry.size = target_size;
+            entry.target.set_size(res, target_size);
         }
+        self.depth_stencils.retain(|(ds_size, _)| self.targets.iter().any(|entry| entry.size == *ds_size));
     }
 
     /// Whether the frame has targets or routes.
@@ -307,7 +364,19 @@ impl SharedTargets {
     /// context: the next frame makes them again.
     pub(crate) fn lose(&mut self) {
         self.targets.clear();
-        self.depth_stencil = None;
+        self.depth_stencils.clear();
+    }
+
+    /// The resolved pixel dimensions of the shared target at `target`.
+    pub(crate) fn size(&self, target: usize) -> Size {
+        self.targets[target].size
+    }
+
+    /// The resolved pixel dimensions and channel precision of the shared target
+    /// `name`, without recording a read dependency.
+    pub(crate) fn info(&self, name: &str) -> Option<(Size, TextureChannelDataType)> {
+        let entry = self.targets.get(self.index(name)?)?;
+        Some((entry.size, entry.kind))
     }
 
     /// The target the frame's layer at `index`, `layer`, draws into, as
@@ -346,7 +415,7 @@ impl SharedTargets {
         self.reads.extend(read.iter().map(|&target| (target, place)));
         let Some(to) = self.layers[place].route else { return true };
         if read.contains(&to) || self.reaches(to, &read) {
-            let name = Arc::clone(&self.targets[to].0);
+            let name = Arc::clone(&self.targets[to].name);
             self.warnings.warn(id, Warning::Cycle, &name);
             self.layers[place].route = None;
             return false;
@@ -386,11 +455,11 @@ impl SharedTargets {
         {
             read.push(index);
         }
-        Some(self.targets[index].2.texture().clone())
+        Some(self.targets[index].target.texture().clone())
     }
 
     fn index(&self, name: &str) -> Option<usize> {
-        self.targets.iter().position(|(declared, _, _)| **declared == *name)
+        self.targets.iter().position(|entry| *entry.name == *name)
     }
 
     /// Orders what the frame draws before its passes, once its layers'
@@ -458,16 +527,14 @@ impl SharedTargets {
         context: &mut Context,
         target: usize,
     ) -> Result<OpenPass, GpuError> {
-        let (color, format, size) = self.targets[target].2.color_attachment(gpu, context)?;
-        let depth_stencil = match &self.depth_stencil {
-            Some((made, own)) if *made == size => own.id(),
-            _ => {
-                self.depth_stencil = None;
-                let own = context.device().attachment(gpu, "shared targets' depth and stencil", size, DEPTH_STENCIL)?;
-                let id = own.id();
-                self.depth_stencil = Some((size, own));
-                id
-            }
+        let (color, format, size) = self.targets[target].target.color_attachment(gpu, context)?;
+        let depth_stencil = if let Some((_, own)) = self.depth_stencils.iter().find(|(made, _)| *made == size) {
+            own.id()
+        } else {
+            let own = context.device().attachment(gpu, "shared targets' depth and stencil", size, DEPTH_STENCIL)?;
+            let id = own.id();
+            self.depth_stencils.push((size, own));
+            id
         };
         Ok(OpenPass {
             label: "shared target",
@@ -494,9 +561,16 @@ mod tests {
     /// Shared targets of `names`, as a frame begins them.
     fn targets(context: &mut Context, names: &[&str]) -> SharedTargets {
         let kind = TextureChannelDataType::UnsignedByte;
+        let size = Size::new(4, 4);
         let targets = names
             .iter()
-            .map(|&name| (Arc::from(name), kind, Target::new(context, Size::new(4, 4), kind, Rgba::TRANSPARENT)))
+            .map(|&name| SharedTargetEntry {
+                name: Arc::from(name),
+                kind,
+                scale: TargetScale::Device,
+                size,
+                target: Target::new(context, size, kind, Rgba::TRANSPARENT),
+            })
             .collect();
         SharedTargets { targets, active: true, ..SharedTargets::default() }
     }
@@ -585,5 +659,52 @@ mod tests {
         warnings.end_frame();
         warnings.end_frame();
         assert!(warnings.warn("a", Warning::Undeclared, "t"));
+    }
+
+    #[test]
+    fn target_scale_resolves_logical_clamped_to_pixel_ratio_and_device() {
+        let phone = Size::new(1170, 2532);
+        assert_eq!(TargetScale::Device.resolve(phone, 3.0), Size::new(1170, 2532));
+        assert_eq!(TargetScale::Logical(1.0).resolve(phone, 3.0), Size::new(390, 844));
+        assert_eq!(TargetScale::Logical(0.5).resolve(phone, 3.0), Size::new(195, 422));
+        assert_eq!(TargetScale::Logical(4.0).resolve(phone, 3.0), Size::new(1170, 2532));
+        let lo_dpi = Size::new(512, 256);
+        assert_eq!(TargetScale::Logical(2.0).resolve(lo_dpi, 1.0), Size::new(512, 256));
+        assert_eq!(TargetScale::Logical(0.5).resolve(lo_dpi, 1.0), Size::new(256, 128));
+    }
+
+    #[test]
+    fn mixed_scale_targets_cache_depth_stencils_per_size_and_prune_stale_sizes() {
+        let mut gpu = crate::tests::fake_gpu::FakeGpu::default();
+        let mut context = Context::new(*gpu.caps(), 1.0);
+        let mut shared = SharedTargets::default();
+        let routing = Routing {
+            targets: vec![
+                (Arc::from("half"), TextureChannelDataType::UnsignedByte, TargetScale::Logical(0.5)),
+                (Arc::from("logical"), TextureChannelDataType::HalfFloat, TargetScale::Logical(1.0)),
+                (Arc::from("device"), TextureChannelDataType::UnsignedByte, TargetScale::Device),
+            ],
+            routes: Vec::new(),
+        };
+        shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &routing, Size::new(600, 300), 3.0);
+        assert_eq!(shared.info("half"), Some((Size::new(100, 50), TextureChannelDataType::UnsignedByte)));
+        assert_eq!(shared.info("logical"), Some((Size::new(200, 100), TextureChannelDataType::HalfFloat)));
+        assert_eq!(shared.info("device"), Some((Size::new(600, 300), TextureChannelDataType::UnsignedByte)));
+        for i in 0..3 {
+            let pass = shared.pass(&mut gpu, &mut context, i).unwrap();
+            assert_eq!(pass.size, shared.size(i));
+        }
+        assert_eq!(shared.depth_stencils.len(), 3);
+        // Reusing a size doesn't allocate another depth-stencil.
+        let _ = shared.pass(&mut gpu, &mut context, 0).unwrap();
+        assert_eq!(shared.depth_stencils.len(), 3);
+        // Dropping targets prunes unused depth-stencil sizes.
+        let smaller = Routing {
+            targets: vec![(Arc::from("logical"), TextureChannelDataType::HalfFloat, TargetScale::Logical(1.0))],
+            routes: Vec::new(),
+        };
+        shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(600, 300), 3.0);
+        assert_eq!(shared.depth_stencils.len(), 1);
+        assert_eq!(shared.depth_stencils[0].0, Size::new(200, 100));
     }
 }

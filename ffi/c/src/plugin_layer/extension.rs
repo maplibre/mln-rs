@@ -5,7 +5,7 @@ use core::ffi::{CStr, c_void};
 use std::any::Any;
 use std::sync::Arc;
 
-use mln_engine::layer::{Router, Routes};
+use mln_engine::layer::{Router, Routes, TargetScale};
 use mln_style::color::Color;
 use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
 use mln_style::error::ErrorKind;
@@ -20,10 +20,11 @@ use crate::abi::read_sized;
 use crate::callback::UserData;
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_MEMBER_PLACE_LAYER, MLN_PLUGIN_MEMBER_PLACE_ROOT, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic,
-    mln_plugin_color, mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
-    mln_plugin_expr_compile_cx, mln_plugin_member_destroy_value_fn, mln_plugin_member_registration,
-    mln_plugin_router_registration, mln_plugin_routes, mln_plugin_style_view, mln_plugin_texture_channel_type,
+    MLN_PLUGIN_MEMBER_PLACE_LAYER, MLN_PLUGIN_MEMBER_PLACE_ROOT, MLN_PLUGIN_TARGET_SCALE_DEVICE,
+    MLN_PLUGIN_TARGET_SCALE_LOGICAL, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_plugin_color,
+    mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_expr_compile_cx,
+    mln_plugin_member_destroy_value_fn, mln_plugin_member_registration, mln_plugin_router_registration,
+    mln_plugin_routes, mln_plugin_style_view, mln_plugin_target_scale, mln_plugin_texture_channel_type,
     mln_plugin_vec2, mln_registry_builder, mln_status, mln_user_data_release,
 };
 use crate::plugin_layer::context::{CEvaluateCx, CEvaluatedLayer};
@@ -632,6 +633,39 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target(
         let name = unsafe { buffer::text(name, "name") }?;
         let kind = to_channel_type(channel_type)?;
         routes.routes.target(name, kind);
+        Ok(())
+    })
+}
+
+/// `mln_plugin_routes_declare_target_scaled()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target_scaled(
+    routes: *mut mln_plugin_routes,
+    name: mln_buffer_view,
+    channel_type: mln_plugin_texture_channel_type,
+    scale: mln_plugin_target_scale,
+) -> mln_status {
+    status_call(|| {
+        // SAFETY: caller's contract.
+        let routes = unsafe { arg_mut::<CRoutes<'_>>(routes, "routes must not be null") }?;
+        // SAFETY: caller's contract.
+        let name = unsafe { buffer::text(name, "name") }?;
+        let kind = to_channel_type(channel_type)?;
+        let scale = match scale.kind {
+            MLN_PLUGIN_TARGET_SCALE_LOGICAL => {
+                if !scale.factor.is_finite() || scale.factor <= 0.0 {
+                    return Err(Error::invalid_argument("scale.factor must be finite and positive"));
+                }
+                TargetScale::Logical(scale.factor)
+            }
+            MLN_PLUGIN_TARGET_SCALE_DEVICE => TargetScale::Device,
+            other => return Err(Error::invalid_argument(format!("unknown mln_plugin_target_scale_kind {other}"))),
+        };
+        routes.routes.target_scaled(name, kind, scale);
         Ok(())
     })
 }

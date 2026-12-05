@@ -1104,6 +1104,11 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(*mut mln_plugin_paint_attributes) = crate::plugin_layer::resources::mln_plugin_paint_attributes_release;
 const _: unsafe extern "C" fn(
     *const mln_plugin_prepare_cx,
+    *mut u32,
+    *mut u32,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_prepare_cx_destination_size;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_prepare_cx,
 ) -> *const mln_plugin_evaluated_layer = crate::plugin_layer::context::mln_plugin_prepare_cx_evaluated;
 const _: unsafe extern "C" fn(*const mln_plugin_prepare_cx) -> *const mln_plugin_frame = crate::plugin_layer::context::mln_plugin_prepare_cx_frame;
 const _: unsafe extern "C" fn(
@@ -1126,6 +1131,11 @@ const _: unsafe extern "C" fn(
 const _: unsafe extern "C" fn(*mut mln_plugin_prepare_cx) -> mln_status = crate::plugin_layer::context::mln_plugin_prepare_cx_request_repaint;
 const _: unsafe extern "C" fn(*mut mln_plugin_prepare_cx, u64) -> mln_status = crate::plugin_layer::context::mln_plugin_prepare_cx_request_repaint_after_ns;
 const _: unsafe extern "C" fn(*mut mln_plugin_prepare_cx) -> *mut mln_plugin_resources = crate::plugin_layer::context::mln_plugin_prepare_cx_resources;
+const _: unsafe extern "C" fn(
+    *const mln_plugin_prepare_cx,
+    mln_buffer_view,
+    *mut mln_plugin_shared_target_info,
+) -> mln_status = crate::plugin_layer::context::mln_plugin_prepare_cx_shared_target_info;
 const _: unsafe extern "C" fn(
     *const mln_plugin_prepare_cx,
     mln_buffer_view,
@@ -1253,6 +1263,12 @@ const _: unsafe extern "C" fn(
     mln_buffer_view,
     mln_plugin_texture_channel_type,
 ) -> mln_status = crate::plugin_layer::extension::mln_plugin_routes_declare_target;
+const _: unsafe extern "C" fn(
+    *mut mln_plugin_routes,
+    mln_buffer_view,
+    mln_plugin_texture_channel_type,
+    mln_plugin_target_scale,
+) -> mln_status = crate::plugin_layer::extension::mln_plugin_routes_declare_target_scaled;
 const _: unsafe extern "C" fn(
     *mut mln_plugin_routes,
     mln_buffer_view,

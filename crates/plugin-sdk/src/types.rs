@@ -344,6 +344,23 @@ pub struct StyleImageInfo {
     pub sdf: bool,
 }
 
+/// How a shared render target's pixel dimensions scale with the map view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TargetScale {
+    /// Texels per logical pixel (clamped to the map's `pixel_ratio`).
+    Logical(f32),
+    /// Exact device pixel dimensions of the map framebuffer (`pixel_ratio`).
+    Device,
+}
+
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharedTargetInfo {
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: TextureChannelType,
+}
+
 /// Render pass bitmask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderPasses(pub u32);

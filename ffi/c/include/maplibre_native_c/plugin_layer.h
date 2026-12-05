@@ -3866,11 +3866,71 @@ MLN_API const void* mln_plugin_style_view_layer_member(
   const mln_plugin_style_view* style, size_t index, mln_buffer_view name
 ) MLN_NOEXCEPT;
 
+/** How a shared render target's pixel dimensions scale with the map view. */
+typedef enum MLN_BINDING(
+  "native_only=true"
+) mln_plugin_target_scale_kind : uint32_t {
+  /** Texels per logical pixel (clamped to the map's pixel ratio). */
+  MLN_PLUGIN_TARGET_SCALE_LOGICAL = 0,
+  /** Exact device pixel dimensions of the map framebuffer. */
+  MLN_PLUGIN_TARGET_SCALE_DEVICE = 1,
+} mln_plugin_target_scale_kind;
+
+/** Resolution scaling policy for a shared render target. */
+typedef struct mln_plugin_target_scale {
+  mln_plugin_target_scale_kind kind;
+  /** Texels per logical pixel when `kind` is LOGICAL; ignored for DEVICE. */
+  float factor;
+} mln_plugin_target_scale MLN_BINDING("native_only=true");
+
+/** Pixel dimensions and channel precision of a declared shared render target.
+ */
+typedef struct mln_plugin_shared_target_info {
+  uint32_t size;
+  uint32_t width;
+  uint32_t height;
+  mln_plugin_texture_channel_type channel_type;
+} mln_plugin_shared_target_info MLN_BINDING("native_only=true");
+
+/**
+ * Reads the pixel dimensions of the attachment that `draws.main()` draws into
+ * inside prepare(): the routed destination shared target's size if routed, or
+ * the frame's device pixel dimensions otherwise.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_destination_size(
+  const mln_plugin_prepare_cx* cx,
+  uint32_t* out_width MLN_BINDING("direction=out"),
+  uint32_t* out_height MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
+/**
+ * Reads pixel dimensions and channel precision of the declared shared target
+ * `name` inside prepare(), without recording a read dependency.
+ *
+ * Returns MLN_STATUS_NOT_FOUND if no shared target with `name` exists.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_prepare_cx_shared_target_info(
+  const mln_plugin_prepare_cx* cx, mln_buffer_view name,
+  mln_plugin_shared_target_info* out_info MLN_BINDING("direction=out")
+) MLN_NOEXCEPT;
+
 /** Declares a shared render target `name` with `channel_type` on `routes`. */
 MLN_BINDING("native_only=true")
 MLN_API mln_status mln_plugin_routes_declare_target(
   mln_plugin_routes* routes, mln_buffer_view name,
   mln_plugin_texture_channel_type channel_type
+) MLN_NOEXCEPT;
+
+/**
+ * Declares a shared render target `name` with `channel_type` and resolution
+ * `scale` on `routes`.
+ */
+MLN_BINDING("native_only=true")
+MLN_API mln_status mln_plugin_routes_declare_target_scaled(
+  mln_plugin_routes* routes, mln_buffer_view name,
+  mln_plugin_texture_channel_type channel_type, mln_plugin_target_scale scale
 ) MLN_NOEXCEPT;
 
 /** Routes layer `layer_id` into shared render target `target_name`. */

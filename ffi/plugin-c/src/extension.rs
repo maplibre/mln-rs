@@ -12,11 +12,13 @@ use std::sync::{LazyLock, RwLock};
 
 use mln_plugin::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use mln_plugin::{
-    Color, CompiledExpr, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter,
+    Color, CompiledExpr, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter, TargetScale,
     TextureChannelType, Vec2,
 };
 
-use crate::convert::{check_diagnostic, check_status, new_diagnostic, status_to_raw, texture_channel_type_to_raw};
+use crate::convert::{
+    check_diagnostic, check_status, new_diagnostic, status_to_raw, target_scale_to_raw, texture_channel_type_to_raw,
+};
 use crate::sys;
 
 /// Tracks live `Box<dyn Any + Send + Sync>` addresses allocated by
@@ -306,6 +308,18 @@ impl RoutesBackend for CRoutes {
                 self.ptr,
                 sys::mln_buffer_view::from_str(name),
                 texture_channel_type_to_raw(channel_type),
+            )
+        })
+    }
+
+    fn target_scaled(&mut self, name: &str, channel_type: TextureChannelType, scale: TargetScale) -> Result<()> {
+        // SAFETY: `self.ptr` is valid.
+        check_status(unsafe {
+            sys::mln_plugin_routes_declare_target_scaled(
+                self.ptr,
+                sys::mln_buffer_view::from_str(name),
+                texture_channel_type_to_raw(channel_type),
+                target_scale_to_raw(scale),
             )
         })
     }

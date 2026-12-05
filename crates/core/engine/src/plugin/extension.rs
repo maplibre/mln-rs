@@ -8,7 +8,8 @@ use mln_gfx::types::TextureChannelDataType;
 use mln_plugin::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use mln_plugin::{
     Color as PluginColor, CompiledExpr, Error as PluginError, ExprCompileCx, MemberPlace, Result as PluginResult,
-    Routes as PluginRoutes, StyleMember, StyleView, TargetRouter, TextureChannelType, Vec2 as PluginVec2,
+    Routes as PluginRoutes, StyleMember, StyleView, TargetRouter, TargetScale as PluginTargetScale, TextureChannelType,
+    Vec2 as PluginVec2,
 };
 use mln_style::color::Color;
 use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
@@ -18,7 +19,7 @@ use mln_style::property::convert::convert_property_value;
 use mln_style::property::value::PropertyValue;
 use mln_style::{PropertyEvaluationParameters, Style};
 
-use crate::render::shared_targets::{Router, Routes};
+use crate::render::shared_targets::{Router, Routes, TargetScale};
 
 // ---------------------------------------------------------------------------
 // Compiled expressions
@@ -258,14 +259,34 @@ struct EngineRoutes<'a> {
     routes: &'a mut Routes,
 }
 
+fn to_channel_kind(channel_type: TextureChannelType) -> TextureChannelDataType {
+    match channel_type {
+        TextureChannelType::UnsignedByte => TextureChannelDataType::UnsignedByte,
+        TextureChannelType::HalfFloat => TextureChannelDataType::HalfFloat,
+        TextureChannelType::Float => TextureChannelDataType::Float,
+    }
+}
+
+fn to_target_scale(scale: PluginTargetScale) -> TargetScale {
+    match scale {
+        PluginTargetScale::Logical(factor) => TargetScale::Logical(factor),
+        PluginTargetScale::Device => TargetScale::Device,
+    }
+}
+
 impl RoutesBackend for EngineRoutes<'_> {
     fn target(&mut self, name: &str, channel_type: TextureChannelType) -> PluginResult<()> {
-        let kind = match channel_type {
-            TextureChannelType::UnsignedByte => TextureChannelDataType::UnsignedByte,
-            TextureChannelType::HalfFloat => TextureChannelDataType::HalfFloat,
-            TextureChannelType::Float => TextureChannelDataType::Float,
-        };
-        self.routes.target(name, kind);
+        self.routes.target(name, to_channel_kind(channel_type));
+        Ok(())
+    }
+
+    fn target_scaled(
+        &mut self,
+        name: &str,
+        channel_type: TextureChannelType,
+        scale: PluginTargetScale,
+    ) -> PluginResult<()> {
+        self.routes.target_scaled(name, to_channel_kind(channel_type), to_target_scale(scale));
         Ok(())
     }
 

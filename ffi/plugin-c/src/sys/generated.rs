@@ -2269,6 +2269,29 @@ pub struct mln_plugin_router_registration {
     pub release_user_data: mln_user_data_release,
     pub route: mln_plugin_router_route_fn,
 }
+/// Texels per logical pixel (clamped to the map's pixel ratio).
+pub const MLN_PLUGIN_TARGET_SCALE_LOGICAL: mln_plugin_target_scale_kind = 0;
+/// Exact device pixel dimensions of the map framebuffer.
+pub const MLN_PLUGIN_TARGET_SCALE_DEVICE: mln_plugin_target_scale_kind = 1;
+/// How a shared render target's pixel dimensions scale with the map view.
+pub type mln_plugin_target_scale_kind = u32;
+/// Resolution scaling policy for a shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_target_scale {
+    pub kind: mln_plugin_target_scale_kind,
+    /// Texels per logical pixel when `kind` is LOGICAL; ignored for DEVICE.
+    pub factor: f32,
+}
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_shared_target_info {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: mln_plugin_texture_channel_type,
+}
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -4186,11 +4209,36 @@ unsafe extern "C" {
         index: usize,
         name: mln_buffer_view,
     ) -> *const ::core::ffi::c_void;
+    /** Reads the pixel dimensions of the attachment that `draws.main()` draws into
+ inside prepare(): the routed destination shared target's size if routed, or
+ the frame's device pixel dimensions otherwise.*/
+    pub fn mln_plugin_prepare_cx_destination_size(
+        cx: *const mln_plugin_prepare_cx,
+        out_width: *mut u32,
+        out_height: *mut u32,
+    ) -> mln_status;
+    /** Reads pixel dimensions and channel precision of the declared shared target
+ `name` inside prepare(), without recording a read dependency.
+
+ Returns MLN_STATUS_NOT_FOUND if no shared target with `name` exists.*/
+    pub fn mln_plugin_prepare_cx_shared_target_info(
+        cx: *const mln_plugin_prepare_cx,
+        name: mln_buffer_view,
+        out_info: *mut mln_plugin_shared_target_info,
+    ) -> mln_status;
     /// Declares a shared render target `name` with `channel_type` on `routes`.
     pub fn mln_plugin_routes_declare_target(
         routes: *mut mln_plugin_routes,
         name: mln_buffer_view,
         channel_type: mln_plugin_texture_channel_type,
+    ) -> mln_status;
+    /** Declares a shared render target `name` with `channel_type` and resolution
+ `scale` on `routes`.*/
+    pub fn mln_plugin_routes_declare_target_scaled(
+        routes: *mut mln_plugin_routes,
+        name: mln_buffer_view,
+        channel_type: mln_plugin_texture_channel_type,
+        scale: mln_plugin_target_scale,
     ) -> mln_status;
     /// Routes layer `layer_id` into shared render target `target_name`.
     pub fn mln_plugin_routes_route_layer(

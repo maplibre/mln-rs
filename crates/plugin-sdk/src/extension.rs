@@ -6,7 +6,7 @@ use std::any::Any;
 use crate::backend::{CompiledExprHandle, ExprCompileCxBackend, RoutesBackend, StyleViewBackend};
 use crate::error::Result;
 use crate::layer::LayerPlugin;
-use crate::types::{Color, TextureChannelType, Vec2};
+use crate::types::{Color, TargetScale, TextureChannelType, Vec2};
 
 /// Where a style extension member appears in style JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,9 +167,16 @@ impl<'a> Routes<'a> {
         Self { backend }
     }
 
-    /// Declares a shared render target `name` with the given channel precision.
+    /// Declares a shared render target `name` with the given channel precision
+    /// at full device resolution.
     pub fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()> {
         self.backend.target(name, channel_type)
+    }
+
+    /// Declares a shared render target `name` with the given channel precision
+    /// and resolution `scale`.
+    pub fn target_scaled(&mut self, name: &str, channel_type: TextureChannelType, scale: TargetScale) -> Result<()> {
+        self.backend.target_scaled(name, channel_type, scale)
     }
 
     /// Routes the draws of `layer_id` into the shared target `target_name`

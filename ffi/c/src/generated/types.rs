@@ -5864,6 +5864,29 @@ pub struct mln_plugin_router_registration {
     pub release_user_data: mln_user_data_release,
     pub route: mln_plugin_router_route_fn,
 }
+/// Texels per logical pixel (clamped to the map's pixel ratio).
+pub const MLN_PLUGIN_TARGET_SCALE_LOGICAL: mln_plugin_target_scale_kind = 0;
+/// Exact device pixel dimensions of the map framebuffer.
+pub const MLN_PLUGIN_TARGET_SCALE_DEVICE: mln_plugin_target_scale_kind = 1;
+/// How a shared render target's pixel dimensions scale with the map view.
+pub type mln_plugin_target_scale_kind = u32;
+/// Resolution scaling policy for a shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_target_scale {
+    pub kind: mln_plugin_target_scale_kind,
+    /// Texels per logical pixel when `kind` is LOGICAL; ignored for DEVICE.
+    pub factor: f32,
+}
+/// Pixel dimensions and channel precision of a declared shared render target.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_shared_target_info {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub channel_type: mln_plugin_texture_channel_type,
+}
 /// A 2D point in a coordinate reference system's planar coordinates.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

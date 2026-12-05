@@ -21,7 +21,8 @@ use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
     LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
-    ScreenPoint, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId, TileTransform, Vec2, ViewInfo,
+    ScreenPoint, SharedTargetInfo, StyleImageInfo, TargetScale, TextureChannelType, TextureFormat, TileChanges, TileId,
+    TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -121,6 +122,7 @@ pub trait StyleViewBackend {
 
 pub trait RoutesBackend {
     fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()>;
+    fn target_scaled(&mut self, name: &str, channel_type: TextureChannelType, scale: TargetScale) -> Result<()>;
     fn route(&mut self, layer_id: &str, target_name: &str) -> Result<()>;
 }
 
@@ -240,6 +242,7 @@ pub trait PrepareCxReadBackend: PaintResourcesBackend {
     fn tile_count(&self) -> usize;
     fn tile(&self, index: usize) -> Option<Tile<'_>>;
     fn picked_tiles(&self) -> Vec<TileId>;
+    fn destination_size(&self) -> (u32, u32);
     fn style_image_version(&self) -> u64;
     fn style_image_info(&self, name: &str) -> Option<StyleImageInfo>;
     fn style_image_pixels(&self, name: &str) -> Option<&[u8]>;
@@ -251,6 +254,7 @@ pub trait PrepareCxMutBackend {
     fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>);
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges;
     fn read_shared_target(&mut self, name: &str) -> Option<Texture>;
+    fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo>;
     fn request_repaint(&mut self);
     fn request_repaint_after_ns(&mut self, delay_ns: u64);
 }

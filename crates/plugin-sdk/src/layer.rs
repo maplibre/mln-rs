@@ -21,8 +21,8 @@ use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
     FeatureId, FeatureType, FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, LightInfo, MapMode,
     PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderPasses,
-    SamplerState, ScreenPoint, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat, TileChanges, TileId,
-    TileOrder, TileTransform, Vec2, ViewInfo,
+    SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat,
+    TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -1203,6 +1203,22 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
     #[must_use]
     pub fn read_shared_target(&mut self, name: &str) -> Option<Texture> {
         self.rw.read_shared_target(name)
+    }
+
+    /// Pixel dimensions `(width, height)` of the attachment that `draws.main()`
+    /// draws into: the routed destination shared target's size if routed, or
+    /// the frame's device pixel dimensions otherwise.
+    #[must_use]
+    pub fn destination_size(&self) -> (u32, u32) {
+        self.ro.destination_size()
+    }
+
+    /// Pixel dimensions and channel precision of the declared shared target
+    /// `name`, or `None` if no shared target with that name exists in the
+    /// frame. Does not record a read dependency on `name`.
+    #[must_use]
+    pub fn shared_target_info(&self, name: &str) -> Option<SharedTargetInfo> {
+        self.rw.shared_target_info(name)
     }
 
     /// Monotonic version that increments whenever a style image is added,
