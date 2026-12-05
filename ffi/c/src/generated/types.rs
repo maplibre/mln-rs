@@ -256,7 +256,6 @@ pub const MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR: mln_runtime_event_type = 24;
  for the regions and types that mln_runtime_set_offline_region_observed()
  selects.*/
 pub type mln_runtime_event_type = u32;
-pub const MLN_RUNTIME_EVENT_FLAG_NONE: mln_runtime_event_flag = 0;
 pub const MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE: mln_runtime_event_flag = 2;
 pub const MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_IS_CHANGING: mln_runtime_event_flag = 4;
 pub const MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE: mln_runtime_event_flag = 8;

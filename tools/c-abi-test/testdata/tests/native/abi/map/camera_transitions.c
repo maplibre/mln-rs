@@ -278,7 +278,7 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_options options = mln_test_map_options();
   options.fields |= MLN_MAP_OPTION_EVENT_MASK;
-  options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
+  options.event_mask = 0;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_background_style_json));
   mln_test_render_fixture fixture = {0};
@@ -390,7 +390,7 @@ static void a_transition_completes_whatever_the_event_mask_selects(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_options options = mln_test_map_options();
   options.fields |= MLN_MAP_OPTION_EVENT_MASK;
-  options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
+  options.event_mask = 0;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
 
   mln_test_transition_end probe;

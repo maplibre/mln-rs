@@ -49,10 +49,10 @@ static void options_without_an_event_mask_select_every_event(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_RUNTIME_EVENT_FLAG_ALL, mask);
 
   map_options.fields = MLN_MAP_OPTION_EVENT_MASK;
-  map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
+  map_options.event_mask = 0;
   mln_map none = mln_test_create_map_with_options(runtime, &map_options);
   MLN_TEST_OK(mln_test_map_get_event_mask(none, &mask));
-  TEST_ASSERT_EQUAL_UINT32(MLN_RUNTIME_EVENT_FLAG_NONE, mask);
+  TEST_ASSERT_EQUAL_UINT32(0, mask);
 
   mln_test_destroy_map(none);
   mln_test_destroy_map(every);

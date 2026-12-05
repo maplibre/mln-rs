@@ -892,8 +892,7 @@ MLN_API mln_status mln_runtime_get_offline_region_expiry(
  * offline region `region_id`.
  *
  * `events` holds bits of MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS and replaces
- * the region's previous selection. MLN_RUNTIME_EVENT_FLAG_NONE stops the
- * region's events.
+ * the region's previous selection. No events stops the region's events.
  *
  * Completes with:
  * - MLN_STATUS_NOT_FOUND when the cache file has no region `region_id`.

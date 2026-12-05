@@ -1094,10 +1094,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
   TEST_ASSERT_EQUAL_size_t(0, second->response_errors);
 
   // An empty selection stops the region's events.
-  observe_downloads(
-    &downloads, MLN_RUNTIME_EVENT_FLAG_NONE,
-    MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS
-  );
+  observe_downloads(&downloads, 0, MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS);
   run_downloads(&downloads);
   TEST_ASSERT_EQUAL_size_t(0, first->status_changes);
   TEST_ASSERT_EQUAL_size_t(0, first->response_errors);
@@ -1109,7 +1106,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
     &downloads,
     MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_STATUS_CHANGED |
       MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_RESPONSE_ERROR,
-    MLN_RUNTIME_EVENT_FLAG_NONE
+    0
   );
   run_downloads(&downloads);
   TEST_ASSERT_GREATER_THAN_size_t(0, first->status_changes);

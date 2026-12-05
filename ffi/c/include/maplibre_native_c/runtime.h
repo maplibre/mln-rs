@@ -147,7 +147,6 @@ typedef enum mln_runtime_event_type : uint32_t {
 
 /** An event type, as a bit in a set. */
 typedef enum MLN_BINDING("kind=bitmask") mln_runtime_event_flag : uint32_t {
-  MLN_RUNTIME_EVENT_FLAG_NONE = 0,
   MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_WILL_CHANGE = 1U
     << MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE,
   MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_IS_CHANGING = 1U

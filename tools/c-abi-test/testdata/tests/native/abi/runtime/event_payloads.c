@@ -1255,7 +1255,7 @@ static void a_failed_sprite_names_itself_to_a_failed_still_image(void) {
 // The still image's completion fences the check.
 static void a_map_created_with_an_empty_mask_queues_nothing(void) {
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_static_map(runtime, MLN_RUNTIME_EVENT_FLAG_NONE);
+  mln_map map = create_static_map(runtime, 0);
   MLN_TEST_AWAIT_OK(mln_map_set_style_json(
     map, mln_test_background_style_json, &completion.descriptor, NULL
   ));
