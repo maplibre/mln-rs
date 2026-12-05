@@ -434,7 +434,14 @@ impl Writer<'_, '_> {
     fn constant(&mut self, constant: &Constant) {
         self.imports.typing.insert("Final");
         let name = names::constant(&constant.id);
-        let _ = writeln!(self.body, "{}{name}: Final = {}", self.gap(), constant.value);
+        let value = constant.value.to_string();
+        // A stub spells no literal longer than ten characters (PYI054): the
+        // module holds the value.
+        if self.stub && value.len() > 10 {
+            let _ = writeln!(self.body, "{}{name}: Final[int]", self.gap());
+        } else {
+            let _ = writeln!(self.body, "{}{name}: Final = {value}", self.gap());
+        }
         docstring(&mut self.body, 0, &docs::lines(self.plan, &constant.doc, &[], &[], doc_width(0)));
         self.all.push(name);
     }
