@@ -201,6 +201,17 @@ fn prim(prim: Prim) -> &'static str {
     }
 }
 
+/// The Rust type of a `GVariant` that holds a primitive: a float as an
+/// `f64`, and an `i8` as an `i16`.
+fn variant_prim(prim: Prim) -> &'static str {
+    match prim {
+        Prim::F32 => "f64",
+        Prim::I8 => "i16",
+        Prim::Usize => "u64",
+        prim => self::prim(prim),
+    }
+}
+
 /// The C ABI's Rust type of a primitive.
 fn c_prim(p: Prim) -> &'static str {
     if p == Prim::Bool { "glib::ffi::gboolean" } else { prim(p) }
@@ -1226,9 +1237,38 @@ impl<'a> Emitter<'_, 'a> {
              {RT}::export_infallible(|| glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<{name}>()))\n}}\n",
             names::symbol(id)
         );
-        // Options only ever cross from a host.
+        if self.plan.encoded.contains(id.as_str()) {
+            let mut body = String::new();
+            for (slot, field) in fields.iter().enumerate() {
+                let ident = names::rust_ident(&field.name);
+                match &field.ty {
+                    TypeRef::Optional(inner) => {
+                        let value = self.property_out(inner, "value")?;
+                        let _ = writeln!(
+                            body,
+                            "    if let Some(value) = value.{ident} {{\n        store.put({slot}, {value});\n    }}"
+                        );
+                    }
+                    ty => {
+                        let value = self.property_out(ty, &format!("value.{ident}"))?;
+                        let _ = writeln!(body, "    store.put({slot}, {value});");
+                    }
+                }
+            }
+            let (value, store) = if fields.is_empty() { ("_value", "_store") } else { ("value", "store") };
+            let _ = writeln!(
+                out,
+                "/// The options object of `value`.\npub(crate) fn encode_{id}({value}: {api}) -> {name} {{\n    \
+                 let options = glib::Object::new::<{name}>();\n    let {store} = &options.imp().0;\n{body}    options\n}}\n"
+            );
+        }
+        // Options that only the library returns have no decoder.
+        let id_str = id.as_str();
+        if !self.plan.encoded.contains(id_str)
+            || self.plan.decoded.contains(id_str)
+            || self.plan.taken_options.contains(id_str)
         {
-            if self.plan.taken_options.contains(id.as_str()) {
+            if self.plan.taken_options.contains(id_str) {
                 let _ = writeln!(
                     out,
                     "/// The options that `options` holds, or their defaults for null.\n///\n/// # Safety\n///\n/// `options` is null or a live `GTypeInstance`.\npub(crate) unsafe fn decode_{id}(options: {RT}::object::Ptr<{name}>, name: {RT}::Name<'_>) -> Result<{api}, mln_style::error::Error> {{\n    \
@@ -1310,6 +1350,13 @@ impl<'a> Emitter<'_, 'a> {
                     "glib::ParamSpecVariant::builder(\"{name}\", glib::VariantTy::new(\"a{}\").unwrap_or(glib::VariantTy::ARRAY)).build()",
                     header::variant_code(*p)
                 ),
+                TypeRef::Ref(id) => match self.plan.tuple(id) {
+                    Some(fields) => format!(
+                        "glib::ParamSpecVariant::builder(\"{name}\", glib::VariantTy::new(\"{}\").unwrap_or(glib::VariantTy::ARRAY)).build()",
+                        header::tuple_list_code(fields)
+                    ),
+                    None => return Err("a list of other values".to_owned()),
+                },
                 _ => return Err("a list of other values".to_owned()),
             },
             TypeRef::Ref(id) => {
@@ -1388,11 +1435,25 @@ impl<'a> Emitter<'_, 'a> {
                     "{RT}::signal::wake({RT}::options::get::<Option<{RT}::signal::Signal>>(&value, {name})?.as_ref())"
                 ));
             }
+            TypeRef::List(item) if optional => {
+                let (items, decode) = self.variant_items(item)?;
+                return Ok(format!(
+                    "{RT}::options::optional_list::<{items}>(&value, {name})?{}",
+                    match decode {
+                        Some(decode) => format!(".map(|items| items.into_iter().map({decode}).collect())"),
+                        None => String::new(),
+                    }
+                ));
+            }
             TypeRef::List(item) => match &**item {
                 TypeRef::String => format!("{RT}::options::text_list(&value, {name})?"),
                 TypeRef::Prim(Prim::F32) => format!("{RT}::options::float_list(&value, {name})?"),
                 TypeRef::Prim(_) => format!("{RT}::options::list(&value, {name})?"),
-                _ => return Err("a list of other values".to_owned()),
+                item => {
+                    let (items, decode) = self.variant_items(item)?;
+                    let decode = decode.ok_or("a list of other values")?;
+                    format!("{RT}::options::list::<{items}>(&value, {name})?.into_iter().map({decode}).collect()")
+                }
             },
             TypeRef::Ref(id) => {
                 let wrapper = self.ty_name(id);
@@ -1442,6 +1503,90 @@ impl<'a> Emitter<'_, 'a> {
             _ => return Err("a value of another kind".to_owned()),
         };
         Ok(if optional { format!("Some({value})") } else { value })
+    }
+
+    /// The Rust type that a `GVariant` array's items of `item` hold, and
+    /// the function from one to the surface's item, or none when they are
+    /// the same.
+    fn variant_items(&self, item: &TypeRef) -> Result<(String, Option<String>), String> {
+        match self.unwrapped(item) {
+            TypeRef::Prim(Prim::F32) => Ok(("f64".to_owned(), Some("|item| item as f32".to_owned()))),
+            TypeRef::Prim(p) => Ok((variant_prim(*p).to_owned(), None)),
+            TypeRef::Ref(id) => {
+                let fields = self.plan.tuple(id).ok_or("a list of other values")?;
+                let mut types = Vec::new();
+                let mut values = Vec::new();
+                for (at, field) in fields.iter().enumerate() {
+                    let TypeRef::Prim(p) = field.ty else { return Err("a list of other values".to_owned()) };
+                    types.push(variant_prim(p));
+                    let cast = if p == Prim::F32 { " as f32" } else { "" };
+                    values.push(format!("{}: item.{at}{cast}", names::rust_ident(&field.name)));
+                }
+                // A tuple of one is `(T,)`.
+                let comma = if types.len() == 1 { "," } else { "" };
+                Ok((
+                    format!("({}{comma})", types.join(", ")),
+                    Some(format!("|item| {} {{ {} }}", self.api(id), values.join(", "))),
+                ))
+            }
+            _ => Err("a list of other values".to_owned()),
+        }
+    }
+
+    /// The `glib::Value` of an options property for the surface's `value`
+    /// of `ty`, a field's value that the library returns.
+    fn property_out(&self, ty: &TypeRef, value: &str) -> Result<String, String> {
+        if let Some((_, inner)) = self.plan.newtype(ty) {
+            return self.property_out(inner, &format!("{value}.0"));
+        }
+        Ok(match ty {
+            TypeRef::Prim(Prim::U16) => format!("u32::from({value}).to_value()"),
+            TypeRef::Prim(Prim::I16) => format!("i32::from({value}).to_value()"),
+            TypeRef::Prim(Prim::Usize) => format!("({value} as u64).to_value()"),
+            TypeRef::Prim(_) | TypeRef::String => format!("{value}.to_value()"),
+            TypeRef::NativeId(_) => format!("{value}.get().to_value()"),
+            TypeRef::NativePointer => format!("{value}.as_ptr().to_value()"),
+            TypeRef::Json => format!("{RT}::value::json_field(&{value}).to_value()"),
+            TypeRef::Bytes => format!("glib::Bytes::from_owned({value}).to_value()"),
+            TypeRef::List(item) => match self.unwrapped(item) {
+                TypeRef::String => format!("glib::StrV::from({value}).to_value()"),
+                TypeRef::Prim(Prim::F32) => {
+                    format!("{value}.into_iter().map(f64::from).collect::<Vec<_>>().to_variant().to_value()")
+                }
+                TypeRef::Prim(_) => format!("{value}.to_variant().to_value()"),
+                TypeRef::Ref(id) => {
+                    let fields = self.plan.tuple(id).ok_or("a list of other values")?;
+                    let items: Vec<String> = fields
+                        .iter()
+                        .map(|field| {
+                            let access = format!("item.{}", names::rust_ident(&field.name));
+                            if field.ty == TypeRef::Prim(Prim::F32) { format!("f64::from({access})") } else { access }
+                        })
+                        .collect();
+                    let comma = if items.len() == 1 { "," } else { "" };
+                    format!(
+                        "{value}.into_iter().map(|item| ({}{comma})).collect::<Vec<_>>().to_variant().to_value()",
+                        items.join(", ")
+                    )
+                }
+                _ => return Err("a list of other values".to_owned()),
+            },
+            TypeRef::Ref(id) => match self.shape(id)? {
+                Shape::Class => format!("{}({value}).to_value()", self.path(id, &format!("wrap_{id}"))),
+                Shape::Options | Shape::Plain | Shape::Record | Shape::Union => {
+                    format!("{}({value}).to_value()", self.path(id, &format!("encode_{id}")))
+                }
+                Shape::Enum => format!(
+                    "{RT}::options::enum_out(<{} as glib::prelude::StaticType>::static_type(), {RT}::value::enumeration_out({value}))",
+                    self.ty_name(id)
+                ),
+                Shape::Flags => format!(
+                    "{RT}::options::flags_out(<{} as glib::prelude::StaticType>::static_type(), {value}.bits())",
+                    self.ty_name(id)
+                ),
+            },
+            _ => return Err("an options property of another kind from the library".to_owned()),
+        })
     }
 
     // ---- Streams ----
@@ -2009,7 +2154,13 @@ impl<'a> Emitter<'_, 'a> {
                     format!("*mut {}", self.ty_name(id)),
                     format!("Box::into_raw(Box::new({}({v})))", self.path(id, &format!("encode_{id}"))),
                 ),
-                Shape::Options => return Err("options as a result".to_owned()),
+                Shape::Options => (
+                    format!("{RT}::object::Ptr<{}>", self.ty_name(id)),
+                    format!(
+                        "glib::translate::IntoGlibPtr::into_glib_ptr({}({v}))",
+                        self.path(id, &format!("encode_{id}"))
+                    ),
+                ),
             },
             _ => return Err("a result of another kind".to_owned()),
         };

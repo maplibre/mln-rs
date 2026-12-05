@@ -2,9 +2,10 @@
 //! adapter both follow, over the lowering that every direct Rust adapter
 //! shares ([`crate::emit::adapter`]).
 //!
-//! - An object is a final `GObject` class, and options, inside a call's
-//!   parameters or another value, a final class of one property for each
-//!   field that a host gives.
+//! - An object is a final `GObject` class, and options a final class of one
+//!   property for each field that a host gives, whether a call takes them
+//!   or returns them. A property's list of records of numbers is a
+//!   `GVariant` array of tuples.
 //! - A record of plain values that never grows, such as a point, is a boxed
 //!   struct with public fields; any other record is an opaque boxed type
 //!   with a constructor of its fields and a getter for each.
@@ -29,7 +30,7 @@
 use std::collections::BTreeSet;
 
 use mln_ffi_model::index::Index;
-use mln_ffi_model::schema::{Execution, Function, Prim, Repr, Role, TypeDef, TypeKind, TypeRef};
+use mln_ffi_model::schema::{Execution, Field, Function, Prim, Repr, Role, TypeDef, TypeKind, TypeRef};
 
 use super::names;
 use crate::emit::adapter::{self, Lowered, Projected};
@@ -265,8 +266,14 @@ impl<'a> Plan<'a> {
             }
             match &def.kind {
                 TypeKind::Record { fields, .. } => stack.extend(fields.iter().map(|field| &field.ty)),
-                TypeKind::Options { fields, .. } => stack
-                    .extend(fields.iter().filter(|field| self.has_property(def, &field.name)).map(|field| &field.ty)),
+                // A property's list of records crosses as `GVariant` tuples,
+                // not as the records' boxed type.
+                TypeKind::Options { fields, .. } => stack.extend(
+                    fields
+                        .iter()
+                        .filter(|field| self.has_property(def, &field.name) && !self.tuple_list(&field.ty))
+                        .map(|field| &field.ty),
+                ),
                 TypeKind::Union { variants, .. } => stack.extend(
                     variants
                         .iter()
@@ -355,6 +362,27 @@ impl<'a> Plan<'a> {
         }))
     }
 
+    /// The fields of the record `id` when a `GVariant` tuple holds its
+    /// values, as an options property's list of them does: a record whose
+    /// fields are all numbers or booleans that a `GVariant` holds whole.
+    pub(crate) fn tuple(&self, id: &str) -> Option<&'a [Field]> {
+        let TypeKind::Record { fields, .. } = &self.index.ty(id).ok()?.kind else { return None };
+        fields
+            .iter()
+            .all(|field| matches!(field.ty, TypeRef::Prim(prim) if !matches!(prim, Prim::I8 | Prim::Usize)))
+            .then_some(fields.as_slice())
+    }
+
+    /// Whether `ty`, or the list that it may hold, is a list of records that
+    /// [`Plan::tuple`] holds.
+    fn tuple_list(&self, ty: &TypeRef) -> bool {
+        let ty = match ty {
+            TypeRef::Optional(inner) => &**inner,
+            ty => ty,
+        };
+        matches!(ty, TypeRef::List(item) if matches!(&**item, TypeRef::Ref(id) if self.tuple(id).is_some()))
+    }
+
     /// Whether a value of `ty` is a plain value that a boxed struct holds
     /// as a public field: a number, an enum, flags, or a plain record.
     fn plain(&self, ty: &TypeRef) -> bool {
@@ -388,7 +416,10 @@ impl<'a> Plan<'a> {
                 let item = self.newtype(item).map_or(&**item, |(_, inner)| inner);
                 match item {
                     TypeRef::Prim(_) | TypeRef::String => Ok(()),
-                    _ if position == Position::Property => unsupported("a list of values other than numbers and text"),
+                    TypeRef::Ref(id) if position == Position::Property && self.tuple(id).is_some() => Ok(()),
+                    _ if position == Position::Property => {
+                        unsupported("a list of values other than numbers, text and records of numbers")
+                    }
                     TypeRef::ErrorKind | TypeRef::NativePointer | TypeRef::NativeId(_) => Ok(()),
                     TypeRef::Ref(id) => match &self.index.ty(id)?.kind {
                         TypeKind::Object { .. } | TypeKind::Enum { .. } | TypeKind::Flags { repr: Repr::U32, .. } => {
@@ -403,6 +434,9 @@ impl<'a> Plan<'a> {
             TypeRef::Optional(inner) => {
                 let inner = self.newtype(inner).map_or(&**inner, |(_, inner)| inner);
                 match inner {
+                    TypeRef::List(item) if position == Position::Property && **item != TypeRef::String => {
+                        self.check(inner, position)
+                    }
                     TypeRef::List(_) => unsupported("an optional list"),
                     TypeRef::Optional(_) | TypeRef::Bytes => unsupported("an optional value of this kind"),
                     TypeRef::Ref(id)
@@ -417,7 +451,6 @@ impl<'a> Plan<'a> {
             TypeRef::Ref(id) => {
                 let def = self.index.ty(id)?;
                 match &def.kind {
-                    TypeKind::Options { .. } if position == Position::Result => unsupported("options as a result"),
                     TypeKind::Object { .. }
                     | TypeKind::Enum { .. }
                     | TypeKind::Flags { repr: Repr::U32, .. }

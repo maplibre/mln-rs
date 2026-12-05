@@ -685,6 +685,22 @@ G_DECLARE_FINAL_TYPE(
  * Whether [property@MapLibre.PaddingOptions:edges] is set: unset, it holds its
  * default.
  */
+/**
+ * MapLibrePaddingOptions:zooms:
+ *
+ * The zooms at which the padding applies, of which the map keeps the first as
+ * its zoom.
+ *
+ * Setting it sets [property@MapLibre.PaddingOptions:zooms-set].
+ *
+ * A `GVariant` of the type `ad`.
+ */
+/**
+ * MapLibrePaddingOptions:zooms-set:
+ *
+ * Whether [property@MapLibre.PaddingOptions:zooms] is set: unset, it holds its
+ * default.
+ */
 
 /**
  * MapLibreFrame:
@@ -2764,6 +2780,54 @@ MapLibreSourceState* maplibre_map_get_source_state(
 MapLibreSurface* maplibre_map_get_surface(MapLibreMap* self, GError** error);
 
 /**
+ * maplibre_map_get_camera:
+ * @self: a map
+ * @error: return location for a #GError, or %NULL
+ *
+ * Reads how the camera was last moved, as [method@MapLibre.Map.jump_to] takes
+ * it.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_map_get_camera(
+  MapLibreMap* self, GError** error
+);
+
+/**
+ * maplibre_map_read_camera_async:
+ * @self: a map
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Reads how the camera was last moved, as [method@MapLibre.Map.get_camera]
+ * does, once the map has applied its earlier commands.
+ *
+ * Call maplibre_map_read_camera_finish() from @callback for the result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_map_read_camera_async(
+  MapLibreMap* self, GCancellable* cancellable, GAsyncReadyCallback callback,
+  gpointer user_data
+);
+
+/**
+ * maplibre_map_read_camera_finish:
+ * @self: a map
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_map_read_camera_async().
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_map_read_camera_finish(
+  MapLibreMap* self, GAsyncResult* result, GError** error
+);
+
+/**
  * maplibre_map_get_status:
  * @self: a map
  * @error: return location for a #GError, or %NULL
@@ -2904,16 +2968,10 @@ G_END_DECLS
  *   bits, which a GFlags can't hold yet
  * - native_window: its field `canvas` is a web host's object, which the
  *   GObject emitter generates no form for yet
- * - padding_options.zooms: its property is an optional list, which the GObject
- *   emitter generates no form for yet
  * - map.set_center: its parameter `overlays` is the flags `debug_overlays`,
  *   which the GObject emitter generates no form for yet
  * - map.get_debug: its result is the flags `debug_overlays`, which the GObject
  *   emitter generates no form for yet
- * - map.get_camera: its result is options as a result, which the GObject
- *   emitter generates no form for yet
- * - map.read_camera: its completion's value is options as a result, which the
- *   GObject emitter generates no form for yet
  * - map.set_window: its parameter `window` is `native_window`, whose field
  *   `canvas` is a web host's object, which the GObject emitter generates no
  *   form for yet

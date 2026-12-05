@@ -65,6 +65,13 @@ impl Store {
         }
     }
 
+    /// Sets the field in `slot` to `value`, as the library returned it.
+    pub(crate) fn put(&self, slot: usize, value: glib::Value) {
+        if let Some(stored) = self.0.lock().get_mut(slot) {
+            *stored = Some(value);
+        }
+    }
+
     /// The value of the field in `slot`, or none for its default.
     pub(crate) fn value(&self, slot: usize) -> Option<glib::Value> {
         self.0.lock().get(slot).cloned().flatten()
@@ -111,11 +118,15 @@ pub(crate) fn optional_json(value: &glib::Value, name: Name<'_>) -> Result<Optio
     get::<Option<glib::Variant>>(value, name)?.map(|variant| super::value::variant_json(&variant, name)).transpose()
 }
 
-/// The numbers of an array `GVariant` property: none for `NULL`.
-#[expect(dead_code, reason = "the surface's options hold no list of numbers yet")]
+/// The items of an array `GVariant` property: none for `NULL`.
 pub(crate) fn list<T: FromVariant>(value: &glib::Value, name: Name<'_>) -> Result<Vec<T>, Error> {
-    let Some(variant) = get::<Option<glib::Variant>>(value, name)? else { return Ok(Vec::new()) };
-    variant.get::<Vec<T>>().ok_or_else(|| {
+    Ok(optional_list(value, name)?.unwrap_or_default())
+}
+
+/// The items of an array `GVariant` property, or none for `NULL`.
+pub(crate) fn optional_list<T: FromVariant>(value: &glib::Value, name: Name<'_>) -> Result<Option<Vec<T>>, Error> {
+    let Some(variant) = get::<Option<glib::Variant>>(value, name)? else { return Ok(None) };
+    variant.get::<Vec<T>>().map(Some).ok_or_else(|| {
         Error::invalid_argument(format!("{name} must be an array of the type {}", Vec::<T>::static_variant_type()))
     })
 }
@@ -176,6 +187,18 @@ pub(crate) fn enum_value(value: &glib::Value, name: Name<'_>) -> Result<i32, Err
     glib::EnumValue::from_value(value)
         .map(|(_, value)| value.value())
         .ok_or_else(|| Error::invalid_argument(format!("{name} holds a value of the wrong type")))
+}
+
+/// The value of the enum type `ty` whose integer is `value`.
+#[expect(dead_code, reason = "the surface returns no options that hold an enum yet")]
+pub(crate) fn enum_out(ty: glib::Type, value: i32) -> glib::Value {
+    glib::EnumClass::with_type(ty).and_then(|class| class.to_value(value)).unwrap_or_else(|| glib::Value::from_type(ty))
+}
+
+/// The value of the flags type `ty` whose bits are `bits`.
+#[expect(dead_code, reason = "the surface returns no options that hold flags yet")]
+pub(crate) fn flags_out(ty: glib::Type, bits: u32) -> glib::Value {
+    glib::FlagsClass::with_type(ty).and_then(|class| class.to_value(bits)).unwrap_or_else(|| glib::Value::from_type(ty))
 }
 
 /// The bits of a flags property's value.

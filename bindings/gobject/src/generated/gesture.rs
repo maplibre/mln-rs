@@ -475,7 +475,7 @@ mod gesture_axis_options_imp {
 
     impl Default for GestureAxisOptions {
         fn default() -> Self {
-            Self(crate::runtime::options::Store::new(5))
+            Self(crate::runtime::options::Store::new(6))
         }
     }
 
@@ -491,6 +491,8 @@ mod gesture_axis_options_imp {
         crate::runtime::options::Property::IsSet(3),
         crate::runtime::options::Property::Value(4),
         crate::runtime::options::Property::IsSet(4),
+        crate::runtime::options::Property::Value(5),
+        crate::runtime::options::Property::IsSet(5),
     ];
 
     #[glib::object_subclass]
@@ -518,6 +520,12 @@ mod gesture_axis_options_imp {
                     glib::ParamSpecBoolean::builder("snaps-set").build(),
                     glib::ParamSpecObject::builder::<super::MomentumSnap>("snap").build(),
                     glib::ParamSpecBoolean::builder("snap-set").build(),
+                    glib::ParamSpecVariant::builder(
+                        "notches",
+                        glib::VariantTy::new("a(ddu)").unwrap_or(glib::VariantTy::ARRAY),
+                    )
+                    .build(),
+                    glib::ParamSpecBoolean::builder("notches-set").build(),
                 ]
             });
             &SPECS
@@ -581,6 +589,15 @@ pub(crate) fn decode_gesture_axis_options_object(
         decoded.snap = crate::runtime::options::get::<Option<MomentumSnap>>(&value, name.field("snap"))?
             .map(|object| decode_momentum_snap_object(&object, name.field("snap")))
             .transpose()?;
+    }
+    if let Some(value) = store.value(5) {
+        decoded.notches = crate::runtime::options::optional_list::<(f64, f64, u32)>(&value, name.field("notches"))?
+            .map(|items| {
+                items
+                    .into_iter()
+                    .map(|item| api::gesture::GestureNotch { spacing: item.0, offset: item.1, kind: item.2 })
+                    .collect()
+            });
     }
     Ok(decoded)
 }

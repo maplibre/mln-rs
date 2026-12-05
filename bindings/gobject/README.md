@@ -26,8 +26,8 @@ the binding model (`emit/gobject`), over the handwritten runtime in
 
 - An object is a final `GObject` class, one instance per object. Options are a
   class whose properties are the options' fields, which a constructor or method
-  takes as a nullable argument; a field that is optional by its bit has a
-  `<name>-set` property, as `GtkTextTag`'s do.
+  takes as a nullable argument, or returns; a field that is optional by its bit
+  has a `<name>-set` property, as `GtkTextTag`'s do.
 - A record of plain values that never grows is a boxed struct with public
   fields; any other record is an opaque boxed type with a getter of each field,
   and a constructor where a host passes one in. A union is an opaque boxed type
@@ -35,7 +35,9 @@ the binding model (`emit/gobject`), over the handwritten runtime in
   variant's payload.
 - Enums are `GEnum`s and flags `GFlags`. JSON is a `GVariant` (`a{sv}`, `av`,
   `x`, `t`, `d`, `s`, `b`, and an empty maybe for `null`), bytes `GBytes`, and
-  lists arrays with their length.
+  lists arrays with their length. A property can't hold a C array, so an options
+  property's list is a `GVariant` array: `ad` of numbers, or `a(ddu)` of tuples
+  for records of numbers such as `MapLibreGestureNotch`.
 - Errors are `GError`s of the domain `MAPLIBRE_ERROR`, whose codes,
   `MapLibreError`, are the library's error kinds and the binding's own. Every
   function of an object takes a `GError` location.

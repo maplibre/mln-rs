@@ -123,6 +123,19 @@ pub(crate) extern "C" fn maplibre_edges_new() -> crate::runtime::object::Ptr<Edg
     crate::runtime::export_infallible(|| glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<Edges>()))
 }
 
+/// The options object of `value`.
+pub(crate) fn encode_edges(value: api::values::Edges) -> Edges {
+    let options = glib::Object::new::<Edges>();
+    let store = &options.imp().0;
+    if let Some(value) = value.top {
+        store.put(0, value.to_value());
+    }
+    if let Some(value) = value.bottom {
+        store.put(1, value.to_value());
+    }
+    options
+}
+
 /// The options that `options` holds.
 pub(crate) fn decode_edges_object(
     options: &Edges,
@@ -219,6 +232,20 @@ pub(crate) extern "C" fn maplibre_camera_options_new() -> crate::runtime::object
     })
 }
 
+/// The options object of `value`.
+pub(crate) fn encode_camera_options(value: api::values::CameraOptions) -> CameraOptions {
+    let options = glib::Object::new::<CameraOptions>();
+    let store = &options.imp().0;
+    if let Some(value) = value.center {
+        store.put(0, encode_lat_lng(value).to_value());
+    }
+    store.put(1, encode_edges(value.padding).to_value());
+    if let Some(value) = value.surface {
+        store.put(2, encode_surface(value).to_value());
+    }
+    options
+}
+
 /// The options that `options` holds, or their defaults for null.
 ///
 /// # Safety
@@ -276,13 +303,17 @@ mod padding_options_imp {
 
     impl Default for PaddingOptions {
         fn default() -> Self {
-            Self(crate::runtime::options::Store::new(1))
+            Self(crate::runtime::options::Store::new(2))
         }
     }
 
     /// What each property stands for, by its id less one.
-    const PROPERTIES: &[crate::runtime::options::Property] =
-        &[crate::runtime::options::Property::Value(0), crate::runtime::options::Property::IsSet(0)];
+    const PROPERTIES: &[crate::runtime::options::Property] = &[
+        crate::runtime::options::Property::Value(0),
+        crate::runtime::options::Property::IsSet(0),
+        crate::runtime::options::Property::Value(1),
+        crate::runtime::options::Property::IsSet(1),
+    ];
 
     #[glib::object_subclass]
     impl ObjectSubclass for PaddingOptions {
@@ -297,6 +328,12 @@ mod padding_options_imp {
                 vec![
                     glib::ParamSpecObject::builder::<super::Edges>("edges").build(),
                     glib::ParamSpecBoolean::builder("edges-set").build(),
+                    glib::ParamSpecVariant::builder(
+                        "zooms",
+                        glib::VariantTy::new("ad").unwrap_or(glib::VariantTy::ARRAY),
+                    )
+                    .build(),
+                    glib::ParamSpecBoolean::builder("zooms-set").build(),
                 ]
             });
             &SPECS
@@ -361,6 +398,9 @@ pub(crate) fn decode_padding_options_object(
         decoded.edges = crate::runtime::options::get::<Option<Edges>>(&value, name.field("edges"))?
             .map(|object| decode_edges_object(&object, name.field("edges")))
             .transpose()?;
+    }
+    if let Some(value) = store.value(1) {
+        decoded.zooms = crate::runtime::options::optional_list::<f64>(&value, name.field("zooms"))?;
     }
     Ok(decoded)
 }
@@ -952,6 +992,69 @@ pub(crate) unsafe extern "C" fn maplibre_map_get_surface(
             let object = this.imp().0.get()?;
             let result = object.get_surface();
             Box::into_raw(Box::new(encode_surface(result)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_get_camera(
+    this: crate::runtime::object::Ptr<Map>,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            let result = object.get_camera();
+            glib::translate::IntoGlibPtr::into_glib_ptr(encode_camera_options(result))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_read_camera_async(
+    this: crate::runtime::object::Ptr<Map>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe { crate::runtime::object::borrow::<Map>(this, crate::runtime::Name::Arg("self")) };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.read_camera()
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_map_read_camera_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_read_camera_finish(
+    this: crate::runtime::object::Ptr<Map>,
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::values::CameraOptions>(
+                    this.cast(),
+                    result,
+                    maplibre_map_read_camera_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(encode_camera_options(value))
         })
     };
     unsafe { crate::runtime::export(error, call) }

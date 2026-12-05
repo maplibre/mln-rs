@@ -913,8 +913,19 @@ fn properties(plan: &Plan<'_>, out: &mut String, ty: &Type<'_>) -> Result<(), St
         match value {
             TypeRef::List(item) => {
                 let item = plan.newtype(item).map_or(&**item, |(_, inner)| inner);
-                if let TypeRef::Prim(prim) = item {
-                    body.push(format!("A `GVariant` of the type `a{}`.", variant_code(*prim)));
+                match item {
+                    TypeRef::Prim(prim) => body.push(format!("A `GVariant` of the type `a{}`.", variant_code(*prim))),
+                    TypeRef::Ref(id) => {
+                        if let (Some(fields), Some(link)) = (plan.tuple(id), docs::type_link(plan, id)) {
+                            let names: Vec<String> = fields.iter().map(|field| format!("`{}`", field.name)).collect();
+                            body.push(format!(
+                                "A `GVariant` of the type `{}`: of each {link}, its {}.",
+                                tuple_list_code(fields),
+                                crate::emit::text::join_and(&names)
+                            ));
+                        }
+                    }
+                    _ => {}
                 }
             }
             TypeRef::Wake => body.push(format!(
@@ -955,6 +966,19 @@ pub(crate) fn variant_code(prim: Prim) -> &'static str {
         Prim::I64 => "x",
         Prim::F32 | Prim::F64 => "d",
     }
+}
+
+/// The `GVariant` type of a list of the record of `fields`, each a tuple
+/// of its fields' values.
+pub(crate) fn tuple_list_code(fields: &[Field]) -> String {
+    let codes: String = fields
+        .iter()
+        .map(|field| match field.ty {
+            TypeRef::Prim(prim) => variant_code(prim),
+            _ => "v",
+        })
+        .collect();
+    format!("a({codes})")
 }
 
 /// `noun` with its indefinite article.

@@ -1671,6 +1671,178 @@ pub(crate) unsafe extern "C" fn maplibre_map_get_camera_finish(
 }
 
 #[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_lat_lng_bounds_async(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    bounds: *const crate::generated::map::LatLngBounds,
+    fit_options: crate::runtime::object::Ptr<CameraFitOptions>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe {
+        crate::runtime::object::borrow::<crate::generated::map::Map>(this, crate::runtime::Name::Arg("self"))
+    };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let bounds = crate::generated::map::decode_lat_lng_bounds(
+            unsafe { crate::runtime::value::boxed(bounds, crate::runtime::Name::Arg("bounds")) }?,
+            crate::runtime::Name::Arg("bounds"),
+        )?;
+        let fit_options = unsafe { decode_camera_fit_options(fit_options, crate::runtime::Name::Arg("fit_options")) }?;
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.camera_for_lat_lng_bounds(bounds, fit_options)
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_map_camera_for_lat_lng_bounds_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_lat_lng_bounds_finish(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<crate::generated::map::CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::map::CameraOptions>(
+                    this.cast(),
+                    result,
+                    maplibre_map_camera_for_lat_lng_bounds_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(crate::generated::map::encode_camera_options(value))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_lat_lngs_async(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    coordinates: *const crate::generated::map::LatLng,
+    n_coordinates: usize,
+    fit_options: crate::runtime::object::Ptr<CameraFitOptions>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe {
+        crate::runtime::object::borrow::<crate::generated::map::Map>(this, crate::runtime::Name::Arg("self"))
+    };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let coordinates = {
+            let value = unsafe {
+                crate::runtime::value::list(coordinates, n_coordinates, crate::runtime::Name::Arg("coordinates"))
+            }?;
+            crate::runtime::value::decode_list(
+                &value,
+                crate::runtime::Name::Arg("coordinates"),
+                crate::generated::map::decode_lat_lng,
+            )?
+        };
+        let fit_options = unsafe { decode_camera_fit_options(fit_options, crate::runtime::Name::Arg("fit_options")) }?;
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.camera_for_lat_lngs(&coordinates, fit_options)
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_map_camera_for_lat_lngs_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_lat_lngs_finish(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<crate::generated::map::CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::map::CameraOptions>(
+                    this.cast(),
+                    result,
+                    maplibre_map_camera_for_lat_lngs_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(crate::generated::map::encode_camera_options(value))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_geometry_async(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    geometry: *mut glib::ffi::GVariant,
+    fit_options: crate::runtime::object::Ptr<CameraFitOptions>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe {
+        crate::runtime::object::borrow::<crate::generated::map::Map>(this, crate::runtime::Name::Arg("self"))
+    };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let geometry = unsafe { crate::runtime::value::json(geometry, crate::runtime::Name::Arg("geometry")) }?;
+        let fit_options = unsafe { decode_camera_fit_options(fit_options, crate::runtime::Name::Arg("fit_options")) }?;
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.camera_for_geometry(geometry, fit_options)
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_map_camera_for_geometry_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_camera_for_geometry_finish(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<crate::generated::map::CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::map::CameraOptions>(
+                    this.cast(),
+                    result,
+                    maplibre_map_camera_for_geometry_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(crate::generated::map::encode_camera_options(value))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_map_fit_camera_to_lat_lng_bounds_async(
     this: crate::runtime::object::Ptr<crate::generated::map::Map>,
     bounds: *const crate::generated::map::LatLngBounds,
@@ -2063,6 +2235,29 @@ pub(crate) unsafe extern "C" fn maplibre_map_set_projection_mode_finish(
                 )
             }?;
             Box::into_raw(Box::new(crate::generated::map::encode_map_update(value)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_camera_for_tile(
+    tile: *const crate::generated::style::CanonicalTileId,
+    logical_size: *const crate::generated::map::LogicalSize,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<crate::generated::map::CameraOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let tile = crate::generated::style::decode_canonical_tile_id(
+                unsafe { crate::runtime::value::boxed(tile, crate::runtime::Name::Arg("tile")) }?,
+                crate::runtime::Name::Arg("tile"),
+            )?;
+            let logical_size = crate::generated::map::decode_logical_size(
+                unsafe { crate::runtime::value::boxed(logical_size, crate::runtime::Name::Arg("logical_size")) }?,
+                crate::runtime::Name::Arg("logical_size"),
+            )?;
+            let result = api::camera::for_tile(tile, logical_size)?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(crate::generated::map::encode_camera_options(result))
         })
     };
     unsafe { crate::runtime::export(error, call) }

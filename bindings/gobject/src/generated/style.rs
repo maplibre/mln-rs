@@ -1078,16 +1078,14 @@ mod style_image_options_imp {
 
     impl Default for StyleImageOptions {
         fn default() -> Self {
-            Self(crate::runtime::options::Store::new(6))
+            Self(crate::runtime::options::Store::new(8))
         }
     }
 
     /// What each property stands for, by its id less one.
     const PROPERTIES: &[crate::runtime::options::Property] = &[
         crate::runtime::options::Property::Value(0),
-        crate::runtime::options::Property::IsSet(0),
         crate::runtime::options::Property::Value(1),
-        crate::runtime::options::Property::IsSet(1),
         crate::runtime::options::Property::Value(2),
         crate::runtime::options::Property::IsSet(2),
         crate::runtime::options::Property::Value(3),
@@ -1096,6 +1094,10 @@ mod style_image_options_imp {
         crate::runtime::options::Property::IsSet(4),
         crate::runtime::options::Property::Value(5),
         crate::runtime::options::Property::IsSet(5),
+        crate::runtime::options::Property::Value(6),
+        crate::runtime::options::Property::IsSet(6),
+        crate::runtime::options::Property::Value(7),
+        crate::runtime::options::Property::IsSet(7),
     ];
 
     #[glib::object_subclass]
@@ -1109,6 +1111,16 @@ mod style_image_options_imp {
             static SPECS: std::sync::LazyLock<Vec<glib::ParamSpec>> = std::sync::LazyLock::new(|| {
                 let defaults = api::style::StyleImageOptions::default();
                 vec![
+                    glib::ParamSpecVariant::builder(
+                        "stretch-x",
+                        glib::VariantTy::new("a(dd)").unwrap_or(glib::VariantTy::ARRAY),
+                    )
+                    .build(),
+                    glib::ParamSpecVariant::builder(
+                        "stretch-y",
+                        glib::VariantTy::new("a(dd)").unwrap_or(glib::VariantTy::ARRAY),
+                    )
+                    .build(),
                     glib::ParamSpecBoxed::builder::<super::ImageContent>("content").build(),
                     glib::ParamSpecBoolean::builder("content-set").build(),
                     crate::runtime::options::enum_spec(
@@ -1194,29 +1206,41 @@ pub(crate) fn decode_style_image_options_object(
     let mut decoded = api::style::StyleImageOptions::default();
     let store = &options.imp().0;
     if let Some(value) = store.value(0) {
+        decoded.stretch_x = crate::runtime::options::list::<(f64, f64)>(&value, name.field("stretch_x"))?
+            .into_iter()
+            .map(|item| api::style::ImageStretch { from: item.0 as f32, to: item.1 as f32 })
+            .collect();
+    }
+    if let Some(value) = store.value(1) {
+        decoded.stretch_y = crate::runtime::options::list::<(f64, f64)>(&value, name.field("stretch_y"))?
+            .into_iter()
+            .map(|item| api::style::ImageStretch { from: item.0 as f32, to: item.1 as f32 })
+            .collect();
+    }
+    if let Some(value) = store.value(2) {
         decoded.content = crate::runtime::options::get::<Option<ImageContent>>(&value, name.field("content"))?
             .map(|value| decode_image_content(&value, name.field("content")))
             .transpose()?;
     }
-    if let Some(value) = store.value(1) {
+    if let Some(value) = store.value(3) {
         decoded.text_fit_width = Some(crate::runtime::value::enumeration::<api::style::StyleImageTextFit>(
             crate::runtime::options::enum_value(&value, name.field("text_fit_width"))?,
             name.field("text_fit_width"),
         )?);
     }
-    if let Some(value) = store.value(2) {
+    if let Some(value) = store.value(4) {
         decoded.text_fit_height = Some(crate::runtime::value::enumeration::<api::style::StyleImageTextFit>(
             crate::runtime::options::enum_value(&value, name.field("text_fit_height"))?,
             name.field("text_fit_height"),
         )?);
     }
-    if let Some(value) = store.value(3) {
+    if let Some(value) = store.value(5) {
         decoded.pixel_ratio = Some(crate::runtime::options::get::<f32>(&value, name.field("pixel_ratio"))?);
     }
-    if let Some(value) = store.value(4) {
+    if let Some(value) = store.value(6) {
         decoded.sdf = Some(crate::runtime::options::get::<bool>(&value, name.field("sdf"))?);
     }
-    if let Some(value) = store.value(5) {
+    if let Some(value) = store.value(7) {
         decoded.keep_unused = Some(crate::runtime::options::get::<bool>(&value, name.field("keep_unused"))?);
     }
     Ok(decoded)
@@ -1488,6 +1512,25 @@ pub(crate) extern "C" fn maplibre_style_transition_options_new() -> crate::runti
     crate::runtime::export_infallible(|| {
         glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<StyleTransitionOptions>())
     })
+}
+
+/// The options object of `value`.
+pub(crate) fn encode_style_transition_options(value: api::style::StyleTransitionOptions) -> StyleTransitionOptions {
+    let options = glib::Object::new::<StyleTransitionOptions>();
+    let store = &options.imp().0;
+    if let Some(value) = value.duration_ms {
+        store.put(0, value.to_value());
+    }
+    if let Some(value) = value.delay_ms {
+        store.put(1, value.to_value());
+    }
+    if let Some(value) = value.enable_placement_transitions {
+        store.put(2, value.to_value());
+    }
+    if let Some(value) = value.easing {
+        store.put(3, crate::generated::map::encode_unit_bezier(value).to_value());
+    }
+    options
 }
 
 /// The options that `options` holds, or their defaults for null.
@@ -3068,6 +3111,55 @@ pub(crate) unsafe extern "C" fn maplibre_map_set_style_transition_options_finish
                 )
             }?;
             Box::into_raw(Box::new(crate::generated::map::encode_map_update(value)))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_get_style_transition_options_async(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    cancellable: *mut gio::ffi::GCancellable,
+    callback: gio::ffi::GAsyncReadyCallback,
+    user_data: glib::ffi::gpointer,
+) {
+    let this = unsafe {
+        crate::runtime::object::borrow::<crate::generated::map::Map>(this, crate::runtime::Name::Arg("self"))
+    };
+    let source = this.as_ref().map_or(core::ptr::null_mut(), |this| this.as_ptr().cast());
+    let call = move || {
+        let this = this?;
+        let object = this.imp().0.get()?;
+        object.get_style_transition_options()
+    };
+    unsafe {
+        crate::runtime::task::start(
+            source,
+            cancellable,
+            callback,
+            user_data,
+            maplibre_map_get_style_transition_options_async as crate::runtime::task::Tag,
+            call,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_map_get_style_transition_options_finish(
+    this: crate::runtime::object::Ptr<crate::generated::map::Map>,
+    result: *mut gio::ffi::GAsyncResult,
+    error: crate::runtime::ErrorOut,
+) -> crate::runtime::object::Ptr<StyleTransitionOptions> {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let value = unsafe {
+                crate::runtime::task::finish::<api::style::StyleTransitionOptions>(
+                    this.cast(),
+                    result,
+                    maplibre_map_get_style_transition_options_async as crate::runtime::task::Tag,
+                )
+            }?;
+            glib::translate::IntoGlibPtr::into_glib_ptr(encode_style_transition_options(value))
         })
     };
     unsafe { crate::runtime::export(error, call) }

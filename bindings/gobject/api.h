@@ -5580,6 +5580,24 @@ G_DECLARE_FINAL_TYPE(
  * Whether [property@MapLibre.GestureAxisOptions:snap] is set: unset, it holds
  * its default.
  */
+/**
+ * MapLibreGestureAxisOptions:notches:
+ *
+ * Where the part reports notches while gestures, their glides, and their snaps
+ * move it, replacing the ones it had. Several notches at one value report one
+ * event, with the kind of the first in the list.
+ *
+ * Setting it sets [property@MapLibre.GestureAxisOptions:notches-set].
+ *
+ * A `GVariant` of the type `a(ddu)`: of each [struct@MapLibre.GestureNotch],
+ * its `spacing`, `offset` and `kind`.
+ */
+/**
+ * MapLibreGestureAxisOptions:notches-set:
+ *
+ * Whether [property@MapLibre.GestureAxisOptions:notches] is set: unset, it
+ * holds its default.
+ */
 
 /**
  * MapLibreGestureAxes:
@@ -7310,6 +7328,22 @@ G_DECLARE_FINAL_TYPE(
   STYLE_IMAGE_OPTIONS, GObject
 )
 
+/**
+ * MapLibreStyleImageOptions:stretch-x:
+ *
+ * The ranges of columns that stretch, in increasing order without overlap.
+ *
+ * A `GVariant` of the type `a(dd)`: of each [struct@MapLibre.ImageStretch], its
+ * `from` and `to`.
+ */
+/**
+ * MapLibreStyleImageOptions:stretch-y:
+ *
+ * The ranges of rows that stretch, in increasing order without overlap.
+ *
+ * A `GVariant` of the type `a(dd)`: of each [struct@MapLibre.ImageStretch], its
+ * `from` and `to`.
+ */
 /**
  * MapLibreStyleImageOptions:content:
  *
@@ -10999,6 +11033,148 @@ MapLibreCameraQueryResult* maplibre_map_get_camera_finish(
 );
 
 /**
+ * maplibre_map_camera_for_lat_lng_bounds_async:
+ * @self: a map
+ * @bounds: the bounds
+ * @fit_options: (nullable): the camera fit options, or %NULL for their
+ *   defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Computes a camera that fits `bounds` in the map's view.
+ *
+ * The camera sets the center, zoom, padding, bearing, and pitch, so moving to
+ * it shows the view that it fits. Its zoom stays within the map's zoom limits.
+ *
+ * Call maplibre_map_camera_for_lat_lng_bounds_finish() from @callback for the
+ * result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_map_camera_for_lat_lng_bounds_async(
+  MapLibreMap* self, const MapLibreLatLngBounds* bounds,
+  MapLibreCameraFitOptions* fit_options, GCancellable* cancellable,
+  GAsyncReadyCallback callback, gpointer user_data
+);
+
+/**
+ * maplibre_map_camera_for_lat_lng_bounds_finish:
+ * @self: a map
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_map_camera_for_lat_lng_bounds_async().
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the bounds aren't on the globe or
+ *   their southwest isn't south and west of their northeast, or a part of the
+ *   fit is out of range.
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the padding and margin leave no room
+ *   for the area.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_map_camera_for_lat_lng_bounds_finish(
+  MapLibreMap* self, GAsyncResult* result, GError** error
+);
+
+/**
+ * maplibre_map_camera_for_lat_lngs_async:
+ * @self: a map
+ * @coordinates: (array length=n_coordinates) (nullable): the coordinates
+ * @n_coordinates: the length of @coordinates
+ * @fit_options: (nullable): the camera fit options, or %NULL for their
+ *   defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Computes a camera that fits `coordinates` in the map's view, as
+ * [method@MapLibre.Map.camera_for_lat_lng_bounds_async] does.
+ *
+ * Call maplibre_map_camera_for_lat_lngs_finish() from @callback for the result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_map_camera_for_lat_lngs_async(
+  MapLibreMap* self, const MapLibreLatLng* coordinates, gsize n_coordinates,
+  MapLibreCameraFitOptions* fit_options, GCancellable* cancellable,
+  GAsyncReadyCallback callback, gpointer user_data
+);
+
+/**
+ * maplibre_map_camera_for_lat_lngs_finish:
+ * @self: a map
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_map_camera_for_lat_lngs_async().
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when there are no coordinates, one isn't
+ *   on the globe, or a part of the fit is out of range.
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the padding and margin leave no room
+ *   for the area.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_map_camera_for_lat_lngs_finish(
+  MapLibreMap* self, GAsyncResult* result, GError** error
+);
+
+/**
+ * maplibre_map_camera_for_geometry_async:
+ * @self: a map
+ * @geometry: the geometry
+ * @fit_options: (nullable): the camera fit options, or %NULL for their
+ *   defaults
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Computes a camera that fits a GeoJSON geometry in the map's view, as
+ * [method@MapLibre.Map.camera_for_lat_lng_bounds_async] does.
+ *
+ * The geometry is a GeoJSON geometry object with at least one coordinate, not a
+ * feature.
+ *
+ * Call maplibre_map_camera_for_geometry_finish() from @callback for the result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_map_camera_for_geometry_async(
+  MapLibreMap* self, GVariant* geometry, MapLibreCameraFitOptions* fit_options,
+  GCancellable* cancellable, GAsyncReadyCallback callback, gpointer user_data
+);
+
+/**
+ * maplibre_map_camera_for_geometry_finish:
+ * @self: a map
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_map_camera_for_geometry_async().
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the geometry isn't a GeoJSON geometry
+ *   with a coordinate, or a part of the fit is out of range.
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the padding and margin leave no room
+ *   for the area.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_map_camera_for_geometry_finish(
+  MapLibreMap* self, GAsyncResult* result, GError** error
+);
+
+/**
  * maplibre_map_fit_camera_to_lat_lng_bounds_async:
  * @self: a map
  * @bounds: the bounds
@@ -11013,7 +11189,8 @@ MapLibreCameraQueryResult* maplibre_map_get_camera_finish(
  * Moves the camera to fit `bounds` in the map's view, at once or with an
  * animation, and completes once the change ends.
  *
- * The camera is the one that `camera_for_lat_lng_bounds` computes after the
+ * The camera is the one that
+ * [method@MapLibre.Map.camera_for_lat_lng_bounds_async] computes after the
  * commands sent before this one apply. Animations of the padding, bearing, and
  * pitch that the fit leaves out keep running, unless the change's center stops
  * them, as %MAPLIBRE_CAMERA_TRANSITION_OUTCOME_REPLACED describes.
@@ -13443,6 +13620,41 @@ void maplibre_map_set_style_transition_options_async(
  * Returns: (transfer full): the result
  */
 MapLibreMapUpdate* maplibre_map_set_style_transition_options_finish(
+  MapLibreMap* self, GAsyncResult* result, GError** error
+);
+
+/**
+ * maplibre_map_get_style_transition_options_async:
+ * @self: a map
+ * @cancellable: (nullable): a #GCancellable, or %NULL
+ * @callback: (scope async): what to call once the result is ready
+ * @user_data: the data to pass to @callback
+ *
+ * Reads the default transition of the map's style.
+ *
+ * Call maplibre_map_get_style_transition_options_finish() from @callback for
+ * the result.
+ *
+ * @callback runs on the main context that was thread-default where you called
+ * this.
+ */
+void maplibre_map_get_style_transition_options_async(
+  MapLibreMap* self, GCancellable* cancellable, GAsyncReadyCallback callback,
+  gpointer user_data
+);
+
+/**
+ * maplibre_map_get_style_transition_options_finish:
+ * @self: a map
+ * @result: the #GAsyncResult that @callback received
+ * @error: return location for a #GError, or %NULL
+ *
+ * Finishes maplibre_map_get_style_transition_options_async().
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreStyleTransitionOptions*
+maplibre_map_get_style_transition_options_finish(
   MapLibreMap* self, GAsyncResult* result, GError** error
 );
 
@@ -25083,6 +25295,37 @@ MapLibreOpaqueFdDepth* maplibre_opaque_fd_depth_copy(
 void maplibre_opaque_fd_depth_free(MapLibreOpaqueFdDepth* self);
 
 /**
+ * maplibre_camera_for_tile:
+ * @tile: the tile
+ * @logical_size: the logical size
+ * @error: return location for a #GError, or %NULL
+ *
+ * Computes the camera that shows exactly one tile on a square map.
+ *
+ * Jump a map in %MAPLIBRE_MAP_MODE_TILE to the camera to render the tile, where
+ * `logical_size` is the map's size. The camera centers the tile, zooms until
+ * the tile fills the map, and looks straight down with north up and no padding.
+ * The map keeps its camera within its zoom limits, so for a deep tile, raise
+ * the maximum zoom past the camera's with
+ * [method@MapLibre.Map.set_bounds_async].
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when `logical_size` isn't square, or is
+ *   wider than 512 pixels. For denser tiles, raise the map's scale factor
+ *   instead.
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the tile's column or row isn't less
+ *   than 2 to the power of its zoom level, or when the tile can't fill the map
+ *   at a zoom from 0 to 25.5, as for tile 0/0/0 on a 256-pixel map.
+ *
+ * Returns: (transfer full): the result
+ */
+MapLibreCameraOptions* maplibre_camera_for_tile(
+  const MapLibreCanonicalTileId* tile, const MapLibreLogicalSize* logical_size,
+  GError** error
+);
+
+/**
  * maplibre_logging_messages:
  * @platform_severities: The severities whose messages also go to the
  *   platform's log, as every message does while no handler is set. They reach
@@ -25634,8 +25877,6 @@ G_END_DECLS
  *   the GObject emitter generates no form for yet
  * - web_gl_texture_frame: its field `texture` is a web host's object, which
  *   the GObject emitter generates no form for yet
- * - gesture_axis_options.notches: its property is an optional list, which the
- *   GObject emitter generates no form for yet
  * - open_gl_context_descriptor.web_gl: its payload is
  *   `web_gl_context_descriptor`, whose field `context` is a web host's object,
  *   which the GObject emitter generates no form for yet
@@ -25650,23 +25891,9 @@ G_END_DECLS
  *   `web_gl_borrowed_textures_target`, whose field `textures` is
  *   `web_gl_borrowed_texture`, whose field `texture` is a web host's object,
  *   which the GObject emitter generates no form for yet
- * - style_image_options.stretch_x: its property is a list of values other than
- *   numbers and text, which the GObject emitter generates no form for yet
- * - style_image_options.stretch_y: its property is a list of values other than
- *   numbers and text, which the GObject emitter generates no form for yet
- * - map.camera_for_lat_lng_bounds: its completion's value is options as a
- *   result, which the GObject emitter generates no form for yet
- * - map.camera_for_lat_lngs: its completion's value is options as a result,
- *   which the GObject emitter generates no form for yet
- * - map.camera_for_geometry: its completion's value is options as a result,
- *   which the GObject emitter generates no form for yet
- * - camera::for_tile: its result is options as a result, which the GObject
- *   emitter generates no form for yet
  * - gpu_device.wrap_web_gpu: its parameter `descriptor` is
  *   `web_gpu_device_descriptor`, whose field `device` is a web host's object,
  *   which the GObject emitter generates no form for yet
- * - map.get_style_transition_options: its completion's value is options as a
- *   result, which the GObject emitter generates no form for yet
  * - acquired_frame.get_web_gl_texture: its result is `web_gl_texture_frame`,
  *   whose field `texture` is a web host's object, which the GObject emitter
  *   generates no form for yet

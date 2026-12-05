@@ -1131,6 +1131,11 @@ pub(crate) struct UnitBezier {
     pub(crate) y2: f64,
 }
 
+/// The mirror of `value`.
+pub(crate) fn encode_unit_bezier(value: api::map::UnitBezier) -> UnitBezier {
+    UnitBezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
+}
+
 #[expect(clippy::unnecessary_wraps, reason = "every decoder can fail, as the generated code calls them")]
 /// The surface's value of `value`, named `name`.
 pub(crate) fn decode_unit_bezier(
@@ -1337,6 +1342,40 @@ pub(crate) extern "C" fn maplibre_camera_options_new() -> crate::runtime::object
     crate::runtime::export_infallible(|| {
         glib::translate::IntoGlibPtr::into_glib_ptr(glib::Object::new::<CameraOptions>())
     })
+}
+
+/// The options object of `value`.
+pub(crate) fn encode_camera_options(value: api::map::CameraOptions) -> CameraOptions {
+    let options = glib::Object::new::<CameraOptions>();
+    let store = &options.imp().0;
+    if let Some(value) = value.center {
+        store.put(0, encode_lat_lng(value).to_value());
+    }
+    if let Some(value) = value.center_altitude {
+        store.put(1, value.to_value());
+    }
+    if let Some(value) = value.padding {
+        store.put(2, encode_edge_insets(value).to_value());
+    }
+    if let Some(value) = value.anchor {
+        store.put(3, encode_screen_point(value).to_value());
+    }
+    if let Some(value) = value.zoom {
+        store.put(4, value.to_value());
+    }
+    if let Some(value) = value.bearing {
+        store.put(5, value.to_value());
+    }
+    if let Some(value) = value.pitch {
+        store.put(6, value.to_value());
+    }
+    if let Some(value) = value.roll {
+        store.put(7, value.to_value());
+    }
+    if let Some(value) = value.field_of_view {
+        store.put(8, value.to_value());
+    }
+    options
 }
 
 /// The options that `options` holds, or their defaults for null.
