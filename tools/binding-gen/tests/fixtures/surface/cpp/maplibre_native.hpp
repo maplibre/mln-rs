@@ -1453,9 +1453,9 @@ inline mln_log_handler LogHandler::to_c(Arena& arena) const {
                      void* user_data, mln_log_severity severity,
                      const int64_t* code, mln_buffer_view message
                    ) noexcept {
-      const auto& callback = detail::unbox<LogCallback>(user_data);
+      const auto& boxed = detail::unbox<LogCallback>(user_data);
       detail::invoke(
-        callback, static_cast<LogSeverity>(severity),
+        boxed, static_cast<LogSeverity>(severity),
         detail::optional_from<std::int64_t>(code), detail::text(message)
       );
     };
@@ -1530,9 +1530,9 @@ inline mln_priority_picking PriorityPicking::to_c(Arena& arena) const {
     raw.callback = [](
                      void* user_data, mln_buffer_view url, uint32_t* out_result
                    ) noexcept -> mln_status {
-      const auto& callback = detail::unbox<PriorityPicker>(user_data);
+      const auto& boxed = detail::unbox<PriorityPicker>(user_data);
       try {
-        const std::uint32_t result = callback(detail::text(url));
+        const std::uint32_t result = boxed(detail::text(url));
         *out_result = result;
         return MLN_STATUS_OK;
       } catch (...) {
@@ -1856,9 +1856,9 @@ inline mln_request_handler RequestHandler::to_c(Arena& arena) const {
     raw.callback = [](
                      void* user_data, mln_buffer_view url, bool* out_result
                    ) noexcept -> mln_status {
-      const auto& callback = detail::unbox<RequestFilter>(user_data);
+      const auto& boxed = detail::unbox<RequestFilter>(user_data);
       try {
-        const bool result = callback(detail::text(url));
+        const bool result = boxed(detail::text(url));
         *out_result = result;
         return MLN_STATUS_OK;
       } catch (...) {
@@ -1890,13 +1890,13 @@ inline mln_header_sourcing HeaderSourcing::to_c(Arena& arena) const {
                      void* user_data, mln_buffer_view url,
                      mln_header_source_response* out_response
                    ) noexcept -> mln_status {
-      const auto& callback = detail::unbox<HeaderSource>(user_data);
+      const auto& boxed = detail::unbox<HeaderSource>(user_data);
       try {
-        const std::vector<RequestHeader> result = callback(detail::text(url));
+        const std::vector<RequestHeader> result = boxed(detail::text(url));
         for (const auto& item : result) {
-          const mln_request_header raw = item.to_c();
+          const mln_request_header answer = item.to_c();
           const mln_status status =
-            mln_header_source_response_push(out_response, &raw, nullptr);
+            mln_header_source_response_push(out_response, &answer, nullptr);
           if (status != MLN_STATUS_OK) return status;
         }
         return MLN_STATUS_OK;
@@ -1938,11 +1938,11 @@ inline mln_url_rewriting UrlRewriting::to_c(Arena& arena) const {
                      void* user_data, mln_buffer_view url,
                      mln_url_rewriter_response* out_response
                    ) noexcept -> mln_status {
-      const auto& callback = detail::unbox<UrlRewriter>(user_data);
+      const auto& boxed = detail::unbox<UrlRewriter>(user_data);
       try {
-        const std::optional<std::string> result = callback(detail::text(url));
-        const mln_buffer_view raw = detail::view(result);
-        return mln_url_rewriter_response_set(out_response, raw, nullptr);
+        const std::optional<std::string> result = boxed(detail::text(url));
+        const mln_buffer_view answer = detail::view(result);
+        return mln_url_rewriter_response_set(out_response, answer, nullptr);
       } catch (...) {
         return MLN_STATUS_NATIVE_ERROR;
       }
@@ -1980,9 +1980,9 @@ inline mln_request_questioner RequestQuestioner::to_c(Arena& arena) const {
                      void* user_data, const mln_request_info* info,
                      mln_request_question question, mln_runtime source
                    ) noexcept {
-      const auto& callback = detail::unbox<RequestCallback>(user_data);
+      const auto& boxed = detail::unbox<RequestCallback>(user_data);
       detail::invoke(
-        callback, RequestInfo::from_c(*info), RequestQuestion(adopt, question),
+        boxed, RequestInfo::from_c(*info), RequestQuestion(adopt, question),
         *Borrowed<Runtime>(source)
       );
     };
@@ -2007,8 +2007,8 @@ inline mln_runtime_event_handler RuntimeEventHandler::to_c(Arena& arena) const {
   if (callback) {
     raw.callback =
       [](void* user_data, const mln_runtime_event_list* events) noexcept {
-        const auto& callback = detail::unbox<RuntimeEventCallback>(user_data);
-        detail::invoke(callback, Strided<RuntimeEvent>::from_list(*events));
+        const auto& boxed = detail::unbox<RuntimeEventCallback>(user_data);
+        detail::invoke(boxed, Strided<RuntimeEvent>::from_list(*events));
       };
     raw.user_data = arena.hold(detail::box(callback));
     raw.release_user_data = detail::release_user_data;

@@ -43,11 +43,15 @@ function(mln_cpp_warnings target)
   elseif(MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive-)
   endif()
-  # Options leave out the fields that they don't set.
+  # Options leave out the fields that they don't set, which GCC's
+  # -Wmissing-field-initializers and Clang's
+  # -Wmissing-designated-field-initializers warn of.
   if(cxx_missing_designated_field_initializers)
     target_compile_options(
       ${target} PRIVATE -Wno-missing-designated-field-initializers
     )
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(${target} PRIVATE -Wno-missing-field-initializers)
   endif()
   set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
   if(MLN_CPP_CLANG_TIDY)

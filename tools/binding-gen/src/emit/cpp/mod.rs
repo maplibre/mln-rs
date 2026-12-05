@@ -102,10 +102,22 @@ const TOP_LEVEL: &[&str] = &[
 /// The locals of generated functions, which no parameter can take.
 const LOCALS: &[&str] = &["arena", "completion", "handle", "has", "item", "out", "text"];
 
-/// The locals of the trampolines that C calls for callbacks, which no
+/// The locals of the trampolines that C calls for callbacks, and the names
+/// that a trampoline inside an options struct's `to_c` would shadow, which no
 /// callback's parameter can take.
-const CALLBACK_LOCALS: &[&str] =
-    &["arena", "callback", "item", "out_response", "out_result", "raw", "result", "status", "user_data"];
+const CALLBACK_LOCALS: &[&str] = &[
+    "answer",
+    "arena",
+    "boxed",
+    "callback",
+    "item",
+    "out_response",
+    "out_result",
+    "raw",
+    "result",
+    "status",
+    "user_data",
+];
 
 /// The members that the binding gives every record and union, which no
 /// field can take.
@@ -1421,7 +1433,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
         c_params.extend(out.clone());
         let returns_status = c_abi::callback_returns_status(def);
         let alias = names::ty(id);
-        let mut statements = vec![format!("const auto& callback = detail::unbox<{alias}>(user_data);")];
+        // Not `callback`, which an options struct's member of that name would
+        // shadow when the lambda sits in its `to_c`.
+        let mut statements = vec![format!("const auto& boxed = detail::unbox<{alias}>(user_data);")];
         let mut args = Vec::new();
         let fail = if returns_status { "return MLN_STATUS_NATIVE_ERROR;" } else { "return;" };
         for param in params {
@@ -1480,7 +1494,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 args.push(value);
             }
         }
-        let call = format!("callback({})", args.join(", "));
+        let call = format!("boxed({})", args.join(", "));
         match (returns, &out) {
             (Some(ty), Some(out)) => {
                 let mut answer = vec![format!("const {} result = {call};", self.cpp_type(ty, Use::Result)?)];
@@ -1496,9 +1510,9 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 ));
             }
             _ if returns_status => {
-                statements.push(format!("detail::invoke(callback{});\nreturn MLN_STATUS_OK;", prefixed(&args)));
+                statements.push(format!("detail::invoke(boxed{});\nreturn MLN_STATUS_OK;", prefixed(&args)));
             }
-            _ => statements.push(format!("detail::invoke(callback{});", prefixed(&args))),
+            _ => statements.push(format!("detail::invoke(boxed{});", prefixed(&args))),
         }
         let c_params: Vec<String> = c_params.iter().map(|member| member.ty.declare(&member.name)).collect();
         let returns = if returns_status { " -> mln_status" } else { "" };
@@ -1519,15 +1533,15 @@ impl<'m, 'a> Emitter<'m, 'a> {
         };
         let c_value = &signature.params[1].ty;
         let (raw_type, argument) = match c_value {
-            CType::Pointer { to, .. } => (to.c(), "&raw"),
-            ty => (ty.c(), "raw"),
+            CType::Pointer { to, .. } => (to.c(), "&answer"),
+            ty => (ty.c(), "answer"),
         };
         let encoded = self.encode(item, value, Use::Field)?;
         let mut statements = Vec::new();
         if mentions(&encoded, "arena") {
             statements.push("Arena arena;".to_owned());
         }
-        statements.push(format!("const {raw_type} raw = {encoded};"));
+        statements.push(format!("const {raw_type} answer = {encoded};"));
         Ok(match answering {
             c_abi::Answering::Push => {
                 statements.push(format!("const mln_status status = {function}(out_response, {argument}, nullptr);"));
