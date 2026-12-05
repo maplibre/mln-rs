@@ -16,6 +16,13 @@ from that model:
   modules and stubs (`emit python --out <dir>`), which each build writes.
 - Zig: the binding's public API dump (`bindings/zig/api.txt`), committed, and
   its source and errors (`emit zig --out <dir>`), which each build writes.
+- C++: the binding's public API dump (`bindings/cpp/api.txt`), committed, and
+  its headers (`emit cpp --out <dir>`), formatted with dprint's clang-format,
+  which each build writes.
+- Go: the binding's public API dump (`bindings/go/api.txt`), committed, and its
+  sources (`emit go --out <dir>`), which `go generate` writes.
+- .NET: the binding's public API dump (`bindings/dotnet/api.txt`), committed,
+  and its C# (`emit dotnet --out <dir>`), which each build writes.
 - Swift: the binding's public API dump (`bindings/swift/api.txt`), committed,
   and its sources (`emit swift --out <dir>`), which each build writes.
 - Dart: the `maplibre_native` package's public API dump
@@ -41,11 +48,13 @@ may not use yet, and it compiles: `fixture` builds it as the binding surface,
 with its generated C exports and their types over ffi/c's own modules, and its
 tests call the exports as a C host does; `fixture-python` builds its Python
 adapter over the Python binding's runtime; the Zig binding's build
-(`mise run zig:test`) compiles its Zig binding against its headers;
-`mise run swift:fixture` type-checks its Swift binding against them; and the
-Dart binding's tests (`mise run dart:test`) compile its Dart binding and use its
-values. A change to an emitter shows in the snapshots' diff, and in these builds
-before any surface relies on it.
+(`mise run zig:test`) compiles its Zig binding against its headers; the C++
+binding's tests (`mise run cpp:test`) compile and run its C++ binding;
+`mise run go:test` builds and vets its Go binding; the .NET binding's build
+(`mise run dotnet:test`) compiles its C#; `mise run swift:fixture` type-checks
+its Swift binding; and the Dart binding's tests (`mise run dart:test`) compile
+its Dart binding and use its values. A change to an emitter shows in the
+snapshots' diff, and in these builds before any surface relies on it.
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.
