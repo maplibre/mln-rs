@@ -44,7 +44,7 @@ use crate::generated::types::{
     mln_win32_window_target,
 };
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::render_session::mln_render_session_get_capabilities;
+use crate::exports::render_session::mln_render_session_get_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };

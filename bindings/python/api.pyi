@@ -3993,7 +3993,7 @@ from mln import Json
 from mln.errors import ErrorKind
 from mln.maps import LogicalExtent, MapUpdate
 from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
-from mln.render_target import GpuSync
+from mln.render_target import GpuSync, RenderSessionCapabilities
 
 __all__ = [
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
@@ -4047,6 +4047,12 @@ class RenderSession:
         whose frames you hold, which ends those frames. Keep servicing a session
         that your graphics thread drives until its driver work no longer accepts
         it. A session that was released or disposed already is left as it is.
+        """
+
+    def get_capabilities(self) -> RenderSessionCapabilities:
+        """Reads what the session supports.
+
+        :raises ~mln.errors.StateError: when the session was released or disposed.
         """
 
     def get_snapshot(self) -> RenderSessionSnapshot:
@@ -4435,6 +4441,7 @@ __all__ = [
     "RenderBackends",
     "RenderDriverKind",
     "RenderSessionCapabilities",
+    "RenderSessionCapabilityFlags",
     "RenderTarget",
     "RenderTargetKinds",
     "TEXTURE_RING_MAX_DEPTH",
@@ -4506,7 +4513,7 @@ class RenderDriverKind(enum.IntEnum):
     CALLER_GRAPHICS_THREAD = 2
     """Your thread, when it services the session's driver work."""
 
-class RenderSessionCapabilities(enum.IntFlag):
+class RenderSessionCapabilityFlags(enum.IntFlag):
     """What a render session can do."""
 
     FRAME_ACQUISITION = 1
@@ -4589,6 +4596,28 @@ class GpuSyncKinds(enum.IntFlag):
     """The :attr:`handle <mln.render_target.GpuSync.handle>` is a shared Windows
     handle to an ``ID3D12Fence``. Wait until it reaches the
     :attr:`value <mln.render_target.GpuSync.value>`.
+    """
+
+@dataclass(frozen=True, slots=True)
+class RenderSessionCapabilities:
+    """What an attached render session supports."""
+
+    driver: RenderDriverKind
+    texture_ring_depth: int
+    """How many textures the session's texture ring has."""
+    flags: RenderSessionCapabilityFlags
+    producer_sync_kind: GpuSyncKind
+    """The kind of :class:`~mln.render_target.GpuSync` that an acquired frame's
+    producer sync reports.
+    """
+    consumer_sync_kinds: GpuSyncKinds
+    """The kinds of :class:`~mln.render_target.GpuSync` that a release of an acquired
+    frame accepts. They depend on the target and on what the device supports.
+    """
+    export_kind: GpuExportKind
+    """How an exported ring shares its textures, which says which getter gets an
+    acquired frame's texture, or :attr:`~mln.render_target.GpuExportKind.NONE` for
+    another target.
     """
 
 @dataclass(frozen=True, slots=True)

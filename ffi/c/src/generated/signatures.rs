@@ -1654,7 +1654,7 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *mut mln_render_session_capabilities,
     *mut mln_diagnostic,
-) -> mln_status = crate::render_session::mln_render_session_get_capabilities;
+) -> mln_status = crate::exports::render_session::mln_render_session_get_capabilities;
 const _: unsafe extern "C" fn(
     mln_render_session,
     mln_buffer_view,

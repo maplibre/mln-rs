@@ -8,9 +8,9 @@ use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
 
 use crate::api::map::{LogicalExtent, Map, MapUpdate};
-use crate::api::render_target::GpuSync;
-#[cfg(doc)]
-use crate::api::render_target::GpuSyncKind;
+use crate::api::render_target::{
+    GpuExportKind, GpuSync, GpuSyncKind, RenderDriverKind, RenderSessionCapabilities, RenderSessionCapabilityFlags,
+};
 use crate::ffi;
 use crate::vocab::Completion;
 
@@ -231,6 +231,31 @@ pub struct RenderSessionSnapshot {
 
 #[ffi::export]
 impl RenderSession {
+    /// Reads what the session supports.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when the session was released or
+    ///   disposed.
+    pub fn get_capabilities(&self) -> Result<RenderSessionCapabilities, Error> {
+        let capabilities = self.inner().capabilities()?;
+        let flag = |set: bool, flag| if set { flag } else { RenderSessionCapabilityFlags::NONE };
+        Ok(RenderSessionCapabilities {
+            driver: match capabilities.driver {
+                mln_runtime::Driver::CoreWorker => RenderDriverKind::CoreWorker,
+                mln_runtime::Driver::CallerThread => RenderDriverKind::CallerGraphicsThread,
+            },
+            texture_ring_depth: capabilities.texture_ring_depth,
+            flags: flag(capabilities.frame_acquisition, RenderSessionCapabilityFlags::FRAME_ACQUISITION)
+                .union(flag(capabilities.readback, RenderSessionCapabilityFlags::READBACK))
+                .union(flag(capabilities.presentation, RenderSessionCapabilityFlags::PRESENTATION)),
+            // A session whose frames don't leave it has nothing to wait on.
+            producer_sync_kind: capabilities.producer_sync_kind.map_or(GpuSyncKind::CpuComplete, GpuSyncKind::from),
+            consumer_sync_kinds: capabilities.consumer_sync_kinds.into(),
+            export_kind: capabilities.export_kind.map_or(GpuExportKind::None, GpuExportKind::from),
+        })
+    }
+
     /// Reads the session's current state.
     ///
     /// # Errors

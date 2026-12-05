@@ -6321,9 +6321,9 @@
       ]
     },
     {
-      "id": "render_session_capabilities",
+      "id": "render_session_capability_flags",
       "module": "render_target",
-      "rust": "render_target::RenderSessionCapabilities",
+      "rust": "render_target::RenderSessionCapabilityFlags",
       "c": {
         "name": "mln_render_session_capability_flags",
         "flag": "mln_render_session_capability_flag",
@@ -6459,6 +6459,70 @@
       "of": "gpu_sync_kind",
       "repr": "u32",
       "constants": []
+    },
+    {
+      "id": "render_session_capabilities",
+      "module": "render_target",
+      "rust": "render_target::RenderSessionCapabilities",
+      "c": {
+        "name": "mln_render_session_capabilities",
+        "receiver": "capabilities"
+      },
+      "doc": {
+        "summary": "What an attached render session supports."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "driver",
+          "type": {
+            "ref": "render_driver_kind"
+          }
+        },
+        {
+          "name": "texture_ring_depth",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "How many textures the session's texture ring has."
+          }
+        },
+        {
+          "name": "flags",
+          "type": {
+            "ref": "render_session_capability_flags"
+          }
+        },
+        {
+          "name": "producer_sync_kind",
+          "type": {
+            "ref": "gpu_sync_kind"
+          },
+          "doc": {
+            "summary": "The kind of [[gpu_sync]] that an acquired frame's producer sync reports."
+          }
+        },
+        {
+          "name": "consumer_sync_kinds",
+          "type": {
+            "ref": "gpu_sync_kinds"
+          },
+          "doc": {
+            "summary": "The kinds of [[gpu_sync]] that a release of an acquired frame accepts. They depend on the target and on what the device supports."
+          }
+        },
+        {
+          "name": "export_kind",
+          "type": {
+            "ref": "gpu_export_kind"
+          },
+          "doc": {
+            "summary": "How an exported ring shares its textures, which says which getter gets an acquired frame's texture, or [[gpu_export_kind.none]] for another target."
+          }
+        }
+      ]
     },
     {
       "id": "gpu_sync",
@@ -15982,6 +16046,31 @@
       "doc": {
         "summary": "Releases the session in any state, and finishes in the background.",
         "body": "Use it from destructors and finalizers, and [[render_session.release|`release`]]\nelsewhere. It ends the session as a release does, except that it\nabandons a session whose frames you hold, which ends those frames. Keep\nservicing a session that your graphics thread drives until its driver\nwork no longer accepts it. A session that was released\nor disposed already is left as it is."
+      }
+    },
+    {
+      "id": "render_session.get_capabilities",
+      "name": "get_capabilities",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_capabilities",
+      "c": "mln_render_session_get_capabilities",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "render_session_capabilities"
+      },
+      "fallible": true,
+      "c_result": "capabilities",
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was released or disposed."
+        }
+      ],
+      "doc": {
+        "summary": "Reads what the session supports."
       }
     },
     {

@@ -1020,6 +1020,7 @@ pub const RenderSession = struct {
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn getCapabilities(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionCapabilities;
     pub fn getSnapshot(self: RenderSession, diagnostic: ?*Diagnostic) Error!RenderSessionSnapshot;
     pub fn getFailure(self: RenderSession, allocator: Allocator, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
     pub fn demandFrame(self: RenderSession, demand: FrameDemand, diagnostic: ?*Diagnostic) Error!void;
@@ -1092,7 +1093,7 @@ pub const RenderDriverKind = enum(u32) {
     caller_graphics_thread = 2,
     _,
 };
-pub const RenderSessionCapabilities = packed struct(u32) {
+pub const RenderSessionCapabilityFlags = packed struct(u32) {
     frame_acquisition: bool = false, // bit 0
     readback: bool = false, // bit 1
     presentation: bool = false, // bit 2
@@ -1115,6 +1116,16 @@ pub const GpuSyncKinds = packed struct(u32) {
     sync_fd: bool = false, // bit 4
     metal_shared_event: bool = false, // bit 5
     d3d12_fence: bool = false, // bit 6
+};
+pub const RenderSessionCapabilities = struct {
+    driver: RenderDriverKind,
+    texture_ring_depth: u32,
+    flags: RenderSessionCapabilityFlags,
+    producer_sync_kind: GpuSyncKind,
+    consumer_sync_kinds: GpuSyncKinds,
+    export_kind: GpuExportKind,
+    pub fn toC(self: RenderSessionCapabilities) c.mln_render_session_capabilities;
+    pub fn fromC(raw: c.mln_render_session_capabilities) RenderSessionCapabilities;
 };
 pub const GpuSync = struct {
     kind: GpuSyncKind,

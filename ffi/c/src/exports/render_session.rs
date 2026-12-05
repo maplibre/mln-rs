@@ -9,7 +9,7 @@ use mln_ffi_runtime::api::map::{LogicalExtent, MapUpdate};
 use mln_ffi_runtime::api::render_session::{
     FrameDemand, FrameDemandFlags, RenderSession, RenderSessionSnapshot,
 };
-use mln_ffi_runtime::api::render_target::GpuSync;
+use mln_ffi_runtime::api::render_target::{GpuSync, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
 
 use crate::abi;
@@ -18,8 +18,8 @@ use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::generated::types::{
     MLN_STATUS_OK, mln_completion, mln_diagnostic, mln_frame_demand, mln_gpu_sync,
-    mln_logical_extent, mln_map_update, mln_render_session, mln_render_session_snapshot,
-    mln_status,
+    mln_logical_extent, mln_map_update, mln_render_session,
+    mln_render_session_capabilities, mln_render_session_snapshot, mln_status,
 };
 use crate::handles;
 
@@ -38,6 +38,22 @@ fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
         width: value.width,
         height: value.height,
         scale_factor: value.scale_factor,
+    }
+}
+
+/// Encodes a `mln_render_session_capabilities` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_render_session_capabilities(
+    value: RenderSessionCapabilities,
+) -> mln_render_session_capabilities {
+    mln_render_session_capabilities {
+        size: 0,
+        driver: value.driver.value(),
+        texture_ring_depth: value.texture_ring_depth,
+        flags: value.flags.bits(),
+        producer_sync_kind: value.producer_sync_kind.value(),
+        consumer_sync_kinds: value.consumer_sync_kinds.bits(),
+        export_kind: value.export_kind.value(),
     }
 }
 
@@ -178,6 +194,33 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
         if let Some(object) = handles::retire::<RenderSession>(session)? {
             object.dispose()?;
         }
+        Ok(())
+    })
+}
+
+/// Reads what the session supports.
+///
+/// # Safety
+///
+/// `out_capabilities` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
+    session: mln_render_session,
+    out_capabilities: *mut mln_render_session_capabilities,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_capabilities) }?;
+        let session = handles::resolve::<RenderSession>(session)?;
+        let capabilities = session.get_capabilities()?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            abi::write_sized(
+                out_capabilities,
+                &encode_render_session_capabilities(capabilities),
+            )
+        }?;
         Ok(())
     })
 }

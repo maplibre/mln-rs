@@ -24,19 +24,18 @@ use crate::error::Error;
 use crate::generated::abi::{KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
-    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
     MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
-    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
-    MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
+    MLN_RENDER_RESULT_TARGET_NOT_READY,
     MLN_STATUS_INVALID_STATE, mln_completion, mln_diagnostic, mln_frame_pacing_options, mln_frame_projection,
     mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view,
-    mln_render_frame_result, mln_render_session, mln_render_session_attach_options, mln_render_session_capabilities,
+    mln_render_frame_result, mln_render_session, mln_render_session_attach_options,
     mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{events, map, render_target};
+use crate::{events, map};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -186,46 +185,6 @@ pub(crate) fn attach(
     sent.unwrap_or_else(|error| {
         revoke(&request);
         Err(error.into())
-    })
-}
-
-// MARK: - State
-
-/// `mln_render_session_get_capabilities()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_get_capabilities(
-    session: mln_render_session,
-    out_capabilities: *mut mln_render_session_capabilities,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, non_null(out_capabilities), {
-        let capabilities = resolve(session)?.inner().capabilities()?;
-        let flag = |set: bool, bit: u32| if set { bit } else { 0 };
-        let capabilities = mln_render_session_capabilities {
-            size: size_of::<mln_render_session_capabilities>() as u32,
-            driver: match capabilities.driver {
-                Driver::CoreWorker => MLN_RENDER_DRIVER_KIND_CORE_WORKER,
-                Driver::CallerThread => MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
-            },
-            texture_ring_depth: capabilities.texture_ring_depth,
-            flags: flag(capabilities.frame_acquisition, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION)
-                | flag(capabilities.readback, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK)
-                | flag(capabilities.presentation, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION),
-            // A session whose frames don't leave it has nothing to wait on.
-            producer_sync_kind: capabilities
-                .producer_sync_kind
-                .map_or(MLN_GPU_SYNC_KIND_CPU_COMPLETE, crate::gpu_device::sync_kind_value),
-            consumer_sync_kinds: crate::gpu_device::sync_flags(capabilities.consumer_sync_kinds),
-            export_kind: capabilities
-                .export_kind
-                .map_or(crate::generated::types::MLN_GPU_EXPORT_KIND_NONE, render_target::export_kind_value),
-        };
-        // SAFETY: the caller's contract.
-        unsafe { abi::write_sized(out_capabilities, &capabilities) }
     })
 }
 
@@ -611,14 +570,17 @@ pub(crate) mod tests {
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
     use crate::exports::render_session::{
-        mln_render_session_demand_frame, mln_render_session_get_snapshot, mln_render_session_release,
+        mln_render_session_demand_frame, mln_render_session_get_capabilities, mln_render_session_get_snapshot,
+        mln_render_session_release,
     };
     use crate::exports::runtime::mln_runtime_release;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE,
+        MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
         mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
-        mln_render_session_snapshot, mln_render_target, mln_render_target_data, mln_runtime,
+        mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target, mln_render_target_data,
+        mln_runtime,
         mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
@@ -960,11 +922,13 @@ mod driver_tests {
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::exports::render_session::{
-        mln_render_session_detach, mln_render_session_dispose, mln_render_session_release,
+        mln_render_session_detach, mln_render_session_dispose, mln_render_session_get_capabilities,
+        mln_render_session_release,
     };
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
-        MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake,
+        MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map,
+        mln_render_session_capabilities, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_target::mln_map_attach;

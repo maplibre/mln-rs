@@ -4,7 +4,7 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
-use ::mln_runtime::{BorrowedRing, ExportKind, ExportedRing, RenderTarget, Surface, SurfaceType};
+use ::mln_runtime::{BorrowedRing, ExportedRing, RenderTarget, Surface, SurfaceType};
 use mln_ffi_runtime::api::render_target::{self as descriptor};
 use mln_style::error::ErrorKind;
 use mln_style::size::Size;
@@ -677,21 +677,6 @@ unsafe fn read_target(target: *const mln_render_target, scale_factor: Option<f64
     Ok(target)
 }
 
-/// The `mln_gpu_export_kind` of `kind`.
-pub(crate) fn export_kind_value(kind: ExportKind) -> crate::generated::types::mln_gpu_export_kind {
-    use crate::generated::types::{
-        MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, MLN_GPU_EXPORT_KIND_DMA_BUF,
-        MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_IO_SURFACE, MLN_GPU_EXPORT_KIND_OPAQUE_FD,
-    };
-    match kind {
-        ExportKind::IoSurface => MLN_GPU_EXPORT_KIND_IO_SURFACE,
-        ExportKind::DmaBuf => MLN_GPU_EXPORT_KIND_DMA_BUF,
-        ExportKind::AndroidHardwareBuffer => MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
-        ExportKind::DxgiSharedHandle => MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
-        ExportKind::OpaqueFd => MLN_GPU_EXPORT_KIND_OPAQUE_FD,
-    }
-}
-
 /// A `CAMetalLayer`'s target, on the platforms that have one.
 fn metal_layer(size: Size, layer: NonNull<c_void>) -> Target {
     #[cfg(backend_metal)]
@@ -1017,7 +1002,7 @@ mod tests {
             mln_gpu_device_options, mln_render_session_capabilities,
         };
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::render_session::mln_render_session_get_capabilities;
+        use crate::exports::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 
@@ -1297,7 +1282,7 @@ mod tests {
             mln_render_session_capabilities,
         };
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::render_session::mln_render_session_get_capabilities;
+        use crate::exports::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 

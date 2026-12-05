@@ -7,13 +7,14 @@
 //! platform's objects that a target names, such as a window's surface or a
 //! ring of the host's textures, once the call's handles check out.
 
-use mln_runtime::{CanvasFormat, ExportKind, ExportKinds, ExportedRing};
+use mln_runtime::{CanvasFormat, ExportKind, ExportKinds, ExportedRing, SyncKind, SyncKinds};
 use mln_style::error::Error;
 use mln_style::size::Size;
 
 use crate::api::map::LogicalExtent;
 use crate::api::render_target::{
-    D3d12BorrowedTexturesTarget, ExportedRingTarget, GpuExportKind, GpuExportKinds, MetalBorrowedTexturesTarget,
+    D3d12BorrowedTexturesTarget, ExportedRingTarget, GpuExportKind, GpuExportKinds, GpuSyncKinds,
+    MetalBorrowedTexturesTarget,
     OpenGlBorrowedTexturesTarget, PhysicalSize, RenderTarget, TEXTURE_RING_MAX_DEPTH, VulkanBorrowedTexture,
     VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget, WebGpuBorrowedTexturesTarget,
 };
@@ -141,6 +142,12 @@ impl TryFrom<&ExportedRingTarget> for ExportedRing {
     /// The ring that the target asks for, which keeps no depth for the host.
     fn try_from(ring: &ExportedRingTarget) -> Result<Self, Error> {
         checked_exported_ring(ring, "the exported_ring target")
+    }
+}
+
+impl From<GpuSyncKinds> for SyncKinds {
+    fn from(kinds: GpuSyncKinds) -> Self {
+        kinds.iter().map(SyncKind::from).fold(SyncKinds::NONE, SyncKinds::with)
     }
 }
 

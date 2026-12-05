@@ -77,7 +77,7 @@ pub enum RenderDriverKind {
     c_bit_prefix = "render_session_capability",
 )]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct RenderSessionCapabilities(u32);
+pub struct RenderSessionCapabilityFlags(u32);
 
 /// How one side waits for the other's GPU work on a shared texture.
 ///
@@ -141,6 +141,26 @@ macro_rules! sync_kinds {
 }
 
 sync_kinds!(CpuComplete, OpenGlFence, QueueOrder, VulkanTimelineSemaphore, SyncFd, MetalSharedEvent, D3d12Fence);
+
+/// What an attached render session supports.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RenderSessionCapabilities {
+    pub driver: RenderDriverKind,
+    /// How many textures the session's texture ring has.
+    pub texture_ring_depth: u32,
+    pub flags: RenderSessionCapabilityFlags,
+    /// The kind of [`GpuSync`] that an acquired frame's producer sync
+    /// reports.
+    pub producer_sync_kind: GpuSyncKind,
+    /// The kinds of [`GpuSync`] that a release of an acquired frame accepts.
+    /// They depend on the target and on what the device supports.
+    pub consumer_sync_kinds: GpuSyncKinds,
+    /// How an exported ring shares its textures, which says which getter
+    /// gets an acquired frame's texture, or [`GpuExportKind::None`] for
+    /// another target.
+    pub export_kind: GpuExportKind,
+}
 
 /// A point in GPU work that the other side waits for before using a texture.
 #[ffi::record(sized)]

@@ -80,6 +80,16 @@ impl PyRenderSession {
         Ok(())
     }
 
+    /// Reads what the session supports.
+    ///
+    /// :raises ~mln.errors.StateError: when the session was released or disposed.
+    #[pyo3(signature = ())]
+    fn get_capabilities<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_capabilities())?;
+        crate::generated::render_target::encode_render_session_capabilities(py, result)
+    }
+
     /// Reads the session's current state.
     ///
     /// :raises ~mln.errors.StateError: when the session was released or disposed.

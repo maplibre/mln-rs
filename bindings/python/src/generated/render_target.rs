@@ -39,6 +39,20 @@ pub(crate) fn render_backends_class(py: Python<'_>) -> PyResult<&Bound<'_, PyTyp
     CLASS.import(py, "mln.render_target", "RenderBackends")
 }
 
+/// The class `mln.render_target.RenderDriverKind`.
+pub(crate) fn render_driver_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderDriverKind")
+}
+
+/// The class `mln.render_target.RenderSessionCapabilityFlags`.
+pub(crate) fn render_session_capability_flags_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderSessionCapabilityFlags")
+}
+
 /// The class `mln.render_target.GpuSyncKind`.
 pub(crate) fn gpu_sync_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -49,6 +63,36 @@ pub(crate) fn gpu_sync_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>
 pub(crate) fn gpu_sync_kinds_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "GpuSyncKinds")
+}
+
+/// The class `mln.render_target.RenderSessionCapabilities`.
+pub(crate) fn render_session_capabilities_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "RenderSessionCapabilities")
+}
+
+/// `value` as an instance of `RenderSessionCapabilities`.
+pub(crate) fn encode_render_session_capabilities(
+    py: Python<'_>,
+    value: api::render_target::RenderSessionCapabilities,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(render_driver_kind_class(py)?, value.driver)?,
+        runtime::value::encode(py, value.texture_ring_depth)?,
+        render_session_capability_flags_class(py)?.call1((value.flags.bits(),))?,
+        runtime::value::encode_enumeration(
+            gpu_sync_kind_class(py)?,
+            value.producer_sync_kind,
+        )?,
+        gpu_sync_kinds_class(py)?.call1((value.consumer_sync_kinds.bits(),))?,
+        runtime::value::encode_enumeration(
+            gpu_export_kind_class(py)?,
+            value.export_kind,
+        )?,
+    ];
+    render_session_capabilities_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
 /// The class `mln.render_target.GpuSync`.
@@ -312,6 +356,12 @@ pub(crate) fn decode_open_gl_context_descriptor(
     }
 
     Err(runtime::value::type_error(value, name, "a OpenGlContextDescriptor"))
+}
+
+/// The class `mln.render_target.GpuExportKind`.
+pub(crate) fn gpu_export_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.render_target", "GpuExportKind")
 }
 
 /// The class `mln.render_target.GpuExportKinds`.

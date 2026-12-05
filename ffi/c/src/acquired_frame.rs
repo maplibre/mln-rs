@@ -854,7 +854,7 @@ mod windows_tests {
         mln_render_target, mln_render_target_data,
     };
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::render_session::mln_render_session_get_capabilities;
+    use crate::exports::render_session::mln_render_session_get_capabilities;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};

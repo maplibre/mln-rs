@@ -52,11 +52,6 @@ pub(crate) const SYNC_KINDS: &[(SyncKind, u32, mln_gpu_sync_kind_flags)] = &[
     (SyncKind::D3d12Fence, types::MLN_GPU_SYNC_KIND_D3D12_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE),
 ];
 
-/// The flags of `kinds`.
-pub(crate) fn sync_flags(kinds: SyncKinds) -> mln_gpu_sync_kind_flags {
-    SYNC_KINDS.iter().filter(|(kind, _, _)| kinds.contains(*kind)).fold(0, |flags, (_, _, flag)| flags | flag)
-}
-
 /// The kinds that `flags` names.
 pub(crate) fn sync_kinds(flags: mln_gpu_sync_kind_flags) -> SyncKinds {
     SYNC_KINDS
