@@ -17,21 +17,13 @@ pins mln-rs at the last commit whose headers were handwritten.
   each of its modules, and their exports in `src/exports`. Change the surface,
   not a generated header or export, and run `mise run generate:bindings` and
   then `mise run generate:c-abi`. Its rustdoc is the headers' reference.
-- What a module's header declares that the surface doesn't hold yet is
-  handwritten in `handwritten/<module>.h`, which the generator copies to the end
-  of the header. Its `#include` lines join the header's own.
 - The other headers are handwritten: the native-only plugin headers and C's own
-  primitives (below). After editing one, or a fragment in `handwritten/`, run
-  `mise run generate:bindings` and then `mise run generate:c-abi`. `src/lib.rs`
-  explains what it generates and how to implement a function.
+  primitives (below). After editing one, run `mise run generate:c-abi`.
+  `src/lib.rs` explains what it generates and how to implement a function.
 - The exports name an object of the binding surface by handle through
   `handles::CObject`, which each object's table implements by hand. Its entry
   can hold state that only the C API needs, and handwritten functions resolve
   and store objects through the same trait.
-- `src/exports` also holds a reader for each union of the surface, such as
-  `read_render_target`, which handwritten exports call to decode their arguments
-  into the surface's types before they act on them, as `mln_map_attach()` does
-  with its target.
 - Put logic that isn't particular to C, which other language bindings would
   share, in the internal FFI runtime (ffi/runtime) instead of this crate.
 - Wrap every non-trivial `extern "C"` entry point in `export!` (for
@@ -58,7 +50,7 @@ primitives, which every generated header uses: `mln_status`, whose values
 `mln_ffi_model::c::Status` lists, `mln_diagnostic`, `mln_buffer_view`,
 `MLN_HANDLE_NULL`, completions, delivery queues, `mln_wake`,
 `binding_support.h`, the web glue, Android's `mln_android_init`, and the inline
-helpers.
+helpers for C callers, such as `helpers.h`.
 
 ## API guidelines
 

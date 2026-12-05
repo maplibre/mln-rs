@@ -21,10 +21,9 @@ pub(crate) mod header;
 pub(crate) mod rust;
 pub(crate) mod types;
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub use header::{Handwritten, MARKER};
+pub use header::MARKER;
 use mln_ffi_model::index::{Index, Segment, Target};
 use mln_ffi_model::schema::Api;
 
@@ -52,7 +51,7 @@ pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
     }
     let mut items = Vec::new();
     for module in &api.modules {
-        items.extend(header::module(&model, module, None)?.rust);
+        items.extend(header::module(&model, module)?.rust);
     }
     outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("types.rs"), contents: types::file(&items)? });
     outputs.push(Output { path: PathBuf::from(EXPORTS_DIR).join("mod.rs"), contents: rust::mod_rs(&modules) });
@@ -62,24 +61,14 @@ pub fn exports(api: &Api) -> Result<Vec<Output>, String> {
 /// The directory of the headers, relative to the repository.
 pub const INCLUDE_DIR: &str = "ffi/c/include";
 
-/// The directory of the handwritten fragments of generated headers,
-/// relative to the repository: `<module>.h` holds what the module's header
-/// declares that the model doesn't hold yet.
-pub const HANDWRITTEN_DIR: &str = "ffi/c/handwritten";
-
 /// A header for each module of the model, at
 /// `maplibre_native_c/<module>.h` under the directory that the outputs'
-/// paths are relative to, which ends with the declarations of the module's
-/// fragment in `handwritten`, by module name.
+/// paths are relative to.
 ///
 /// # Errors
 ///
-/// When an item has no C form, or a fragment's module is none of the
-/// model's.
-pub fn headers(api: &Api, handwritten: &BTreeMap<String, Handwritten>) -> Result<Vec<Output>, String> {
-    if let Some(name) = handwritten.keys().find(|name| !api.modules.iter().any(|module| module.name == **name)) {
-        return Err(format!("{HANDWRITTEN_DIR}/{name}.h is the fragment of no module of the binding model"));
-    }
+/// When an item has no C form.
+pub fn headers(api: &Api) -> Result<Vec<Output>, String> {
     let model = Index::new(api);
     c_abi::check_embedding(&model)?;
     api.modules
@@ -87,7 +76,7 @@ pub fn headers(api: &Api, handwritten: &BTreeMap<String, Handwritten>) -> Result
         .map(|module| {
             Ok(Output {
                 path: PathBuf::from("maplibre_native_c").join(format!("{}.h", module.name)),
-                contents: header::module(&model, module, handwritten.get(&module.name))?.header,
+                contents: header::module(&model, module)?.header,
             })
         })
         .collect()
@@ -155,7 +144,7 @@ mod tests {
     )]
     fn the_fixture_surface_emits_its_snapshot() {
         let api = snapshot::surface();
-        let mut outputs: Vec<(PathBuf, String)> = headers(&api, &BTreeMap::new())
+        let mut outputs: Vec<(PathBuf, String)> = headers(&api)
             .unwrap()
             .into_iter()
             .map(|output| (Path::new("include").join(output.path), output.contents))

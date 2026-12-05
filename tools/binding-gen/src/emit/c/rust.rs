@@ -22,7 +22,7 @@
 //!   unsafe when the record holds views or arrays;
 //! - a union is read through `abi::read_sized` by a `pub(crate)` reader of
 //!   its own, `read_<union>`, which decodes the member of its data that its
-//!   kind selects; handwritten exports that take the union call it too;
+//!   kind selects;
 //! - options are read through `abi::read_sized_uninit`, which leaves each
 //!   member with a bit unread until `abi::Fields` shows its bit set, and a
 //!   null pointer is the options' defaults;
@@ -128,9 +128,8 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
         return Ok(None);
     }
     let mut generator = Generator::new(model, &module.name);
-    // A union's reader is the crate's, for the other modules' exports and
-    // the handwritten ones that take one too, but a union that only C's
-    // callers receive has no reader.
+    // A union's reader is the crate's, for the other modules' exports, but
+    // a union that only C's callers receive has no reader.
     for id in unions {
         if !only_received(model, id) {
             generator.request(Helper::Union(id.to_owned()));

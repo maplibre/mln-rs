@@ -1,5 +1,19 @@
-// Helpers for C callers. Each binding generates its own, so the generator
-// skips these.
+/**
+ * @file maplibre_native_c/helpers.h
+ * Inline helpers for C callers over the generated headers' types.
+ *
+ * Each language binding has its own, so the binding generators skip them.
+ */
+
+#ifndef MAPLIBRE_NATIVE_C_HELPERS_H
+#define MAPLIBRE_NATIVE_C_HELPERS_H
+
+#include "map.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #ifndef MLN_BINDGEN
 
 /**
@@ -29,3 +43,9 @@ static inline mln_camera_options mln_camera_to_options(mln_camera camera) {
 }
 
 #endif  // MLN_BINDGEN
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // MAPLIBRE_NATIVE_C_HELPERS_H

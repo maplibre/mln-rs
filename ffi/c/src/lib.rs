@@ -6,9 +6,8 @@
 //! (ffi/runtime/src/api, `mise run generate:bindings`), in `exports`: each
 //! export decodes its C arguments, calls the surface and encodes its results,
 //! over this crate's primitives, and `exports::types` declares the headers'
-//! types in Rust. The rest of the API is handwritten: the plugin headers, C's
-//! own primitives, and the ends of generated headers that the surface doesn't
-//! hold yet (`handwritten/`). `src/generated` comes from those
+//! types in Rust. The rest of the API is handwritten: the plugin headers and
+//! C's own primitives. `src/generated` comes from those
 //! (`mise run generate:c-abi`): their types, and a stub for each of their
 //! functions that this crate doesn't define, which fails with
 //! `MLN_STATUS_UNSUPPORTED`, and a check that each function this crate

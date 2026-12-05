@@ -7,8 +7,7 @@
 //! model's modules in `ffi/c/include` and its exports in
 //! `ffi/c/src/exports`, the Python binding's extension module in
 //! `bindings/python/src/generated`, and the Python and Zig bindings' public
-//! API dumps. Emitters read only that model, never the Rust sources, but
-//! for the handwritten ends of C headers (`ffi/c/handwritten`). The
+//! API dumps. Emitters read only that model, never the Rust sources. The
 //! generated Rust is formatted with the nightly rustfmt that dprint runs
 //! ([`rustfmt`]).
 
@@ -18,7 +17,6 @@ pub mod rustfmt;
 #[cfg(test)]
 mod snapshot;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use mln_ffi_model::schema::Api;
@@ -77,10 +75,9 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let api = extract(repo)?;
     let support = std::fs::read_to_string(repo.join(emit::zig::SUPPORT))
         .map_err(|error| extract::Errors(vec![format!("{}: {error}", emit::zig::SUPPORT)]))?;
-    let handwritten = handwritten_headers(repo).map_err(|error| extract::Errors(vec![error]))?;
     let mut outputs = vec![Output { path: PathBuf::from(API_JSON), contents: api_json(&api) }];
     let emitted = || -> Result<Vec<Output>, String> {
-        let mut outputs: Vec<Output> = emit::c::headers(&api, &handwritten)?
+        let mut outputs: Vec<Output> = emit::c::headers(&api)?
             .into_iter()
             .map(|output| Output { path: Path::new(emit::c::INCLUDE_DIR).join(output.path), contents: output.contents })
             .collect();
@@ -92,26 +89,6 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);
     Ok(outputs)
-}
-
-/// The handwritten fragments of the generated C headers in the repository
-/// at `repo`, by module.
-fn handwritten_headers(repo: &Path) -> Result<BTreeMap<String, emit::c::Handwritten>, String> {
-    let mut fragments = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(repo.join(emit::c::HANDWRITTEN_DIR)) else { return Ok(fragments) };
-    for entry in entries {
-        let path = entry.map_err(|error| format!("{}: {error}", emit::c::HANDWRITTEN_DIR))?.path();
-        let (Some(module), Some("h")) = (
-            path.file_stem().and_then(|stem| stem.to_str()),
-            path.extension().and_then(|extension| extension.to_str()),
-        ) else {
-            continue;
-        };
-        let name = format!("{}/{module}.h", emit::c::HANDWRITTEN_DIR);
-        let text = std::fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
-        fragments.insert(module.to_owned(), emit::c::Handwritten::parse(&name, &text));
-    }
-    Ok(fragments)
 }
 
 /// The files in the generator's own directories of the repository at

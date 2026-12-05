@@ -6,8 +6,7 @@ bindings are generated from, with the C API's names, and generates the bindings
 from that model:
 
 - C: the C library's headers of the model's modules
-  (`ffi/c/include/maplibre_native_c`), which end with the handwritten
-  declarations of `ffi/c/handwritten`, and its exports and the Rust form of the
+  (`ffi/c/include/maplibre_native_c`), and its exports and the Rust form of the
   headers' types (`ffi/c/src/exports`), committed.
 - Python: the `mln` package's extension module (`bindings/python/src/generated`)
   and its public API dump (`bindings/python/api.pyi`), committed, and its Python

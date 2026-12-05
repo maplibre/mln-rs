@@ -14,6 +14,7 @@
 #include "maplibre_native_c/delivery.h"           // IWYU pragma: export
 #include "maplibre_native_c/gesture.h"            // IWYU pragma: export
 #include "maplibre_native_c/gpu_device.h"         // IWYU pragma: export
+#include "maplibre_native_c/helpers.h"            // IWYU pragma: export
 #include "maplibre_native_c/logging.h"            // IWYU pragma: export
 #include "maplibre_native_c/map.h"                // IWYU pragma: export
 #include "maplibre_native_c/platform/android.h"   // IWYU pragma: export
