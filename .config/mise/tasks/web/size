@@ -9,11 +9,10 @@
 # (wasm-opt -g), which tools/binary-size reads. The TypeScript binding's module
 # is the default because it exports the whole binding surface, so all of it is
 # linked, as for an app that ships it; the demo links only the parts it calls.
-# The base is
-# checked out in a worktree under target/web-size, which the next comparison
-# reuses, and is built as this checkout builds (tools/web-build.sh), with its
-# wasm-bindgen and wasm-opt: a base whose wasm-bindgen crate differs from the
-# CLI's version fails to bind.
+# The base is checked out in a worktree under target/web-size, which the next
+# comparison reuses, and is built as this checkout builds (tools/web-build.sh),
+# with its wasm-bindgen and wasm-opt: a base whose wasm-bindgen crate differs
+# from the CLI's version fails to bind.
 set -euo pipefail
 source tools/web-build.sh
 # The shaper as the TypeScript binding's package ships it.

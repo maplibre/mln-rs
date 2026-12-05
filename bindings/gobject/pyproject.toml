@@ -1,8 +1,8 @@
 # The GObject binding's test host: PyGObject, which calls the binding through
 # its typelib as any introspection host does, and pytest, whose tests await
 # the binding's calls on GLib's main loop through PyGObject's asyncio event
-# loop policy. uv makes
-# the environment from uv.lock; it holds no package of its own.
+# loop policy. uv makes the environment from uv.lock; it holds no package of
+# its own.
 [project]
 name = "mln-rs-gobject-tests"
 version = "0"

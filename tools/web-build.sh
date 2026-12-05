@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # Sourced by the browser builds' tasks (web:build, typescript:web-build and
-# web:size),
-# so that each module is built one way, and the module web:size measures is
-# the one the release build ships.
+# web:size), so that each module is built one way, and the module web:size
+# measures is the one the release build ships.
 #
 # `web_build <checkout> <target dir> <profile> <build> [cargo flag]...` builds
 # one of the browser builds for wasm32-unknown-unknown with cargo:
