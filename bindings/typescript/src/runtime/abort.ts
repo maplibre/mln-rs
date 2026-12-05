@@ -11,6 +11,19 @@ export interface Abortable {
 }
 
 /**
+ * Why `signal` aborted: its reason, or an `AbortError` where the host's
+ * signals have none, as React Native's polyfill's don't.
+ */
+function reasonOf(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) {
+    return signal.reason;
+  }
+  const error = new Error("This operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+/**
  * The promise that `start` returns, which rejects with `signal`'s reason
  * once it aborts. A signal that aborted already rejects at once, and
  * `start` doesn't run.
@@ -22,11 +35,13 @@ export async function abortable<T>(
   if (signal === undefined) {
     return start();
   }
-  signal.throwIfAborted();
+  if (signal.aborted) {
+    throw reasonOf(signal);
+  }
   const started = start();
   return new Promise<T>((resolve, reject) => {
     const abort = (): void => {
-      reject(signal.reason);
+      reject(reasonOf(signal));
     };
     signal.addEventListener("abort", abort, { once: true });
     started.then(

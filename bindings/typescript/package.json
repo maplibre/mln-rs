@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": {
+      "react-native": "./src/hermes.ts",
       "browser": "./build/web/browser.js",
       "default": "./src/node.ts"
     }
