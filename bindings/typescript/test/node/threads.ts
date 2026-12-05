@@ -22,12 +22,18 @@ test("each worker thread settles its promises on its own loop", async () => {
     { length: 4 },
     () => new Worker(script, { eval: true }),
   );
-  const messages = await Promise.all(
+  // Both waits start before the worker can end: a worker that ends right
+  // after it posts can deliver its message and its exit in one turn, before
+  // a wait started after the message would see the exit.
+  const ends = await Promise.all(
     workers.map(async (worker) => {
-      const [message] = (await once(worker, "message")) as [string];
-      await once(worker, "exit");
-      return message;
+      const [[message], [code]] = (await Promise.all([
+        once(worker, "message"),
+        once(worker, "exit"),
+      ])) as [[string], [number]];
+      return { message, code };
     }),
   );
-  assert.deepEqual(messages, ["released", "released", "released", "released"]);
+  const released = { message: "released", code: 0 };
+  assert.deepEqual(ends, [released, released, released, released]);
 });
