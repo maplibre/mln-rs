@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Generate the Go binding, check its format and lints, and run its tests against this checkout's C library"
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
 #USAGE arg "[args]..." var=#true help="Arguments to `go test`, such as `-run Render`"
 # Packs the C library as `mise run package:native` does, but with Cargo's dev
 # profile, into <target>/go-native, and builds bindings/go against the

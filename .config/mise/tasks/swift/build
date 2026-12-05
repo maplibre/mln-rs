@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build the Swift binding against this checkout's C library, with `swift build`'s arguments, or `swift test`'s after `test`"
+#MISE tools={"core:zig"="0.17.1","github:rust-cross/cargo-zigbuild"="0.24.1"}
 #USAGE arg "[args]..." var=#true help="Arguments to `swift build`, or `test` and `swift test`'s arguments"
 # Packs the C library as `mise run package:native` does, but with Cargo's dev
 # profile, into <target>/swift-native, writes the binding's generated
