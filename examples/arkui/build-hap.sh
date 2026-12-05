@@ -99,14 +99,17 @@ if [[ ! -s "$work/cache/filesInfo.txt" ]]; then
     exit 1
 fi
 
-# The HAR's module is one ES module, which names its native module by its
-# library's name, whose record is @app:<bundle>/entry/<name>.
+# The HAR's module is one ES module. It and the pages name a native module by
+# its library's name, whose record is @app:<bundle>/entry/<name>, which
+# ets-loader leaves to the build.
 source="$work/cache/maplibre-native.js"
-BUNDLE="$bundle/entry" perl -pe 's#(["\x27])lib(\w+)\.so(["\x27])#$1\@app:$ENV{BUNDLE}/$2$3#g' \
-    "$package/$main" >"$source"
+cp "$package/$main" "$source"
 cp "$work/cache/filesInfo.txt" "$work/records.txt"
 printf '%s;%s;esm;%s;entry\n' "$source" "$record" \
     "entry/oh_modules/@maplibre/native/$main" >>"$work/records.txt"
+cut -d';' -f1 "$work/records.txt" | while IFS= read -r file; do
+    BUNDLE="$bundle/entry" perl -pi -e 's#(["\x27])lib(\w+)\.so(["\x27])#$1\@app:$ENV{BUNDLE}/$2$3#g' "$file"
+done
 "$es2abc" --merge-abc --module --output "$work/modules.abc" "@$work/records.txt"
 
 # The SDK's Java tools, without the warnings that new JDKs print about the
