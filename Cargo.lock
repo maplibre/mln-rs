@@ -2694,6 +2694,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-binding-fixture-kotlin-android"
+version = "0.0.23"
+dependencies = [
+ "jni",
+ "mln-rs-binding-fixture",
+ "mln-rs-engine",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "tracing",
+]
+
+[[package]]
 name = "mln-rs-binding-fixture-python"
 version = "0.0.23"
 dependencies = [
@@ -3129,6 +3142,19 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mln-rs-kotlin-android"
+version = "0.0.23"
+dependencies = [
+ "jni",
+ "mln-rs-engine",
+ "mln-rs-ffi-runtime",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+ "tracing",
 ]
 
 [[package]]

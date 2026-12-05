@@ -39,8 +39,10 @@
 //! companion object of the type of its name, such as `Runtime`, or else an
 //! `object` of the module's name.
 
+mod android;
 mod common;
 mod docs;
+mod jni;
 mod jvm;
 mod names;
 mod native;
@@ -55,6 +57,8 @@ use mln_ffi_model::schema::{Api, Function, IdWidth, Prim, Role, TypeDef, TypeKin
 use self::docs::Links;
 use super::c_abi;
 use crate::Output;
+
+pub use self::jni::ADAPTER_DIR;
 
 /// The committed public API dump, relative to the repository.
 pub const API_DUMP: &str = "bindings/kotlin/api.txt";
@@ -132,6 +136,24 @@ pub fn api_dump(api: &Api, runtime: &[(String, String)]) -> Result<Output, Strin
     Ok(Output { path: PathBuf::from(API_DUMP), contents: dump })
 }
 
+/// The Rust of the binding's JNI library (bindings/kotlin/android), in
+/// [`ADAPTER_DIR`]: an export of each of `NativeApi`'s functions, and the
+/// conversions of the values that cross.
+///
+/// # Errors
+///
+/// As [`emit`].
+pub fn adapter(api: &Api) -> Result<Vec<Output>, String> {
+    let model = Model::new(api);
+    let mut emitter = Emitter::new(&model);
+    emitter.plan()?;
+    let outputs = emitter.jni_files()?;
+    Ok(outputs
+        .into_iter()
+        .map(|output| Output { path: Path::new(ADAPTER_DIR).join(output.path), contents: output.contents })
+        .collect())
+}
+
 fn render(api: &Api, runtime: &[(String, String)]) -> Result<(Vec<Output>, String), String> {
     let model = Model::new(api);
     let mut emitter = Emitter::new(&model);
@@ -139,6 +161,7 @@ fn render(api: &Api, runtime: &[(String, String)]) -> Result<(Vec<Output>, Strin
     let mut outputs = emitter.common_files()?;
     outputs.extend(emitter.jvm_files()?);
     outputs.extend(emitter.native_files()?);
+    outputs.extend(emitter.android_files()?);
     outputs.push(Output { path: PathBuf::from(HEADER_FILE), contents: emitter.header() });
     outputs.push(Output { path: PathBuf::from(DEF_FILE), contents: emitter.definition() });
     let mut dump = String::from(DUMP_HEADER);
@@ -908,6 +931,20 @@ mod tests {
             .map(|output| (output.path, output.contents))
             .collect();
         snapshot::check_dir(&snapshot::fixtures().join("surface/kotlin"), &outputs);
+    }
+
+    #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_env = "ohos"),
+        ignore = "reads the fixtures, which the device's copy of this package lacks"
+    )]
+    fn the_fixture_surface_emits_its_jni_library() {
+        let outputs: Vec<(PathBuf, String)> = adapter(&snapshot::surface())
+            .unwrap()
+            .into_iter()
+            .map(|output| (output.path.strip_prefix(ADAPTER_DIR).unwrap().to_path_buf(), output.contents))
+            .collect();
+        snapshot::check_dir(&snapshot::fixtures().join("surface/kotlin-jni"), &outputs);
     }
 
     #[test]

@@ -32,8 +32,12 @@ pub const API_JSON: &str = "ffi/runtime/api.json";
 /// repository, each with the extension of the files that it owns there, or
 /// `None` for every file. The TypeScript binding's generated directory also
 /// holds the modules that its build writes.
-const OWNED_DIRS: &[(&str, Option<&str>)] =
-    &[(emit::c::EXPORTS_DIR, None), (emit::python::ADAPTER_DIR, None), (emit::typescript::ADAPTER_DIR, Some("rs"))];
+const OWNED_DIRS: &[(&str, Option<&str>)] = &[
+    (emit::c::EXPORTS_DIR, None),
+    (emit::kotlin::ADAPTER_DIR, None),
+    (emit::python::ADAPTER_DIR, None),
+    (emit::typescript::ADAPTER_DIR, Some("rs")),
+];
 
 /// A file that the generator writes.
 #[derive(Debug)]
@@ -96,6 +100,7 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
             .map(|output| Output { path: Path::new(emit::c::INCLUDE_DIR).join(output.path), contents: output.contents })
             .collect();
         outputs.extend(emit::c::exports(&api)?);
+        outputs.extend(emit::kotlin::adapter(&api)?);
         outputs.extend(emit::python::adapter(&api)?);
         outputs.push(emit::python::api_dump(&api)?);
         outputs.push(emit::zig::api_dump(&api, &support)?);

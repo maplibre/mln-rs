@@ -198,8 +198,8 @@ run = "hk fix --all"
 # clang (tools/zig-cc.sh), unless CC_i686_unknown_linux_gnu and
 # AR_i686_unknown_linux_gnu name another compiler and archiver.
 # The C library, the binding surface it and the bindings are built from, the
-# binding generator and its fixtures, the Python and TypeScript adapters and the
-# packager, with their tests.
+# binding generator and its fixtures, the Kotlin, Python and TypeScript
+# adapters and the packager, with their tests.
 [tasks."check:32bit"]
 description = "Lint the C library, the binding surface and the bindings for 32-bit Linux"
 tools = { "core:zig" = "0.17.1" }
@@ -208,9 +208,9 @@ run = [
   "rustup target add i686-unknown-linux-gnu",
   """cargo clippy --target i686-unknown-linux-gnu --all-targets \
     -p mln-rs-c -p mln-rs-ffi-model -p mln-rs-ffi-macros -p mln-rs-ffi-runtime \
-    -p mln-rs-binding-gen -p mln-rs-binding-fixture -p mln-rs-binding-fixture-python \
-    -p mln-rs-binding-fixture-typescript -p mln-rs-typescript \
-    -p mln-rs-python -p mln-rs-package""",
+    -p mln-rs-binding-gen -p mln-rs-binding-fixture -p mln-rs-binding-fixture-kotlin-android \
+    -p mln-rs-binding-fixture-python -p mln-rs-binding-fixture-typescript \
+    -p mln-rs-kotlin-android -p mln-rs-python -p mln-rs-typescript -p mln-rs-package""",
 ]
 
 [tasks."ci:test-scripts"]
