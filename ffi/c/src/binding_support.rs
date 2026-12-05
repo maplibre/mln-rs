@@ -6,14 +6,13 @@ use core::ffi::c_void;
 
 use mln_ffi_runtime::api::gesture::GestureRecognizer;
 use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
+use mln_ffi_runtime::api::render_session::{AcquiredFrame, AcquiredFrameView};
 use mln_ffi_runtime::api::style_expression::StyleExpression;
 
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_render_abandon_result, mln_render_session, mln_status, mln_wake};
 use crate::handles::{self, HandleKind};
-use crate::{
-    abi, acquired_frame, delivery, gpu_device, log_target, map, projection, render_session, resources, runtime,
-};
+use crate::{abi, delivery, gpu_device, log_target, map, projection, render_session, resources, runtime};
 
 /// A finalizer token: the owned handle that a host's finalizer disposes of.
 struct OwnerToken {
@@ -94,7 +93,8 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
         HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
         HandleKind::TileRequest => crate::plugin_source::release(handle),
-        HandleKind::AcquiredFrame => acquired_frame::discard(handle),
+        HandleKind::AcquiredFrame => Ok(handles::remove::<AcquiredFrame>(handle)?.discard()?),
+        HandleKind::AcquiredFrameView => handles::remove::<AcquiredFrameView>(handle).map(drop),
     }
 }
 
@@ -209,9 +209,10 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
-    use crate::exports::render_session::mln_map_attach;
+    use crate::exports::render_session::{
+        mln_acquired_frame_get_result, mln_map_attach, mln_render_session_acquire_frame,
+    };
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,

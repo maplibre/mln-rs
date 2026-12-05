@@ -157,6 +157,11 @@ typedef uint64_t mln_acquired_frame MLN_BINDING(
   "view_begin=mln_acquired_frame_view_begin;"
   "view_end=mln_acquired_frame_view_end"
 );
+/** A view that keeps an acquired frame's texture and sync objects in place. */
+typedef uint64_t mln_acquired_frame_view MLN_BINDING(
+  "kind=handle;release=mln_acquired_frame_view_end;"
+  "parent=mln_acquired_frame;dispose=mln_acquired_frame_view_end"
+);
 /** A queue that holds callback calls until the caller dispatches them. */
 typedef uint64_t mln_delivery_queue MLN_BINDING(
   "kind=handle;release=mln_delivery_queue_release;"

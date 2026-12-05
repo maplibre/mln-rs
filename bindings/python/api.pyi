@@ -4371,8 +4371,23 @@ from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
 from mln.render_target import GpuSync, RenderSessionCapabilities, RenderTarget
 from mln.runtime import RenderMode
 from mln.style import PremultipliedRgba8Image
+from mln.texture import (
+    AndroidHardwareBufferFrame,
+    D3d12TextureFrame,
+    DmaBufFrame,
+    DxgiSharedTextureFrame,
+    IoSurfaceFrame,
+    MetalTextureFrame,
+    OpaqueFdFrame,
+    OpenGlTextureFrame,
+    VulkanTextureFrame,
+    WebGlTextureFrame,
+    WebGpuTextureFrame,
+)
 
 __all__ = [
+    "AcquiredFrame",
+    "AcquiredFrameView",
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
     "FrameDemand",
     "FrameDemandFlags",
@@ -4737,6 +4752,25 @@ class RenderSession:
             before the work runs.
         """
 
+    def acquire_frame(self) -> AcquiredFrame | None:
+        """Takes the newest rendered frame from the session's texture ring, if one is
+        ready.
+
+        Older frames that you haven't acquired are dropped, and the session can
+        render over a frame before you acquire it. While you hold a frame in every
+        texture of the ring, new frames wait until you release one. When no frame
+        is ready, it succeeds with none.
+
+        :raises ~mln.errors.UnsupportedError: when the session's capabilities lack
+            :attr:`~mln.render_target.RenderSessionCapabilityFlags.FRAME_ACQUISITION`.
+        :raises ~mln.errors.TargetLostError: when the session failed because it
+            lost its target.
+        :raises ~mln.errors.FailedError: when the session failed for another
+            reason.
+        :raises ~mln.errors.StateError: when you detached, abandoned, released, or
+            disposed the session.
+        """
+
     async def query_rendered_features(
         self,
         geometry: RenderedQueryGeometry,
@@ -5008,6 +5042,363 @@ class RenderSessionSnapshot:
     when :meth:`~mln.render_session.RenderSession.release_target` completes until
     you give the session a new target.
     """
+
+@final
+class AcquiredFrame:
+    """A rendered frame that you hold to read or show.
+
+    The frame's texture stays the session's: the session renders into it again
+    once you give the frame back with
+    :meth:`~mln.render_session.AcquiredFrame.release`, or never again until the
+    ring's release with :meth:`~mln.render_session.AcquiredFrame.discard`.
+    Dropping a frame that you neither released nor discarded discards it.
+    """
+
+    def get_result(self) -> RenderFrameResult:
+        """Reads the frame result of the frame.
+
+        It succeeds whatever the session's state.
+
+        :raises ~mln.errors.StateError: when you released or discarded the frame.
+        """
+
+    def get_producer_sync(self) -> GpuSync:
+        """Reads what to wait for before you read the frame's texture.
+
+        The object that the sync names belongs to the session. It stays valid
+        until you release or discard the frame, or the session is abandoned or
+        disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin`
+        keeps it valid until the view ends.
+
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def release(self, consumer_completion: GpuSync) -> None:
+        """Gives the frame back to the session once you're done reading it.
+
+        ``consumer_completion`` says when your GPU work on the texture, and on its
+        depth texture, finishes. Pass
+        :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE` when that work has
+        already finished, or a :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` of
+        -1, which Vulkan exports for a semaphore that is already signaled. The
+        session waits for that point before it renders into the textures again. If
+        that wait fails, such as for an OpenGL fence outside the session's share
+        group, the session fails.
+
+        Once the release succeeds, the session owns the sync file descriptor or
+        the OpenGL fence that ``consumer_completion`` names. After a failure, they
+        stay yours.
+
+        A call that succeeds ends the acquired frame: a later call on it raises
+        :class:`~mln.errors.StateError`. After a failure, you can call it again.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``consumer_completion``
+            names no object of a kind that names one, or a sync file that is
+            neither a file descriptor nor -1.
+        :raises ~mln.errors.BusyError: while a view of the frame is open.
+        :raises ~mln.errors.UnsupportedError: when
+            :attr:`~mln.render_target.RenderSessionCapabilities.consumer_sync_kinds`
+            lacks the kind of ``consumer_completion``.
+        """
+
+    def discard(self) -> None:
+        """Gives up the frame without saying when your GPU stops reading it.
+
+        Because your GPU may still read the frame's texture, the session never
+        renders into that texture again, even when
+        :meth:`~mln.render_session.RenderSession.set_target` gives it the texture
+        again, until :meth:`~mln.render_session.RenderSession.release_target`
+        releases the ring. A view that is open on the frame keeps the frame's sync
+        objects in place until it ends.
+
+        A call that succeeds ends the acquired frame: a later call on it raises
+        :class:`~mln.errors.StateError`. After a failure, you can call it again.
+
+        :raises ~mln.errors.StateError: when you released or discarded the frame.
+        """
+
+    def view_begin(self) -> AcquiredFrameView:
+        """Keeps the frame's texture and sync objects in place while you use them.
+
+        Until the view ends, :meth:`~mln.render_session.AcquiredFrame.release` and
+        :meth:`~mln.render_session.RenderSession.abandon` fail as busy, and a
+        disposal of the session keeps the frame's objects.
+
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        :raises ~mln.errors.StateError: when you released or discarded the frame.
+        """
+
+    def get_metal_texture(self) -> MetalTextureFrame:
+        """Gets the Metal texture of the frame.
+
+        It gets a borrowed ring's texture, or an exported ring's on a Metal
+        device: the texture of the IOSurface that
+        :meth:`~mln.render_session.AcquiredFrame.get_io_surface` gets, and the
+        frame's depth texture with :meth:`keep_depth <mln.maps.Map.attach>`. Wait
+        for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you
+        use them.
+
+        The texture and device stay valid until you release or discard the frame,
+        or the session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends.
+
+        Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the frame's texture is of a
+            different render backend.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_vulkan_texture(self) -> VulkanTextureFrame:
+        """Gets the Vulkan image of the frame.
+
+        It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
+        the image whose memory the ring shares, and the frame's depth image with
+        :meth:`keep_depth <mln.maps.Map.attach>`. An exported ring's frame
+        releases them to ``VK_QUEUE_FAMILY_EXTERNAL``, so acquire them from there.
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you use them.
+
+        The image, view, and device stay valid until you release or discard the
+        frame, or the session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends.
+
+        Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+        Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the frame's texture is of a
+            different render backend.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_open_gl_texture(self) -> OpenGlTextureFrame:
+        """Gets the OpenGL texture of the frame.
+
+        It gets a borrowed ring's texture, or an exported ring's on an OpenGL
+        device: the texture of the dmabuf that
+        :meth:`~mln.render_session.AcquiredFrame.get_dma_buf` gets, and the
+        frame's depth texture with :meth:`keep_depth <mln.maps.Map.attach>`, in
+        the device's share group. An exported ring's textures hold the frame
+        upside down from OpenGL's rows, top row first, as a dmabuf's readers take
+        it, so negate clip y to draw into them. Wait for
+        :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use
+        them.
+
+        The textures stay valid until you release or discard the frame, or the
+        session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends.
+
+        :raises ~mln.errors.UnsupportedError: when the frame's texture is of a
+            different render backend.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_web_gl_texture(self) -> WebGlTextureFrame:
+        """Gets the WebGL2 texture of the frame.
+
+        The web objects stay valid until you release or discard the frame, or the
+        session is abandoned or disposed. Don't release them. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends.
+
+        Only on the web. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the frame isn't of a WebGL2
+            device.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_web_gpu_texture(self) -> WebGpuTextureFrame:
+        """Gets the WebGPU texture of the frame.
+
+        Only on the web. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: in every build: the library can't
+            lend a WebGPU frame's texture yet.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_io_surface(self) -> IoSurfaceFrame:
+        """Gets the IOSurface of an exported ring's frame.
+
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you read the surface. Once you release or discard the frame, the
+        session may render into the surface again. For an API that takes a
+        ``CVPixelBuffer``, wrap the surface with
+        ``CVPixelBufferCreateWithIOSurface``. A reference that you take with
+        ``CFRetain``, or a pixel buffer that wraps the surface, keeps the
+        surface's memory, but not its contents.
+
+        The surface stays valid until you release or discard the frame, or the
+        session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until
+        it ends.
+
+        Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the session's ring shares its
+            textures in another way.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_dma_buf(self) -> DmaBufFrame:
+        """Gets the dmabuf of an exported ring's frame.
+
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you read the buffer. Once you release or discard the frame, the
+        session may render into the buffer again. You can map a buffer with
+        ``DRM_FORMAT_MOD_LINEAR``, which has one plane, with ``mmap``, and bracket
+        your reads with ``DMA_BUF_IOCTL_SYNC``.
+
+        The session owns the planes' file descriptors, so don't close them. They
+        stay valid until you release or discard the frame, or the session is
+        abandoned or disposed, and a view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends. To keep the buffer after you release the frame, duplicate
+        each file descriptor with ``dup``. A duplicate keeps the buffer's memory,
+        but not its contents.
+
+        Only on FreeBSD and Linux. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the session's ring shares its
+            textures in another way.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_android_hardware_buffer(self) -> AndroidHardwareBufferFrame:
+        """Gets the Android hardware buffer of an exported ring's frame.
+
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you read the buffer. Once you release or discard the frame, the
+        session may render into the buffer again. A reference that you take with
+        ``AHardwareBuffer_acquire`` keeps the buffer's memory, but not its
+        contents.
+
+        The buffer stays valid until you release or discard the frame, or the
+        session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until
+        it ends.
+
+        Only on Android. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the session's ring shares its
+            textures in another way.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_d3d12_texture(self) -> D3d12TextureFrame:
+        """Gets the D3D12 texture of the frame.
+
+        It gets a borrowed ring's texture, or an exported ring's on a D3D12
+        device: the resource whose memory the ring shares, and the frame's depth
+        resource with :meth:`keep_depth <mln.maps.Map.attach>`. Wait for
+        :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use
+        them.
+
+        The resources and device stay valid until you release or discard the
+        frame, or the session is abandoned or disposed. A view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends.
+
+        Only on Windows. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the frame isn't of a D3D12
+            device.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_dxgi_shared_texture(self) -> DxgiSharedTextureFrame:
+        """Gets the DXGI shared texture of an exported ring's frame.
+
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you read the texture. Once you release or discard the frame, the
+        session may render into the texture again. Open the handle with
+        ``ID3D11Device1::OpenSharedResource1`` or
+        ``ID3D12Device::OpenSharedHandle``. A texture that you open keeps its
+        memory, but not its contents.
+
+        The session owns the handle, so don't close it. It stays valid until you
+        release or discard the frame, or the session is abandoned or disposed, and
+        a view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it
+        valid until it ends. To keep the handle after you release the frame,
+        duplicate it with ``DuplicateHandle``.
+
+        Only on Windows. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the session's ring shares its
+            textures in another way.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+    def get_opaque_fd(self) -> OpaqueFdFrame:
+        """Gets the memory of an exported ring's frame, as an opaque file descriptor.
+
+        Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync`
+        before you read the image. Once you release or discard the frame, the
+        session may render into the image again.
+
+        The session owns the file descriptors, so don't close them. They stay
+        valid until you release or discard the frame, or the session is abandoned
+        or disposed, and a view from
+        :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+        until it ends. An import takes the descriptor, so import a duplicate from
+        ``dup``. Memory that you import keeps the image's memory, but not its
+        contents.
+
+        Only on Android, FreeBSD, Linux and OpenHarmony. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+
+        :raises ~mln.errors.UnsupportedError: when the session's ring shares its
+            textures in another way.
+        :raises ~mln.errors.TargetLostError: when the session failed, or you
+            detached, abandoned, or disposed it.
+        """
+
+@final
+class AcquiredFrameView:
+    """A view that keeps an acquired frame's texture and sync objects in place until
+    it ends.
+    """
+
+    def close(self) -> None:
+        """Ends the acquired frame view now, rather than once it's collected. A later
+        call on it raises :class:`~mln.errors.StateError`, and closing it again
+        does nothing.
+        """
+
+    def __enter__(self) -> Self:
+        """Returns the acquired frame view."""
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Ends the acquired frame view, as :meth:`close` does."""
 
 FRAME_DEMAND_TOKEN_STILL_IMAGE: Final[int]
 """The token of the frame results of the demand that a session holds for a still
@@ -7584,4 +7975,301 @@ class StyleExpression:
 
 """Read the pixels and textures of the frames that a render session renders."""
 
-__all__ = []
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from mln.render_target import VulkanNonDispatchableHandle
+
+__all__ = [
+    "AndroidHardwareBufferFrame",
+    "D3d12TextureFrame",
+    "DmaBufFrame",
+    "DmaBufPlane",
+    "DxgiSharedTextureFrame",
+    "IoSurfaceFrame",
+    "MetalTextureFrame",
+    "OpaqueFdDepth",
+    "OpaqueFdFrame",
+    "OpenGlTextureFrame",
+    "VulkanTextureFrame",
+    "WebGlTextureFrame",
+    "WebGpuTextureFrame",
+]
+
+@dataclass(frozen=True, slots=True)
+class MetalTextureFrame:
+    """The Metal texture of an acquired frame.
+
+    The depth members are set when the frame has a depth texture: one of a
+    borrowed ring's ``depth_textures``, or an exported ring's with
+    :meth:`keep_depth <mln.maps.Map.attach>`. Otherwise they are zero.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the descriptor's ``textures``."""
+    texture: int
+    """The ``MTLTexture``."""
+    device: int
+    """The texture's ``MTLDevice``."""
+    pixel_format: int
+    """The texture's ``MTLPixelFormat``."""
+    depth_texture: int | None
+    """The ``MTLTexture`` that holds the frame's depth and stencil."""
+    depth_pixel_format: int
+    """The depth texture's ``MTLPixelFormat``."""
+
+@dataclass(frozen=True, slots=True)
+class VulkanTextureFrame:
+    """The Vulkan image of an acquired frame.
+
+    The depth members are set when the frame has a depth image, as for
+    :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The image's index in the descriptor's ``textures``."""
+    image: VulkanNonDispatchableHandle
+    """The ``VkImage``."""
+    image_view: VulkanNonDispatchableHandle
+    """The ``VkImageView``."""
+    device: int
+    """The image's ``VkDevice``."""
+    format: int
+    """The image's ``VkFormat``."""
+    layout: int
+    """The ``VkImageLayout`` that the frame left the image in."""
+    depth_image: VulkanNonDispatchableHandle | None
+    """The ``VkImage`` that holds the frame's depth and stencil."""
+    depth_image_view: VulkanNonDispatchableHandle | None
+    """A ``VkImageView`` of the depth image's depth and stencil aspects."""
+    depth_format: int
+    """The depth image's ``VkFormat``."""
+    depth_layout: int
+    """The ``VkImageLayout`` that the frame left the depth image in."""
+
+@dataclass(frozen=True, slots=True)
+class WebGpuTextureFrame:
+    """The WebGPU texture of an acquired frame.
+
+    The depth members are set when the frame has a depth texture, as for
+    :class:`~mln.texture.MetalTextureFrame`. Otherwise they are none.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the descriptor's ``textures``."""
+    texture: int
+    """The ``GPUTexture``."""
+    device: int
+    """The texture's ``GPUDevice``."""
+    format: str
+    """The texture's ``GPUTextureFormat``."""
+    depth_texture: int | None
+    """The ``GPUTexture`` that holds the frame's depth and stencil."""
+    depth_format: str | None
+    """The depth texture's ``GPUTextureFormat``."""
+
+@dataclass(frozen=True, slots=True)
+class OpenGlTextureFrame:
+    """The OpenGL texture of an acquired frame.
+
+    The depth members are set when the frame has a depth texture, as for
+    :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the descriptor's ``textures``."""
+    texture: int
+    target: int
+    depth_texture: int | None
+    """The ``GL_TEXTURE_2D`` texture that holds the frame's depth and stencil."""
+    depth_internal_format: int
+    """The depth texture's internal format, such as ``GL_DEPTH24_STENCIL8``, or zero
+    for a borrowed ring's.
+    """
+
+@dataclass(frozen=True, slots=True)
+class WebGlTextureFrame:
+    """The WebGL2 texture of an acquired frame.
+
+    The depth member is set when the frame has a depth texture: one of a borrowed
+    ring's ``depth_textures``.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the descriptor's ``textures``."""
+    texture: int
+    """The ``WebGLTexture``."""
+    target: int
+    """The texture's target (``GL_TEXTURE_2D``)."""
+    depth_texture: int | None
+    """The ``WebGLTexture`` that holds the frame's depth and stencil."""
+
+@dataclass(frozen=True, slots=True)
+class IoSurfaceFrame:
+    """The IOSurface of an exported ring's acquired frame."""
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The surface's index in the ring."""
+    surface: int
+    """The ``IOSurfaceRef``."""
+
+@dataclass(frozen=True, slots=True)
+class DmaBufPlane:
+    """Where one plane of a dmabuf keeps its data."""
+
+    fd: int
+    """The file descriptor of the dmabuf that holds the plane. The planes of a buffer
+    often share one.
+    """
+    offset: int
+    """The bytes from the start of the dmabuf to the plane's first byte."""
+    stride: int
+    """The bytes from the start of one row to the start of the next."""
+
+@dataclass(frozen=True, slots=True)
+class DmaBufFrame:
+    """The dmabuf of an exported ring's acquired frame."""
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The buffer's index in the ring."""
+    fourcc: int
+    modifier: int
+    planes: Sequence[DmaBufPlane]
+    """The buffer's planes, in the order that its fourcc and modifier define. Import
+    all of them, as ``EGL_EXT_image_dma_buf_import_modifiers`` planes 0 and up, or
+    with one ``zwp_linux_buffer_params_v1.add`` call each.
+    """
+
+@dataclass(frozen=True, slots=True)
+class AndroidHardwareBufferFrame:
+    """The Android hardware buffer of an exported ring's acquired frame."""
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The buffer's index in the ring."""
+    buffer: int
+    """The ``AHardwareBuffer*``."""
+
+@dataclass(frozen=True, slots=True)
+class D3d12TextureFrame:
+    """The D3D12 texture of an acquired frame.
+
+    The depth members are set when the frame has a depth texture, as for
+    :class:`~mln.texture.MetalTextureFrame`. Otherwise they are zero.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the descriptor's ``textures``, or in the ring."""
+    resource: int
+    """The ``ID3D12Resource``."""
+    device: int
+    """The resource's ``ID3D12Device``."""
+    format: int
+    """The resource's ``DXGI_FORMAT``."""
+    state: int
+    """The ``D3D12_RESOURCE_STATES`` that the frame left the resource in."""
+    depth_resource: int | None
+    """The ``ID3D12Resource`` that holds the frame's depth and stencil."""
+    depth_format: int
+    """The depth resource's ``DXGI_FORMAT``."""
+    depth_state: int
+    """The ``D3D12_RESOURCE_STATES`` that the frame left the depth resource in."""
+
+@dataclass(frozen=True, slots=True)
+class DxgiSharedTextureFrame:
+    """The DXGI shared texture of an exported ring's acquired frame."""
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the ring."""
+    format: int
+    """The texture's ``DXGI_FORMAT``."""
+    handle: int
+    """The texture's shared NT ``HANDLE``."""
+
+@dataclass(frozen=True, slots=True)
+class OpaqueFdFrame:
+    """The memory of an exported ring's acquired frame, as an opaque file descriptor.
+
+    The memory holds a 2D Vulkan image of ``format``, with one mip level, one
+    layer, optimal tiling, and the usage ``VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT``,
+    ``VK_IMAGE_USAGE_SAMPLED_BIT``, and ``VK_IMAGE_USAGE_TRANSFER_SRC_BIT``, which
+    a Vulkan image that imports it has too. In OpenGL, import it with
+    ``glImportMemoryFdEXT()`` and ``GL_HANDLE_TYPE_OPAQUE_FD_EXT``, and make the
+    texture with ``GL_TEXTURE_TILING_EXT`` set to ``GL_OPTIMAL_TILING_EXT`` and
+    ``glTexStorageMem2DEXT()`` at offset 0. Each frame leaves the image in
+    ``VK_IMAGE_LAYOUT_GENERAL``, released to ``VK_QUEUE_FAMILY_EXTERNAL``.
+    """
+
+    width: int
+    height: int
+    scale_factor: float
+    slot: int
+    """The texture's index in the ring."""
+    fd: int
+    """The file descriptor of the image's memory."""
+    allocation_size: int
+    """The size of the memory in bytes."""
+    dedicated: bool
+    """Whether the memory is the image's own, which an import says, such as with
+    ``GL_DEDICATED_MEMORY_OBJECT_EXT``.
+    """
+    format: int
+    """The image's ``VkFormat``: ``VK_FORMAT_R8G8B8A8_UNORM``, OpenGL's ``GL_RGBA8``."""
+    depth: OpaqueFdDepth | None
+    """The memory of the frame's depth image, with
+    :meth:`keep_depth <mln.maps.Map.attach>` on a device whose
+    :attr:`~mln.gpu_device.GpuDeviceCapabilities.depth_export_kinds` has
+    :attr:`~mln.render_target.GpuExportKind.OPAQUE_FD`. None otherwise.
+    """
+
+@dataclass(frozen=True, slots=True)
+class OpaqueFdDepth:
+    """The memory of an exported ring's depth image, as an opaque file descriptor.
+
+    The memory holds a 2D Vulkan image of ``format``, with one mip level, one
+    layer, optimal tiling, and the usage
+    ``VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT``,
+    ``VK_IMAGE_USAGE_SAMPLED_BIT``, and ``VK_IMAGE_USAGE_TRANSFER_SRC_BIT``. Each
+    frame leaves it in ``VK_IMAGE_LAYOUT_GENERAL``, released to
+    ``VK_QUEUE_FAMILY_EXTERNAL``. In OpenGL, import it as the frame's image, and
+    make its texture with the internal format that
+    :class:`~mln.render_target.DepthStencilFormats` names for ``format``.
+    """
+
+    fd: int
+    """The file descriptor of the depth image's memory."""
+    allocation_size: int
+    """The size of the memory in bytes."""
+    dedicated: bool
+    """Whether the memory is the depth image's own."""
+    format: int
+    """The depth image's ``VkFormat``."""

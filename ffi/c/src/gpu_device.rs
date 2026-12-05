@@ -1,13 +1,10 @@
-//! `gpu_device.h`'s handles: the table of the GPU devices that callers hold,
-//! and the GPU sync kinds of the render sessions' and frames' C types.
+//! `gpu_device.h`'s handles: the table of the GPU devices that callers hold.
 //! tools/binding-gen generates the functions (`exports::gpu_device`).
 
-use ::mln_runtime::SyncKind;
 use mln_ffi_runtime::api::gpu_device::GpuDevice;
 
 use crate::error::Error;
-use crate::generated::types;
-use crate::generated::types::{mln_gpu_device, mln_gpu_sync_kind_flags};
+use crate::generated::types::mln_gpu_device;
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
 static DEVICES: HandleTable<GpuDevice> = HandleTable::new(HandleKind::GpuDevice);
@@ -26,35 +23,6 @@ impl CObject for GpuDevice {
     fn adopt(device: Self) -> GpuDevice {
         device
     }
-}
-
-/// The `mln_gpu_sync_kind` of each kind.
-pub(crate) const SYNC_KINDS: &[(SyncKind, u32, mln_gpu_sync_kind_flags)] = &[
-    (SyncKind::CpuComplete, types::MLN_GPU_SYNC_KIND_CPU_COMPLETE, types::MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE),
-    (SyncKind::OpenGlFence, types::MLN_GPU_SYNC_KIND_OPEN_GL_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_OPEN_GL_FENCE),
-    (SyncKind::QueueOrder, types::MLN_GPU_SYNC_KIND_QUEUE_ORDER, types::MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER),
-    (
-        SyncKind::VulkanTimelineSemaphore,
-        types::MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE,
-        types::MLN_GPU_SYNC_KIND_FLAG_VULKAN_TIMELINE_SEMAPHORE,
-    ),
-    (SyncKind::SyncFd, types::MLN_GPU_SYNC_KIND_SYNC_FD, types::MLN_GPU_SYNC_KIND_FLAG_SYNC_FD),
-    (
-        SyncKind::MetalSharedEvent,
-        types::MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT,
-        types::MLN_GPU_SYNC_KIND_FLAG_METAL_SHARED_EVENT,
-    ),
-    (SyncKind::D3d12Fence, types::MLN_GPU_SYNC_KIND_D3D12_FENCE, types::MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE),
-];
-
-/// The `mln_gpu_sync_kind` of `kind`.
-pub(crate) fn sync_kind_value(kind: SyncKind) -> u32 {
-    SYNC_KINDS.iter().find(|(known, _, _)| *known == kind).map_or(0, |(_, value, _)| *value)
-}
-
-/// The kind that a `mln_gpu_sync_kind` names.
-pub(crate) fn sync_kind_of(value: u32) -> Option<SyncKind> {
-    SYNC_KINDS.iter().find(|(_, known, _)| *known == value).map(|(kind, _, _)| *kind)
 }
 
 /// Releases `device`, as `mln_gpu_device_release()` does. Sessions on the

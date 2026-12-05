@@ -1,18 +1,11 @@
 //! `render_session.h`: the life of a render session, its frame demands and
 //! results, and the work it runs on its driver.
 
-use ::mln_runtime::{ClipDepthRange, FrameProjection, FrameResult};
-use mln_ffi_runtime::api::render_session::{RenderFrameResult, RenderSession as Session};
-use mln_ffi_runtime::vocab::Enumeration as _;
+use mln_ffi_runtime::api::render_session::RenderSession as Session;
 
 use crate::error::Error;
-use crate::generated::types::{
-    MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, mln_frame_projection, mln_map_view,
-    mln_mat4, mln_render_abandon_result, mln_render_frame_result, mln_render_session, mln_vec4,
-};
+use crate::generated::types::{mln_render_abandon_result, mln_render_session};
 use crate::handles::{self, CObject, HandleKind, HandleTable};
-use crate::{events, map};
 
 static SESSIONS: HandleTable<Session> = HandleTable::new(HandleKind::RenderSession);
 
@@ -35,66 +28,6 @@ impl CObject for Session {
 /// The session that `session` names.
 pub(crate) fn resolve(session: mln_render_session) -> Result<Session, Error> {
     handles::resolve(session)
-}
-
-// MARK: - Frames
-
-/// The `mln_render_frame_result` of `result`, whose view reports the map's
-/// first scale factor, `initial_scale_factor`, as its caller gave it.
-pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
-    let surface = RenderFrameResult::new(result, initial_scale_factor);
-    let mut fields = 0;
-    let view = match &surface.view {
-        Some(view) => {
-            fields |= MLN_RENDER_FRAME_RESULT_VIEW;
-            map::c_map_view(view)
-        }
-        // SAFETY: zeros are a valid `mln_map_view`, of no size, as a result
-        // that rendered nothing has.
-        None => unsafe { core::mem::zeroed::<mln_map_view>() },
-    };
-    let frame_projection = match &result.projection {
-        Some(projection) => {
-            fields |= MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION;
-            frame_projection(projection)
-        }
-        // SAFETY: zeros are a valid `mln_frame_projection`, as a result that
-        // rendered nothing has.
-        None => unsafe { core::mem::zeroed::<mln_frame_projection>() },
-    };
-    mln_render_frame_result {
-        size: size_of::<mln_render_frame_result>() as u32,
-        fields,
-        disposition: surface.disposition.value(),
-        token: surface.token,
-        map_update_generation: surface.map_update_generation,
-        generation: surface.generation,
-        frame_generation: surface.frame_generation,
-        needs_repaint: surface.needs_repaint,
-        view,
-        frame_projection,
-        mode: events::render_mode(surface.mode),
-    }
-}
-
-/// The `mln_frame_projection` of where a frame drew the map, which frame
-/// results and custom layers report.
-pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projection {
-    let column = |index: usize| {
-        let [x, y, z, w] = projection.matrix.col(index).to_array();
-        mln_vec4 { x, y, z, w }
-    };
-    mln_frame_projection {
-        matrix: mln_mat4 { x: column(0), y: column(1), z: column(2), w: column(3) },
-        clip_depth_range: match projection.clip_depth_range {
-            ClipDepthRange::ZeroToOne => MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
-            ClipDepthRange::NegativeOneToOne => MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE,
-        },
-        near_distance: projection.near_distance,
-        far_distance: projection.far_distance,
-        far_depth: projection.far_depth,
-        globe: projection.globe,
-    }
 }
 
 // MARK: - Lifecycle
@@ -146,12 +79,12 @@ pub(crate) mod tests {
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE,
         MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
+        MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_diagnostic, mln_frame_demand, mln_logical_size, mln_map,
-        mln_map_snapshot, mln_offscreen_target, mln_premultiplied_rgba8_image, mln_render_frame_result_list,
-        mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot,
-        mln_render_target, mln_render_target_data, mln_runtime, mln_status, mln_wake,
+        mln_map_snapshot, mln_offscreen_target, mln_premultiplied_rgba8_image, mln_render_frame_result,
+        mln_render_frame_result_list, mln_render_session_attach_options, mln_render_session_capabilities,
+        mln_render_session_snapshot, mln_render_target, mln_render_target_data, mln_runtime, mln_status, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
@@ -474,25 +407,5 @@ pub(crate) mod tests {
         for (index, (attach, status)) in cases.into_iter().enumerate() {
             assert_eq!(attach_offscreen(attach.as_ref()), status, "case {index}");
         }
-    }
-
-    #[test]
-    fn a_result_that_rendered_nothing_has_no_view() {
-        let result = FrameResult {
-            disposition: ::mln_runtime::FrameDisposition::Superseded,
-            token: Some(3),
-            map_update_generation: 4,
-            generation: 0,
-            frame_generation: 0,
-            needs_repaint: false,
-            view: None,
-            mode: ::mln_engine::RenderMode::Partial,
-            projection: None,
-        };
-        let converted = frame_result(&result, 2.0);
-        let fields = (converted.disposition, converted.token, converted.map_update_generation);
-        assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
-        assert_eq!(converted.fields, 0);
-        assert_eq!(converted.frame_projection.clip_depth_range, 0);
     }
 }

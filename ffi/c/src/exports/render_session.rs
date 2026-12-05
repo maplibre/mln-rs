@@ -12,8 +12,8 @@ use mln_ffi_runtime::api::map::{
     ProjectionDefinition, ProjectionMode, Vec4,
 };
 use mln_ffi_runtime::api::render_session::{
-    FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult, RenderFrameResult, RenderSession,
-    RenderSessionAttachOptions, RenderSessionSnapshot,
+    AcquiredFrame, AcquiredFrameView, FrameDemand, FrameDemandFlags, FramePacingOptions, RenderAbandonResult,
+    RenderFrameResult, RenderSession, RenderSessionAttachOptions, RenderSessionSnapshot,
 };
 use mln_ffi_runtime::api::render_target::{GpuSync, GpuSyncKinds, RenderSessionCapabilities};
 use mln_ffi_runtime::vocab::Enumeration;
@@ -22,16 +22,17 @@ use crate::abi::{self, Fields};
 use crate::callback::Held;
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
+use crate::export::catch_and_log;
 use crate::exports::render_target::read_render_target;
 use crate::generated::types::{
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_OK, mln_camera, mln_completion,
-    mln_diagnostic, mln_edge_insets, mln_frame_demand, mln_frame_pacing_option_fields, mln_frame_pacing_options,
-    mln_frame_projection, mln_gpu_device, mln_gpu_sync, mln_lat_lng, mln_logical_extent, mln_map, mln_map_update,
-    mln_map_view, mln_map_viewport, mln_mat4, mln_projection_definition, mln_projection_mode,
-    mln_render_abandon_result, mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
-    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
-    mln_status, mln_vec4,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_OK, mln_acquired_frame,
+    mln_acquired_frame_view, mln_camera, mln_completion, mln_diagnostic, mln_edge_insets, mln_frame_demand,
+    mln_frame_pacing_option_fields, mln_frame_pacing_options, mln_frame_projection, mln_gpu_device, mln_gpu_sync,
+    mln_lat_lng, mln_logical_extent, mln_map, mln_map_update, mln_map_view, mln_map_viewport, mln_mat4,
+    mln_projection_definition, mln_projection_mode, mln_render_abandon_result, mln_render_frame_result,
+    mln_render_frame_result_list, mln_render_session, mln_render_session_attach_options,
+    mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target, mln_status, mln_vec4,
 };
 use crate::{buffer, handles, lend};
 
@@ -125,6 +126,12 @@ fn decode_frame_demand(value: mln_frame_demand) -> Result<FrameDemand, Error> {
 /// Decodes a caller's `mln_logical_extent`.
 fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
     LogicalExtent { width: value.width, height: value.height, scale_factor: value.scale_factor }
+}
+
+/// Decodes a caller's `mln_gpu_sync`.
+fn decode_gpu_sync(value: mln_gpu_sync) -> Result<GpuSync, Error> {
+    let kind = abi::enumeration(value.kind, "mln_gpu_sync.kind")?;
+    Ok(GpuSync { kind, handle: value.handle, value: value.value })
 }
 
 /// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
@@ -900,4 +907,170 @@ pub(crate) unsafe extern "C" fn mln_render_session_dump_debug_logs(
         completion::forward(started, Some(pending.accept()), |result| result.map_err(Error::from));
         Ok(())
     })
+}
+
+/// Takes the newest rendered frame from the session's texture ring, if one is ready.
+///
+/// Older frames that you haven't acquired are dropped, and the session can render over a frame
+/// before you acquire it. While you hold a frame in every texture of the ring, new frames wait
+/// until you release one. When no frame is ready, it succeeds with none.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
+    session: mln_render_session,
+    out_frame: *mut mln_acquired_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_frame = unsafe { handles::out_handle(out_frame, "out_frame") }?;
+        let session = handles::resolve::<RenderSession>(session)?;
+        let reservation = handles::reserve::<AcquiredFrame>()?;
+        let frame = session.acquire_frame()?;
+        *out_frame = match frame {
+            Some(object) => reservation.fill(object),
+            None => handles::NULL,
+        };
+        Ok(())
+    })
+}
+
+/// Reads the frame result of the frame.
+///
+/// It succeeds whatever the session's state.
+///
+/// # Safety
+///
+/// `out_result` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_result(
+    frame: mln_acquired_frame,
+    out_result: *mut mln_render_frame_result,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_result) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let result = frame.get_result()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_result, &encode_render_frame_result(result)) }?;
+        Ok(())
+    })
+}
+
+/// Reads what to wait for before you read the frame's texture.
+///
+/// The object that the sync names belongs to the session. It stays valid until you release or
+/// discard the frame, or the session is abandoned or disposed. A view from
+/// `mln_acquired_frame_view_begin()` keeps it valid until the view ends.
+///
+/// # Safety
+///
+/// `out_sync` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_producer_sync(
+    frame: mln_acquired_frame,
+    out_sync: *mut mln_gpu_sync,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_sync) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let sync = frame.get_producer_sync()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_sync, &encode_gpu_sync(sync)) }?;
+        Ok(())
+    })
+}
+
+/// Gives the frame back to the session once you're done reading it.
+///
+/// `consumer_completion` says when your GPU work on the texture, and on its depth texture,
+/// finishes. Pass `MLN_GPU_SYNC_KIND_CPU_COMPLETE` when that work has already finished, or a
+/// `MLN_GPU_SYNC_KIND_SYNC_FD` of -1, which Vulkan exports for a semaphore that is already
+/// signaled. The session waits for that point before it renders into the textures again. If that
+/// wait fails, such as for an OpenGL fence outside the session's share group, the session fails.
+///
+/// Once the release succeeds, the session owns the sync file descriptor or the OpenGL fence that
+/// `consumer_completion` names. After a failure, they stay yours.
+///
+/// # Safety
+///
+/// `consumer_completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_release(
+    frame: mln_acquired_frame,
+    consumer_completion: *const mln_gpu_sync,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let object = handles::resolve::<AcquiredFrame>(frame)?;
+        // SAFETY: the caller's contract.
+        let consumer_completion = unsafe { abi::read_sized(consumer_completion) }?;
+        let consumer_completion = decode_gpu_sync(consumer_completion)?;
+        object.release(consumer_completion)?;
+        // The call ended the object, so its handle names nothing from here on.
+        drop(handles::remove::<AcquiredFrame>(frame));
+        Ok(())
+    })
+}
+
+/// Gives up the frame without saying when your GPU stops reading it.
+///
+/// Because your GPU may still read the frame's texture, the session never renders into that texture
+/// again, even when `mln_render_session_set_target()` gives it the texture again, until
+/// `mln_render_session_release_target()` releases the ring. A view that is open on the frame keeps
+/// the frame's sync objects in place until it ends.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_discard(
+    frame: mln_acquired_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let object = handles::resolve::<AcquiredFrame>(frame)?;
+        object.discard()?;
+        // The call ended the object, so its handle names nothing from here on.
+        drop(handles::remove::<AcquiredFrame>(frame));
+        Ok(())
+    })
+}
+
+/// Keeps the frame's texture and sync objects in place while you use them.
+///
+/// Until the view ends, `mln_acquired_frame_release()` and `mln_render_session_abandon()` fail as
+/// busy, and a disposal of the session keeps the frame's objects.
+///
+/// # Safety
+///
+/// `out_view` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_view_begin(
+    frame: mln_acquired_frame,
+    out_view: *mut mln_acquired_frame_view,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_view = unsafe { handles::out_handle(out_view, "out_view") }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let reservation = handles::reserve::<AcquiredFrameView>()?;
+        let view = frame.view_begin()?;
+        *out_view = reservation.fill(view);
+        Ok(())
+    })
+}
+
+/// Releases a `mln_acquired_frame_view`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_acquired_frame_view_end(view: mln_acquired_frame_view) {
+    catch_and_log(|| drop(handles::remove::<AcquiredFrameView>(view)));
 }

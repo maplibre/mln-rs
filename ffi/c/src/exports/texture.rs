@@ -2,16 +2,28 @@
 
 //! `texture.h`: read the pixels and textures of the frames that a render session renders.
 
-use mln_ffi_runtime::api::render_session::RenderSession;
+use core::mem::zeroed;
+use core::ptr::null_mut;
+
+use mln_ffi_runtime::api::render_session::{AcquiredFrame, RenderSession};
 use mln_ffi_runtime::api::style::PremultipliedRgba8Image;
+use mln_ffi_runtime::api::texture::{
+    AndroidHardwareBufferFrame, D3d12TextureFrame, DmaBufFrame, DmaBufPlane, DxgiSharedTextureFrame, IoSurfaceFrame,
+    MetalTextureFrame, OpaqueFdDepth, OpaqueFdFrame, OpenGlTextureFrame, VulkanTextureFrame, WebGlTextureFrame,
+    WebGpuTextureFrame,
+};
 
 use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::generated::types::{
-    mln_completion, mln_diagnostic, mln_premultiplied_rgba8_image, mln_render_session, mln_status,
+    MLN_OPAQUE_FD_FRAME_DEPTH, mln_acquired_frame, mln_android_hardware_buffer_frame, mln_completion,
+    mln_d3d12_texture_frame, mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame,
+    mln_io_surface_frame, mln_metal_texture_frame, mln_opaque_fd_depth, mln_opaque_fd_frame, mln_open_gl_texture_frame,
+    mln_premultiplied_rgba8_image, mln_render_session, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
+    mln_web_gpu_texture_frame,
 };
-use crate::handles;
-use crate::lend::Memory;
+use crate::lend::{self, Memory};
+use crate::{abi, handles};
 
 /// Encodes a `mln_premultiplied_rgba8_image` for the caller, copying what it points to into
 /// `memory`. Its `size` stays the caller's, as `abi::write_sized` writes it.
@@ -22,6 +34,204 @@ pub(crate) fn encode_premultiplied_rgba8_image(
     let PremultipliedRgba8Image { width, height, stride, pixels } = value;
     let (pixels, byte_length) = memory.items(pixels);
     mln_premultiplied_rgba8_image { size: 0, width, height, stride, pixels, byte_length }
+}
+
+/// Encodes a `mln_metal_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_metal_texture_frame(value: MetalTextureFrame) -> mln_metal_texture_frame {
+    mln_metal_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        texture: value.texture.as_ptr(),
+        device: value.device.as_ptr(),
+        pixel_format: value.pixel_format,
+        depth_texture: if let Some(value) = value.depth_texture { value.as_ptr() } else { null_mut() },
+        depth_pixel_format: value.depth_pixel_format,
+    }
+}
+
+/// Encodes a `mln_vulkan_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_vulkan_texture_frame(value: VulkanTextureFrame) -> mln_vulkan_texture_frame {
+    mln_vulkan_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        image: value.image.0.get(),
+        image_view: value.image_view.0.get(),
+        device: value.device.as_ptr(),
+        format: value.format,
+        layout: value.layout,
+        depth_image: if let Some(value) = value.depth_image { value.0.get() } else { 0 },
+        depth_image_view: if let Some(value) = value.depth_image_view { value.0.get() } else { 0 },
+        depth_format: value.depth_format,
+        depth_layout: value.depth_layout,
+    }
+}
+
+/// Encodes a `mln_open_gl_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_open_gl_texture_frame(value: OpenGlTextureFrame) -> mln_open_gl_texture_frame {
+    mln_open_gl_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        texture: value.texture.get(),
+        target: value.target,
+        depth_texture: if let Some(value) = value.depth_texture { value.get() } else { 0 },
+        depth_internal_format: value.depth_internal_format,
+    }
+}
+
+/// Encodes a `mln_web_gl_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_web_gl_texture_frame(value: WebGlTextureFrame) -> mln_web_gl_texture_frame {
+    mln_web_gl_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        texture: value.texture.get(),
+        target: value.target,
+        depth_texture: if let Some(value) = value.depth_texture { value.get() } else { 0 },
+    }
+}
+
+/// Encodes a `mln_web_gpu_texture_frame` for the caller, copying what it points to into `memory`.
+/// Its `size` stays the caller's, as `abi::write_sized` writes it.
+pub(crate) fn encode_web_gpu_texture_frame(
+    value: WebGpuTextureFrame,
+    memory: &mut Memory,
+) -> mln_web_gpu_texture_frame {
+    let WebGpuTextureFrame { width, height, scale_factor, slot, texture, device, format, depth_texture, depth_format } =
+        value;
+    mln_web_gpu_texture_frame {
+        size: 0,
+        width,
+        height,
+        scale_factor,
+        slot,
+        texture: texture.get(),
+        device: device.get(),
+        format: memory.text(&format),
+        depth_texture: if let Some(value) = depth_texture { value.get() } else { 0 },
+        depth_format: memory.optional_text(depth_format.as_deref()),
+    }
+}
+
+/// Encodes a `mln_io_surface_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_io_surface_frame(value: IoSurfaceFrame) -> mln_io_surface_frame {
+    mln_io_surface_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        surface: value.surface.as_ptr(),
+    }
+}
+
+/// Encodes a `mln_dma_buf_frame` for the caller, copying what it points to into `memory`. Its
+/// `size` stays the caller's, as `abi::write_sized` writes it.
+pub(crate) fn encode_dma_buf_frame(value: DmaBufFrame, memory: &mut Memory) -> mln_dma_buf_frame {
+    let DmaBufFrame { width, height, scale_factor, slot, fourcc, modifier, planes } = value;
+    let (planes, plane_count) = memory.list(planes, |value, _| encode_dma_buf_plane(value));
+    mln_dma_buf_frame { size: 0, width, height, scale_factor, slot, fourcc, modifier, planes, plane_count }
+}
+
+/// Encodes a `mln_android_hardware_buffer_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_android_hardware_buffer_frame(
+    value: AndroidHardwareBufferFrame,
+) -> mln_android_hardware_buffer_frame {
+    mln_android_hardware_buffer_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        buffer: value.buffer.as_ptr(),
+    }
+}
+
+/// Encodes a `mln_d3d12_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_d3d12_texture_frame(value: D3d12TextureFrame) -> mln_d3d12_texture_frame {
+    mln_d3d12_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        resource: value.resource.as_ptr(),
+        device: value.device.as_ptr(),
+        format: value.format,
+        state: value.state,
+        depth_resource: if let Some(value) = value.depth_resource { value.as_ptr() } else { null_mut() },
+        depth_format: value.depth_format,
+        depth_state: value.depth_state,
+    }
+}
+
+/// Encodes a `mln_dxgi_shared_texture_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_dxgi_shared_texture_frame(value: DxgiSharedTextureFrame) -> mln_dxgi_shared_texture_frame {
+    mln_dxgi_shared_texture_frame {
+        size: 0,
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        format: value.format,
+        handle: value.handle.as_ptr(),
+    }
+}
+
+/// Encodes a `mln_opaque_fd_frame` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+pub(crate) fn encode_opaque_fd_frame(value: OpaqueFdFrame) -> mln_opaque_fd_frame {
+    mln_opaque_fd_frame {
+        size: 0,
+        fields: if value.depth.is_some() { MLN_OPAQUE_FD_FRAME_DEPTH } else { 0 },
+        width: value.width,
+        height: value.height,
+        scale_factor: value.scale_factor,
+        slot: value.slot,
+        fd: value.fd,
+        allocation_size: value.allocation_size,
+        dedicated: value.dedicated,
+        format: value.format,
+        depth: if let Some(value) = value.depth {
+            encode_opaque_fd_depth(value)
+        } else {
+            // SAFETY: zero is a valid value of a header struct.
+            unsafe { zeroed() }
+        },
+    }
+}
+
+/// Encodes a `mln_dma_buf_plane` for the caller.
+pub(crate) fn encode_dma_buf_plane(value: DmaBufPlane) -> mln_dma_buf_plane {
+    mln_dma_buf_plane { fd: value.fd, offset: value.offset, stride: value.stride }
+}
+
+/// Encodes a `mln_opaque_fd_depth` for the caller.
+pub(crate) fn encode_opaque_fd_depth(value: OpaqueFdDepth) -> mln_opaque_fd_depth {
+    mln_opaque_fd_depth {
+        fd: value.fd,
+        allocation_size: value.allocation_size,
+        dedicated: value.dedicated,
+        format: value.format,
+    }
 }
 
 /// Reads the pixels of the last frame that the session rendered, with their rows packed.
@@ -49,6 +259,348 @@ pub(crate) unsafe extern "C" fn mln_render_session_read_texture(
                 })
             })
         });
+        Ok(())
+    })
+}
+
+/// Gets the Metal texture of the frame.
+///
+/// It gets a borrowed ring's texture, or an exported ring's on a Metal device: the texture of the
+/// IOSurface that `mln_acquired_frame_get_io_surface()` gets, and the frame's depth texture with
+/// `mln_render_session_attach_options.keep_depth`. Wait for
+/// `mln_acquired_frame_get_producer_sync()` before you use them.
+///
+/// The texture and device stay valid until you release or discard the frame, or the session is
+/// abandoned or disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it
+/// ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_metal_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_metal_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_metal_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_metal_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the Vulkan image of the frame.
+///
+/// It gets a borrowed ring's image, or an exported ring's on a Vulkan device: the image whose
+/// memory the ring shares, and the frame's depth image with
+/// `mln_render_session_attach_options.keep_depth`. An exported ring's frame releases them to
+/// `VK_QUEUE_FAMILY_EXTERNAL`, so acquire them from there. Wait for
+/// `mln_acquired_frame_get_producer_sync()` before you use them.
+///
+/// The image, view, and device stay valid until you release or discard the frame, or the session is
+/// abandoned or disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it
+/// ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_vulkan_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_vulkan_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_vulkan_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_vulkan_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the OpenGL texture of the frame.
+///
+/// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device: the texture of the
+/// dmabuf that `mln_acquired_frame_get_dma_buf()` gets, and the frame's depth texture with
+/// `mln_render_session_attach_options.keep_depth`, in the device's share group. An exported ring's
+/// textures hold the frame upside down from OpenGL's rows, top row first, as a dmabuf's readers
+/// take it, so negate clip y to draw into them. Wait for `mln_acquired_frame_get_producer_sync()`
+/// before you use them.
+///
+/// The textures stay valid until you release or discard the frame, or the session is abandoned or
+/// disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_open_gl_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_open_gl_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_open_gl_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_open_gl_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the WebGL2 texture of the frame.
+///
+/// The web objects stay valid until you release or discard the frame, or the session is abandoned
+/// or disposed. Don't release them. A view from `mln_acquired_frame_view_begin()` keeps them valid
+/// until it ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gl_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_web_gl_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_web_gl_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_web_gl_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the WebGPU texture of the frame.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_web_gpu_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_web_gpu_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let (object, lease) = handles::resolve_lending::<AcquiredFrame>(
+            frame,
+            handles::Access::default(),
+            "mln_acquired_frame_get_web_gpu_texture",
+        )?;
+        let frame = object.get_web_gpu_texture()?;
+        let (encoded, memory) = lend::encode(|memory| encode_web_gpu_texture_frame(frame, memory));
+        lease.lend(memory);
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encoded) }?;
+        Ok(())
+    })
+}
+
+/// Gets the IOSurface of an exported ring's frame.
+///
+/// Wait for `mln_acquired_frame_get_producer_sync()` before you read the surface. Once you release
+/// or discard the frame, the session may render into the surface again. For an API that takes a
+/// `CVPixelBuffer`, wrap the surface with `CVPixelBufferCreateWithIOSurface`. A reference that you
+/// take with `CFRetain`, or a pixel buffer that wraps the surface, keeps the surface's memory, but
+/// not its contents.
+///
+/// The surface stays valid until you release or discard the frame, or the session is abandoned or
+/// disposed. A view from `mln_acquired_frame_view_begin()` keeps it valid until it ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_io_surface(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_io_surface_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_io_surface()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_io_surface_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the dmabuf of an exported ring's frame.
+///
+/// Wait for `mln_acquired_frame_get_producer_sync()` before you read the buffer. Once you release
+/// or discard the frame, the session may render into the buffer again. You can map a buffer with
+/// `DRM_FORMAT_MOD_LINEAR`, which has one plane, with `mmap`, and bracket your reads with
+/// `DMA_BUF_IOCTL_SYNC`.
+///
+/// The session owns the planes' file descriptors, so don't close them. They stay valid until you
+/// release or discard the frame, or the session is abandoned or disposed, and a view from
+/// `mln_acquired_frame_view_begin()` keeps them valid until it ends. To keep the buffer after you
+/// release the frame, duplicate each file descriptor with `dup`. A duplicate keeps the buffer's
+/// memory, but not its contents.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dma_buf(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_dma_buf_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let (object, lease) = handles::resolve_lending::<AcquiredFrame>(
+            frame,
+            handles::Access::default(),
+            "mln_acquired_frame_get_dma_buf",
+        )?;
+        let frame = object.get_dma_buf()?;
+        let (encoded, memory) = lend::encode(|memory| encode_dma_buf_frame(frame, memory));
+        lease.lend(memory);
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encoded) }?;
+        Ok(())
+    })
+}
+
+/// Gets the Android hardware buffer of an exported ring's frame.
+///
+/// Wait for `mln_acquired_frame_get_producer_sync()` before you read the buffer. Once you release
+/// or discard the frame, the session may render into the buffer again. A reference that you take
+/// with `AHardwareBuffer_acquire` keeps the buffer's memory, but not its contents.
+///
+/// The buffer stays valid until you release or discard the frame, or the session is abandoned or
+/// disposed. A view from `mln_acquired_frame_view_begin()` keeps it valid until it ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_android_hardware_buffer(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_android_hardware_buffer_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_android_hardware_buffer()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_android_hardware_buffer_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the D3D12 texture of the frame.
+///
+/// It gets a borrowed ring's texture, or an exported ring's on a D3D12 device: the resource whose
+/// memory the ring shares, and the frame's depth resource with
+/// `mln_render_session_attach_options.keep_depth`. Wait for
+/// `mln_acquired_frame_get_producer_sync()` before you use them.
+///
+/// The resources and device stay valid until you release or discard the frame, or the session is
+/// abandoned or disposed. A view from `mln_acquired_frame_view_begin()` keeps them valid until it
+/// ends.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_d3d12_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_d3d12_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_d3d12_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_d3d12_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the DXGI shared texture of an exported ring's frame.
+///
+/// Wait for `mln_acquired_frame_get_producer_sync()` before you read the texture. Once you release
+/// or discard the frame, the session may render into the texture again. Open the handle with
+/// `ID3D11Device1::OpenSharedResource1` or `ID3D12Device::OpenSharedHandle`. A texture that you
+/// open keeps its memory, but not its contents.
+///
+/// The session owns the handle, so don't close it. It stays valid until you release or discard the
+/// frame, or the session is abandoned or disposed, and a view from
+/// `mln_acquired_frame_view_begin()` keeps it valid until it ends. To keep the handle after you
+/// release the frame, duplicate it with `DuplicateHandle`.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_dxgi_shared_texture(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_dxgi_shared_texture_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_dxgi_shared_texture()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_dxgi_shared_texture_frame(frame)) }?;
+        Ok(())
+    })
+}
+
+/// Gets the memory of an exported ring's frame, as an opaque file descriptor.
+///
+/// Wait for `mln_acquired_frame_get_producer_sync()` before you read the image. Once you release or
+/// discard the frame, the session may render into the image again.
+///
+/// The session owns the file descriptors, so don't close them. They stay valid until you release or
+/// discard the frame, or the session is abandoned or disposed, and a view from
+/// `mln_acquired_frame_view_begin()` keeps them valid until it ends. An import takes the
+/// descriptor, so import a duplicate from `dup`. Memory that you import keeps the image's memory,
+/// but not its contents.
+///
+/// # Safety
+///
+/// `out_frame` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_acquired_frame_get_opaque_fd(
+    frame: mln_acquired_frame,
+    out_frame: *mut mln_opaque_fd_frame,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        unsafe { abi::check_out_size(out_frame) }?;
+        let frame = handles::resolve::<AcquiredFrame>(frame)?;
+        let frame = frame.get_opaque_fd()?;
+        // SAFETY: the caller's contract.
+        unsafe { abi::write_sized(out_frame, &encode_opaque_fd_frame(frame)) }?;
         Ok(())
     })
 }

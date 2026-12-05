@@ -31,11 +31,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
-use crate::acquired_frame::{
-    mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
-    mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
-    mln_render_session_acquire_frame,
-};
 use crate::exports::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
     mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
@@ -45,9 +40,15 @@ use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release, mln_registry_release,
 };
-use crate::exports::render_session::mln_map_attach;
+use crate::exports::render_session::{
+    mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_attach, mln_render_session_acquire_frame,
+};
 use crate::exports::runtime::mln_runtime_create;
 use crate::exports::style::mln_map_add_style_layer_json;
+use crate::exports::texture::{
+    mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
+    mln_acquired_frame_get_vulkan_texture,
+};
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,

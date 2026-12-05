@@ -57,15 +57,13 @@ mod tests {
 
     use parking_lot::{Condvar, Mutex};
 
-    use crate::acquired_frame::{
-        mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
-        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_render_session_acquire_frame,
-    };
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::exports::map::mln_map_set_style_json;
     use crate::exports::render_session::{
-        mln_map_attach, mln_render_session_get_capabilities, mln_render_session_set_target,
+        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_attach,
+        mln_render_session_acquire_frame, mln_render_session_get_capabilities, mln_render_session_set_target,
     };
+    use crate::exports::texture::{mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf};
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,

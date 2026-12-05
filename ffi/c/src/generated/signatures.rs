@@ -2,83 +2,83 @@
 
 use super::types::*;
 
-const _: unsafe extern "C" fn(mln_acquired_frame, *mut mln_diagnostic) -> mln_status = crate::acquired_frame::mln_acquired_frame_discard;
+const _: unsafe extern "C" fn(mln_acquired_frame, *mut mln_diagnostic) -> mln_status = crate::exports::render_session::mln_acquired_frame_discard;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_android_hardware_buffer_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_android_hardware_buffer;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_android_hardware_buffer;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_d3d12_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_d3d12_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_d3d12_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_dma_buf_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_dma_buf;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_dma_buf;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_dxgi_shared_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_dxgi_shared_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_dxgi_shared_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_io_surface_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_io_surface;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_io_surface;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_metal_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_metal_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_metal_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_opaque_fd_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_opaque_fd;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_opaque_fd;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_open_gl_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_open_gl_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_open_gl_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_gpu_sync,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_producer_sync;
+) -> mln_status = crate::exports::render_session::mln_acquired_frame_get_producer_sync;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_render_frame_result,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_result;
+) -> mln_status = crate::exports::render_session::mln_acquired_frame_get_result;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_vulkan_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_vulkan_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_vulkan_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_web_gl_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_web_gl_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_web_gl_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *mut mln_web_gpu_texture_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_web_gpu_texture;
+) -> mln_status = crate::exports::texture::mln_acquired_frame_get_web_gpu_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
     *const mln_gpu_sync,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_release;
+) -> mln_status = crate::exports::render_session::mln_acquired_frame_release;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
-    *mut *mut ::core::ffi::c_void,
+    *mut mln_acquired_frame_view,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_acquired_frame_view_begin;
-const _: unsafe extern "C" fn(*mut ::core::ffi::c_void) = crate::acquired_frame::mln_acquired_frame_view_end;
+) -> mln_status = crate::exports::render_session::mln_acquired_frame_view_begin;
+const _: unsafe extern "C" fn(mln_acquired_frame_view) = crate::exports::render_session::mln_acquired_frame_view_end;
 const _: unsafe extern "C" fn(
     *mut ::core::ffi::c_void,
     *mut ::core::ffi::c_void,
@@ -1611,7 +1611,7 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *mut mln_acquired_frame,
     *mut mln_diagnostic,
-) -> mln_status = crate::acquired_frame::mln_render_session_acquire_frame;
+) -> mln_status = crate::exports::render_session::mln_render_session_acquire_frame;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,

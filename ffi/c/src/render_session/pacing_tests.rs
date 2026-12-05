@@ -23,7 +23,7 @@ use crate::exports::render_session::{
 use crate::generated::types::{
     MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_RENDER_RESULT_RENDERED,
     MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_completion_result, mln_diagnostic, mln_frame_pacing_options, mln_map, mln_map_update,
+    mln_completion_result, mln_diagnostic, mln_frame_pacing_options, mln_map, mln_map_update, mln_render_frame_result,
     mln_render_frame_result_list, mln_runtime, mln_status,
 };
 use crate::map::tests::{create_map, options, release_map, view};

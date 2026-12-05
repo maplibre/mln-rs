@@ -2,12 +2,6 @@
 
 use super::types::*;
 
-const _: () = assert!(
-    core::mem::offset_of!(mln_android_hardware_buffer_frame, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_android_hardware_buffer_frame {
-    const NAME: &'static str = "mln_android_hardware_buffer_frame";
-}
 const _: () = assert!(core::mem::offset_of!(mln_completion, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion {
     const NAME: &'static str = "mln_completion";
@@ -16,10 +10,6 @@ const _: () = assert!(core::mem::offset_of!(mln_completion_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion_result {
     const NAME: &'static str = "mln_completion_result";
 }
-const _: () = assert!(core::mem::offset_of!(mln_d3d12_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_d3d12_texture_frame {
-    const NAME: &'static str = "mln_d3d12_texture_frame";
-}
 const _: () = assert!(core::mem::offset_of!(mln_delivery_queue_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_delivery_queue_options {
     const NAME: &'static str = "mln_delivery_queue_options";
@@ -27,30 +17,6 @@ unsafe impl crate::abi::Versioned for mln_delivery_queue_options {
 const _: () = assert!(core::mem::offset_of!(mln_diagnostic, size) == 0);
 unsafe impl crate::abi::Versioned for mln_diagnostic {
     const NAME: &'static str = "mln_diagnostic";
-}
-const _: () = assert!(core::mem::offset_of!(mln_dma_buf_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_dma_buf_frame {
-    const NAME: &'static str = "mln_dma_buf_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_dxgi_shared_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_dxgi_shared_texture_frame {
-    const NAME: &'static str = "mln_dxgi_shared_texture_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_io_surface_frame {
-    const NAME: &'static str = "mln_io_surface_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_metal_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_metal_texture_frame {
-    const NAME: &'static str = "mln_metal_texture_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_opaque_fd_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_opaque_fd_frame {
-    const NAME: &'static str = "mln_opaque_fd_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_open_gl_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_open_gl_texture_frame {
-    const NAME: &'static str = "mln_open_gl_texture_frame";
 }
 const _: () = assert!(core::mem::offset_of!(mln_plugin_attribute_desc, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_attribute_desc {
@@ -203,18 +169,6 @@ unsafe impl crate::abi::Versioned for mln_plugin_view_info {
 const _: () = assert!(core::mem::offset_of!(mln_plugin_wgsl_source, size) == 0);
 unsafe impl crate::abi::Versioned for mln_plugin_wgsl_source {
     const NAME: &'static str = "mln_plugin_wgsl_source";
-}
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
-    const NAME: &'static str = "mln_vulkan_texture_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_web_gl_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_web_gl_texture_frame {
-    const NAME: &'static str = "mln_web_gl_texture_frame";
-}
-const _: () = assert!(core::mem::offset_of!(mln_web_gpu_texture_frame, size) == 0);
-unsafe impl crate::abi::Versioned for mln_web_gpu_texture_frame {
-    const NAME: &'static str = "mln_web_gpu_texture_frame";
 }
 pub const KNOWN_PLUGIN_EXPR_CAPABILITY_FLAGS: mln_plugin_expr_capability_flags = MLN_PLUGIN_EXPR_CAPABILITY_CAMERA
     | MLN_PLUGIN_EXPR_CAPABILITY_HOST | MLN_PLUGIN_EXPR_CAPABILITY_TILE

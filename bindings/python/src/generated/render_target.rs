@@ -17,6 +17,14 @@ pub(crate) fn decode_vulkan_non_dispatchable_handle(
     runtime::value::native_id(value, name).map(api::render_target::VulkanNonDispatchableHandle)
 }
 
+/// `value` as its `VulkanNonDispatchableHandle`'s integer.
+pub(crate) fn encode_vulkan_non_dispatchable_handle(
+    py: Python<'_>,
+    value: api::render_target::VulkanNonDispatchableHandle,
+) -> PyResult<Bound<'_, PyAny>> {
+    runtime::value::encode_native_id(py, value.0)
+}
+
 /// The class `mln.render_target.PhysicalSize`.
 pub(crate) fn physical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -104,6 +112,16 @@ pub(crate) fn encode_render_session_capabilities(
 pub(crate) fn gpu_sync_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
     CLASS.import(py, "mln.render_target", "GpuSync")
+}
+
+/// `value`, an instance of `GpuSync`.
+pub(crate) fn decode_gpu_sync(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::render_target::GpuSync> {
+    runtime::value::instance(value, gpu_sync_class(value.py())?, name)?;
+    Ok(api::render_target::GpuSync {
+        kind: runtime::value::enumeration(&runtime::value::field(value, "kind")?, name.field("kind"))?,
+        handle: runtime::value::extract(&runtime::value::field(value, "handle")?, name.field("handle"))?,
+        value: runtime::value::extract(&runtime::value::field(value, "value")?, name.field("value"))?,
+    })
 }
 
 /// `value` as an instance of `GpuSync`.

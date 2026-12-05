@@ -1199,6 +1199,7 @@ pub const RenderSession = struct {
     pub fn reduceMemoryUse(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearData(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dumpDebugLogs(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn acquireFrame(self: RenderSession, diagnostic: ?*Diagnostic) Error!?AcquiredFrame;
     pub fn queryRenderedFeatures(self: RenderSession, allocator: Allocator, geometry: RenderedQueryGeometry, options: RenderedFeatureQueryOptions, completion: Completion([]const RenderedFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn querySourceFeatures(self: RenderSession, allocator: Allocator, source_id: []const u8, options: SourceFeatureQueryOptions, completion: Completion([]const SourceFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
@@ -1271,6 +1272,29 @@ pub const RenderSessionSnapshot = struct {
     has_target: bool,
     pub fn toC(self: RenderSessionSnapshot) c.mln_render_session_snapshot;
     pub fn fromC(raw: c.mln_render_session_snapshot) RenderSessionSnapshot;
+};
+pub const AcquiredFrame = struct {
+    handle: c.mln_acquired_frame,
+    pub fn getResult(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!RenderFrameResult;
+    pub fn getProducerSync(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!GpuSync;
+    pub fn release(self: AcquiredFrame, consumer_completion: GpuSync, diagnostic: ?*Diagnostic) Error!void;
+    pub fn discard(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!void;
+    pub fn viewBegin(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!AcquiredFrameView;
+    pub fn getMetalTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!MetalTextureFrame;
+    pub fn getVulkanTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!VulkanTextureFrame;
+    pub fn getOpenGlTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!OpenGlTextureFrame;
+    pub fn getWebGlTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!WebGlTextureFrame;
+    pub fn getWebGpuTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!WebGpuTextureFrame;
+    pub fn getIoSurface(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!IoSurfaceFrame;
+    pub fn getDmaBuf(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!DmaBufFrame;
+    pub fn getAndroidHardwareBuffer(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!AndroidHardwareBufferFrame;
+    pub fn getD3d12Texture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!D3d12TextureFrame;
+    pub fn getDxgiSharedTexture(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!DxgiSharedTextureFrame;
+    pub fn getOpaqueFd(self: AcquiredFrame, diagnostic: ?*Diagnostic) Error!OpaqueFdFrame;
+};
+pub const AcquiredFrameView = struct {
+    handle: c.mln_acquired_frame_view,
+    pub fn deinit(self: AcquiredFrameView) void;
 };
 pub const texture_ring_max_depth: u32 = 8;
 pub const VulkanNonDispatchableHandle = enum(u64) { _ };
@@ -2261,6 +2285,153 @@ pub const StyleExpression = struct {
     pub fn deinit(self: StyleExpression) void;
     pub fn getInfo(self: StyleExpression) StyleExpressionInfo;
     pub fn evaluate(self: StyleExpression, allocator: Allocator, inputs: StyleExpressionInputs, diagnostic: ?*Diagnostic) (Error || Allocator.Error)![]u8;
+};
+pub const MetalTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: *anyopaque,
+    device: *anyopaque,
+    pixel_format: u64,
+    depth_texture: ?*anyopaque = null,
+    depth_pixel_format: u64,
+    pub fn toC(self: MetalTextureFrame) c.mln_metal_texture_frame;
+    pub fn fromC(raw: c.mln_metal_texture_frame) MetalTextureFrame;
+};
+pub const VulkanTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    image: VulkanNonDispatchableHandle,
+    image_view: VulkanNonDispatchableHandle,
+    device: *anyopaque,
+    format: u32,
+    layout: u32,
+    depth_image: ?VulkanNonDispatchableHandle = null,
+    depth_image_view: ?VulkanNonDispatchableHandle = null,
+    depth_format: u32,
+    depth_layout: u32,
+    pub fn toC(self: VulkanTextureFrame) c.mln_vulkan_texture_frame;
+    pub fn fromC(raw: c.mln_vulkan_texture_frame) VulkanTextureFrame;
+};
+pub const WebGpuTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: WebObject,
+    device: WebObject,
+    format: []const u8,
+    depth_texture: ?WebObject = null,
+    depth_format: ?[]const u8 = null,
+    pub fn toC(self: WebGpuTextureFrame) c.mln_web_gpu_texture_frame;
+    pub fn fromC(raw: c.mln_web_gpu_texture_frame) WebGpuTextureFrame;
+};
+pub const OpenGlTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: u32,
+    target: u32,
+    depth_texture: ?u32 = null,
+    depth_internal_format: u32,
+    pub fn toC(self: OpenGlTextureFrame) c.mln_open_gl_texture_frame;
+    pub fn fromC(raw: c.mln_open_gl_texture_frame) OpenGlTextureFrame;
+};
+pub const WebGlTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    texture: WebObject,
+    target: u32,
+    depth_texture: ?WebObject = null,
+    pub fn toC(self: WebGlTextureFrame) c.mln_web_gl_texture_frame;
+    pub fn fromC(raw: c.mln_web_gl_texture_frame) WebGlTextureFrame;
+};
+pub const IoSurfaceFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    surface: *anyopaque,
+    pub fn toC(self: IoSurfaceFrame) c.mln_io_surface_frame;
+    pub fn fromC(raw: c.mln_io_surface_frame) IoSurfaceFrame;
+};
+pub const DmaBufPlane = struct {
+    fd: i32,
+    offset: u32,
+    stride: u32,
+    pub fn toC(self: DmaBufPlane) c.mln_dma_buf_plane;
+    pub fn fromC(raw: c.mln_dma_buf_plane) DmaBufPlane;
+};
+pub const DmaBufFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    fourcc: u32,
+    modifier: u64,
+    planes: support.Strided(DmaBufPlane),
+    pub fn fromC(raw: c.mln_dma_buf_frame) DmaBufFrame;
+};
+pub const AndroidHardwareBufferFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    buffer: *anyopaque,
+    pub fn toC(self: AndroidHardwareBufferFrame) c.mln_android_hardware_buffer_frame;
+    pub fn fromC(raw: c.mln_android_hardware_buffer_frame) AndroidHardwareBufferFrame;
+};
+pub const D3d12TextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    resource: *anyopaque,
+    device: *anyopaque,
+    format: u32,
+    state: u32,
+    depth_resource: ?*anyopaque = null,
+    depth_format: u32,
+    depth_state: u32,
+    pub fn toC(self: D3d12TextureFrame) c.mln_d3d12_texture_frame;
+    pub fn fromC(raw: c.mln_d3d12_texture_frame) D3d12TextureFrame;
+};
+pub const DxgiSharedTextureFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    format: u32,
+    handle: *anyopaque,
+    pub fn toC(self: DxgiSharedTextureFrame) c.mln_dxgi_shared_texture_frame;
+    pub fn fromC(raw: c.mln_dxgi_shared_texture_frame) DxgiSharedTextureFrame;
+};
+pub const OpaqueFdFrame = struct {
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    slot: u32,
+    fd: i32,
+    allocation_size: u64,
+    dedicated: bool,
+    format: u32,
+    depth: ?OpaqueFdDepth = null,
+    pub fn toC(self: OpaqueFdFrame) c.mln_opaque_fd_frame;
+    pub fn fromC(raw: c.mln_opaque_fd_frame) OpaqueFdFrame;
+};
+pub const OpaqueFdDepth = struct {
+    fd: i32,
+    allocation_size: u64,
+    dedicated: bool,
+    format: u32,
+    pub fn toC(self: OpaqueFdDepth) c.mln_opaque_fd_depth;
+    pub fn fromC(raw: c.mln_opaque_fd_depth) OpaqueFdDepth;
 };
 
 // Left out: the model's items that this binding has no form for yet, and why.

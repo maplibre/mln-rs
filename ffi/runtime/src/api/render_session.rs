@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mln_runtime::DemandMode;
 use mln_style::error::{Error, ErrorKind};
+use parking_lot::Mutex;
 
 use crate::api::gpu_device::GpuDevice;
 #[cfg(doc)]
@@ -18,7 +19,7 @@ use crate::api::render_target::{
 };
 use crate::api::runtime::RenderMode;
 use crate::ffi;
-use crate::vocab::{Completion, NativePointer, Started, Wake};
+use crate::vocab::{Completion, NativePointer, Started, Wake, WebObject};
 
 /// Options for attaching a render session to a map.
 #[ffi::options]
@@ -851,5 +852,392 @@ impl RenderSession {
     #[ffi(execution = operation)]
     pub fn dump_debug_logs(&self) -> Result<Completion<()>, Error> {
         self.inner().dump_debug_logs()
+    }
+}
+
+#[ffi::export]
+impl RenderSession {
+    /// Takes the newest rendered frame from the session's texture ring, if
+    /// one is ready.
+    ///
+    /// Older frames that you haven't acquired are dropped, and the session
+    /// can render over a frame before you acquire it. While you hold a frame
+    /// in every texture of the ring, new frames wait until you release one.
+    /// When no frame is ready, it succeeds with none.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::Unsupported`] when the session's capabilities lack
+    ///   [`RenderSessionCapabilityFlags::FRAME_ACQUISITION`].
+    /// - [`ErrorKind::TargetLost`] when the session failed because it lost
+    ///   its target.
+    /// - [`ErrorKind::Failed`] when the session failed for another reason.
+    /// - [`ErrorKind::InvalidState`] when you detached, abandoned, released,
+    ///   or disposed the session.
+    pub fn acquire_frame(&self) -> Result<Option<AcquiredFrame>, Error> {
+        let Some(frame) = self.inner().acquire_frame()? else {
+            return Ok(None);
+        };
+        Ok(Some(AcquiredFrame::new(frame, self.map().initial_scale_factor())))
+    }
+}
+
+/// A rendered frame that you hold to read or show.
+///
+/// The frame's texture stays the session's: the session renders into it
+/// again once you give the frame back with [`release`](Self::release), or
+/// never again until the ring's release with [`discard`](Self::discard).
+/// Dropping a frame that you neither released nor discarded discards it.
+#[ffi::object]
+#[derive(Clone)]
+pub struct AcquiredFrame(Arc<FrameInner>);
+
+/// What an acquired frame and its views share.
+struct FrameInner {
+    held: Mutex<Held>,
+    /// The scale factor that the session's map was created with, which the
+    /// frame's view reports exactly.
+    initial_scale_factor: f64,
+    /// The web objects of a WebGL2 frame's color and depth textures, which
+    /// live as long as the frame and its views.
+    web_gl_textures: [Option<WebObject>; 2],
+}
+
+/// The frame of an acquired frame, and the views open on it.
+struct Held {
+    /// The frame, until you release or discard it.
+    frame: Option<mln_runtime::AcquiredFrame>,
+    /// A frame that you discarded while a view was open on it, which the
+    /// session takes back once the last view ends.
+    discarded: Option<mln_runtime::AcquiredFrame>,
+    /// The views that keep the frame in place.
+    views: u32,
+}
+
+impl Drop for FrameInner {
+    fn drop(&mut self) {
+        let held = self.held.get_mut();
+        // The host may still read a frame that it never gave back.
+        if let Some(frame) = held.frame.take().or_else(|| held.discarded.take()) {
+            frame.discard();
+        }
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        for object in self.web_gl_textures.iter().flatten() {
+            crate::web::release(object.get());
+        }
+    }
+}
+
+#[ffi::export]
+impl AcquiredFrame {
+    /// Reads the frame result of the frame.
+    ///
+    /// It succeeds whatever the session's state.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when you released or discarded the
+    ///   frame.
+    pub fn get_result(&self) -> Result<RenderFrameResult, Error> {
+        self.with(|frame| Ok(RenderFrameResult::new(frame.result(), self.0.initial_scale_factor)))
+    }
+
+    /// Reads what to wait for before you read the frame's texture.
+    ///
+    /// The object that the sync names belongs to the session. It stays valid
+    /// until you release or discard the frame, or the session is abandoned
+    /// or disposed. A view from [`view_begin`](Self::view_begin) keeps it
+    /// valid until the view ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session failed, or you detached,
+    ///   abandoned, or disposed it.
+    pub fn get_producer_sync(&self) -> Result<GpuSync, Error> {
+        self.with_live(|frame| Ok(frame.producer_sync().into()))
+    }
+
+    /// Gives the frame back to the session once you're done reading it.
+    ///
+    /// `consumer_completion` says when your GPU work on the texture, and on
+    /// its depth texture, finishes. Pass [`GpuSyncKind::CpuComplete`] when
+    /// that work has already finished, or a [`GpuSyncKind::SyncFd`] of -1,
+    /// which Vulkan exports for a semaphore that is already signaled. The
+    /// session waits for that point before it renders into the textures
+    /// again. If that wait fails, such as for an OpenGL fence outside the
+    /// session's share group, the session fails.
+    ///
+    /// Once the release succeeds, the session owns the sync file descriptor
+    /// or the OpenGL fence that `consumer_completion` names. After a failure,
+    /// they stay yours.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when `consumer_completion` names no
+    ///   object of a kind that names one, or a sync file that is neither a
+    ///   file descriptor nor -1.
+    /// - [`ErrorKind::Busy`] while a view of the frame is open.
+    /// - [`ErrorKind::Unsupported`] when
+    ///   [`RenderSessionCapabilities::consumer_sync_kinds`] lacks the kind
+    ///   of `consumer_completion`.
+    #[ffi(retires)]
+    pub fn release(&self, consumer_completion: GpuSync) -> Result<(), Error> {
+        let sync = consumer_sync(consumer_completion)?;
+        let frame = {
+            let mut held = self.0.held.lock();
+            if held.views != 0 {
+                return Err(Error::new(ErrorKind::Busy, "acquired frame has active borrowed views"));
+            }
+            let frame = held.frame.as_ref().ok_or_else(released)?;
+            if !frame.accepts(sync.kind) {
+                return Err(Error::unsupported("render backend does not support this gpu sync kind"));
+            }
+            held.frame.take().ok_or_else(released)?
+        };
+        // The release takes the session's lock and may wake the host, so the
+        // frame's lock isn't held through it.
+        let Err((frame, consumer, error)) = frame.release(consumer(sync)) else {
+            return Ok(());
+        };
+        // The host keeps the sync file of a release that fails.
+        #[cfg(unix)]
+        if let Some(file) = consumer.sync_file {
+            let _ = std::os::fd::IntoRawFd::into_raw_fd(file);
+        }
+        #[cfg(not(unix))]
+        let _ = consumer;
+        self.0.held.lock().frame = Some(frame);
+        Err(error)
+    }
+
+    /// Gives up the frame without saying when your GPU stops reading it.
+    ///
+    /// Because your GPU may still read the frame's texture, the session never
+    /// renders into that texture again, even when
+    /// [`RenderSession::set_target`] gives it the texture again, until
+    /// [`RenderSession::release_target`] releases the ring. A view that is
+    /// open on the frame keeps the frame's sync objects in place until it
+    /// ends.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidState`] when you released or discarded the
+    ///   frame.
+    #[ffi(retires)]
+    pub fn discard(&self) -> Result<(), Error> {
+        let mut held = self.0.held.lock();
+        let frame = held.frame.take().ok_or_else(released)?;
+        // A view keeps the frame's sync objects in place until it ends.
+        if held.views != 0 {
+            held.discarded = Some(frame);
+            return Ok(());
+        }
+        drop(held);
+        frame.discard();
+        Ok(())
+    }
+
+    /// Keeps the frame's texture and sync objects in place while you use
+    /// them.
+    ///
+    /// Until the view ends, [`release`](Self::release) and
+    /// [`RenderSession::abandon`] fail as busy, and a disposal of the session
+    /// keeps the frame's objects.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::TargetLost`] when the session failed, or you detached,
+    ///   abandoned, or disposed it.
+    /// - [`ErrorKind::InvalidState`] when you released or discarded the
+    ///   frame.
+    pub fn view_begin(&self) -> Result<AcquiredFrameView, Error> {
+        let mut held = self.0.held.lock();
+        let frame = held.frame.as_ref().ok_or_else(released)?;
+        // The session counts the view, and checks that it can still render,
+        // in one step with an abandon's check of the count.
+        let view = frame.view()?;
+        held.views += 1;
+        Ok(AcquiredFrameView(Arc::new(ViewInner { frame: Arc::clone(&self.0), view: Some(view) })))
+    }
+}
+
+impl AcquiredFrame {
+    /// The frame of `frame`, of a session whose map was created with
+    /// `initial_scale_factor`.
+    fn new(frame: mln_runtime::AcquiredFrame, initial_scale_factor: f64) -> Self {
+        #[cfg_attr(
+            not(all(target_family = "wasm", feature = "gl")),
+            expect(unused_mut, reason = "only a WebGL2 frame has web objects")
+        )]
+        let mut web_gl_textures = [None, None];
+        #[cfg(all(target_family = "wasm", feature = "gl"))]
+        if let Some(mln_runtime::FrameTextureKind::WebGl { texture, depth, .. }) =
+            frame.texture().map(|texture| &texture.kind)
+        {
+            let insert =
+                |texture: &mln_gl::WebTexture| WebObject::new(crate::web::insert(texture.raw().clone().into()));
+            web_gl_textures = [insert(texture), depth.as_ref().and_then(insert)];
+        }
+        let held = Held { frame: Some(frame), discarded: None, views: 0 };
+        Self(Arc::new(FrameInner { held: Mutex::new(held), initial_scale_factor, web_gl_textures }))
+    }
+
+    /// Runs `read` on the frame, until you release or discard it.
+    fn with<R>(&self, read: impl FnOnce(&mln_runtime::AcquiredFrame) -> Result<R, Error>) -> Result<R, Error> {
+        let held = self.0.held.lock();
+        read(held.frame.as_ref().ok_or_else(released)?)
+    }
+
+    /// Runs `read` on the frame while its session can still render: the
+    /// frame's objects are valid until then.
+    pub(crate) fn with_live<R>(
+        &self,
+        read: impl FnOnce(&mln_runtime::AcquiredFrame) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.with(|frame| {
+            if !frame.session_live() {
+                return Err(Error::target_lost("the render session failed, or was detached, abandoned, or disposed"));
+            }
+            read(frame)
+        })
+    }
+
+    /// The scale factor that the session's map was created with.
+    pub(crate) fn initial_scale_factor(&self) -> f64 {
+        self.0.initial_scale_factor
+    }
+
+    /// The web objects of a WebGL2 frame's color and depth textures.
+    pub(crate) fn web_gl_textures(&self) -> [Option<WebObject>; 2] {
+        self.0.web_gl_textures
+    }
+}
+
+impl std::fmt::Debug for AcquiredFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AcquiredFrame").field(&self.0.held.lock().frame).finish()
+    }
+}
+
+/// A view that keeps an acquired frame's texture and sync objects in place
+/// until it ends.
+#[ffi::object(c_release = "acquired_frame_view_end")]
+#[derive(Clone)]
+pub struct AcquiredFrameView(Arc<ViewInner>);
+
+/// The frame that a view keeps in place, and the session's count of it.
+struct ViewInner {
+    frame: Arc<FrameInner>,
+    view: Option<mln_runtime::FrameView>,
+}
+
+impl Drop for ViewInner {
+    fn drop(&mut self) {
+        let discarded = {
+            let mut held = self.frame.held.lock();
+            drop(self.view.take());
+            held.views = held.views.saturating_sub(1);
+            if held.views == 0 { held.discarded.take() } else { None }
+        };
+        if let Some(frame) = discarded {
+            frame.discard();
+        }
+    }
+}
+
+impl std::fmt::Debug for AcquiredFrameView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcquiredFrameView").finish_non_exhaustive()
+    }
+}
+
+fn released() -> Error {
+    Error::invalid_state("acquired frame was already released")
+}
+
+/// The sync of the host's `sync`, a sync file of -1 as a finished read.
+fn consumer_sync(sync: GpuSync) -> Result<mln_runtime::GpuSync, Error> {
+    let kind = mln_runtime::SyncKind::from(sync.kind);
+    if kind == mln_runtime::SyncKind::SyncFd {
+        // A sync file of -1 is a finished read, which every session takes.
+        return Ok(match sync_file_descriptor(sync.handle)? {
+            Some(_) => mln_runtime::GpuSync { kind, handle: sync.handle, value: sync.value },
+            None => mln_runtime::GpuSync::of(mln_runtime::SyncKind::CpuComplete),
+        });
+    }
+    if kind.names_object() && sync.handle == 0 {
+        return Err(Error::invalid_argument("consumer synchronization must have a nonzero handle"));
+    }
+    Ok(mln_runtime::GpuSync { kind, handle: sync.handle, value: sync.value })
+}
+
+/// The descriptor of a sync file that `handle` names, an `int` widened with
+/// or without its sign: `None` for -1, as Vulkan exports for a semaphore
+/// that is already signaled.
+///
+/// Fails with [`ErrorKind::InvalidArgument`] for another negative value, or
+/// one that is no `int`.
+fn sync_file_descriptor(handle: u64) -> Result<Option<i32>, Error> {
+    let fd = i32::try_from(handle as i64).ok().or_else(|| (handle == u64::from(u32::MAX)).then_some(-1));
+    match fd {
+        Some(-1) => Ok(None),
+        Some(fd) if fd >= 0 => Ok(Some(fd)),
+        _ => Err(Error::invalid_argument("a sync file's handle must be a file descriptor, or -1")),
+    }
+}
+
+/// The consumer sync of `sync`, which takes the sync file that it names.
+fn consumer(sync: mln_runtime::GpuSync) -> mln_runtime::ConsumerSync {
+    #[cfg(unix)]
+    if let Ok(Some(fd)) = sync_file_descriptor(sync.handle)
+        && sync.kind == mln_runtime::SyncKind::SyncFd
+    {
+        use std::os::fd::FromRawFd as _;
+        // SAFETY: a release hands the session the sync file that its sync
+        // names, which the host vouches is its own to hand over, and which
+        // a release that fails hands back.
+        #[expect(unsafe_code, reason = "a release takes the host's sync file")]
+        let file = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        return mln_runtime::ConsumerSync { sync, sync_file: Some(file) };
+    }
+    mln_runtime::ConsumerSync::of(sync)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::os::fd::{AsRawFd, IntoRawFd as _, OwnedFd};
+
+    use super::*;
+
+    fn sync_file(handle: u64) -> GpuSync {
+        GpuSync { kind: GpuSyncKind::SyncFd, handle, value: 0 }
+    }
+
+    #[test]
+    fn a_sync_file_of_minus_one_is_a_finished_read() {
+        let finished = mln_runtime::GpuSync::of(mln_runtime::SyncKind::CpuComplete);
+        // -1, widened with and without its sign.
+        for handle in [u64::MAX, u64::from(u32::MAX)] {
+            assert_eq!(finished, consumer_sync(sync_file(handle)).unwrap());
+        }
+        // Another negative value, or one that is no `int`.
+        for handle in [(-2i64) as u64, 0x8000_0000, u64::from(u32::MAX) - 1, 1 << 40] {
+            assert!(consumer_sync(sync_file(handle)).is_err(), "{handle:#x}");
+        }
+        let (reader, _writer) = std::io::pipe().unwrap();
+        let fd = OwnedFd::from(reader).into_raw_fd();
+        let sync = consumer_sync(sync_file(fd as u64)).unwrap();
+        assert_eq!((mln_runtime::SyncKind::SyncFd, fd as u64), (sync.kind, sync.handle));
+        let consumer = consumer(sync);
+        assert_eq!(Some(fd), consumer.sync_file.as_ref().map(AsRawFd::as_raw_fd));
+    }
+
+    #[test]
+    fn a_kind_that_names_an_object_needs_one() {
+        let fence = GpuSync { kind: GpuSyncKind::OpenGlFence, handle: 0, value: 0 };
+        assert_eq!(ErrorKind::InvalidArgument, consumer_sync(fence).unwrap_err().kind);
+        let done = GpuSync { kind: GpuSyncKind::CpuComplete, handle: 0, value: 0 };
+        assert_eq!(mln_runtime::GpuSync::of(mln_runtime::SyncKind::CpuComplete), consumer_sync(done).unwrap());
     }
 }

@@ -181,7 +181,7 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
       TEST_ASSERT_EQUAL_UINT32(memory.format, texture.format);
       TEST_ASSERT_EQUAL_UINT32(memory.width, texture.width);
       TEST_ASSERT_EQUAL_UINT64(0, texture.depth_image);
-      TEST_ASSERT_EQUAL_INT32(-1, memory.depth_fd);
+      TEST_ASSERT_BITS_LOW(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
       struct stat status = {0};
       TEST_ASSERT_EQUAL_INT(0, fstat(memory.fd, &status));
       release_frame(&frame);
@@ -271,13 +271,14 @@ static void a_ring_that_keeps_depth_shares_its_frames_depth(void) {
     // VK_IMAGE_LAYOUT_GENERAL.
     TEST_ASSERT_EQUAL_UINT32(1, texture.depth_layout);
     if (exports_depth) {
-      TEST_ASSERT_TRUE(memory.depth_fd >= 0);
-      TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(memory.depth_fd, F_GETFD));
-      TEST_ASSERT_NOT_EQUAL_INT(memory.fd, memory.depth_fd);
-      TEST_ASSERT_TRUE(memory.depth_allocation_size > 0);
-      TEST_ASSERT_EQUAL_UINT32(texture.depth_format, memory.depth_format);
+      TEST_ASSERT_BITS_HIGH(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
+      TEST_ASSERT_TRUE(memory.depth.fd >= 0);
+      TEST_ASSERT_NOT_EQUAL_INT(-1, fcntl(memory.depth.fd, F_GETFD));
+      TEST_ASSERT_NOT_EQUAL_INT(memory.fd, memory.depth.fd);
+      TEST_ASSERT_TRUE(memory.depth.allocation_size > 0);
+      TEST_ASSERT_EQUAL_UINT32(texture.depth_format, memory.depth.format);
     } else {
-      TEST_ASSERT_EQUAL_INT32(-1, memory.depth_fd);
+      TEST_ASSERT_BITS_LOW(MLN_OPAQUE_FD_FRAME_DEPTH, memory.fields);
     }
     release_frame(&frame);
   }

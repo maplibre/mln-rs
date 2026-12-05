@@ -361,10 +361,10 @@ static void accessors_and_release_reject_a_broken_frame_or_record(void) {
   refused = sync;
   refused.kind = 999;
   MLN_TEST_STATUS(
-    MLN_STATUS_UNSUPPORTED,
+    MLN_STATUS_INVALID_ARGUMENT,
     mln_acquired_frame_release(frame, &refused, MLN_TEST_DIAGNOSTIC)
   );
-  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "gpu sync kind"));
+  TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "kind is invalid"));
   mln_render_session_capabilities capabilities = {
     .size = sizeof(mln_render_session_capabilities)
   };
@@ -469,13 +469,13 @@ static void borrowed_views_hold_a_frame_until_every_view_ends(void) {
     mln_acquired_frame_view_begin(frame, NULL, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_NOT_NULL_MESSAGE(
-    strstr(mln_test_last_error(), "out_scope must not be null"),
+    strstr(mln_test_last_error(), "out_view must point to the null handle"),
     mln_test_last_error()
   );
-  void* scopes[2] = {NULL, NULL};
+  mln_acquired_frame_view views[2] = {MLN_HANDLE_NULL, MLN_HANDLE_NULL};
   for (size_t index = 0; index < 2; index += 1) {
-    MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &scopes[index], NULL));
-    TEST_ASSERT_NOT_NULL(scopes[index]);
+    MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &views[index], NULL));
+    TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, views[index]);
   }
   const mln_gpu_sync sync = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
@@ -486,15 +486,15 @@ static void borrowed_views_hold_a_frame_until_every_view_ends(void) {
       MLN_STATUS_BUSY, mln_acquired_frame_release(frame, &sync, NULL)
     );
     TEST_ASSERT_EQUAL_UINT64(held, frame);
-    mln_acquired_frame_view_end(scopes[index]);
+    mln_acquired_frame_view_end(views[index]);
   }
-  mln_acquired_frame_view_end(NULL);
+  mln_acquired_frame_view_end(MLN_HANDLE_NULL);
 
   const mln_acquired_frame released = frame;
   mln_test_render_release_frame(&frame);
-  void* stale = NULL;
+  mln_acquired_frame_view stale = MLN_HANDLE_NULL;
   MLN_TEST_INVALID_STATE(mln_acquired_frame_view_begin(released, &stale, NULL));
-  TEST_ASSERT_NULL(stale);
+  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, stale);
   detach(runtime, map, &fixture);
 }
 
@@ -506,8 +506,8 @@ static void an_open_view_holds_an_abandon_back(void) {
   mln_test_render_fixture fixture = {0};
   attach(&runtime, &map, &fixture, mln_test_empty_style_json);
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
-  void* scope = NULL;
-  MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &scope, NULL));
+  mln_acquired_frame_view view = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &view, NULL));
 
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
@@ -526,7 +526,7 @@ static void an_open_view_holds_an_abandon_back(void) {
   mln_gpu_sync sync = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &sync, NULL));
 
-  mln_acquired_frame_view_end(scope);
+  mln_acquired_frame_view_end(view);
   MLN_TEST_OK(mln_render_session_abandon(fixture.session, &abandoned, NULL));
   mln_test_render_release_frame(&frame);
   detach(runtime, map, &fixture);
@@ -567,10 +567,10 @@ static void open_a_view_once_abandoned(void* user_data) {
       "an abandon from another thread"
     )
   ) {
-    void* scope = NULL;
+    mln_acquired_frame_view view = MLN_HANDLE_NULL;
     probe->view_status =
-      mln_acquired_frame_view_begin(probe->frame, &scope, NULL);
-    mln_acquired_frame_view_end(scope);
+      mln_acquired_frame_view_begin(probe->frame, &view, NULL);
+    mln_acquired_frame_view_end(view);
   }
   mln_test_flag_set(&probe->done);
 }
@@ -641,15 +641,15 @@ static void disposing_a_frame_quarantines_only_its_slot(void) {
   attach(&runtime, &map, &fixture, mln_test_empty_style_json);
   mln_acquired_frame kept = mln_test_render_and_acquire(&fixture, 1);
   const mln_acquired_frame disposed = mln_test_render_and_acquire(&fixture, 2);
-  void* open = NULL;
+  mln_acquired_frame_view open = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_acquired_frame_view_begin(disposed, &open, NULL));
 
   MLN_TEST_OK(mln_acquired_frame_discard(disposed, MLN_TEST_DIAGNOSTIC));
   MLN_TEST_INVALID_STATE(mln_acquired_frame_discard(disposed, NULL));
-  void* stale = NULL;
+  mln_acquired_frame_view stale = MLN_HANDLE_NULL;
   MLN_TEST_INVALID_STATE(mln_acquired_frame_view_begin(disposed, &stale, NULL));
-  TEST_ASSERT_NULL(stale);
-  void* sibling = NULL;
+  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, stale);
+  mln_acquired_frame_view sibling = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_acquired_frame_view_begin(kept, &sibling, NULL));
   mln_render_frame_result result = {.size = sizeof(mln_render_frame_result)};
   MLN_TEST_OK(mln_acquired_frame_get_result(kept, &result, NULL));

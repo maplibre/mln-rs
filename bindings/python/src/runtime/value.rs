@@ -9,12 +9,6 @@
 //! tuples from any iterable but text, a platform object as its nonzero
 //! integer, and a web object not at all: it exists only in a browser.
 
-// The surface uses some of the vocabulary so far.
-#![expect(
-    dead_code,
-    reason = "conversions of the whole binding vocabulary, which the generated code uses as its surface needs"
-)]
-
 use core::ffi::c_void;
 
 use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer, WebObject};

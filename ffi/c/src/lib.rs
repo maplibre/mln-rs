@@ -68,7 +68,6 @@ mod d3d12_tests;
 mod delivery;
 mod diagnostic;
 mod error;
-mod events;
 // As tools/binding-gen writes it, whose encoders take the values they
 // encode, a map's snapshot among them.
 #[expect(clippy::large_types_passed_by_value, reason = "an encoder consumes the value it encodes")]

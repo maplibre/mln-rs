@@ -16,6 +16,7 @@ use mln_engine::layer::layer_resource::ResourceDecodeBuilder;
 use mln_engine::layer::{DynamicPlacementParams, Evaluation, Hit, OnTerrain, QueryRegion, TileOrder};
 use mln_engine::placement::Overlap;
 use mln_engine::tile::feature::Feature;
+use mln_ffi_runtime::api::map::FrameProjection;
 use mln_style::error::{Error as StyleError, ErrorKind};
 use mln_style::feature::{FeatureState, GeometryCollection, GeometryTileFeature};
 use mln_style::hash::HashSet;
@@ -28,6 +29,7 @@ use mln_style::types::{Rotation, TranslateAnchorType};
 
 use crate::abi::{Fields, read_sized};
 use crate::error::Error;
+use crate::exports::render_session::encode_frame_projection;
 use crate::generated::abi::{KNOWN_PLUGIN_PROPERTY_FLAGS, KNOWN_PLUGIN_RESOURCE_USE_FLAGS};
 use crate::generated::types::{
     MLN_PLUGIN_ALIGNMENT_MAP, MLN_PLUGIN_HIT_AT_DISTANCE, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LEND_AT_BEFORE_PASSES,
@@ -56,7 +58,7 @@ use crate::plugin_layer::context::{
 use crate::plugin_layer::query::{CFrameQueryCx, CHitCx};
 use crate::plugin_layer::resources::{CAfterGpu, CDraws};
 use crate::plugin_layer::{to_color, to_layer_input, to_translate_anchor};
-use crate::{buffer, geo, log_target, map, registry, render_session};
+use crate::{buffer, geo, log_target, map, registry};
 
 // ---------------------------------------------------------------------------
 // Per-tile state wrapper (leak-proof Drop & reuse)
@@ -425,7 +427,7 @@ impl DynamicLayerInstance for CLayerInstance {
         let view = frame.view().map_view(f64::from(frame.pixel_ratio()));
         let lend_frame = mln_plugin_lend_frame {
             view: map::from_map_view(&view),
-            frame_projection: render_session::frame_projection(frame_projection),
+            frame_projection: encode_frame_projection(FrameProjection::from(frame_projection)),
             width: frame.size().width,
             height: frame.size().height,
         };

@@ -11,13 +11,6 @@ use crate::generated::types::{
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
-/// The scale factor that the caller gave for one that the runtime reports:
-/// the map's first, `initial`, which the runtime keeps at single precision,
-/// or one that a session's resize gave the runtime as it is.
-pub(crate) fn exact_scale_factor(initial: f64, reported: f64) -> f64 {
-    mln_ffi_runtime::map::exact_scale_factor(initial, reported)
-}
-
 static MAPS: HandleTable<Map> = HandleTable::new(HandleKind::Map);
 
 impl CObject for Map {

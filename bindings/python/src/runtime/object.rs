@@ -151,7 +151,6 @@ impl<T: Clone> Handle<T> {
 
     /// Retires the handle once a call that ends its object succeeds, so that
     /// later calls fail as they do after a consuming call.
-    #[expect(dead_code, reason = "no object of the surface has a method that retires it yet")]
     pub(crate) fn consume(&self) {
         let consumed = core::mem::replace(&mut *self.object.lock(), Slot::Consumed);
         // Outside the lock: the object's drop may run its teardown.

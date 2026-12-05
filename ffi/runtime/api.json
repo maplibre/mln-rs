@@ -7388,6 +7388,36 @@
       ]
     },
     {
+      "id": "acquired_frame",
+      "module": "render_session",
+      "rust": "render_session::AcquiredFrame",
+      "c": {
+        "name": "mln_acquired_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "A rendered frame that you hold to read or show.",
+        "body": "The frame's texture stays the session's: the session renders into it\nagain once you give the frame back with [[acquired_frame.release]], or\nnever again until the ring's release with [[acquired_frame.discard]].\nDropping a frame that you neither released nor discarded discards it."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
+      "id": "acquired_frame_view",
+      "module": "render_session",
+      "rust": "render_session::AcquiredFrameView",
+      "c": {
+        "name": "mln_acquired_frame_view",
+        "receiver": "view",
+        "release": "mln_acquired_frame_view_end"
+      },
+      "doc": {
+        "summary": "A view that keeps an acquired frame's texture and sync objects in place until it ends."
+      },
+      "kind": "object",
+      "phases": "one"
+    },
+    {
       "id": "vulkan_non_dispatchable_handle",
       "module": "render_target",
       "rust": "render_target::VulkanNonDispatchableHandle",
@@ -13727,6 +13757,970 @@
       },
       "kind": "object",
       "phases": "one"
+    },
+    {
+      "id": "metal_texture_frame",
+      "module": "texture",
+      "rust": "texture::MetalTextureFrame",
+      "c": {
+        "name": "mln_metal_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The Metal texture of an acquired frame.",
+        "body": "The depth members are set when the frame has a depth texture: one of a\nborrowed ring's `depth_textures`, or an exported ring's with\n[[render_session_attach_options.keep_depth]]. Otherwise they are zero."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the descriptor's `textures`."
+          }
+        },
+        {
+          "name": "texture",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `MTLTexture`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The texture's `MTLDevice`."
+          }
+        },
+        {
+          "name": "pixel_format",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The texture's `MTLPixelFormat`."
+          }
+        },
+        {
+          "name": "depth_texture",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "The `MTLTexture` that holds the frame's depth and stencil."
+          }
+        },
+        {
+          "name": "depth_pixel_format",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The depth texture's `MTLPixelFormat`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "vulkan_texture_frame",
+      "module": "texture",
+      "rust": "texture::VulkanTextureFrame",
+      "c": {
+        "name": "mln_vulkan_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The Vulkan image of an acquired frame.",
+        "body": "The depth members are set when the frame has a depth image, as for\n[[metal_texture_frame]]. Otherwise they are zero."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The image's index in the descriptor's `textures`."
+          }
+        },
+        {
+          "name": "image",
+          "type": {
+            "ref": "vulkan_non_dispatchable_handle"
+          },
+          "doc": {
+            "summary": "The `VkImage`."
+          }
+        },
+        {
+          "name": "image_view",
+          "type": {
+            "ref": "vulkan_non_dispatchable_handle"
+          },
+          "doc": {
+            "summary": "The `VkImageView`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The image's `VkDevice`."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The image's `VkFormat`."
+          }
+        },
+        {
+          "name": "layout",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `VkImageLayout` that the frame left the image in."
+          }
+        },
+        {
+          "name": "depth_image",
+          "type": {
+            "optional": {
+              "ref": "vulkan_non_dispatchable_handle"
+            }
+          },
+          "doc": {
+            "summary": "The `VkImage` that holds the frame's depth and stencil."
+          }
+        },
+        {
+          "name": "depth_image_view",
+          "type": {
+            "optional": {
+              "ref": "vulkan_non_dispatchable_handle"
+            }
+          },
+          "doc": {
+            "summary": "A `VkImageView` of the depth image's depth and stencil aspects."
+          }
+        },
+        {
+          "name": "depth_format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth image's `VkFormat`."
+          }
+        },
+        {
+          "name": "depth_layout",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `VkImageLayout` that the frame left the depth image in."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_texture_frame",
+      "module": "texture",
+      "rust": "texture::WebGpuTextureFrame",
+      "c": {
+        "name": "mln_web_gpu_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The WebGPU texture of an acquired frame.",
+        "body": "The depth members are set when the frame has a depth texture, as for\n[[metal_texture_frame]]. Otherwise they are none."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the descriptor's `textures`."
+          }
+        },
+        {
+          "name": "texture",
+          "type": "web_object",
+          "doc": {
+            "summary": "The `GPUTexture`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "web_object",
+          "doc": {
+            "summary": "The texture's `GPUDevice`."
+          }
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "doc": {
+            "summary": "The texture's `GPUTextureFormat`."
+          }
+        },
+        {
+          "name": "depth_texture",
+          "type": {
+            "optional": "web_object"
+          },
+          "doc": {
+            "summary": "The `GPUTexture` that holds the frame's depth and stencil."
+          }
+        },
+        {
+          "name": "depth_format",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The depth texture's `GPUTextureFormat`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "open_gl_texture_frame",
+      "module": "texture",
+      "rust": "texture::OpenGlTextureFrame",
+      "c": {
+        "name": "mln_open_gl_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The OpenGL texture of an acquired frame.",
+        "body": "The depth members are set when the frame has a depth texture, as for\n[[metal_texture_frame]]. Otherwise they are zero."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the descriptor's `textures`."
+          }
+        },
+        {
+          "name": "texture",
+          "type": {
+            "native_id": "u32"
+          }
+        },
+        {
+          "name": "target",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "depth_texture",
+          "type": {
+            "optional": {
+              "native_id": "u32"
+            }
+          },
+          "doc": {
+            "summary": "The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil."
+          }
+        },
+        {
+          "name": "depth_internal_format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth texture's internal format, such as `GL_DEPTH24_STENCIL8`, or zero for a borrowed ring's."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gl_texture_frame",
+      "module": "texture",
+      "rust": "texture::WebGlTextureFrame",
+      "c": {
+        "name": "mln_web_gl_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The WebGL2 texture of an acquired frame.",
+        "body": "The depth member is set when the frame has a depth texture: one of a\nborrowed ring's `depth_textures`."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the descriptor's `textures`."
+          }
+        },
+        {
+          "name": "texture",
+          "type": "web_object",
+          "doc": {
+            "summary": "The `WebGLTexture`."
+          }
+        },
+        {
+          "name": "target",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's target (`GL_TEXTURE_2D`)."
+          }
+        },
+        {
+          "name": "depth_texture",
+          "type": {
+            "optional": "web_object"
+          },
+          "doc": {
+            "summary": "The `WebGLTexture` that holds the frame's depth and stencil."
+          }
+        }
+      ]
+    },
+    {
+      "id": "io_surface_frame",
+      "module": "texture",
+      "rust": "texture::IoSurfaceFrame",
+      "c": {
+        "name": "mln_io_surface_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The IOSurface of an exported ring's acquired frame."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The surface's index in the ring."
+          }
+        },
+        {
+          "name": "surface",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `IOSurfaceRef`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "dma_buf_plane",
+      "module": "texture",
+      "rust": "texture::DmaBufPlane",
+      "c": {
+        "name": "mln_dma_buf_plane",
+        "receiver": "plane"
+      },
+      "doc": {
+        "summary": "Where one plane of a dmabuf keeps its data."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "fd",
+          "type": {
+            "prim": "i32"
+          },
+          "doc": {
+            "summary": "The file descriptor of the dmabuf that holds the plane. The planes of a buffer often share one."
+          }
+        },
+        {
+          "name": "offset",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The bytes from the start of the dmabuf to the plane's first byte."
+          }
+        },
+        {
+          "name": "stride",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The bytes from the start of one row to the start of the next."
+          }
+        }
+      ]
+    },
+    {
+      "id": "dma_buf_frame",
+      "module": "texture",
+      "rust": "texture::DmaBufFrame",
+      "c": {
+        "name": "mln_dma_buf_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The dmabuf of an exported ring's acquired frame."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The buffer's index in the ring."
+          }
+        },
+        {
+          "name": "fourcc",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "modifier",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "planes",
+          "type": {
+            "list": {
+              "ref": "dma_buf_plane"
+            }
+          },
+          "c": {
+            "count": "plane_count"
+          },
+          "doc": {
+            "summary": "The buffer's planes, in the order that its fourcc and modifier define. Import all of them, as `EGL_EXT_image_dma_buf_import_modifiers` planes 0 and up, or with one `zwp_linux_buffer_params_v1.add` call each."
+          }
+        }
+      ]
+    },
+    {
+      "id": "android_hardware_buffer_frame",
+      "module": "texture",
+      "rust": "texture::AndroidHardwareBufferFrame",
+      "c": {
+        "name": "mln_android_hardware_buffer_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The Android hardware buffer of an exported ring's acquired frame."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The buffer's index in the ring."
+          }
+        },
+        {
+          "name": "buffer",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `AHardwareBuffer*`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "d3d12_texture_frame",
+      "module": "texture",
+      "rust": "texture::D3d12TextureFrame",
+      "c": {
+        "name": "mln_d3d12_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The D3D12 texture of an acquired frame.",
+        "body": "The depth members are set when the frame has a depth texture, as for\n[[metal_texture_frame]]. Otherwise they are zero."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the descriptor's `textures`, or in the ring."
+          }
+        },
+        {
+          "name": "resource",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The `ID3D12Resource`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The resource's `ID3D12Device`."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The resource's `DXGI_FORMAT`."
+          }
+        },
+        {
+          "name": "state",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `D3D12_RESOURCE_STATES` that the frame left the resource in."
+          }
+        },
+        {
+          "name": "depth_resource",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "The `ID3D12Resource` that holds the frame's depth and stencil."
+          }
+        },
+        {
+          "name": "depth_format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth resource's `DXGI_FORMAT`."
+          }
+        },
+        {
+          "name": "depth_state",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The `D3D12_RESOURCE_STATES` that the frame left the depth resource in."
+          }
+        }
+      ]
+    },
+    {
+      "id": "dxgi_shared_texture_frame",
+      "module": "texture",
+      "rust": "texture::DxgiSharedTextureFrame",
+      "c": {
+        "name": "mln_dxgi_shared_texture_frame",
+        "receiver": "frame"
+      },
+      "doc": {
+        "summary": "The DXGI shared texture of an exported ring's acquired frame."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the ring."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's `DXGI_FORMAT`."
+          }
+        },
+        {
+          "name": "handle",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The texture's shared NT `HANDLE`."
+          }
+        }
+      ]
+    },
+    {
+      "id": "opaque_fd_frame",
+      "module": "texture",
+      "rust": "texture::OpaqueFdFrame",
+      "c": {
+        "name": "mln_opaque_fd_frame",
+        "receiver": "frame",
+        "field": "mln_opaque_fd_frame_field",
+        "fields": "mln_opaque_fd_frame_fields"
+      },
+      "doc": {
+        "summary": "The memory of an exported ring's acquired frame, as an opaque file descriptor.",
+        "body": "The memory holds a 2D Vulkan image of `format`, with one mip level, one\nlayer, optimal tiling, and the usage `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`,\n`VK_IMAGE_USAGE_SAMPLED_BIT`, and `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`, which a\nVulkan image that imports it has too. In OpenGL, import it with\n`glImportMemoryFdEXT()` and `GL_HANDLE_TYPE_OPAQUE_FD_EXT`, and make the\ntexture with `GL_TEXTURE_TILING_EXT` set to `GL_OPTIMAL_TILING_EXT` and\n`glTexStorageMem2DEXT()` at offset 0. Each frame leaves the image in\n`VK_IMAGE_LAYOUT_GENERAL`, released to `VK_QUEUE_FAMILY_EXTERNAL`."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "scale_factor",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "slot",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The texture's index in the ring."
+          }
+        },
+        {
+          "name": "fd",
+          "type": {
+            "prim": "i32"
+          },
+          "doc": {
+            "summary": "The file descriptor of the image's memory."
+          }
+        },
+        {
+          "name": "allocation_size",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The size of the memory in bytes."
+          }
+        },
+        {
+          "name": "dedicated",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the memory is the image's own, which an import says, such as with `GL_DEDICATED_MEMORY_OBJECT_EXT`."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The image's `VkFormat`: `VK_FORMAT_R8G8B8A8_UNORM`, OpenGL's `GL_RGBA8`."
+          }
+        },
+        {
+          "name": "depth",
+          "type": {
+            "optional": {
+              "ref": "opaque_fd_depth"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_OPAQUE_FD_FRAME_DEPTH"
+          },
+          "doc": {
+            "summary": "The memory of the frame's depth image, with [[render_session_attach_options.keep_depth]] on a device whose [[gpu_device_capabilities.depth_export_kinds]] has [[gpu_export_kind.opaque_fd]]. None otherwise."
+          }
+        }
+      ]
+    },
+    {
+      "id": "opaque_fd_depth",
+      "module": "texture",
+      "rust": "texture::OpaqueFdDepth",
+      "c": {
+        "name": "mln_opaque_fd_depth",
+        "receiver": "depth"
+      },
+      "doc": {
+        "summary": "The memory of an exported ring's depth image, as an opaque file descriptor.",
+        "body": "The memory holds a 2D Vulkan image of `format`, with one mip level, one\nlayer, optimal tiling, and the usage\n`VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT`, `VK_IMAGE_USAGE_SAMPLED_BIT`,\nand `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`. Each frame leaves it in\n`VK_IMAGE_LAYOUT_GENERAL`, released to `VK_QUEUE_FAMILY_EXTERNAL`. In\nOpenGL, import it as the frame's image, and make its texture with the\ninternal format that [[depth_stencil_formats]] names for `format`."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "fd",
+          "type": {
+            "prim": "i32"
+          },
+          "doc": {
+            "summary": "The file descriptor of the depth image's memory."
+          }
+        },
+        {
+          "name": "allocation_size",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The size of the memory in bytes."
+          }
+        },
+        {
+          "name": "dedicated",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the memory is the depth image's own."
+          }
+        },
+        {
+          "name": "format",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The depth image's `VkFormat`."
+          }
+        }
+      ]
     }
   ],
   "functions": [
@@ -17641,6 +18635,191 @@
       }
     },
     {
+      "id": "render_session.acquire_frame",
+      "name": "acquire_frame",
+      "module": "render_session",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::acquire_frame",
+      "c": "mln_render_session_acquire_frame",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "optional": {
+          "ref": "acquired_frame"
+        }
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's capabilities lack [[render_session_capability_flags.frame_acquisition]]."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed because it lost its target."
+        },
+        {
+          "kind": "failed",
+          "doc": "when the session failed for another reason."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when you detached, abandoned, released, or disposed the session."
+        }
+      ],
+      "doc": {
+        "summary": "Takes the newest rendered frame from the session's texture ring, if one is ready.",
+        "body": "Older frames that you haven't acquired are dropped, and the session\ncan render over a frame before you acquire it. While you hold a frame\nin every texture of the ring, new frames wait until you release one.\nWhen no frame is ready, it succeeds with none."
+      }
+    },
+    {
+      "id": "acquired_frame.get_result",
+      "name": "get_result",
+      "module": "render_session",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_result",
+      "c": "mln_acquired_frame_get_result",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "render_frame_result"
+      },
+      "fallible": true,
+      "c_result": "result",
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when you released or discarded the frame."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the frame result of the frame.",
+        "body": "It succeeds whatever the session's state."
+      }
+    },
+    {
+      "id": "acquired_frame.get_producer_sync",
+      "name": "get_producer_sync",
+      "module": "render_session",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_producer_sync",
+      "c": "mln_acquired_frame_get_producer_sync",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "gpu_sync"
+      },
+      "fallible": true,
+      "c_result": "sync",
+      "errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "doc": {
+        "summary": "Reads what to wait for before you read the frame's texture.",
+        "body": "The object that the sync names belongs to the session. It stays valid\nuntil you release or discard the frame, or the session is abandoned\nor disposed. A view from [[acquired_frame.view_begin]] keeps it\nvalid until the view ends."
+      }
+    },
+    {
+      "id": "acquired_frame.release",
+      "name": "release",
+      "module": "render_session",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::release",
+      "c": "mln_acquired_frame_release",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "consumer_completion",
+          "type": {
+            "ref": "gpu_sync"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `consumer_completion` names no object of a kind that names one, or a sync file that is neither a file descriptor nor -1."
+        },
+        {
+          "kind": "busy",
+          "doc": "while a view of the frame is open."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when [[render_session_capabilities.consumer_sync_kinds]] lacks the kind of `consumer_completion`."
+        }
+      ],
+      "retires": true,
+      "doc": {
+        "summary": "Gives the frame back to the session once you're done reading it.",
+        "body": "`consumer_completion` says when your GPU work on the texture, and on\nits depth texture, finishes. Pass [[gpu_sync_kind.cpu_complete]] when\nthat work has already finished, or a [[gpu_sync_kind.sync_fd]] of -1,\nwhich Vulkan exports for a semaphore that is already signaled. The\nsession waits for that point before it renders into the textures\nagain. If that wait fails, such as for an OpenGL fence outside the\nsession's share group, the session fails.\n\nOnce the release succeeds, the session owns the sync file descriptor\nor the OpenGL fence that `consumer_completion` names. After a failure,\nthey stay yours."
+      }
+    },
+    {
+      "id": "acquired_frame.discard",
+      "name": "discard",
+      "module": "render_session",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::discard",
+      "c": "mln_acquired_frame_discard",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when you released or discarded the frame."
+        }
+      ],
+      "retires": true,
+      "doc": {
+        "summary": "Gives up the frame without saying when your GPU stops reading it.",
+        "body": "Because your GPU may still read the frame's texture, the session never\nrenders into that texture again, even when\n[[render_session.set_target]] gives it the texture again, until\n[[render_session.release_target]] releases the ring. A view that is\nopen on the frame keeps the frame's sync objects in place until it\nends."
+      }
+    },
+    {
+      "id": "acquired_frame.view_begin",
+      "name": "view_begin",
+      "module": "render_session",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::view_begin",
+      "c": "mln_acquired_frame_view_begin",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "acquired_frame_view"
+      },
+      "fallible": true,
+      "c_result": "view",
+      "errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when you released or discarded the frame."
+        }
+      ],
+      "doc": {
+        "summary": "Keeps the frame's texture and sync objects in place while you use them.",
+        "body": "Until the view ends, [[acquired_frame.release]] and\n[[render_session.abandon]] fail as busy, and a disposal of the session\nkeeps the frame's objects."
+      }
+    },
+    {
       "id": "render_target::compute_physical_size",
       "name": "compute_physical_size",
       "module": "render_target",
@@ -19675,6 +20854,380 @@
       ],
       "doc": {
         "summary": "Reads the pixels of the last frame that the session rendered, with their rows packed."
+      }
+    },
+    {
+      "id": "acquired_frame.get_metal_texture",
+      "name": "get_metal_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_metal_texture",
+      "c": "mln_acquired_frame_get_metal_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "metal_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame's texture is of a different render backend."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "ios",
+        "macos",
+        "tvos",
+        "visionos"
+      ],
+      "doc": {
+        "summary": "Gets the Metal texture of the frame.",
+        "body": "It gets a borrowed ring's texture, or an exported ring's on a Metal\ndevice: the texture of the IOSurface that\n[[acquired_frame.get_io_surface]] gets, and the frame's depth\ntexture with [[render_session_attach_options.keep_depth]]. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe texture and device stay valid until you release or discard the\nframe, or the session is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_vulkan_texture",
+      "name": "get_vulkan_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_vulkan_texture",
+      "c": "mln_acquired_frame_get_vulkan_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "vulkan_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame's texture is of a different render backend."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "android",
+        "freebsd",
+        "linux",
+        "macos",
+        "ohos",
+        "windows"
+      ],
+      "doc": {
+        "summary": "Gets the Vulkan image of the frame.",
+        "body": "It gets a borrowed ring's image, or an exported ring's on a Vulkan\ndevice: the image whose memory the ring shares, and the frame's depth\nimage with [[render_session_attach_options.keep_depth]]. An exported\nring's frame releases them to `VK_QUEUE_FAMILY_EXTERNAL`, so acquire\nthem from there. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe image, view, and device stay valid until you release or discard\nthe frame, or the session is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_open_gl_texture",
+      "name": "get_open_gl_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_open_gl_texture",
+      "c": "mln_acquired_frame_get_open_gl_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "open_gl_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame's texture is of a different render backend."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "doc": {
+        "summary": "Gets the OpenGL texture of the frame.",
+        "body": "It gets a borrowed ring's texture, or an exported ring's on an OpenGL\ndevice: the texture of the dmabuf that [[acquired_frame.get_dma_buf]]\ngets, and the frame's depth texture with\n[[render_session_attach_options.keep_depth]], in the device's share\ngroup. An exported ring's textures hold the frame upside down from\nOpenGL's rows, top row first, as a dmabuf's readers take it, so negate\nclip y to draw into them. Wait for\n[[acquired_frame.get_producer_sync]] before you use them.\n\nThe textures stay valid until you release or discard the frame, or the\nsession is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_web_gl_texture",
+      "name": "get_web_gl_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_web_gl_texture",
+      "c": "mln_acquired_frame_get_web_gl_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "web_gl_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame isn't of a WebGL2 device."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "web"
+      ],
+      "doc": {
+        "summary": "Gets the WebGL2 texture of the frame.",
+        "body": "The web objects stay valid until you release or discard the frame, or\nthe session is abandoned or disposed. Don't release them. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_web_gpu_texture",
+      "name": "get_web_gpu_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_web_gpu_texture",
+      "c": "mln_acquired_frame_get_web_gpu_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "web_gpu_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "in every build: the library can't lend a WebGPU frame's texture yet."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "web"
+      ],
+      "doc": {
+        "summary": "Gets the WebGPU texture of the frame."
+      }
+    },
+    {
+      "id": "acquired_frame.get_io_surface",
+      "name": "get_io_surface",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_io_surface",
+      "c": "mln_acquired_frame_get_io_surface",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "io_surface_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's ring shares its textures in another way."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "ios",
+        "macos",
+        "tvos",
+        "visionos"
+      ],
+      "doc": {
+        "summary": "Gets the IOSurface of an exported ring's frame.",
+        "body": "Wait for [[acquired_frame.get_producer_sync]] before you read\nthe surface. Once you release or discard the frame, the session may\nrender into the surface again. For an API that takes a\n`CVPixelBuffer`, wrap the surface with\n`CVPixelBufferCreateWithIOSurface`. A reference that you take with\n`CFRetain`, or a pixel buffer that wraps the surface, keeps the\nsurface's memory, but not its contents.\n\nThe surface stays valid until you release or discard the frame, or the\nsession is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps it valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_dma_buf",
+      "name": "get_dma_buf",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_dma_buf",
+      "c": "mln_acquired_frame_get_dma_buf",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "dma_buf_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's ring shares its textures in another way."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "freebsd",
+        "linux"
+      ],
+      "doc": {
+        "summary": "Gets the dmabuf of an exported ring's frame.",
+        "body": "Wait for [[acquired_frame.get_producer_sync]] before you read\nthe buffer. Once you release or discard the frame, the session may\nrender into the buffer again. You can map a buffer with\n`DRM_FORMAT_MOD_LINEAR`, which has one plane, with `mmap`, and bracket\nyour reads with `DMA_BUF_IOCTL_SYNC`.\n\nThe session owns the planes' file descriptors, so don't close them.\nThey stay valid until you release or discard the frame, or the session\nis abandoned or disposed, and a view from\n[[acquired_frame.view_begin]] keeps them valid until it ends. To\nkeep the buffer after you release the frame, duplicate each file\ndescriptor with `dup`. A duplicate keeps the buffer's memory, but not\nits contents."
+      }
+    },
+    {
+      "id": "acquired_frame.get_android_hardware_buffer",
+      "name": "get_android_hardware_buffer",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_android_hardware_buffer",
+      "c": "mln_acquired_frame_get_android_hardware_buffer",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "android_hardware_buffer_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's ring shares its textures in another way."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "android"
+      ],
+      "doc": {
+        "summary": "Gets the Android hardware buffer of an exported ring's frame.",
+        "body": "Wait for [[acquired_frame.get_producer_sync]] before you read\nthe buffer. Once you release or discard the frame, the session may\nrender into the buffer again. A reference that you take with\n`AHardwareBuffer_acquire` keeps the buffer's memory, but not its\ncontents.\n\nThe buffer stays valid until you release or discard the frame, or the\nsession is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps it valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_d3d12_texture",
+      "name": "get_d3d12_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_d3d12_texture",
+      "c": "mln_acquired_frame_get_d3d12_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "d3d12_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the frame isn't of a D3D12 device."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "doc": {
+        "summary": "Gets the D3D12 texture of the frame.",
+        "body": "It gets a borrowed ring's texture, or an exported ring's on a D3D12\ndevice: the resource whose memory the ring shares, and the frame's\ndepth resource with [[render_session_attach_options.keep_depth]]. Wait\nfor [[acquired_frame.get_producer_sync]] before you use them.\n\nThe resources and device stay valid until you release or discard the\nframe, or the session is abandoned or disposed. A view from\n[[acquired_frame.view_begin]] keeps them valid until it ends."
+      }
+    },
+    {
+      "id": "acquired_frame.get_dxgi_shared_texture",
+      "name": "get_dxgi_shared_texture",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_dxgi_shared_texture",
+      "c": "mln_acquired_frame_get_dxgi_shared_texture",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "dxgi_shared_texture_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's ring shares its textures in another way."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "windows"
+      ],
+      "doc": {
+        "summary": "Gets the DXGI shared texture of an exported ring's frame.",
+        "body": "Wait for [[acquired_frame.get_producer_sync]] before you read\nthe texture. Once you release or discard the frame, the session may\nrender into the texture again. Open the handle with\n`ID3D11Device1::OpenSharedResource1` or\n`ID3D12Device::OpenSharedHandle`. A texture that you open keeps its\nmemory, but not its contents.\n\nThe session owns the handle, so don't close it. It stays valid until\nyou release or discard the frame, or the session is abandoned or\ndisposed, and a view from [[acquired_frame.view_begin]] keeps it\nvalid until it ends. To keep the handle after you release the frame,\nduplicate it with `DuplicateHandle`."
+      }
+    },
+    {
+      "id": "acquired_frame.get_opaque_fd",
+      "name": "get_opaque_fd",
+      "module": "texture",
+      "owner": "acquired_frame",
+      "rust": "render_session::AcquiredFrame::get_opaque_fd",
+      "c": "mln_acquired_frame_get_opaque_fd",
+      "role": "method",
+      "execution": "immediate",
+      "params": [],
+      "result": {
+        "ref": "opaque_fd_frame"
+      },
+      "fallible": true,
+      "c_result": "frame",
+      "errors": [
+        {
+          "kind": "unsupported",
+          "doc": "when the session's ring shares its textures in another way."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session failed, or you detached, abandoned, or disposed it."
+        }
+      ],
+      "platforms": [
+        "android",
+        "freebsd",
+        "linux",
+        "ohos"
+      ],
+      "doc": {
+        "summary": "Gets the memory of an exported ring's frame, as an opaque file descriptor.",
+        "body": "Wait for [[acquired_frame.get_producer_sync]] before you read\nthe image. Once you release or discard the frame, the session may\nrender into the image again.\n\nThe session owns the file descriptors, so don't close them. They stay\nvalid until you release or discard the frame, or the session is\nabandoned or disposed, and a view from\n[[acquired_frame.view_begin]] keeps them valid until it ends. An\nimport takes the descriptor, so import a duplicate from `dup`. Memory\nthat you import keeps the image's memory, but not its contents."
       }
     }
   ],

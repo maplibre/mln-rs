@@ -2,7 +2,8 @@
 
 import asyncio
 
-from mln import Json, Signal, maps, render_session, render_target, runtime
+import pytest
+from mln import Json, Signal, errors, maps, render_session, render_target, runtime
 
 RED: Json = {
     "version": 8,
@@ -44,4 +45,24 @@ async def test_an_offscreen_session_renders_a_frame_that_reads_back() -> None:
             image = await session.read_texture()
             assert (image.width, image.height) == (64, 32)
             assert image.pixels[:4] == bytes([255, 0, 0, 255])
+            await session.release()
+
+
+async def test_an_offscreen_session_has_no_frames_to_acquire() -> None:
+    extent = maps.LogicalExtent(width=16, height=16, scale_factor=1.0)
+    async with runtime.Runtime() as rt:
+        async with await rt.create_map(
+            initial_extent=extent, map_mode=maps.MapMode.CONTINUOUS
+        ) as the_map:
+            target = render_target.OffscreenTarget(
+                logical_size=maps.LogicalSize(width=16, height=16)
+            )
+            session = await the_map.attach(
+                target,
+                driver=render_target.RenderDriverKind.CORE_WORKER,
+                producer_sync_kinds=render_target.GpuSyncKinds(0),
+                keep_depth=False,
+            )
+            with pytest.raises(errors.UnsupportedError):
+                session.acquire_frame()
             await session.release()

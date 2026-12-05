@@ -2766,3 +2766,211 @@ const _: () = assert!(core::mem::offset_of!(mln_style_expression_info, size) == 
 unsafe impl crate::abi::Versioned for mln_style_expression_info {
     const NAME: &'static str = "mln_style_expression_info";
 }
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_metal_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub texture: *mut c_void,
+    pub device: *mut c_void,
+    pub pixel_format: u64,
+    pub depth_texture: *mut c_void,
+    pub depth_pixel_format: u64,
+}
+const _: () = assert!(core::mem::offset_of!(mln_metal_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_metal_texture_frame {
+    const NAME: &'static str = "mln_metal_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_vulkan_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub image: mln_vulkan_non_dispatchable_handle,
+    pub image_view: mln_vulkan_non_dispatchable_handle,
+    pub device: *mut c_void,
+    pub format: u32,
+    pub layout: u32,
+    pub depth_image: mln_vulkan_non_dispatchable_handle,
+    pub depth_image_view: mln_vulkan_non_dispatchable_handle,
+    pub depth_format: u32,
+    pub depth_layout: u32,
+}
+const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {
+    const NAME: &'static str = "mln_vulkan_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gpu_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub texture: mln_web_object,
+    pub device: mln_web_object,
+    pub format: mln_buffer_view,
+    pub depth_texture: mln_web_object,
+    pub depth_format: mln_buffer_view,
+}
+const _: () = assert!(core::mem::offset_of!(mln_web_gpu_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_web_gpu_texture_frame {
+    const NAME: &'static str = "mln_web_gpu_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_open_gl_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub texture: u32,
+    pub target: u32,
+    pub depth_texture: u32,
+    pub depth_internal_format: u32,
+}
+const _: () = assert!(core::mem::offset_of!(mln_open_gl_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_open_gl_texture_frame {
+    const NAME: &'static str = "mln_open_gl_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gl_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub texture: mln_web_object,
+    pub target: u32,
+    pub depth_texture: mln_web_object,
+}
+const _: () = assert!(core::mem::offset_of!(mln_web_gl_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_web_gl_texture_frame {
+    const NAME: &'static str = "mln_web_gl_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_io_surface_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub surface: *mut c_void,
+}
+const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_io_surface_frame {
+    const NAME: &'static str = "mln_io_surface_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_dma_buf_plane {
+    pub fd: i32,
+    pub offset: u32,
+    pub stride: u32,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_dma_buf_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub fourcc: u32,
+    pub modifier: u64,
+    pub planes: *const mln_dma_buf_plane,
+    pub plane_count: usize,
+}
+const _: () = assert!(core::mem::offset_of!(mln_dma_buf_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_dma_buf_frame {
+    const NAME: &'static str = "mln_dma_buf_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_android_hardware_buffer_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub buffer: *mut c_void,
+}
+const _: () = assert!(core::mem::offset_of!(mln_android_hardware_buffer_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_android_hardware_buffer_frame {
+    const NAME: &'static str = "mln_android_hardware_buffer_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_d3d12_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub resource: *mut c_void,
+    pub device: *mut c_void,
+    pub format: u32,
+    pub state: u32,
+    pub depth_resource: *mut c_void,
+    pub depth_format: u32,
+    pub depth_state: u32,
+}
+const _: () = assert!(core::mem::offset_of!(mln_d3d12_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_d3d12_texture_frame {
+    const NAME: &'static str = "mln_d3d12_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_dxgi_shared_texture_frame {
+    pub size: u32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub format: u32,
+    pub handle: *mut c_void,
+}
+const _: () = assert!(core::mem::offset_of!(mln_dxgi_shared_texture_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_dxgi_shared_texture_frame {
+    const NAME: &'static str = "mln_dxgi_shared_texture_frame";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_opaque_fd_depth {
+    pub fd: i32,
+    pub allocation_size: u64,
+    pub dedicated: bool,
+    pub format: u32,
+}
+pub type mln_opaque_fd_frame_field = u32;
+pub const MLN_OPAQUE_FD_FRAME_DEPTH: mln_opaque_fd_frame_field = 1;
+pub type mln_opaque_fd_frame_fields = u32;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_opaque_fd_frame {
+    pub size: u32,
+    pub fields: mln_opaque_fd_frame_fields,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
+    pub slot: u32,
+    pub fd: i32,
+    pub allocation_size: u64,
+    pub dedicated: bool,
+    pub format: u32,
+    pub depth: mln_opaque_fd_depth,
+}
+const _: () = assert!(core::mem::offset_of!(mln_opaque_fd_frame, size) == 0);
+unsafe impl crate::abi::Versioned for mln_opaque_fd_frame {
+    const NAME: &'static str = "mln_opaque_fd_frame";
+}

@@ -57,10 +57,11 @@ pub(crate) enum HandleKind {
     Registry = 29,
     PluginProgram = 30,
     TileRequest = 31,
+    AcquiredFrameView = 32,
 }
 
 impl HandleKind {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Runtime,
         Self::Map,
         Self::MapProjection,
@@ -75,6 +76,7 @@ impl HandleKind {
         Self::Registry,
         Self::PluginProgram,
         Self::TileRequest,
+        Self::AcquiredFrameView,
     ];
 
     pub(crate) fn of(handle: u64) -> Option<Self> {
@@ -99,6 +101,7 @@ impl HandleKind {
             Self::Registry => "mln_registry",
             Self::PluginProgram => "mln_plugin_program",
             Self::TileRequest => "mln_tile_request",
+            Self::AcquiredFrameView => "mln_acquired_frame_view",
         }
     }
 }

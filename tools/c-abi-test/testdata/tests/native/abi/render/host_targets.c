@@ -611,7 +611,7 @@ static void sync_files_order_frame_reads_and_slot_reuse(void) {
     };
     if (index == 0 && produced >= 0) {
       consumer.handle = (uint64_t)(int64_t)dup(produced);
-      void* scope = NULL;
+      mln_acquired_frame_view scope = MLN_HANDLE_NULL;
       MLN_TEST_OK(mln_acquired_frame_view_begin(frame, &scope, NULL));
       MLN_TEST_STATUS(
         MLN_STATUS_BUSY, mln_acquired_frame_release(frame, &consumer, NULL)

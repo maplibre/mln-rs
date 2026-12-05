@@ -475,6 +475,24 @@ impl PyRenderSession {
         })
     }
 
+    /// Takes the newest rendered frame from the session's texture ring, if one is ready.
+    ///
+    /// Older frames that you haven't acquired are dropped, and the session can render over a frame
+    /// before you acquire it. While you hold a frame in every texture of the ring, new frames wait
+    /// until you release one. When no frame is ready, it succeeds with none.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's capabilities lack
+    ///     :attr:`~mln.render_target.RenderSessionCapabilityFlags.FRAME_ACQUISITION`.
+    /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
+    /// :raises ~mln.errors.FailedError: when the session failed for another reason.
+    /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session.
+    #[pyo3(signature = ())]
+    fn acquire_frame<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.acquire_frame())?;
+        runtime::value::encode_optional(py, result, encode_acquired_frame)
+    }
+
     /// Finds the features that the session drew in an area of the screen.
     ///
     /// The query reads the last frame that the session rendered. A feature that several layers draw
@@ -829,9 +847,420 @@ pub(crate) fn encode_render_session_snapshot(
     render_session_snapshot_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// A rendered frame that you hold to read or show.
+///
+/// The frame's texture stays the session's: the session renders into it again once you give the
+/// frame back with :meth:`~mln.render_session.AcquiredFrame.release`, or never again until the
+/// ring's release with :meth:`~mln.render_session.AcquiredFrame.discard`. Dropping a frame that you
+/// neither released nor discarded discards it.
+#[pyclass(frozen, weakref, module = "mln.render_session", name = "AcquiredFrame")]
+pub(crate) struct PyAcquiredFrame(runtime::object::Handle<api::render_session::AcquiredFrame>);
+
+/// The Python object of each acquired frame.
+static ACQUIRED_FRAME_OBJECTS: runtime::object::Identity<api::render_session::AcquiredFrame> =
+    runtime::object::Identity::new();
+
+/// The Python object of `object`: the `AcquiredFrame` that holds it, or a new one.
+pub(crate) fn encode_acquired_frame(
+    py: Python<'_>,
+    object: api::render_session::AcquiredFrame,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = ACQUIRED_FRAME_OBJECTS
+        .wrap(py, object, |object| PyAcquiredFrame(runtime::object::Handle::new(object, "acquired frame")))?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyAcquiredFrame {
+    /// Reads the frame result of the frame.
+    ///
+    /// It succeeds whatever the session's state.
+    ///
+    /// :raises ~mln.errors.StateError: when you released or discarded the frame.
+    #[pyo3(signature = ())]
+    fn get_result<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_result())?;
+        encode_render_frame_result(py, result)
+    }
+
+    /// Reads what to wait for before you read the frame's texture.
+    ///
+    /// The object that the sync names belongs to the session. It stays valid until you release or
+    /// discard the frame, or the session is abandoned or disposed. A view from
+    /// :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until the view ends.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_producer_sync<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_producer_sync())?;
+        crate::generated::render_target::encode_gpu_sync(py, result)
+    }
+
+    /// Gives the frame back to the session once you're done reading it.
+    ///
+    /// ``consumer_completion`` says when your GPU work on the texture, and on its depth texture,
+    /// finishes. Pass :attr:`~mln.render_target.GpuSyncKind.CPU_COMPLETE` when that work has already
+    /// finished, or a :attr:`~mln.render_target.GpuSyncKind.SYNC_FD` of -1, which Vulkan exports for a
+    /// semaphore that is already signaled. The session waits for that point before it renders into the
+    /// textures again. If that wait fails, such as for an OpenGL fence outside the session's share
+    /// group, the session fails.
+    ///
+    /// Once the release succeeds, the session owns the sync file descriptor or the OpenGL fence that
+    /// ``consumer_completion`` names. After a failure, they stay yours.
+    ///
+    /// A call that succeeds ends the acquired frame: a later call on it raises
+    /// :class:`~mln.errors.StateError`. After a failure, you can call it again.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``consumer_completion`` names no object of a kind
+    ///     that names one, or a sync file that is neither a file descriptor nor -1.
+    /// :raises ~mln.errors.BusyError: while a view of the frame is open.
+    /// :raises ~mln.errors.UnsupportedError: when
+    ///     :attr:`~mln.render_target.RenderSessionCapabilities.consumer_sync_kinds` lacks the kind of
+    ///     ``consumer_completion``.
+    #[pyo3(signature = (consumer_completion))]
+    fn release<'py>(&self, py: Python<'py>, consumer_completion: &Bound<'py, PyAny>) -> PyResult<()> {
+        let consumer_completion =
+            crate::generated::render_target::decode_gpu_sync(consumer_completion, Name::Arg("consumer_completion"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.release(consumer_completion))?;
+        self.0.consume();
+        Ok(())
+    }
+
+    /// Gives up the frame without saying when your GPU stops reading it.
+    ///
+    /// Because your GPU may still read the frame's texture, the session never renders into that texture
+    /// again, even when :meth:`~mln.render_session.RenderSession.set_target` gives it the texture
+    /// again, until :meth:`~mln.render_session.RenderSession.release_target` releases the ring. A view
+    /// that is open on the frame keeps the frame's sync objects in place until it ends.
+    ///
+    /// A call that succeeds ends the acquired frame: a later call on it raises
+    /// :class:`~mln.errors.StateError`. After a failure, you can call it again.
+    ///
+    /// :raises ~mln.errors.StateError: when you released or discarded the frame.
+    #[pyo3(signature = ())]
+    fn discard(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.discard())?;
+        self.0.consume();
+        Ok(())
+    }
+
+    /// Keeps the frame's texture and sync objects in place while you use them.
+    ///
+    /// Until the view ends, :meth:`~mln.render_session.AcquiredFrame.release` and
+    /// :meth:`~mln.render_session.RenderSession.abandon` fail as busy, and a disposal of the session
+    /// keeps the frame's objects.
+    ///
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    /// :raises ~mln.errors.StateError: when you released or discarded the frame.
+    #[pyo3(signature = ())]
+    fn view_begin<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.view_begin())?;
+        encode_acquired_frame_view(py, result)
+    }
+
+    /// Gets the Metal texture of the frame.
+    ///
+    /// It gets a borrowed ring's texture, or an exported ring's on a Metal device: the texture of the
+    /// IOSurface that :meth:`~mln.render_session.AcquiredFrame.get_io_surface` gets, and the frame's
+    /// depth texture with :meth:`keep_depth <mln.maps.Map.attach>`. Wait for
+    /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
+    ///
+    /// The texture and device stay valid until you release or discard the frame, or the session is
+    /// abandoned or disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps
+    /// them valid until it ends.
+    ///
+    /// Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
+    /// :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame's texture is of a different render backend.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_metal_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_metal_texture())?;
+        crate::generated::texture::encode_metal_texture_frame(py, result)
+    }
+
+    /// Gets the Vulkan image of the frame.
+    ///
+    /// It gets a borrowed ring's image, or an exported ring's on a Vulkan device: the image whose
+    /// memory the ring shares, and the frame's depth image with
+    /// :meth:`keep_depth <mln.maps.Map.attach>`. An exported ring's frame releases them to
+    /// ``VK_QUEUE_FAMILY_EXTERNAL``, so acquire them from there. Wait for
+    /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
+    ///
+    /// The image, view, and device stay valid until you release or discard the frame, or the session is
+    /// abandoned or disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps
+    /// them valid until it ends.
+    ///
+    /// Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows. Elsewhere, it raises
+    /// :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame's texture is of a different render backend.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_vulkan_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_vulkan_texture())?;
+        crate::generated::texture::encode_vulkan_texture_frame(py, result)
+    }
+
+    /// Gets the OpenGL texture of the frame.
+    ///
+    /// It gets a borrowed ring's texture, or an exported ring's on an OpenGL device: the texture of the
+    /// dmabuf that :meth:`~mln.render_session.AcquiredFrame.get_dma_buf` gets, and the frame's depth
+    /// texture with :meth:`keep_depth <mln.maps.Map.attach>`, in the device's share group. An exported
+    /// ring's textures hold the frame upside down from OpenGL's rows, top row first, as a dmabuf's
+    /// readers take it, so negate clip y to draw into them. Wait for
+    /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
+    ///
+    /// The textures stay valid until you release or discard the frame, or the session is abandoned or
+    /// disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid
+    /// until it ends.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame's texture is of a different render backend.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_open_gl_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_open_gl_texture())?;
+        crate::generated::texture::encode_open_gl_texture_frame(py, result)
+    }
+
+    /// Gets the WebGL2 texture of the frame.
+    ///
+    /// The web objects stay valid until you release or discard the frame, or the session is abandoned
+    /// or disposed. Don't release them. A view from
+    /// :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid until it ends.
+    ///
+    /// Only on the web. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame isn't of a WebGL2 device.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_web_gl_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_web_gl_texture())?;
+        crate::generated::texture::encode_web_gl_texture_frame(py, result)
+    }
+
+    /// Gets the WebGPU texture of the frame.
+    ///
+    /// Only on the web. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: in every build: the library can't lend a WebGPU frame's
+    ///     texture yet.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_web_gpu_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_web_gpu_texture())?;
+        crate::generated::texture::encode_web_gpu_texture_frame(py, result)
+    }
+
+    /// Gets the IOSurface of an exported ring's frame.
+    ///
+    /// Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you read the
+    /// surface. Once you release or discard the frame, the session may render into the surface again.
+    /// For an API that takes a ``CVPixelBuffer``, wrap the surface with
+    /// ``CVPixelBufferCreateWithIOSurface``. A reference that you take with ``CFRetain``, or a pixel
+    /// buffer that wraps the surface, keeps the surface's memory, but not its contents.
+    ///
+    /// The surface stays valid until you release or discard the frame, or the session is abandoned or
+    /// disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until
+    /// it ends.
+    ///
+    /// Only on iOS, macOS, tvOS and visionOS. Elsewhere, it raises
+    /// :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's ring shares its textures in another
+    ///     way.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_io_surface<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_io_surface())?;
+        crate::generated::texture::encode_io_surface_frame(py, result)
+    }
+
+    /// Gets the dmabuf of an exported ring's frame.
+    ///
+    /// Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you read the buffer.
+    /// Once you release or discard the frame, the session may render into the buffer again. You can map
+    /// a buffer with ``DRM_FORMAT_MOD_LINEAR``, which has one plane, with ``mmap``, and bracket your
+    /// reads with ``DMA_BUF_IOCTL_SYNC``.
+    ///
+    /// The session owns the planes' file descriptors, so don't close them. They stay valid until you
+    /// release or discard the frame, or the session is abandoned or disposed, and a view from
+    /// :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid until it ends. To keep the
+    /// buffer after you release the frame, duplicate each file descriptor with ``dup``. A duplicate
+    /// keeps the buffer's memory, but not its contents.
+    ///
+    /// Only on FreeBSD and Linux. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's ring shares its textures in another
+    ///     way.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_dma_buf<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_dma_buf())?;
+        crate::generated::texture::encode_dma_buf_frame(py, result)
+    }
+
+    /// Gets the Android hardware buffer of an exported ring's frame.
+    ///
+    /// Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you read the buffer.
+    /// Once you release or discard the frame, the session may render into the buffer again. A reference
+    /// that you take with ``AHardwareBuffer_acquire`` keeps the buffer's memory, but not its contents.
+    ///
+    /// The buffer stays valid until you release or discard the frame, or the session is abandoned or
+    /// disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until
+    /// it ends.
+    ///
+    /// Only on Android. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's ring shares its textures in another
+    ///     way.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_android_hardware_buffer<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_android_hardware_buffer())?;
+        crate::generated::texture::encode_android_hardware_buffer_frame(py, result)
+    }
+
+    /// Gets the D3D12 texture of the frame.
+    ///
+    /// It gets a borrowed ring's texture, or an exported ring's on a D3D12 device: the resource whose
+    /// memory the ring shares, and the frame's depth resource with
+    /// :meth:`keep_depth <mln.maps.Map.attach>`. Wait for
+    /// :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you use them.
+    ///
+    /// The resources and device stay valid until you release or discard the frame, or the session is
+    /// abandoned or disposed. A view from :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps
+    /// them valid until it ends.
+    ///
+    /// Only on Windows. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the frame isn't of a D3D12 device.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_d3d12_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_d3d12_texture())?;
+        crate::generated::texture::encode_d3d12_texture_frame(py, result)
+    }
+
+    /// Gets the DXGI shared texture of an exported ring's frame.
+    ///
+    /// Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you read the
+    /// texture. Once you release or discard the frame, the session may render into the texture again.
+    /// Open the handle with ``ID3D11Device1::OpenSharedResource1`` or
+    /// ``ID3D12Device::OpenSharedHandle``. A texture that you open keeps its memory, but not its
+    /// contents.
+    ///
+    /// The session owns the handle, so don't close it. It stays valid until you release or discard the
+    /// frame, or the session is abandoned or disposed, and a view from
+    /// :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps it valid until it ends. To keep the
+    /// handle after you release the frame, duplicate it with ``DuplicateHandle``.
+    ///
+    /// Only on Windows. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's ring shares its textures in another
+    ///     way.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_dxgi_shared_texture<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_dxgi_shared_texture())?;
+        crate::generated::texture::encode_dxgi_shared_texture_frame(py, result)
+    }
+
+    /// Gets the memory of an exported ring's frame, as an opaque file descriptor.
+    ///
+    /// Wait for :meth:`~mln.render_session.AcquiredFrame.get_producer_sync` before you read the image.
+    /// Once you release or discard the frame, the session may render into the image again.
+    ///
+    /// The session owns the file descriptors, so don't close them. They stay valid until you release or
+    /// discard the frame, or the session is abandoned or disposed, and a view from
+    /// :meth:`~mln.render_session.AcquiredFrame.view_begin` keeps them valid until it ends. An import
+    /// takes the descriptor, so import a duplicate from ``dup``. Memory that you import keeps the
+    /// image's memory, but not its contents.
+    ///
+    /// Only on Android, FreeBSD, Linux and OpenHarmony. Elsewhere, it raises
+    /// :class:`~mln.errors.UnsupportedError`.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's ring shares its textures in another
+    ///     way.
+    /// :raises ~mln.errors.TargetLostError: when the session failed, or you detached, abandoned, or
+    ///     disposed it.
+    #[pyo3(signature = ())]
+    fn get_opaque_fd<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.get_opaque_fd())?;
+        crate::generated::texture::encode_opaque_fd_frame(py, result)
+    }
+}
+
+/// A view that keeps an acquired frame's texture and sync objects in place until it ends.
+#[pyclass(frozen, weakref, module = "mln.render_session", name = "AcquiredFrameView")]
+pub(crate) struct PyAcquiredFrameView(runtime::object::Handle<api::render_session::AcquiredFrameView>);
+
+/// The Python object of each acquired frame view.
+static ACQUIRED_FRAME_VIEW_OBJECTS: runtime::object::Identity<api::render_session::AcquiredFrameView> =
+    runtime::object::Identity::new();
+
+/// The Python object of `object`: the `AcquiredFrameView` that holds it, or a new one.
+pub(crate) fn encode_acquired_frame_view(
+    py: Python<'_>,
+    object: api::render_session::AcquiredFrameView,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = ACQUIRED_FRAME_VIEW_OBJECTS
+        .wrap(py, object, |object| PyAcquiredFrameView(runtime::object::Handle::new(object, "acquired frame view")))?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyAcquiredFrameView {
+    /// Ends the acquired frame view now, rather than once it's collected. A later call on it raises `StateError`, and closing it again does nothing.
+    fn close(&self) {
+        self.0.release();
+    }
+
+    /// Returns the acquired frame view.
+    fn __enter__(slf: Py<Self>) -> Py<Self> {
+        slf
+    }
+
+    /// Ends the acquired frame view, as `close` does.
+    fn __exit__(&self, _exc_type: Py<PyAny>, _exc: Py<PyAny>, _traceback: Py<PyAny>) {
+        self.0.release();
+    }
+}
+
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.render_session")?;
     module.add_class::<PyRenderSession>()?;
+    module.add_class::<PyAcquiredFrame>()?;
+    module.add_class::<PyAcquiredFrameView>()?;
     parent.add("render_session", module)
 }
