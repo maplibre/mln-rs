@@ -5,7 +5,7 @@
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
 
-use crate::runtime;
+use crate::runtime::{self, Name};
 
 /// A render session: what draws a map's frames into a target, on a GPU device.
 #[pyclass(frozen, weakref, module = "mln.render_session", name = "RenderSession")]
@@ -76,6 +76,281 @@ impl PyRenderSession {
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())
+    }
+
+    /// Finds the features that the session drew in an area of the screen.
+    ///
+    /// The query reads the last frame that the session rendered. A feature that several layers draw
+    /// appears once for each layer. The topmost layer's features come first, and the bottom layer's
+    /// last.
+    ///
+    /// :param layer_ids: The layers to query. Without them, the query covers every layer.
+    /// :param filter: A `filter <https://maplibre.org/maplibre-style-spec/expressions/>`_ that each
+    ///     feature must match. Without one, every feature matches.
+    /// :raises ~mln.errors.InvalidArgumentError: when a point isn't finite, the line string has no
+    ///     points, or the filter isn't a valid filter.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
+    #[pyo3(signature = (geometry, *, layer_ids = None, filter = None))]
+    async fn query_rendered_features(
+        &self,
+        geometry: Py<PyAny>,
+        layer_ids: Option<Py<PyAny>>,
+        filter: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let geometry = geometry.bind(py);
+            let layer_ids = layer_ids.as_ref().map(|value| value.bind(py));
+            let filter = filter.as_ref().map(|value| value.bind(py));
+            let geometry = crate::generated::query::decode_rendered_query_geometry(
+                geometry,
+                Name::Arg("geometry"),
+            )?;
+            let layer_ids = layer_ids
+                .map(|value| runtime::value::list(
+                    value,
+                    Name::Arg("layer_ids"),
+                    runtime::value::text,
+                ))
+                .transpose()
+                .map(Option::unwrap_or_default)?;
+            let filter = runtime::value::optional_arg(
+                filter,
+                |value| runtime::value::json(value, Name::Arg("filter")),
+            )?;
+            let param_options = api::query::RenderedFeatureQueryOptions {
+                layer_ids,
+                filter,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.query_rendered_features(geometry, param_options),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::query::encode_rendered_feature,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Finds the features of the source named ``source_id``.
+    ///
+    /// The query covers only the tiles that the source has loaded for the current view. A source loads
+    /// tiles only while a visible layer uses it.
+    ///
+    /// :param source_layer_ids: The source layers to query. A vector source finds features only in the
+    ///     source layers named here.
+    /// :param filter: A `filter <https://maplibre.org/maplibre-style-spec/expressions/>`_ that each
+    ///     feature must match. Without one, every feature matches.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or the filter isn't a
+    ///     valid filter.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
+    #[pyo3(signature = (source_id, *, source_layer_ids = None, filter = None))]
+    async fn query_source_features(
+        &self,
+        source_id: Py<PyAny>,
+        source_layer_ids: Option<Py<PyAny>>,
+        filter: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let source_layer_ids = source_layer_ids.as_ref().map(|value| value.bind(py));
+            let filter = filter.as_ref().map(|value| value.bind(py));
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let source_layer_ids = source_layer_ids
+                .map(|value| runtime::value::list(
+                    value,
+                    Name::Arg("source_layer_ids"),
+                    runtime::value::text,
+                ))
+                .transpose()
+                .map(Option::unwrap_or_default)?;
+            let filter = runtime::value::optional_arg(
+                filter,
+                |value| runtime::value::json(value, Name::Arg("filter")),
+            )?;
+            let param_options = api::query::SourceFeatureQueryOptions {
+                source_layer_ids,
+                filter,
+            };
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.query_source_features(&source_id, param_options),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::query::encode_source_feature,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Reads the children of a cluster in a clustered GeoJSON source.
+    ///
+    /// ``cluster_id`` is the ``cluster_id`` property of a cluster feature. The result is a GeoJSON
+    /// feature collection of the clusters and points that the cluster splits into at the next zoom
+    /// level.
+    ///
+    /// The query reads the source's data from the session's most recent render attempt, so a change to
+    /// the data shows once the session tries to render again.
+    ///
+    /// A cluster ID belongs to one version of the source's data. After the data changes, feature
+    /// queries can return IDs from the earlier version until the source's tiles reload, and such an ID
+    /// fails as not found or names a different cluster. Query the features again for current IDs.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.NotFoundError: when the session's most recent render attempt had no source
+    ///     named ``source_id``, or the source has no cluster ``cluster_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON source with clustering
+    ///     turned on.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
+    #[pyo3(signature = (source_id, cluster_id))]
+    async fn get_cluster_children(
+        &self,
+        source_id: Py<PyAny>,
+        cluster_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let cluster_id = cluster_id.bind(py);
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let cluster_id = runtime::value::extract(
+                cluster_id,
+                Name::Arg("cluster_id"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.get_cluster_children(&source_id, cluster_id),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// Reads the points in a cluster of a clustered GeoJSON source.
+    ///
+    /// ``cluster_id`` is the ``cluster_id`` property of a cluster feature. The result is a GeoJSON
+    /// feature collection of the original point features. It skips the first ``offset`` points and then
+    /// holds up to ``limit`` of them, so a ``limit`` of 0 gives an empty collection.
+    ///
+    /// A cluster ID can go out of date as
+    /// :meth:`~mln.render_session.RenderSession.get_cluster_children` describes.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.NotFoundError: when the session's most recent render attempt had no source
+    ///     named ``source_id``, or the source has no cluster ``cluster_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON source with clustering
+    ///     turned on.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
+    #[pyo3(signature = (source_id, cluster_id, limit, offset))]
+    async fn get_cluster_leaves(
+        &self,
+        source_id: Py<PyAny>,
+        cluster_id: Py<PyAny>,
+        limit: Py<PyAny>,
+        offset: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let cluster_id = cluster_id.bind(py);
+            let limit = limit.bind(py);
+            let offset = offset.bind(py);
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let cluster_id = runtime::value::extract(
+                cluster_id,
+                Name::Arg("cluster_id"),
+            )?;
+            let limit = runtime::value::extract(limit, Name::Arg("limit"))?;
+            let offset = runtime::value::extract(offset, Name::Arg("offset"))?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.get_cluster_leaves(&source_id, cluster_id, limit, offset),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// Reads the zoom level at which a cluster of a clustered GeoJSON source splits.
+    ///
+    /// ``cluster_id`` is the ``cluster_id`` property of a cluster feature. At the result's zoom level,
+    /// the cluster splits into two or more clusters or points.
+    ///
+    /// A cluster ID can go out of date as
+    /// :meth:`~mln.render_session.RenderSession.get_cluster_children` describes.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.NotFoundError: when the session's most recent render attempt had no source
+    ///     named ``source_id``, or the source has no cluster ``cluster_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON source with clustering
+    ///     turned on.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the query runs.
+    #[pyo3(signature = (source_id, cluster_id))]
+    async fn get_cluster_expansion_zoom(
+        &self,
+        source_id: Py<PyAny>,
+        cluster_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let cluster_id = cluster_id.bind(py);
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let cluster_id = runtime::value::extract(
+                cluster_id,
+                Name::Arg("cluster_id"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.get_cluster_expansion_zoom(&source_id, cluster_id),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode(py, value)?.unbind())
+        })
     }
 
     /// Returns the render session.

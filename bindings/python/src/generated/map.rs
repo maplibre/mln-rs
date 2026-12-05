@@ -357,6 +357,30 @@ pub(crate) fn encode_screen_point(
     screen_point_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.maps.ScreenBox`.
+pub(crate) fn screen_box_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "ScreenBox")
+}
+
+/// `value`, an instance of `ScreenBox`.
+pub(crate) fn decode_screen_box(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::ScreenBox> {
+    runtime::value::instance(value, screen_box_class(value.py())?, name)?;
+    Ok(api::map::ScreenBox {
+        min: decode_screen_point(
+            &runtime::value::field(value, "min")?,
+            name.field("min"),
+        )?,
+        max: decode_screen_point(
+            &runtime::value::field(value, "max")?,
+            name.field("max"),
+        )?,
+    })
+}
+
 /// The class `mln.maps.EdgeInsets`.
 pub(crate) fn edge_insets_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();

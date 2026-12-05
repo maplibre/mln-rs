@@ -39,6 +39,12 @@
       }
     },
     {
+      "name": "query",
+      "doc": {
+        "summary": "Find the features on the map or in a source."
+      }
+    },
+    {
       "name": "registry",
       "doc": {
         "summary": "Build registries of layer types, source types, expression functions, and projections for runtimes."
@@ -3212,6 +3218,244 @@
       },
       "kind": "object",
       "phases": "one"
+    },
+    {
+      "id": "screen_line_string",
+      "module": "query",
+      "rust": "query::ScreenLineString",
+      "c": {
+        "name": "mln_screen_line_string",
+        "receiver": "string"
+      },
+      "doc": {
+        "summary": "A line through points on the screen."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "points",
+          "type": {
+            "list": {
+              "ref": "screen_point"
+            }
+          },
+          "c": {
+            "count": "point_count"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rendered_query_geometry",
+      "module": "query",
+      "rust": "query::RenderedQueryGeometry",
+      "c": {
+        "name": "mln_rendered_query_geometry",
+        "receiver": "geometry",
+        "kind": "mln_rendered_query_geometry_type",
+        "data": "mln_rendered_query_geometry_data"
+      },
+      "doc": {
+        "summary": "The screen area that a rendered feature query covers, in logical pixels from the map's top-left corner."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "point",
+          "value": 1,
+          "c": "MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT",
+          "payload": {
+            "ref": "screen_point"
+          }
+        },
+        {
+          "name": "box",
+          "value": 2,
+          "c": "MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX",
+          "payload": {
+            "ref": "screen_box"
+          },
+          "doc": {
+            "summary": "A box covers only its part inside the map, so a box past every edge covers the whole map."
+          }
+        },
+        {
+          "name": "line_string",
+          "value": 3,
+          "c": "MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING",
+          "payload": {
+            "ref": "screen_line_string"
+          },
+          "doc": {
+            "summary": "A line through one or more points."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rendered_feature_query_options",
+      "module": "query",
+      "rust": "query::RenderedFeatureQueryOptions",
+      "c": {
+        "name": "mln_rendered_feature_query_options",
+        "receiver": "options"
+      },
+      "doc": {
+        "summary": "Options for [[render_session.query_rendered_features]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "layer_ids",
+          "type": {
+            "list": "string"
+          },
+          "bit": null,
+          "c": {
+            "count": "layer_id_count"
+          },
+          "doc": {
+            "summary": "The layers to query. Without them, the query covers every layer."
+          }
+        },
+        {
+          "name": "filter",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that each feature must match. Without one, every feature matches."
+          }
+        }
+      ]
+    },
+    {
+      "id": "source_feature_query_options",
+      "module": "query",
+      "rust": "query::SourceFeatureQueryOptions",
+      "c": {
+        "name": "mln_source_feature_query_options",
+        "receiver": "options"
+      },
+      "doc": {
+        "summary": "Options for [[render_session.query_source_features]]."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "source_layer_ids",
+          "type": {
+            "list": "string"
+          },
+          "bit": null,
+          "c": {
+            "count": "source_layer_id_count"
+          },
+          "doc": {
+            "summary": "The source layers to query. A vector source finds features only in the source layers named here."
+          }
+        },
+        {
+          "name": "filter",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "A [filter](https://maplibre.org/maplibre-style-spec/expressions/) that each feature must match. Without one, every feature matches."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rendered_feature",
+      "module": "query",
+      "rust": "query::RenderedFeature",
+      "c": {
+        "name": "mln_rendered_feature",
+        "receiver": "feature"
+      },
+      "doc": {
+        "summary": "A feature that a rendered feature query found."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "feature",
+          "type": "json",
+          "doc": {
+            "summary": "The feature, as a GeoJSON feature."
+          }
+        },
+        {
+          "name": "layer_id",
+          "type": "string",
+          "doc": {
+            "summary": "The layer that drew the feature."
+          }
+        },
+        {
+          "name": "source_id",
+          "type": "string"
+        },
+        {
+          "name": "source_layer_id",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The feature's source layer, or none when its source has none."
+          }
+        },
+        {
+          "name": "state",
+          "type": {
+            "optional": "json"
+          },
+          "doc": {
+            "summary": "The feature's state, as a JSON object, or none when it has no state."
+          }
+        }
+      ]
+    },
+    {
+      "id": "source_feature",
+      "module": "query",
+      "rust": "query::SourceFeature",
+      "c": {
+        "name": "mln_source_feature",
+        "receiver": "feature"
+      },
+      "doc": {
+        "summary": "A feature that a source feature query found."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "feature",
+          "type": "json",
+          "doc": {
+            "summary": "The feature, as a GeoJSON feature."
+          }
+        },
+        {
+          "name": "source_layer_id",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The feature's source layer, or none when its source has none."
+          }
+        }
+      ]
     },
     {
       "id": "registry",
@@ -11843,6 +12087,288 @@
       ],
       "doc": {
         "summary": "Converts meters in the Web Mercator projection to a coordinate."
+      }
+    },
+    {
+      "id": "render_session.query_rendered_features",
+      "name": "query_rendered_features",
+      "module": "query",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::query_rendered_features",
+      "c": "mln_render_session_query_rendered_features",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "geometry",
+          "type": {
+            "ref": "rendered_query_geometry"
+          }
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "rendered_feature_query_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "rendered_feature"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a point isn't finite, the line string has no points, or the filter isn't a valid filter."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released or disposed."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the query runs."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the features that the session drew in an area of the screen.",
+        "body": "The query reads the last frame that the session rendered. A feature\nthat several layers draw appears once for each layer. The topmost\nlayer's features come first, and the bottom layer's last."
+      }
+    },
+    {
+      "id": "render_session.query_source_features",
+      "name": "query_source_features",
+      "module": "query",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::query_source_features",
+      "c": "mln_render_session_query_source_features",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "source_feature_query_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "source_feature"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty, or the filter isn't a valid filter."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released or disposed."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the query runs."
+        }
+      ],
+      "doc": {
+        "summary": "Finds the features of the source named `source_id`.",
+        "body": "The query covers only the tiles that the source has loaded for the\ncurrent view. A source loads tiles only while a visible layer uses it."
+      }
+    },
+    {
+      "id": "render_session.get_cluster_children",
+      "name": "get_cluster_children",
+      "module": "query",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_cluster_children",
+      "c": "mln_render_session_get_cluster_children",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "cluster_id",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released or disposed."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the session's most recent render attempt had no source named `source_id`, or the source has no cluster `cluster_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source isn't a GeoJSON source with clustering turned on."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the query runs."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the children of a cluster in a clustered GeoJSON source.",
+        "body": "`cluster_id` is the `cluster_id` property of a cluster feature. The\nresult is a GeoJSON feature collection of the clusters and points that\nthe cluster splits into at the next zoom level.\n\nThe query reads the source's data from the session's most recent\nrender attempt, so a change to the data shows once the session tries\nto render again.\n\nA cluster ID belongs to one version of the source's data. After the\ndata changes, feature queries can return IDs from the earlier version\nuntil the source's tiles reload, and such an ID fails as not found or\nnames a different cluster. Query the features again for current IDs."
+      }
+    },
+    {
+      "id": "render_session.get_cluster_leaves",
+      "name": "get_cluster_leaves",
+      "module": "query",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_cluster_leaves",
+      "c": "mln_render_session_get_cluster_leaves",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "cluster_id",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "limit",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "offset",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released or disposed."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the session's most recent render attempt had no source named `source_id`, or the source has no cluster `cluster_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source isn't a GeoJSON source with clustering turned on."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the query runs."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the points in a cluster of a clustered GeoJSON source.",
+        "body": "`cluster_id` is the `cluster_id` property of a cluster feature. The\nresult is a GeoJSON feature collection of the original point features.\nIt skips the first `offset` points and then holds up to `limit` of\nthem, so a `limit` of 0 gives an empty collection.\n\nA cluster ID can go out of date as\n[[render_session.get_cluster_children]] describes."
+      }
+    },
+    {
+      "id": "render_session.get_cluster_expansion_zoom",
+      "name": "get_cluster_expansion_zoom",
+      "module": "query",
+      "owner": "render_session",
+      "rust": "render_session::RenderSession::get_cluster_expansion_zoom",
+      "c": "mln_render_session_get_cluster_expansion_zoom",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "cluster_id",
+          "type": {
+            "prim": "u32"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "prim": "u32"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the session was detached, abandoned, released or disposed."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the session's most recent render attempt had no source named `source_id`, or the source has no cluster `cluster_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source isn't a GeoJSON source with clustering turned on."
+        },
+        {
+          "kind": "target_lost",
+          "doc": "when the session loses its target before the query runs."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the zoom level at which a cluster of a clustered GeoJSON source splits.",
+        "body": "`cluster_id` is the `cluster_id` property of a cluster feature. At the\nresult's zoom level, the cluster splits into two or more clusters or\npoints.\n\nA cluster ID can go out of date as\n[[render_session.get_cluster_children]] describes."
       }
     },
     {

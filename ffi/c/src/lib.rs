@@ -84,7 +84,6 @@ mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;
 mod projection;
-mod query;
 mod registry;
 mod render_session;
 mod render_target;

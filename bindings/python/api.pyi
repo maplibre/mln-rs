@@ -20,6 +20,7 @@ from mln import (
     maps,
     plugin_source,
     projection,
+    query,
     registry,
     render_session,
     render_target,
@@ -106,6 +107,7 @@ __all__ = [
     "maps",
     "plugin_source",
     "projection",
+    "query",
     "registry",
     "render_session",
     "render_target",
@@ -2737,6 +2739,62 @@ def lat_lng_for_projected_meters(meters: ProjectedMeters) -> LatLng:
     :raises ~mln.errors.InvalidArgumentError: when the meters aren't finite.
     """
 
+# ---- mln.query ----
+
+"""Find the features on the map or in a source."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from mln import Json
+from mln.maps import ScreenBox, ScreenPoint
+
+__all__ = [
+    "RenderedFeature",
+    "RenderedQueryGeometry",
+    "ScreenLineString",
+    "SourceFeature",
+]
+
+@dataclass(frozen=True, slots=True)
+class ScreenLineString:
+    """A line through points on the screen."""
+
+    points: Sequence[ScreenPoint]
+
+type RenderedQueryGeometry = ScreenPoint | ScreenBox | ScreenLineString
+"""The screen area that a rendered feature query covers, in logical pixels from the
+map's top-left corner.
+
+- :class:`ScreenPoint`:
+- :class:`ScreenBox`: A box covers only its part inside the map, so a box past
+  every edge covers the whole map.
+- :class:`ScreenLineString`: A line through one or more points.
+"""
+
+@dataclass(frozen=True, slots=True)
+class RenderedFeature:
+    """A feature that a rendered feature query found."""
+
+    feature: Json
+    """The feature, as a GeoJSON feature."""
+    layer_id: str
+    """The layer that drew the feature."""
+    source_id: str
+    source_layer_id: str | None
+    """The feature's source layer, or none when its source has none."""
+    state: Json | None
+    """The feature's state, as a JSON object, or none when it has no state."""
+
+@dataclass(frozen=True, slots=True)
+class SourceFeature:
+    """A feature that a source feature query found."""
+
+    feature: Json
+    """The feature, as a GeoJSON feature."""
+    source_layer_id: str | None
+    """The feature's source layer, or none when its source has none."""
+
 # ---- mln.registry ----
 
 """Build registries of layer types, source types, expression functions, and
@@ -2795,8 +2853,12 @@ class RegistryBuilder:
 on its driver.
 """
 
+from collections.abc import Sequence
 from types import TracebackType
 from typing import Self, final
+
+from mln import Json
+from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
 
 __all__ = [
     "RenderSession",
@@ -2845,6 +2907,137 @@ class RenderSession:
         whose frames you hold, which ends those frames. Keep servicing a session
         that your graphics thread drives until its driver work no longer accepts
         it. A session that was released or disposed already is left as it is.
+        """
+
+    async def query_rendered_features(
+        self,
+        geometry: RenderedQueryGeometry,
+        *,
+        layer_ids: Sequence[str] = (),
+        filter: Json | None = None,
+    ) -> Sequence[RenderedFeature]:
+        """Finds the features that the session drew in an area of the screen.
+
+        The query reads the last frame that the session rendered. A feature that
+        several layers draw appears once for each layer. The topmost layer's
+        features come first, and the bottom layer's last.
+
+        :param layer_ids: The layers to query. Without them, the query covers
+            every layer.
+        :param filter: A `filter
+            <https://maplibre.org/maplibre-style-spec/expressions/>`_ that each
+            feature must match. Without one, every feature matches.
+        :raises ~mln.errors.InvalidArgumentError: when a point isn't finite, the
+            line string has no points, or the filter isn't a valid filter.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the query runs.
+        """
+
+    async def query_source_features(
+        self,
+        source_id: str,
+        *,
+        source_layer_ids: Sequence[str] = (),
+        filter: Json | None = None,
+    ) -> Sequence[SourceFeature]:
+        """Finds the features of the source named ``source_id``.
+
+        The query covers only the tiles that the source has loaded for the current
+        view. A source loads tiles only while a visible layer uses it.
+
+        :param source_layer_ids: The source layers to query. A vector source finds
+            features only in the source layers named here.
+        :param filter: A `filter
+            <https://maplibre.org/maplibre-style-spec/expressions/>`_ that each
+            feature must match. Without one, every feature matches.
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or
+            the filter isn't a valid filter.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the query runs.
+        """
+
+    async def get_cluster_children(self, source_id: str, cluster_id: int) -> Json:
+        """Reads the children of a cluster in a clustered GeoJSON source.
+
+        ``cluster_id`` is the ``cluster_id`` property of a cluster feature. The
+        result is a GeoJSON feature collection of the clusters and points that the
+        cluster splits into at the next zoom level.
+
+        The query reads the source's data from the session's most recent render
+        attempt, so a change to the data shows once the session tries to render
+        again.
+
+        A cluster ID belongs to one version of the source's data. After the data
+        changes, feature queries can return IDs from the earlier version until the
+        source's tiles reload, and such an ID fails as not found or names a
+        different cluster. Query the features again for current IDs.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.NotFoundError: when the session's most recent render
+            attempt had no source named ``source_id``, or the source has no
+            cluster ``cluster_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON
+            source with clustering turned on.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the query runs.
+        """
+
+    async def get_cluster_leaves(
+        self,
+        source_id: str,
+        cluster_id: int,
+        limit: int,
+        offset: int,
+    ) -> Json:
+        """Reads the points in a cluster of a clustered GeoJSON source.
+
+        ``cluster_id`` is the ``cluster_id`` property of a cluster feature. The
+        result is a GeoJSON feature collection of the original point features. It
+        skips the first ``offset`` points and then holds up to ``limit`` of them,
+        so a ``limit`` of 0 gives an empty collection.
+
+        A cluster ID can go out of date as
+        :meth:`~mln.render_session.RenderSession.get_cluster_children` describes.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.NotFoundError: when the session's most recent render
+            attempt had no source named ``source_id``, or the source has no
+            cluster ``cluster_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON
+            source with clustering turned on.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the query runs.
+        """
+
+    async def get_cluster_expansion_zoom(self, source_id: str, cluster_id: int) -> int:
+        """Reads the zoom level at which a cluster of a clustered GeoJSON source
+        splits.
+
+        ``cluster_id`` is the ``cluster_id`` property of a cluster feature. At the
+        result's zoom level, the cluster splits into two or more clusters or
+        points.
+
+        A cluster ID can go out of date as
+        :meth:`~mln.render_session.RenderSession.get_cluster_children` describes.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.NotFoundError: when the session's most recent render
+            attempt had no source named ``source_id``, or the source has no
+            cluster ``cluster_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source isn't a GeoJSON
+            source with clustering turned on.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the query runs.
         """
 
     async def __aenter__(self) -> Self:

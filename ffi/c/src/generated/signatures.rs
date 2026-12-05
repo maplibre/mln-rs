@@ -1661,14 +1661,14 @@ const _: unsafe extern "C" fn(
     u32,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::query::mln_render_session_get_cluster_children;
+) -> mln_status = crate::exports::query::mln_render_session_get_cluster_children;
 const _: unsafe extern "C" fn(
     mln_render_session,
     mln_buffer_view,
     u32,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::query::mln_render_session_get_cluster_expansion_zoom;
+) -> mln_status = crate::exports::query::mln_render_session_get_cluster_expansion_zoom;
 const _: unsafe extern "C" fn(
     mln_render_session,
     mln_buffer_view,
@@ -1677,7 +1677,7 @@ const _: unsafe extern "C" fn(
     u32,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::query::mln_render_session_get_cluster_leaves;
+) -> mln_status = crate::exports::query::mln_render_session_get_cluster_leaves;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *mut ::core::ffi::c_char,
@@ -1696,14 +1696,14 @@ const _: unsafe extern "C" fn(
     *const mln_rendered_feature_query_options,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::query::mln_render_session_query_rendered_features;
+) -> mln_status = crate::exports::query::mln_render_session_query_rendered_features;
 const _: unsafe extern "C" fn(
     mln_render_session,
     mln_buffer_view,
     *const mln_source_feature_query_options,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::query::mln_render_session_query_source_features;
+) -> mln_status = crate::exports::query::mln_render_session_query_source_features;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,

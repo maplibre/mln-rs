@@ -972,7 +972,7 @@ static void malformed_queries_are_rejected_at_submission(void) {
     {"undersized geometry", undersized_geometry, MLN_STATUS_INVALID_ARGUMENT,
      "too small"},
     {"unknown geometry type", unknown_geometry_type,
-     MLN_STATUS_INVALID_ARGUMENT, "geometry type is invalid"},
+     MLN_STATUS_INVALID_ARGUMENT, "kind is invalid"},
     {"non-finite point", non_finite_point, MLN_STATUS_INVALID_ARGUMENT, NULL},
     {"line string without points", empty_line_string,
      MLN_STATUS_INVALID_ARGUMENT, "must contain points"},
@@ -1018,11 +1018,11 @@ static void malformed_queries_are_rejected_at_submission(void) {
 
   static const mln_test_validation_case cluster_cases[] = {
     {"children of an empty source ID", empty_children_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
     {"leaves of an empty source ID", empty_leaves_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
     {"expansion zoom of an empty source ID", empty_expansion_zoom_source,
-     MLN_STATUS_INVALID_ARGUMENT, "source_id must not be empty"},
+     MLN_STATUS_INVALID_ARGUMENT, "source ID must not be empty"},
   };
   const cluster_call cluster_defaults = {
     .source_id = (mln_buffer_view){.data = "", .size = 0},

@@ -18,6 +18,7 @@ pub mod logging;
 pub mod map;
 pub mod plugin_source;
 pub mod projection;
+pub mod query;
 pub mod registry;
 pub mod render_session;
 pub mod render_target;

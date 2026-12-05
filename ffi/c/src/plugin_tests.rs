@@ -11,6 +11,7 @@ use crate::exports::map::mln_map_set_style_json;
 use crate::exports::plugin_source::{
     mln_map_clear_source_tiles, mln_map_invalidate_source_region, mln_map_invalidate_source_tile,
 };
+use crate::exports::query::mln_render_session_query_rendered_features;
 use crate::exports::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
     mln_registry_builder_release, mln_registry_release,
@@ -107,7 +108,6 @@ use crate::plugin_layer::resources::{
 use crate::plugin_source::{
     mln_registry_builder_register_source_type, mln_tile_request_deliver, mln_tile_request_release,
 };
-use crate::query::mln_render_session_query_rendered_features;
 use crate::render_session::mln_render_session_abandon;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,

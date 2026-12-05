@@ -92,7 +92,7 @@ typedef struct mln_rendered_feature {
   mln_buffer_view source_id;
   /** The feature's source layer, or empty when its source has none. */
   mln_buffer_view source_layer_id;
-  /** The feature's state, as a JSON object. */
+  /** The feature's state, as a JSON object, or empty when it has none. */
   mln_buffer_view state MLN_BINDING("encoding=json");
 } mln_rendered_feature;
 

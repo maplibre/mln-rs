@@ -631,6 +631,46 @@ pub const projection = struct {
     pub fn projectedMetersForLatLng(coordinate: LatLng, diagnostic: ?*Diagnostic) Error!ProjectedMeters;
     pub fn latLngForProjectedMeters(meters: ProjectedMeters, diagnostic: ?*Diagnostic) Error!LatLng;
 };
+pub const ScreenLineString = struct {
+    points: []const ScreenPoint,
+    pub fn toC(self: ScreenLineString, arena: Allocator) Allocator.Error!c.mln_screen_line_string;
+};
+pub const RenderedQueryGeometry = union(RenderedQueryGeometry.Kind) {
+    point: ScreenPoint,
+    box: ScreenBox,
+    line_string: ScreenLineString,
+    pub const Kind = enum(u32) {
+        point = 1,
+        box = 2,
+        line_string = 3,
+    };
+    pub fn toC(self: RenderedQueryGeometry, arena: Allocator) Allocator.Error!c.mln_rendered_query_geometry;
+};
+pub const RenderedFeatureQueryOptions = struct {
+    layer_ids: []const []const u8 = &.{},
+    filter: ?[]const u8 = null,
+    pub fn toC(self: RenderedFeatureQueryOptions, arena: Allocator) Allocator.Error!c.mln_rendered_feature_query_options;
+};
+pub const SourceFeatureQueryOptions = struct {
+    source_layer_ids: []const []const u8 = &.{},
+    filter: ?[]const u8 = null,
+    pub fn toC(self: SourceFeatureQueryOptions, arena: Allocator) Allocator.Error!c.mln_source_feature_query_options;
+};
+pub const RenderedFeature = struct {
+    feature: []const u8,
+    layer_id: []const u8,
+    source_id: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    state: ?[]const u8 = null,
+    pub fn toC(self: RenderedFeature) c.mln_rendered_feature;
+    pub fn fromC(raw: c.mln_rendered_feature) RenderedFeature;
+};
+pub const SourceFeature = struct {
+    feature: []const u8,
+    source_layer_id: ?[]const u8 = null,
+    pub fn toC(self: SourceFeature) c.mln_source_feature;
+    pub fn fromC(raw: c.mln_source_feature) SourceFeature;
+};
 pub const Registry = struct {
     handle: c.mln_registry,
     pub fn deinit(self: Registry) void;
@@ -647,6 +687,11 @@ pub const RenderSession = struct {
     pub fn detach(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: RenderSession, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: RenderSession, diagnostic: ?*Diagnostic) Error!void;
+    pub fn queryRenderedFeatures(self: RenderSession, allocator: Allocator, geometry: RenderedQueryGeometry, options: RenderedFeatureQueryOptions, completion: Completion([]const RenderedFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn querySourceFeatures(self: RenderSession, allocator: Allocator, source_id: []const u8, options: SourceFeatureQueryOptions, completion: Completion([]const SourceFeature), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterLeaves(self: RenderSession, source_id: []const u8, cluster_id: u32, limit: u32, offset: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getClusterExpansionZoom(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion(u32), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const texture_ring_max_depth: u32 = 8;
 pub const VulkanNonDispatchableHandle = enum(u64) { _ };

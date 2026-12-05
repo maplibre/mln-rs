@@ -2143,7 +2143,7 @@ pub struct mln_rendered_feature {
     pub source_id: mln_buffer_view,
     /// The feature's source layer, or empty when its source has none.
     pub source_layer_id: mln_buffer_view,
-    /// The feature's state, as a JSON object.
+    /// The feature's state, as a JSON object, or empty when it has none.
     pub state: mln_buffer_view,
 }
 /// A feature that a source feature query found.
