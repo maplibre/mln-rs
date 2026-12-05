@@ -23,7 +23,7 @@ static const char line_geometry[] =
 static mln_offline_region_definition tile_definition(void) {
   return (mln_offline_region_definition){
     .size = sizeof(mln_offline_region_definition),
-    .type = MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+    .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     .data.tile_pyramid = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
       .bounds =
@@ -42,7 +42,7 @@ static mln_offline_region_definition tile_definition(void) {
 static mln_offline_region_definition geometry_definition(void) {
   return (mln_offline_region_definition){
     .size = sizeof(mln_offline_region_definition),
-    .type = MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
+    .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
     .data.geometry = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
       .geometry = MLN_BUFFER_LITERAL(line_geometry),
@@ -72,8 +72,8 @@ static mln_status submit_region(
   return status;
 }
 
-static void with_unknown_type(void* descriptor) {
-  ((mln_offline_region_definition*)descriptor)->type = 999;
+static void with_unknown_kind(void* descriptor) {
+  ((mln_offline_region_definition*)descriptor)->kind = 999;
 }
 
 static void with_zero_size(void* descriptor) {
@@ -112,7 +112,7 @@ static void as_geometry_that_is_not_json(void* descriptor) {
 static const mln_test_validation_case definition_cases[] = {
   {"a tile pyramid", NULL, MLN_STATUS_OK, NULL},
   {"a zero size", with_zero_size, MLN_STATUS_INVALID_ARGUMENT, NULL},
-  {"an unknown type", with_unknown_type, MLN_STATUS_INVALID_ARGUMENT, NULL},
+  {"an unknown kind", with_unknown_kind, MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"a pyramid without a style", pyramid_without_style,
    MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"a pyramid with inverted bounds", pyramid_with_inverted_bounds,
@@ -147,7 +147,7 @@ static void offline_region_creation_validates_its_definition(void) {
 
 typedef struct region_copy {
   mln_offline_region_id id;
-  uint32_t type;
+  uint32_t kind;
   char style_url[128];
   mln_lat_lng_bounds bounds;
   double min_zoom;
@@ -180,9 +180,9 @@ static void copy_regions(void* user_data, const mln_completion_result* result) {
     const mln_offline_region_info* info = &infos[index];
     region_copy* copy = &probe->regions[index];
     copy->id = info->id;
-    copy->type = info->definition.type;
+    copy->kind = info->definition.kind;
     mln_buffer_view style_url = {0};
-    if (info->definition.type == MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID) {
+    if (info->definition.kind == MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID) {
       const mln_offline_tile_pyramid_region_definition* pyramid =
         &info->definition.data.tile_pyramid;
       style_url = pyramid->style_url;
@@ -312,7 +312,7 @@ static void expect_tile_region(
 ) {
   TEST_ASSERT_NOT_NULL(region);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID, region->type
+    MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID, region->kind
   );
   TEST_ASSERT_EQUAL_STRING(offline_style_url, region->style_url);
   TEST_ASSERT_EQUAL_DOUBLE(1.0, region->bounds.southwest.latitude);
@@ -389,7 +389,7 @@ static void an_offline_region_lives_from_creation_to_deletion(void) {
   free(shaped);
   TEST_ASSERT_NOT_EQUAL_INT64(id, shaped_region.id);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, shaped_region.type
+    MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY, shaped_region.kind
   );
   TEST_ASSERT_NOT_NULL(strstr(shaped_region.geometry, "LineString"));
   TEST_ASSERT_EQUAL_DOUBLE(5.0, shaped_region.min_zoom);

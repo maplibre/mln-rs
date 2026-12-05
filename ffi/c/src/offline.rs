@@ -14,7 +14,7 @@ use crate::completion::{self, CompletionValue, Lending, PendingCompletion};
 use crate::error::Error;
 use crate::events::offline_status;
 use crate::generated::types::{
-    MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+    MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY, MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
     MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS,
     mln_buffer_view, mln_completion, mln_diagnostic, mln_lat_lng_bounds, mln_offline_geometry_region_definition,
@@ -38,7 +38,7 @@ fn region_info(
     let (pixel_ratio, include_ideographs) = (definition.pixel_ratio(), definition.include_ideographs());
     let (kind, data) = match definition {
         OfflineRegionDefinition::TilePyramid(pyramid) => (
-            MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+            MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
             mln_offline_region_definition_data {
                 tile_pyramid: mln_offline_tile_pyramid_region_definition {
                     style_url,
@@ -54,7 +54,7 @@ fn region_info(
             },
         ),
         OfflineRegionDefinition::Geometry(shaped) => (
-            MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
+            MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
             mln_offline_region_definition_data {
                 geometry: mln_offline_geometry_region_definition {
                     style_url,
@@ -72,7 +72,7 @@ fn region_info(
         id,
         definition: mln_offline_region_definition {
             size: size_of::<mln_offline_region_definition>() as u32,
-            type_: kind,
+            kind,
             data,
         },
         metadata,
@@ -189,8 +189,8 @@ fn bounds(bounds: mln_lat_lng_bounds) -> Result<LatLngBounds, Error> {
 unsafe fn definition(definition: *const mln_offline_region_definition) -> Result<OfflineRegionDefinition, Error> {
     // SAFETY: the caller's contract.
     let definition = unsafe { abi::read_sized(definition) }?;
-    match definition.type_ {
-        MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID => {
+    match definition.kind {
+        MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID => {
             // SAFETY: the type names this member, which the caller's contract
             // initializes.
             let pyramid = unsafe { definition.data.tile_pyramid };
@@ -205,7 +205,7 @@ unsafe fn definition(definition: *const mln_offline_region_definition) -> Result
             )?
             .into())
         }
-        MLN_OFFLINE_REGION_DEFINITION_GEOMETRY => {
+        MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY => {
             // SAFETY: as above.
             let shaped = unsafe { definition.data.geometry };
             // SAFETY: the caller's contract.
@@ -222,7 +222,7 @@ unsafe fn definition(definition: *const mln_offline_region_definition) -> Result
             )?
             .into())
         }
-        other => Err(Error::invalid_argument(format!("offline region definition type {other} names no type"))),
+        other => Err(Error::invalid_argument(format!("offline region definition kind {other} names no kind"))),
     }
 }
 
@@ -491,7 +491,7 @@ mod tests {
     fn pyramid() -> mln_offline_region_definition {
         mln_offline_region_definition {
             size: size_of::<mln_offline_region_definition>() as u32,
-            type_: MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+            kind: MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
             data: mln_offline_region_definition_data {
                 tile_pyramid: mln_offline_tile_pyramid_region_definition {
                     style_url: view("custom://style.json"),
@@ -510,7 +510,7 @@ mod tests {
 
     fn shaped(geometry: &'static str) -> mln_offline_region_definition {
         mln_offline_region_definition {
-            type_: MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
+            kind: MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
             data: mln_offline_region_definition_data {
                 geometry: mln_offline_geometry_region_definition {
                     style_url: view("custom://style.json"),
@@ -564,12 +564,12 @@ mod tests {
             let mut memory = Memory::default();
             let info = region_info(7, &convert(&descriptor).unwrap(), &[1, 2], &mut memory);
             assert_eq!((info.id, info.metadata_size), (7, 2));
-            assert_eq!(info.definition.type_, descriptor.type_);
+            assert_eq!(info.definition.kind, descriptor.kind);
             // SAFETY: the info's views point into `memory`, which is live, and
             // each union read is of the member that the type names.
             unsafe {
                 assert_eq!(*info.metadata.add(1), 2);
-                if descriptor.type_ == MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID {
+                if descriptor.kind == MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID {
                     let (given, lent) = (descriptor.data.tile_pyramid, info.definition.data.tile_pyramid);
                     assert_eq!(buffer::text(lent.style_url, "url").unwrap(), "custom://style.json");
                     assert_eq!(lent.bounds.southwest.longitude, given.bounds.southwest.longitude);
@@ -604,6 +604,6 @@ mod tests {
         assert_eq!(message(&zooms), "offline region zoom range is invalid");
         assert_eq!(message(&ratio), "offline region pixel ratio is invalid");
         assert_eq!(message(&no_style), "offline region style URL must not be empty");
-        assert!(message(&mln_offline_region_definition { type_: 3, ..pyramid() }).contains("names no type"));
+        assert!(message(&mln_offline_region_definition { kind: 3, ..pyramid() }).contains("names no kind"));
     }
 }

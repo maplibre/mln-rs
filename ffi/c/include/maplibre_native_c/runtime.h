@@ -62,12 +62,6 @@ typedef enum mln_cache_database_operation : uint32_t {
 /** The ID of an offline region in a runtime's database. */
 typedef int64_t mln_offline_region_id;
 
-/** The shape of an offline region. */
-typedef enum mln_offline_region_definition_type : uint32_t {
-  MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID = 1,
-  MLN_OFFLINE_REGION_DEFINITION_GEOMETRY = 2,
-} mln_offline_region_definition_type;
-
 /** Whether an offline region is downloading. */
 typedef enum mln_offline_region_download_state : uint32_t {
   MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE = 0,

@@ -166,10 +166,6 @@ pub const MLN_CACHE_DATABASE_OPERATION_RESET: mln_cache_database_operation = 4;
 pub type mln_cache_database_operation = u32;
 /// The ID of an offline region in a runtime's database.
 pub type mln_offline_region_id = i64;
-pub const MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID: mln_offline_region_definition_type = 1;
-pub const MLN_OFFLINE_REGION_DEFINITION_GEOMETRY: mln_offline_region_definition_type = 2;
-/// The shape of an offline region.
-pub type mln_offline_region_definition_type = u32;
 pub const MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE: mln_offline_region_download_state = 0;
 pub const MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE: mln_offline_region_download_state = 1;
 /// Whether an offline region is downloading.
@@ -1462,6 +1458,10 @@ pub struct mln_offline_geometry_region_definition {
     pub pixel_ratio: f32,
     pub include_ideographs: bool,
 }
+pub const MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID: mln_offline_region_definition_kind = 1;
+pub const MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY: mln_offline_region_definition_kind = 2;
+/// The kind of a mln_offline_region_definition.
+pub type mln_offline_region_definition_kind = u32;
 /// The rectangle or geometry of an offline region definition.
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1474,7 +1474,7 @@ pub union mln_offline_region_definition_data {
 #[derive(Copy, Clone)]
 pub struct mln_offline_region_definition {
     pub size: u32,
-    pub type_: mln_offline_region_definition_type,
+    pub kind: mln_offline_region_definition_kind,
     pub data: mln_offline_region_definition_data,
 }
 /// An offline region in the runtime's cache file.

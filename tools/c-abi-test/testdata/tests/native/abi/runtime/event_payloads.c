@@ -1029,7 +1029,7 @@ static void an_observed_offline_download_reports_status_and_errors(void) {
 
   const mln_offline_region_definition definition = {
     .size = sizeof(mln_offline_region_definition),
-    .type = MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+    .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     .data.tile_pyramid = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
       .bounds =

@@ -726,19 +726,25 @@ typedef struct mln_offline_geometry_region_definition {
   bool include_ideographs;
 } mln_offline_geometry_region_definition;
 
+/** The kind of a mln_offline_region_definition. */
+typedef enum mln_offline_region_definition_kind : uint32_t {
+  MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID = 1,
+  MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY = 2,
+} mln_offline_region_definition_kind;
+
 /** The rectangle or geometry of an offline region definition. */
 typedef union mln_offline_region_definition_data {
   mln_offline_tile_pyramid_region_definition tile_pyramid
-    MLN_BINDING("variant=MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID");
+    MLN_BINDING("variant=MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID");
   mln_offline_geometry_region_definition geometry
-    MLN_BINDING("variant=MLN_OFFLINE_REGION_DEFINITION_GEOMETRY");
+    MLN_BINDING("variant=MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY");
 } mln_offline_region_definition_data;
 
 /** The area, zoom range, and style that an offline region covers. */
 typedef struct mln_offline_region_definition {
   uint32_t size;
-  mln_offline_region_definition_type type;
-  mln_offline_region_definition_data data MLN_BINDING("tag=type");
+  mln_offline_region_definition_kind kind;
+  mln_offline_region_definition_data data MLN_BINDING("tag=kind");
 } mln_offline_region_definition;
 
 /** An offline region in the runtime's cache file. */
