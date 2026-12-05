@@ -2,13 +2,7 @@
 //! initialisms keep one case, as Go's style has them (`StyleURL`, not
 //! `StyleUrl`), `camelCase` parameters, and C members as cgo names them.
 
-/// The words that Go writes in one case: `URL`, `ID`, `JSON`. A word that
-/// starts with one but goes on, as `idle`, isn't one.
-const INITIALISMS: &[&str] = &[
-    "acl", "api", "ascii", "cpu", "css", "dns", "eof", "gl", "gpu", "guid", "html", "http", "https", "id", "io", "ip",
-    "json", "rgba", "rgba8", "rpc", "sql", "ssh", "tcp", "tls", "ttl", "udp", "ui", "uid", "uri", "url", "utf8",
-    "uuid", "xml",
-];
+use crate::emit::text::is_initialism;
 
 /// Go's keywords, which cgo prefixes with `_` in C member names, and which
 /// no parameter can take.
@@ -50,7 +44,7 @@ const SHADOWED: &[&str] = &[
 ];
 
 fn word(word: &str) -> String {
-    if INITIALISMS.contains(&word) {
+    if is_initialism(word) {
         return word.to_ascii_uppercase();
     }
     let mut chars = word.chars();
@@ -126,7 +120,9 @@ mod tests {
             (pascal("offline_region_id"), "OfflineRegionID"),
             (pascal("idle"), "Idle"),
             (pascal("open_gl_context"), "OpenGLContext"),
-            (pascal("d3d12_texture"), "D3d12Texture"),
+            (pascal("d3d12_texture"), "D3D12Texture"),
+            (unexported("D3D12Texture"), "d3d12Texture"),
+            (unexported("EGLContext"), "eglContext"),
             (camel("url_rules"), "urlRules"),
             (camel("source_id"), "sourceID"),
             (param("type"), "typeValue"),

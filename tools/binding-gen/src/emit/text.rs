@@ -5,6 +5,20 @@
 
 use mln_ffi_model::schema::{ErrorCategory, Platform};
 
+/// The words that Go and Swift write in one case: `URL`, `ID`, `JSON`.
+const INITIALISMS: &[&str] = &[
+    "acl", "api", "ascii", "cpu", "css", "d3d12", "dma", "dns", "dxgi", "egl", "eof", "gl", "gpu", "guid", "html",
+    "http", "https", "id", "io", "ip", "json", "rgba", "rgba8", "rpc", "sql", "ssh", "tcp", "tls", "ttl", "udp", "ui",
+    "uid", "uri", "url", "utf8", "uuid", "xml",
+];
+
+/// Whether `word`, a lowercase word of a `snake_case` id, is an initialism,
+/// which Go and Swift write in one case. A word that starts with one but
+/// goes on, as `idle`, isn't one.
+pub(crate) fn is_initialism(word: &str) -> bool {
+    INITIALISMS.contains(&word)
+}
+
 /// Splits `text` into paragraphs, and reflows each to lines of at most
 /// `width` characters. A list item (`- `) starts a line, and continues
 /// under its text; a fenced code block keeps its lines, and a code span

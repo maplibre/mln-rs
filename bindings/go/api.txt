@@ -363,12 +363,12 @@ type GPUDevice struct { /* unexported fields */ }
 func NewGPUDevice(options GPUDeviceOptions) (*GPUDevice, error)
 func WrapVulkanGPUDevice(descriptor VulkanDeviceDescriptor, options VulkanDeviceOptions) (*GPUDevice, error)
 func WrapMetalGPUDevice(descriptor MetalDeviceDescriptor) (*GPUDevice, error)
-func WrapD3d12GPUDevice(descriptor D3d12DeviceDescriptor) (*GPUDevice, error)
+func WrapD3D12GPUDevice(descriptor D3D12DeviceDescriptor) (*GPUDevice, error)
 func WrapOpenGLGPUDevice(descriptor OpenGLContextDescriptor) (*GPUDevice, error)
 func WrapWebGPUGPUDevice(descriptor WebGPUDeviceDescriptor) (*GPUDevice, error)
 func (gd *GPUDevice) Capabilities() GPUDeviceCapabilities
 func (gd *GPUDevice) VulkanContext() (VulkanDeviceDescriptor, error)
-func (gd *GPUDevice) D3d12Context() (D3d12DeviceDescriptor, error)
+func (gd *GPUDevice) D3D12Context() (D3D12DeviceDescriptor, error)
 func (gd *GPUDevice) Close()
 type GPUDeviceOptions struct {
 	Backend *RenderBackend
@@ -399,7 +399,7 @@ type MetalDeviceDescriptor struct {
 	Device unsafe.Pointer
 	CommandQueue unsafe.Pointer
 }
-type D3d12DeviceDescriptor struct {
+type D3D12DeviceDescriptor struct {
 	Device unsafe.Pointer
 	CommandQueue unsafe.Pointer
 }
@@ -1038,10 +1038,10 @@ func (af *AcquiredFrame) OpenGLTexture() (OpenGLTextureFrame, error)
 func (af *AcquiredFrame) WebGLTexture() (WebGLTextureFrame, error)
 func (af *AcquiredFrame) WebGPUTexture() (WebGPUTextureFrame, error)
 func (af *AcquiredFrame) IOSurface() (IOSurfaceFrame, error)
-func (af *AcquiredFrame) DmaBuf() (DmaBufFrame, error)
+func (af *AcquiredFrame) DMABuf() (DMABufFrame, error)
 func (af *AcquiredFrame) AndroidHardwareBuffer() (AndroidHardwareBufferFrame, error)
-func (af *AcquiredFrame) D3d12Texture() (D3d12TextureFrame, error)
-func (af *AcquiredFrame) DxgiSharedTexture() (DxgiSharedTextureFrame, error)
+func (af *AcquiredFrame) D3D12Texture() (D3D12TextureFrame, error)
+func (af *AcquiredFrame) DXGISharedTexture() (DXGISharedTextureFrame, error)
 func (af *AcquiredFrame) OpaqueFd() (OpaqueFdFrame, error)
 type AcquiredFrameView struct { /* unexported fields */ }
 func (afv *AcquiredFrameView) Close()
@@ -1059,14 +1059,14 @@ const RenderBackendMetal RenderBackend = 1
 const RenderBackendVulkan RenderBackend = 2
 const RenderBackendOpenGL RenderBackend = 3
 const RenderBackendWebGPU RenderBackend = 4
-const RenderBackendD3d12 RenderBackend = 5
+const RenderBackendD3D12 RenderBackend = 5
 func (rb RenderBackend) String() string
 type RenderBackends uint32
 const RenderBackendsMetal RenderBackends = 1 << 0
 const RenderBackendsVulkan RenderBackends = 1 << 1
 const RenderBackendsOpenGL RenderBackends = 1 << 2
 const RenderBackendsWebGPU RenderBackends = 1 << 3
-const RenderBackendsD3d12 RenderBackends = 1 << 4
+const RenderBackendsD3D12 RenderBackends = 1 << 4
 type RenderDriverKind uint32
 const RenderDriverKindCoreWorker RenderDriverKind = 1
 const RenderDriverKindCallerGraphicsThread RenderDriverKind = 2
@@ -1082,7 +1082,7 @@ const GPUSyncKindQueueOrder GPUSyncKind = 2
 const GPUSyncKindVulkanTimelineSemaphore GPUSyncKind = 3
 const GPUSyncKindSyncFd GPUSyncKind = 4
 const GPUSyncKindMetalSharedEvent GPUSyncKind = 5
-const GPUSyncKindD3d12Fence GPUSyncKind = 6
+const GPUSyncKindD3D12Fence GPUSyncKind = 6
 func (gsk GPUSyncKind) String() string
 type GPUSyncKinds uint32
 const GPUSyncKindsCPUComplete GPUSyncKinds = 1 << 0
@@ -1091,7 +1091,7 @@ const GPUSyncKindsQueueOrder GPUSyncKinds = 1 << 2
 const GPUSyncKindsVulkanTimelineSemaphore GPUSyncKinds = 1 << 3
 const GPUSyncKindsSyncFd GPUSyncKinds = 1 << 4
 const GPUSyncKindsMetalSharedEvent GPUSyncKinds = 1 << 5
-const GPUSyncKindsD3d12Fence GPUSyncKinds = 1 << 6
+const GPUSyncKindsD3D12Fence GPUSyncKinds = 1 << 6
 type RenderSessionCapabilities struct {
 	Driver RenderDriverKind
 	TextureRingDepth uint32
@@ -1124,8 +1124,8 @@ const RenderTargetKindsOpenGLBorrowedTextures RenderTargetKinds = 1 << 13
 const RenderTargetKindsWebGPUBorrowedTextures RenderTargetKinds = 1 << 14
 const RenderTargetKindsExportedRing RenderTargetKinds = 1 << 15
 const RenderTargetKindsWebCanvas RenderTargetKinds = 1 << 16
-const RenderTargetKindsD3d12BorrowedTextures RenderTargetKinds = 1 << 17
-const RenderTargetKindsD3d12Composition RenderTargetKinds = 1 << 18
+const RenderTargetKindsD3D12BorrowedTextures RenderTargetKinds = 1 << 17
+const RenderTargetKindsD3D12Composition RenderTargetKinds = 1 << 18
 const RenderTargetKindsWebGLBorrowedTextures RenderTargetKinds = 1 << 19
 type OpenGLClientAPI uint32
 const OpenGLClientAPIUnspecified OpenGLClientAPI = 0
@@ -1134,7 +1134,7 @@ const OpenGLClientAPIGles OpenGLClientAPI = 2
 func (ogca OpenGLClientAPI) String() string
 type OpenGLContextProviders uint32
 const OpenGLContextProvidersWgl OpenGLContextProviders = 1 << 0
-const OpenGLContextProvidersEgl OpenGLContextProviders = 1 << 1
+const OpenGLContextProvidersEGL OpenGLContextProviders = 1 << 1
 const OpenGLContextProvidersWebGL OpenGLContextProviders = 1 << 2
 type QueueLockCallback func(locked bool)
 type QueueLock struct {
@@ -1145,7 +1145,7 @@ type WglContextDescriptor struct {
 	ShareContext unsafe.Pointer
 	GetProcAddress unsafe.Pointer
 }
-type EglContextDescriptor struct {
+type EGLContextDescriptor struct {
 	Display unsafe.Pointer
 	Config unsafe.Pointer
 	ShareContext unsafe.Pointer
@@ -1158,21 +1158,21 @@ type OpenGLContextDescriptor interface {
 	isOpenGLContextDescriptor()
 }
 func (WglContextDescriptor) isOpenGLContextDescriptor()
-func (EglContextDescriptor) isOpenGLContextDescriptor()
+func (EGLContextDescriptor) isOpenGLContextDescriptor()
 func (WebGLContextDescriptor) isOpenGLContextDescriptor()
 type GPUExportKind uint32
 const GPUExportKindNone GPUExportKind = 0
 const GPUExportKindIOSurface GPUExportKind = 1
-const GPUExportKindDmaBuf GPUExportKind = 2
+const GPUExportKindDMABuf GPUExportKind = 2
 const GPUExportKindAndroidHardwareBuffer GPUExportKind = 3
-const GPUExportKindDxgiSharedHandle GPUExportKind = 4
+const GPUExportKindDXGISharedHandle GPUExportKind = 4
 const GPUExportKindOpaqueFd GPUExportKind = 5
 func (gek GPUExportKind) String() string
 type GPUExportKinds uint32
 const GPUExportKindsIOSurface GPUExportKinds = 1 << 0
-const GPUExportKindsDmaBuf GPUExportKinds = 1 << 1
+const GPUExportKindsDMABuf GPUExportKinds = 1 << 1
 const GPUExportKindsAndroidHardwareBuffer GPUExportKinds = 1 << 2
-const GPUExportKindsDxgiSharedHandle GPUExportKinds = 1 << 3
+const GPUExportKindsDXGISharedHandle GPUExportKinds = 1 << 3
 const GPUExportKindsOpaqueFd GPUExportKinds = 1 << 4
 type RenderTarget interface {
 	isRenderTarget()
@@ -1192,8 +1192,8 @@ func (OpenGLBorrowedTexturesTarget) isRenderTarget()
 func (WebGPUBorrowedTexturesTarget) isRenderTarget()
 func (ExportedRingTarget) isRenderTarget()
 func (WebCanvasTarget) isRenderTarget()
-func (D3d12BorrowedTexturesTarget) isRenderTarget()
-func (D3d12CompositionTarget) isRenderTarget()
+func (D3D12BorrowedTexturesTarget) isRenderTarget()
+func (D3D12CompositionTarget) isRenderTarget()
 func (WebGLBorrowedTexturesTarget) isRenderTarget()
 type OffscreenTarget struct {
 	LogicalSize LogicalSize
@@ -1301,28 +1301,28 @@ type WebGPUBorrowedTexturesTarget struct {
 	DepthTextures []WebGPUBorrowedTexture
 	DepthFormat *string
 }
-type D3d12BorrowedTexture struct {
+type D3D12BorrowedTexture struct {
 	Resource unsafe.Pointer
 }
-type D3d12BorrowedTexturesTarget struct {
+type D3D12BorrowedTexturesTarget struct {
 	LogicalSize LogicalSize
 	PhysicalWidth uint32
 	PhysicalHeight uint32
-	Textures []D3d12BorrowedTexture
+	Textures []D3D12BorrowedTexture
 	State uint32
-	DepthTextures []D3d12BorrowedTexture
+	DepthTextures []D3D12BorrowedTexture
 	DepthState uint32
 }
-type D3d12CompositionKind uint32
-const D3d12CompositionKindVisual D3d12CompositionKind = 1
-const D3d12CompositionKindSwapChainPanel D3d12CompositionKind = 2
-func (dck D3d12CompositionKind) String() string
-type D3d12CompositionTarget struct {
+type D3D12CompositionKind uint32
+const D3D12CompositionKindVisual D3D12CompositionKind = 1
+const D3D12CompositionKindSwapChainPanel D3D12CompositionKind = 2
+func (dck D3D12CompositionKind) String() string
+type D3D12CompositionTarget struct {
 	LogicalSize LogicalSize
-	Kind D3d12CompositionKind
+	Kind D3D12CompositionKind
 	Object unsafe.Pointer
 }
-type DmaBufFormat struct {
+type DMABufFormat struct {
 	Fourcc uint32
 	Modifier uint64
 }
@@ -1330,7 +1330,7 @@ type ExportedRingTarget struct {
 	LogicalSize LogicalSize
 	TextureCount uint32
 	ExportKinds GPUExportKinds
-	DmaBufFormats []DmaBufFormat
+	DMABufFormats []DMABufFormat
 	AndroidHardwareBufferUsage uint64
 }
 func RenderTargetComputePhysicalSize(extent LogicalExtent) (PhysicalSize, error)
@@ -1958,19 +1958,19 @@ type IOSurfaceFrame struct {
 	Slot uint32
 	Surface unsafe.Pointer
 }
-type DmaBufPlane struct {
+type DMABufPlane struct {
 	Fd int32
 	Offset uint32
 	Stride uint32
 }
-type DmaBufFrame struct {
+type DMABufFrame struct {
 	Width uint32
 	Height uint32
 	ScaleFactor float64
 	Slot uint32
 	Fourcc uint32
 	Modifier uint64
-	Planes []DmaBufPlane
+	Planes []DMABufPlane
 }
 type AndroidHardwareBufferFrame struct {
 	Width uint32
@@ -1979,7 +1979,7 @@ type AndroidHardwareBufferFrame struct {
 	Slot uint32
 	Buffer unsafe.Pointer
 }
-type D3d12TextureFrame struct {
+type D3D12TextureFrame struct {
 	Width uint32
 	Height uint32
 	ScaleFactor float64
@@ -1992,7 +1992,7 @@ type D3d12TextureFrame struct {
 	DepthFormat uint32
 	DepthState uint32
 }
-type DxgiSharedTextureFrame struct {
+type DXGISharedTextureFrame struct {
 	Width uint32
 	Height uint32
 	ScaleFactor float64
