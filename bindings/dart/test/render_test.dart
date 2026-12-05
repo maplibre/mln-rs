@@ -2,7 +2,10 @@
 // back.
 
 import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:maplibre_native/maplibre_native.dart';
 import 'package:test/test.dart';
 
@@ -34,6 +37,93 @@ Future<void> render(
   expect(results.map((result) => (result.token, result.disposition)), [
     (token, RenderResult.rendered),
   ]);
+}
+
+/// A new `CAMetalLayer`, which the caller releases, or null off macOS.
+Pointer<Void>? metalLayer() {
+  if (!Platform.isMacOS) return null;
+  DynamicLibrary.open(
+    '/System/Library/Frameworks/QuartzCore.framework/QuartzCore',
+  );
+  final name = 'CAMetalLayer'.toNativeUtf8();
+  try {
+    final layerClass = _objcGetClass(name);
+    if (layerClass == nullptr) return null;
+    final layer = objcSend(layerClass, 'new');
+    return layer == nullptr ? null : layer;
+  } finally {
+    malloc.free(name);
+  }
+}
+
+final DynamicLibrary _objc = DynamicLibrary.open('/usr/lib/libobjc.A.dylib');
+
+final Pointer<Void> Function(Pointer<Utf8>) _objcGetClass = _objc
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf8>),
+      Pointer<Void> Function(Pointer<Utf8>)
+    >('objc_getClass');
+
+final Pointer<Void> Function(Pointer<Utf8>) _selRegisterName = _objc
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Utf8>),
+      Pointer<Void> Function(Pointer<Utf8>)
+    >('sel_registerName');
+
+final Pointer<Void> Function(Pointer<Void>, Pointer<Void>) _objcMsgSend = _objc
+    .lookupFunction<
+      Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
+      Pointer<Void> Function(Pointer<Void>, Pointer<Void>)
+    >('objc_msgSend');
+
+/// Sends `selector`, which takes no arguments, to `receiver`.
+Pointer<Void> objcSend(Pointer<Void> receiver, String selector) {
+  final name = selector.toNativeUtf8();
+  try {
+    return _objcMsgSend(receiver, _selRegisterName(name));
+  } finally {
+    malloc.free(name);
+  }
+}
+
+/// Services a session that this isolate drives, each time it wakes.
+final class Driver {
+  Driver(this.session, Signal wakes) : _wakes = StreamIterator(wakes);
+
+  final RenderSession session;
+  final StreamIterator<void> _wakes;
+  Future<void>? _wake;
+
+  /// Services the session, then waits for its next wake or for `work`.
+  ///
+  /// Returns false, without waiting, once the service no longer takes the
+  /// session: the teardown of a release or dispose has ended, which its
+  /// future tells this isolate only later. The wait for the wake stays
+  /// pending across turns, so that no wake is lost.
+  Future<bool> turn([Future<void>? work]) async {
+    try {
+      session.serviceDriverWork();
+    } on InvalidStateException {
+      return false;
+    }
+    final wake = _wake ??= _wakes.moveNext().then((_) => _wake = null);
+    await Future.any([wake, ?work]);
+    return true;
+  }
+
+  /// Services the session until `work` is done, and returns its result.
+  Future<T> until<T>(Future<T> work) async {
+    var done = false;
+    final settled = work.then<void>(
+      (_) => done = true,
+      onError: (Object _) => done = true,
+    );
+    while (!done && await turn(settled)) {}
+    return work;
+  }
+
+  /// Stops waiting for wakes.
+  Future<void> close() => _wakes.cancel();
 }
 
 void main() {
@@ -181,4 +271,60 @@ void main() {
       await runtime.release();
     },
   );
+
+  test("a session that this isolate drives runs its work in the isolate's "
+      'services', () async {
+    // A Metal layer is the target that a session driven on the caller's
+    // thread renders to without the host's device or textures.
+    final layer = metalLayer();
+    if (layer == null) {
+      markTestSkipped('only macOS has a Metal layer that the test can make');
+      return;
+    }
+    addTearDown(() => objcSend(layer, 'release'));
+    final runtime = Runtime();
+    final wakes = Signal();
+    final map = await runtime
+        .createMap(initialExtent: wide, mapMode: MapMode.continuous)
+        .ready;
+    await map.setStyleJson(red);
+    // The attach completes in a service of the session, which the started
+    // object gives before then.
+    final started = map.attach(
+      MetalLayerTarget(
+        logicalSize: const LogicalSize(width: 64, height: 32),
+        layer: layer,
+      ),
+      driver: RenderDriverKind.callerGraphicsThread,
+      producerSyncKinds: const GpuSyncKinds(0),
+      frameWake: wakes,
+      driverWorkWake: wakes,
+      keepDepth: false,
+    );
+    final driver = Driver(started.object, wakes);
+    final session = await driver.until(started.ready);
+    expect(session, same(started.object));
+    expect(
+      session.getCapabilities().driver,
+      RenderDriverKind.callerGraphicsThread,
+    );
+    session.demandFrame(FrameDemand(flags: FrameDemandFlags.force, token: 3));
+    var results = session.drainFrameResults();
+    while (results.isEmpty) {
+      await driver.turn();
+      results = session.drainFrameResults();
+    }
+    expect(results.map((result) => (result.token, result.disposition)), [
+      (3, RenderResult.rendered),
+    ]);
+    // The release detaches the session in a later service, which still
+    // takes the released session.
+    await driver.until(session.release());
+    expect(session.serviceDriverWork, throwsA(isA<InvalidStateException>()));
+    // A dispose of a released session does nothing.
+    session.dispose();
+    await driver.close();
+    await map.release();
+    await runtime.release();
+  });
 }
