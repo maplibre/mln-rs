@@ -166,22 +166,6 @@ mod c_abi {
         pub state: mln_buffer_view,
     }
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_image_info {
-        pub width: u32,
-        pub height: u32,
-        pub stride: u32,
-        pub byte_length: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct mln_texture_readback_result {
-        pub data: mln_buffer_view,
-        pub info: mln_texture_image_info,
-    }
-
     pub const MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO: u32 = 1 << 0;
     pub const MLN_STYLE_IMAGE_OPTION_SDF: u32 = 1 << 1;
 
@@ -400,13 +384,13 @@ unsafe extern "C" fn on_readback_done(user_data: *mut c_void, result: *const mln
     let tx = unsafe { &*user_data.cast::<mpsc::Sender<(mln_status, Option<ReadbackImage>)>>() };
     let res = unsafe { &*result };
     let image = if res.status == MLN_STATUS_OK && !res.value.is_null() {
-        let rb = unsafe { &*res.value.cast::<c_abi::mln_texture_readback_result>() };
-        let rgba = if rb.data.data.is_null() || rb.data.size == 0 {
+        let image = unsafe { &*res.value.cast::<c_abi::mln_premultiplied_rgba8_image>() };
+        let rgba = if image.pixels.is_null() || image.byte_length == 0 {
             Vec::new()
         } else {
-            unsafe { core::slice::from_raw_parts(rb.data.data.cast::<u8>(), rb.data.size) }.to_vec()
+            unsafe { core::slice::from_raw_parts(image.pixels, image.byte_length) }.to_vec()
         };
-        Some(ReadbackImage { width: rb.info.width, height: rb.info.height, stride: rb.info.stride, rgba })
+        Some(ReadbackImage { width: image.width, height: image.height, stride: image.stride, rgba })
     } else {
         None
     };

@@ -160,14 +160,14 @@ static void expect_offscreen_color(
     fixture->session, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result result = {0};
+  mln_premultiplied_rgba8_image result = {0};
   TEST_ASSERT_TRUE(
     mln_test_completion_copy_value(&readback, &result, sizeof(result))
   );
-  const size_t offset = (size_t)(result.info.height / 2) * result.info.stride +
-                        (size_t)(result.info.width / 2) * 4;
+  const size_t offset = (size_t)(result.height / 2) * result.stride +
+                        (size_t)(result.width / 2) * 4;
   TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(
-    color, (const uint8_t*)result.data.data + offset, 4, what
+    color, result.pixels + offset, 4, what
   );
   mln_test_completion_destroy(&readback);
 }

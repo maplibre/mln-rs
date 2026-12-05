@@ -24,8 +24,8 @@ use crate::generated::abi::KNOWN_GPU_SYNC_KIND_FLAGS;
 use crate::generated::types::{
     MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
     MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER,
-    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_completion,
-    mln_diagnostic, mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_result,
+    MLN_RENDER_FRAME_RESULT_FRAME_PROJECTION, MLN_RENDER_FRAME_RESULT_VIEW, MLN_STATUS_INVALID_STATE, mln_diagnostic,
+    mln_frame_projection, mln_map_view, mln_mat4, mln_render_abandon_result, mln_render_frame_result,
     mln_render_session, mln_render_session_attach_options, mln_status, mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
@@ -230,32 +230,11 @@ pub(crate) fn frame_projection(projection: &FrameProjection) -> mln_frame_projec
 
 // MARK: - Work
 
-/// Sends a session operation, whose completion `value` gives the result
-/// of. The session's driver
-/// delivers the completion inside its driver call, even when the operation
-/// runs before this returns.
-///
-/// # Safety
-///
-/// `completion` is null or valid for the header's use of it.
-pub(crate) unsafe fn operation<T: Send + 'static, V: CompletionValue>(
-    session: mln_render_session,
-    completion: *const mln_completion,
-    send: impl FnOnce(&RenderSession) -> Result<::mln_runtime::Completion<T>, mln_style::error::Error>,
-    value: impl FnOnce(T) -> V + Send + 'static,
-) -> Result<(), Error> {
-    let object = resolve(session)?;
-    // SAFETY: the caller's contract.
-    let pending = unsafe { PendingCompletion::new(completion) }?;
-    send_then(object.inner(), send, Some(pending), move |result| result.map(value).map_err(Error::from))
-}
-
 /// Sends a command to `session` with `send`, and completes `pending` with
 /// its result, which `finish` turns into the completion's result. The
-/// session's driver delivers the completion inside its
-/// driver call, even when the command runs before this returns: a
-/// completion attached after the send returned would run on this thread
-/// then. A send that fails leaves `pending` unaccepted. Without `pending`,
+/// session's driver delivers the completion inside the driver call that
+/// ran the command, even when the command runs before this returns. A send
+/// that fails leaves `pending` unaccepted. Without `pending`,
 /// a failure is logged, as [`completion::forward`] logs one.
 pub(crate) fn send_then<T: Send + 'static, V: CompletionValue>(
     session: &RenderSession,
@@ -422,18 +401,18 @@ pub(crate) mod tests {
         mln_render_session_get_snapshot, mln_render_session_release,
     };
     use crate::exports::runtime::mln_runtime_release;
+    use crate::exports::texture::mln_render_session_read_texture;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ATTACHED,
         MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST,
         mln_completion_result, mln_frame_demand, mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target,
-        mln_render_frame_result_list, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
-        mln_render_target_data, mln_runtime, mln_texture_readback_result, mln_wake,
+        mln_premultiplied_rgba8_image, mln_render_frame_result_list, mln_render_session_capabilities,
+        mln_render_session_snapshot, mln_render_target, mln_render_target_data, mln_runtime, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, channel_completion, create, release};
-    use crate::texture::mln_render_session_read_texture;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
@@ -519,9 +498,9 @@ pub(crate) mod tests {
             let sender = &*user_data.cast::<mpsc::Sender<Pixel>>();
             let result = &*result;
             let pixel = (result.status == MLN_STATUS_OK).then(|| {
-                let readback = *result.value.cast::<mln_texture_readback_result>();
-                let data = core::slice::from_raw_parts(readback.data.data.cast::<u8>(), 4);
-                (readback.info.width, readback.info.height, [data[0], data[1], data[2], data[3]])
+                let image = *result.value.cast::<mln_premultiplied_rgba8_image>();
+                let data = core::slice::from_raw_parts(image.pixels, 4);
+                (image.width, image.height, [data[0], data[1], data[2], data[3]])
             });
             let _ = sender.send((result.status, pixel));
         }

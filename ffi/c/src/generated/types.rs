@@ -6744,22 +6744,3 @@ pub struct mln_opaque_fd_frame {
     /// The depth image's `VkFormat`.
     pub depth_format: u32,
 }
-/// The layout of the pixels that mln_render_session_read_texture() reads.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_texture_image_info {
-    pub width: u32,
-    pub height: u32,
-    /// The bytes from the start of one row to the start of the next.
-    pub stride: u32,
-    pub byte_length: usize,
-}
-/// The pixels that mln_render_session_read_texture() reads.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_texture_readback_result {
-    /** Premultiplied RGBA pixels with 8 bits per channel, in rows from top to
- bottom.*/
-    pub data: mln_buffer_view,
-    pub info: mln_texture_image_info,
-}

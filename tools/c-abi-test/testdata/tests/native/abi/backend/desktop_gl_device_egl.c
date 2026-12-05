@@ -114,7 +114,7 @@ static void renders_a_still_image(bool single_context) {
   mln_test_render_fixture fixture = attach_offscreen_session(map, device);
 
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(extent, info.width);
   TEST_ASSERT_EQUAL_UINT32(extent, info.height);

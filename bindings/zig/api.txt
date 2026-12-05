@@ -1042,6 +1042,7 @@ pub const RenderSession = struct {
     pub fn getClusterChildren(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterLeaves(self: RenderSession, source_id: []const u8, cluster_id: u32, limit: u32, offset: u32, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getClusterExpansionZoom(self: RenderSession, source_id: []const u8, cluster_id: u32, completion: Completion(u32), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn readTexture(self: RenderSession, completion: Completion(PremultipliedRgba8Image), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const RenderAbandonDisposition = enum(u32) {
     clean = 0,
@@ -2014,6 +2015,7 @@ pub const PremultipliedRgba8Image = struct {
     stride: u32,
     pixels: []const u8,
     pub fn toC(self: PremultipliedRgba8Image) c.mln_premultiplied_rgba8_image;
+    pub fn fromC(raw: c.mln_premultiplied_rgba8_image) PremultipliedRgba8Image;
 };
 pub const StyleImageOptions = struct {
     stretch_x: []const ImageStretch = &.{},

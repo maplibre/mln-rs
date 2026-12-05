@@ -24,14 +24,14 @@ static void read_center_pixel(
     fixture->session, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result image = {0};
+  mln_premultiplied_rgba8_image image = {0};
   TEST_ASSERT_TRUE(
     mln_test_completion_copy_value(&readback, &image, sizeof(image))
   );
-  TEST_ASSERT_EQUAL_UINT32(width, image.info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, image.info.height);
-  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, image.data.size);
-  const uint8_t* pixels = image.data.data;
+  TEST_ASSERT_EQUAL_UINT32(width, image.width);
+  TEST_ASSERT_EQUAL_UINT32(height, image.height);
+  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, image.byte_length);
+  const uint8_t* pixels = image.pixels;
   memcpy(out_rgba, pixels + (((size_t)height / 2 * width) + width / 2) * 4, 4);
   mln_test_completion_destroy(&readback);
 }

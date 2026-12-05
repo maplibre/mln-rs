@@ -239,7 +239,8 @@ impl PyRenderSession {
     ///
     /// :raises ~mln.errors.TargetLostError: when the session failed because it lost its target.
     /// :raises ~mln.errors.FailedError: when the session failed for another reason.
-    /// :raises ~mln.errors.StateError: when you detached, abandoned, released, or disposed the session.
+    /// :raises ~mln.errors.StateError: when you attached the session with a redraw wake, or detached,
+    ///     abandoned, released, or disposed it.
     #[pyo3(signature = ())]
     fn stop_frame_pacing(&self, py: Python<'_>) -> PyResult<()> {
         let object = self.0.get(py)?;
@@ -677,6 +678,29 @@ impl PyRenderSession {
         Python::attach(|py| {
             let value = result.map_err(|error| runtime::raise(py, error))?;
             Ok(runtime::value::encode(py, value)?.unbind())
+        })
+    }
+
+    /// Reads the pixels of the last frame that the session rendered, with their rows packed.
+    ///
+    /// :raises ~mln.errors.UnsupportedError: when the session's capabilities lack readback.
+    /// :raises ~mln.errors.StateError: when the session was detached, abandoned, released or disposed.
+    /// :raises ~mln.errors.StateError: when the session hasn't rendered a frame since it attached,
+    ///     resized, or changed its target.
+    /// :raises ~mln.errors.TargetLostError: when the session loses its target before the readback runs.
+    #[pyo3(signature = ())]
+    async fn read_texture(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.read_texture())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                crate::generated::style::encode_premultiplied_rgba8_image(py, value)?
+                    .unbind(),
+            )
         })
     }
 

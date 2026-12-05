@@ -300,7 +300,7 @@ void mln_test_render_release_frame(mln_acquired_frame* frame) {
 }
 
 mln_status mln_test_render_read_back(
-  const mln_test_render_fixture* fixture, mln_texture_image_info* out_info,
+  const mln_test_render_fixture* fixture, mln_test_image_info* out_info,
   uint8_t* out_pixels, size_t capacity
 ) {
   mln_test_completion readback = mln_test_completion_readback();
@@ -310,16 +310,21 @@ mln_status mln_test_render_read_back(
   const mln_status status =
     mln_test_render_fixture_finish_operation(fixture, &readback);
   if (status == MLN_STATUS_OK) {
-    mln_texture_readback_result result = {0};
+    mln_premultiplied_rgba8_image result = {0};
     TEST_ASSERT_TRUE(
       mln_test_completion_copy_value(&readback, &result, sizeof(result))
     );
-    TEST_ASSERT_EQUAL_size_t(result.info.byte_length, result.data.size);
-    *out_info = result.info;
+    TEST_ASSERT_EQUAL_UINT32(sizeof(result), result.size);
+    *out_info = (mln_test_image_info){
+      .width = result.width,
+      .height = result.height,
+      .stride = result.stride,
+      .byte_length = result.byte_length,
+    };
     if (out_pixels != NULL) {
       const size_t size =
-        result.data.size < capacity ? result.data.size : capacity;
-      memcpy(out_pixels, result.data.data, size);
+        result.byte_length < capacity ? result.byte_length : capacity;
+      memcpy(out_pixels, result.pixels, size);
     }
   }
   mln_test_completion_destroy(&readback);

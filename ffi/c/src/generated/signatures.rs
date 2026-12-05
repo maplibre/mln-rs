@@ -1706,7 +1706,7 @@ const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::texture::mln_render_session_read_texture;
+) -> mln_status = crate::exports::texture::mln_render_session_read_texture;
 const _: unsafe extern "C" fn(
     mln_render_session,
     *const mln_completion,

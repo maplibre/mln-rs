@@ -326,6 +326,20 @@ pub(crate) fn decode_premultiplied_rgba8_image(
     })
 }
 
+/// `value` as an instance of `PremultipliedRgba8Image`.
+pub(crate) fn encode_premultiplied_rgba8_image(
+    py: Python<'_>,
+    value: api::style::PremultipliedRgba8Image,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.width)?,
+        runtime::value::encode(py, value.height)?,
+        runtime::value::encode(py, value.stride)?,
+        runtime::value::encode_bytes(py, value.pixels)?,
+    ];
+    premultiplied_rgba8_image_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.style.StyleImageInfo`.
 pub(crate) fn style_image_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();

@@ -98,12 +98,21 @@ mln_acquired_frame mln_test_render_and_acquire(
 // to consume the handle.
 void mln_test_render_release_frame(mln_acquired_frame* frame);
 
+// The layout of the pixels that mln_test_render_read_back() copies.
+typedef struct mln_test_image_info {
+  uint32_t width;
+  uint32_t height;
+  // The bytes from the start of one row to the start of the next.
+  uint32_t stride;
+  size_t byte_length;
+} mln_test_image_info;
+
 // Reads the fixture's latest frame back. On MLN_STATUS_OK, writes its image
 // info to `out_info` and copies up to `capacity` bytes of its tightly packed
 // pixels into `out_pixels`, which may be null. Otherwise returns the
 // readback's terminal status and writes nothing.
 mln_status mln_test_render_read_back(
-  const mln_test_render_fixture* fixture, mln_texture_image_info* out_info,
+  const mln_test_render_fixture* fixture, mln_test_image_info* out_info,
   uint8_t* out_pixels, size_t capacity
 );
 

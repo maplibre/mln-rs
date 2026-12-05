@@ -262,7 +262,7 @@ static void expect_green_center(
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));
   enum { side = 64 };
   uint8_t pixels[side * side * 4] = {0};
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );

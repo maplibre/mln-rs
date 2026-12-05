@@ -89,10 +89,10 @@ void receive_completion(
       std::memcpy(probe->value.data(), result->value, probe->value_size);
       if (probe->copy_readback) {
         auto* copied =
-          reinterpret_cast<mln_texture_readback_result*>(probe->value.data());
-        const auto* source = static_cast<const std::byte*>(copied->data.data);
-        probe->nested.assign(source, source + copied->data.size);
-        copied->data.data = probe->nested.data();
+          reinterpret_cast<mln_premultiplied_rgba8_image*>(probe->value.data());
+        const auto* source = reinterpret_cast<const std::byte*>(copied->pixels);
+        probe->nested.assign(source, source + copied->byte_length);
+        copied->pixels = reinterpret_cast<const uint8_t*>(probe->nested.data());
       } else if (probe->copy_buffer_view) {
         auto* copied = reinterpret_cast<mln_buffer_view*>(probe->value.data());
         const auto* source = static_cast<const std::byte*>(copied->data);
@@ -320,7 +320,7 @@ extern "C" auto mln_test_completion_default(const size_t value_size)
 
 extern "C" auto mln_test_completion_readback(void) -> mln_test_completion {
   auto completion =
-    mln_test_completion_default(sizeof(mln_texture_readback_result));
+    mln_test_completion_default(sizeof(mln_premultiplied_rgba8_image));
   state(&completion)->copy_readback = true;
   return completion;
 }

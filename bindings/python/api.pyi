@@ -28,6 +28,7 @@ from mln import (
     runtime,
     style,
     style_expression,
+    texture,
 )
 
 type Json = None | bool | int | float | str | Sequence[Json] | Mapping[str, Json]
@@ -116,6 +117,7 @@ __all__ = [
     "runtime",
     "style",
     "style_expression",
+    "texture",
 ]
 
 # ---- mln.camera ----
@@ -3995,6 +3997,7 @@ from mln.maps import FrameProjection, LogicalExtent, MapUpdate, MapView
 from mln.query import RenderedFeature, RenderedQueryGeometry, SourceFeature
 from mln.render_target import GpuSync, RenderSessionCapabilities
 from mln.runtime import RenderMode
+from mln.style import PremultipliedRgba8Image
 
 __all__ = [
     "FRAME_DEMAND_TOKEN_STILL_IMAGE",
@@ -4192,8 +4195,8 @@ class RenderSession:
             lost its target.
         :raises ~mln.errors.FailedError: when the session failed for another
             reason.
-        :raises ~mln.errors.StateError: when you detached, abandoned, released, or
-            disposed the session.
+        :raises ~mln.errors.StateError: when you attached the session with a
+            redraw wake, or detached, abandoned, released, or disposed it.
         """
 
     def drain_frame_results(self) -> Sequence[RenderFrameResult]:
@@ -4424,6 +4427,20 @@ class RenderSession:
             source with clustering turned on.
         :raises ~mln.errors.TargetLostError: when the session loses its target
             before the query runs.
+        """
+
+    async def read_texture(self) -> PremultipliedRgba8Image:
+        """Reads the pixels of the last frame that the session rendered, with their
+        rows packed.
+
+        :raises ~mln.errors.UnsupportedError: when the session's capabilities lack
+            readback.
+        :raises ~mln.errors.StateError: when the session was detached, abandoned,
+            released or disposed.
+        :raises ~mln.errors.StateError: when the session hasn't rendered a frame
+            since it attached, resized, or changed its target.
+        :raises ~mln.errors.TargetLostError: when the session loses its target
+            before the readback runs.
         """
 
     async def __aenter__(self) -> Self:
@@ -7181,3 +7198,9 @@ class StyleExpression:
         :raises ~mln.errors.InvalidArgumentError: when the expression fails to
             evaluate, such as when it reads an input that isn't set.
         """
+
+# ---- mln.texture ----
+
+"""Read the pixels and textures of the frames that a render session renders."""
+
+__all__ = []

@@ -74,7 +74,7 @@ static void detach_offscreen_session(mln_test_render_fixture* fixture) {
 static void read_pixels(
   const mln_test_render_fixture* fixture, uint8_t* pixels
 ) {
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(extent, info.width);
   TEST_ASSERT_EQUAL_UINT32(extent, info.height);

@@ -17,6 +17,7 @@
 #include "base.h"
 #include "completion.h"
 #include "render_target.h"
+#include "style.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -305,35 +306,23 @@ typedef struct mln_opaque_fd_frame {
   uint32_t depth_format;
 } mln_opaque_fd_frame;
 
-/** The layout of the pixels that mln_render_session_read_texture() reads. */
-typedef struct mln_texture_image_info {
-  uint32_t width;
-  uint32_t height;
-  /** The bytes from the start of one row to the start of the next. */
-  uint32_t stride;
-  size_t byte_length;
-} mln_texture_image_info;
-
-/** The pixels that mln_render_session_read_texture() reads. */
-typedef struct mln_texture_readback_result {
-  /**
-   * Premultiplied RGBA pixels with 8 bits per channel, in rows from top to
-   * bottom.
-   */
-  mln_buffer_view data MLN_BINDING("encoding=bytes");
-  mln_texture_image_info info;
-} mln_texture_readback_result;
-
 /**
- * Reads the pixels of the last frame that the session rendered.
+ * Reads the pixels of the last frame that the session rendered, with their
+ * rows packed.
  *
- * Completes with:
+ * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's capabilities lack
  *   MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK.
+ * - MLN_STATUS_INVALID_STATE when the session was detached, abandoned,
+ *   released or disposed.
+ *
+ * Completes with:
  * - MLN_STATUS_INVALID_STATE when the session hasn't rendered a frame since it
  *   attached, resized, or changed its target.
+ * - MLN_STATUS_TARGET_LOST when the session loses its target before the
+ *   readback runs.
  */
-MLN_BINDING("execution=query;result=mln_texture_readback_result")
+MLN_BINDING("execution=query;result=mln_premultiplied_rgba8_image")
 MLN_API mln_status mln_render_session_read_texture(
   mln_render_session session, const mln_completion* completion,
   mln_diagnostic* out_diagnostic

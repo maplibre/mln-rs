@@ -60,7 +60,7 @@ static void detach_offscreen_session(mln_test_render_fixture* fixture) {
 static void expect_red_pixels(const mln_test_render_fixture* fixture) {
   enum { pixel_bytes = 64 * 64 * 4 };
   static uint8_t pixels[pixel_bytes];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(64, info.width);
   TEST_ASSERT_EQUAL_UINT32(64, info.height);
@@ -198,11 +198,11 @@ static void record_delivery(
   ordered_delivery* delivery = user_data;
   delivery->position = atomic_fetch_add(delivery->sequence, 1);
   delivery->status = (mln_status)result->status;
-  const mln_texture_readback_result* readback = result->value;
+  const mln_premultiplied_rgba8_image* readback = result->value;
   if (result->status == MLN_STATUS_OK && readback != NULL) {
-    const size_t center = (size_t)32 * readback->info.stride + (size_t)32 * 4;
-    if (readback->data.size >= center + 4) {
-      memcpy(delivery->center, (const uint8_t*)readback->data.data + center, 4);
+    const size_t center = (size_t)32 * readback->stride + (size_t)32 * 4;
+    if (readback->byte_length >= center + 4) {
+      memcpy(delivery->center, readback->pixels + center, 4);
     }
   }
   mln_test_flag_set(&delivery->delivered);
@@ -267,7 +267,7 @@ static void expect_red_pixels_at(
 ) {
   enum { capacity = 128 * 128 * 4 };
   static uint8_t pixels[capacity];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, capacity));
   TEST_ASSERT_EQUAL_UINT32(width, info.width);
   TEST_ASSERT_EQUAL_UINT32(height, info.height);

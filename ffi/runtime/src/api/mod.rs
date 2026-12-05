@@ -26,3 +26,4 @@ pub mod render_target;
 pub mod runtime;
 pub mod style;
 pub mod style_expression;
+pub mod texture;

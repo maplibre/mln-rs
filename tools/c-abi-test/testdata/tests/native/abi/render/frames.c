@@ -65,7 +65,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_demand_forced(&fixture, 260);
   mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   uint8_t pixel[4] = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixel, 4));
   TEST_ASSERT_EQUAL_UINT32(64, info.width);
@@ -747,7 +747,7 @@ static void a_resize_renders_and_reads_back_at_the_new_size(void) {
     )
   );
   render_forced(&fixture, 302);
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, NULL, 0));
   TEST_ASSERT_EQUAL_UINT32(48, info.width);
   TEST_ASSERT_EQUAL_UINT32(24, info.height);

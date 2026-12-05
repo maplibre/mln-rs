@@ -26,7 +26,7 @@ static const mln_lat_lng dot = {.latitude = 10.0, .longitude = 20.0};
 // the top-left corner, measured at pixel centers.
 static mln_screen_point drawn_dot(const mln_test_render_fixture* fixture) {
   static uint8_t pixels[side * side * 4];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );

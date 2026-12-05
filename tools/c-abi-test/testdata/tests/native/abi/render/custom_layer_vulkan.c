@@ -198,7 +198,7 @@ static void render_between_layers(
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
   );
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(side, info.width);
   TEST_ASSERT_EQUAL_UINT32(side, info.height);
