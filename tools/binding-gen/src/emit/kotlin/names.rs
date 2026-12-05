@@ -60,9 +60,16 @@ pub(crate) fn screaming(name: &str) -> String {
     name.to_ascii_uppercase()
 }
 
-/// A type's name: `lat_lng` is `LatLng`.
+/// The types that Kotlin names apart from the model, because their
+/// `PascalCase` names would shadow a type that every Kotlin file imports:
+/// `kotlin.collections.Map`, and `java.lang.Runtime` on the JVM. A file that
+/// star-imports the package takes the package's names over those, so a
+/// caller's `Map<String, Int>` would name the map.
+const RENAMED: &[(&str, &str)] = &[("map", "MapLibreMap"), ("runtime", "MapLibreRuntime")];
+
+/// A type's name: `lat_lng` is `LatLng`, and `map` is `MapLibreMap`.
 pub(crate) fn ty(id: &str) -> String {
-    pascal(id)
+    RENAMED.iter().find(|(model, _)| *model == id).map_or_else(|| pascal(id), |(_, name)| (*name).to_owned())
 }
 
 /// C name `name` as Kotlin names it, as jextract's accessor of a struct
@@ -103,6 +110,14 @@ mod tests {
         ];
         for (id, pascal_case, camel_case, upper) in cases {
             assert_eq!((pascal(id), camel(id), screaming(id)), (pascal_case.into(), camel_case.into(), upper.into()));
+        }
+    }
+
+    #[test]
+    fn types_that_would_shadow_a_default_import_take_the_librarys_name() {
+        let cases = [("map", "MapLibreMap"), ("runtime", "MapLibreRuntime"), ("map_mode", "MapMode"), ("lat_lng", "LatLng")];
+        for (id, name) in cases {
+            assert_eq!(ty(id), name, "{id}");
         }
     }
 }

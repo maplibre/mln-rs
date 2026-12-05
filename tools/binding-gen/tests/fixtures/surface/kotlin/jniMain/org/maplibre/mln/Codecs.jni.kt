@@ -142,7 +142,7 @@ internal fun Decoder.readSurface(): Surface =
     }
 
 internal fun Decoder.readMapStatus(): MapStatus =
-    MapStatus(surface = readSurface(), leader = readOptional { readObject(owned = false) { Map(it) } })
+    MapStatus(surface = readSurface(), leader = readOptional { readObject(owned = false) { MapLibreMap(it) } })
 
 internal fun Encoder.writeNativeWindow(value: NativeWindow) {
     writeLong(value.window)

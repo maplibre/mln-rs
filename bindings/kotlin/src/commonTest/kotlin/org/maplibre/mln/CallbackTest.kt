@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 /** The library calls a runtime's callbacks on its own threads, and takes what they return. */
 class CallbackTest {
     /** Loads [url] as a map's style, and returns whether it loaded. */
-    private suspend fun Runtime.loads(url: String): Boolean =
+    private suspend fun MapLibreRuntime.loads(url: String): Boolean =
         coroutineScope {
             val outcome =
                 async(start = CoroutineStart.UNDISPATCHED) {
@@ -37,7 +37,7 @@ class CallbackTest {
             val test = currentThread()
             val threads = Recorder<Any?>()
             StyleServer().use { server ->
-                Runtime().use { runtime ->
+                MapLibreRuntime().use { runtime ->
                     runtime.setResourceTransform { kind, url ->
                         threads.add(currentThread())
                         if (kind == ResourceKind.STYLE) url.replace("/style", "/moved") else null
@@ -54,7 +54,7 @@ class CallbackTest {
     fun aHeaderTransformAddsHeadersToARequest() =
         runTest {
             StyleServer().use { server ->
-                Runtime().use { runtime ->
+                MapLibreRuntime().use { runtime ->
                     runtime.setHttpHeaderTransform { _, _ -> listOf(HttpHeader("X-Test", "added")) }
                     assertTrue(runtime.loads(server.url("/moved")))
                     assertEquals(listOf("/moved" to "added"), server.requests)
@@ -66,7 +66,7 @@ class CallbackTest {
     fun aCallbackThatThrowsLeavesTheRequestAsItWas() =
         runTest {
             StyleServer().use { server ->
-                Runtime().use { runtime ->
+                MapLibreRuntime().use { runtime ->
                     runtime.setResourceTransform { _, _ -> throw IllegalStateException("a transform's own failure") }
                     runtime.setHttpHeaderTransform { _, _ -> throw IllegalStateException("a transform's own failure") }
                     assertTrue(runtime.loads(server.url("/moved")))

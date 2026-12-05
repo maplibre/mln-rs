@@ -96,7 +96,7 @@ public object Logging {
         }
 
     /**
-     * Stops logging; [Logging.reset] is this one, and [Runtime.reset] another.
+     * Stops logging; [Logging.reset] is this one, and [MapLibreRuntime.reset] another.
      */
     public fun reset(): Unit =
         NativeApi.loggingReset()

@@ -18,7 +18,7 @@ internal actual object NativeApi {
         call(Jni::loggingReset) {}
     }
 
-    actual fun runtimeSetLogSeverity(runtime: Runtime, severity: LogSeverity) {
+    actual fun runtimeSetLogSeverity(runtime: MapLibreRuntime, severity: LogSeverity) {
         call(Jni::runtimeSetLogSeverity) {
                 writeHandle(runtime.handle)
                 writeUInt(severity.value)
@@ -30,7 +30,7 @@ internal actual object NativeApi {
             writeRuntimeOptions(options)
         }.readHandle()
 
-    actual fun runtimeRelease(runtime: Runtime, completion: Completion<Unit>) {
+    actual fun runtimeRelease(runtime: MapLibreRuntime, completion: Completion<Unit>) {
         call(Jni::runtimeRelease) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) {  })
@@ -38,7 +38,7 @@ internal actual object NativeApi {
         runtime.handle.retire()
     }
 
-    actual fun runtimeDispose(runtime: Runtime) {
+    actual fun runtimeDispose(runtime: MapLibreRuntime) {
         if (!runtime.handle.owned) return
         call(Jni::runtimeDispose) {
                 writeHandle(runtime.handle)
@@ -47,7 +47,7 @@ internal actual object NativeApi {
     }
 
     actual fun runtimeRunCacheDatabaseOperation(
-        runtime: Runtime,
+        runtime: MapLibreRuntime,
         operation: CacheDatabaseOperation,
         completion: Completion<Unit>,
     ) {
@@ -58,33 +58,33 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeGetCacheSize(runtime: Runtime, completion: Completion<ULong>) {
+    actual fun runtimeGetCacheSize(runtime: MapLibreRuntime, completion: Completion<ULong>) {
         call(Jni::runtimeGetCacheSize) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) { readULong() })
             }
     }
 
-    actual fun runtimeGetInfo(runtime: Runtime): RuntimeInfo =
+    actual fun runtimeGetInfo(runtime: MapLibreRuntime): RuntimeInfo =
         call(Jni::runtimeGetInfo) {
             writeHandle(runtime.handle)
         }.readRuntimeInfo()
 
-    actual fun runtimeReadInfo(runtime: Runtime, completion: Completion<RuntimeInfo>) {
+    actual fun runtimeReadInfo(runtime: MapLibreRuntime, completion: Completion<RuntimeInfo>) {
         call(Jni::runtimeReadInfo) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) { readRuntimeInfo() })
             }
     }
 
-    actual fun runtimeRestore(runtime: Runtime, snapshot: ByteArray) {
+    actual fun runtimeRestore(runtime: MapLibreRuntime, snapshot: ByteArray) {
         call(Jni::runtimeRestore) {
                 writeHandle(runtime.handle)
                 writeBytes(snapshot)
             }
     }
 
-    actual fun runtimeSetLabel(runtime: Runtime, label: String, registry: Registry) {
+    actual fun runtimeSetLabel(runtime: MapLibreRuntime, label: String, registry: Registry) {
         call(Jni::runtimeSetLabel) {
                 writeHandle(runtime.handle)
                 writeString(label)
@@ -92,7 +92,7 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeMergeInto(runtime: Runtime, other: Runtime) {
+    actual fun runtimeMergeInto(runtime: MapLibreRuntime, other: MapLibreRuntime) {
         call(Jni::runtimeMergeInto) {
                 writeHandle(runtime.handle)
                 writeHandle(other.handle)
@@ -101,12 +101,12 @@ internal actual object NativeApi {
         other.handle.retire()
     }
 
-    actual fun runtimeBeginCacheView(runtime: Runtime): CacheView =
+    actual fun runtimeBeginCacheView(runtime: MapLibreRuntime): CacheView =
         call(Jni::runtimeBeginCacheView) {
             writeHandle(runtime.handle)
         }.run { readObject(owned = true) { CacheView(it) } }
 
-    actual fun runtimeTake(runtime: Runtime, registry: Registry?) {
+    actual fun runtimeTake(runtime: MapLibreRuntime, registry: Registry?) {
         call(Jni::runtimeTake) {
                 writeHandle(runtime.handle)
                 writeOptional(registry) { item -> writeHandle(item.handle) }
@@ -114,52 +114,52 @@ internal actual object NativeApi {
         registry?.handle?.retire()
     }
 
-    actual fun runtimeCreateMap(runtime: Runtime, surface: Surface): Map =
+    actual fun runtimeCreateMap(runtime: MapLibreRuntime, surface: Surface): MapLibreMap =
         call(Jni::runtimeCreateMap) {
             writeHandle(runtime.handle)
             writeSurface(surface)
-        }.run { readObject(owned = true) { Map(it) } }
+        }.run { readObject(owned = true) { MapLibreMap(it) } }
 
     actual fun runtimeReset() {
         call(Jni::runtimeReset) {}
     }
 
-    actual fun runtimeSetRequestFilter(runtime: Runtime, handler: RequestFilter) {
+    actual fun runtimeSetRequestFilter(runtime: MapLibreRuntime, handler: RequestFilter) {
         call(Jni::runtimeSetRequestFilter) {
                 writeHandle(runtime.handle)
                 writeRef(jniRequestFilter(handler))
             }
     }
 
-    actual fun runtimeCreateWork(runtime: Runtime, services: UInt, handler: RequestFilter): HostWork =
+    actual fun runtimeCreateWork(runtime: MapLibreRuntime, services: UInt, handler: RequestFilter): HostWork =
         call(Jni::runtimeCreateWork) {
             writeHandle(runtime.handle)
             writeUInt(services)
             writeRef(jniRequestFilter(handler))
         }.run { readObject(owned = true) { HostWork(it) } }
 
-    actual fun runtimeSetHeaderSource(runtime: Runtime, source: HeaderSource) {
+    actual fun runtimeSetHeaderSource(runtime: MapLibreRuntime, source: HeaderSource) {
         call(Jni::runtimeSetHeaderSource) {
                 writeHandle(runtime.handle)
                 writeRef(jniHeaderSource(source))
             }
     }
 
-    actual fun runtimePrefetch(runtime: Runtime, options: PrefetchOptions) {
+    actual fun runtimePrefetch(runtime: MapLibreRuntime, options: PrefetchOptions) {
         call(Jni::runtimePrefetch) {
                 writeHandle(runtime.handle)
                 writePrefetchOptions(options)
             }
     }
 
-    actual fun runtimeWatch(runtime: Runtime, options: WatchOptions) {
+    actual fun runtimeWatch(runtime: MapLibreRuntime, options: WatchOptions) {
         call(Jni::runtimeWatch) {
                 writeHandle(runtime.handle)
                 writeWatchOptions(options)
             }
     }
 
-    actual fun runtimeSetUrlRewriter(runtime: Runtime, rewriting: UrlRewriter) {
+    actual fun runtimeSetUrlRewriter(runtime: MapLibreRuntime, rewriting: UrlRewriter) {
         call(Jni::runtimeSetUrlRewriter) {
                 writeHandle(runtime.handle)
                 writeRef(jniUrlRewriter(rewriting))
@@ -172,19 +172,19 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeSetRequestCallback(runtime: Runtime, sink: StreamSink<RequestAsked>) {
+    actual fun runtimeSetRequestCallback(runtime: MapLibreRuntime, sink: StreamSink<RequestAsked>) {
         call(Jni::runtimeSetRequestCallback) {
                 writeHandle(runtime.handle)
                 writeRef(JniSink(sink) { RequestAsked(
                         info = readRequestInfo(),
                         question = readObject(owned = true) { RequestQuestion(it) },
-                        source = readObject(owned = false) { Runtime(it) },
+                        source = readObject(owned = false) { MapLibreRuntime(it) },
                     ) })
             }
     }
 
     actual fun runtimeSetEventHandler(
-        runtime: Runtime,
+        runtime: MapLibreRuntime,
         sink: StreamSink<RuntimeEvent>,
         completion: Completion<Unit>,
     ) {
@@ -195,14 +195,14 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeClearEventHandler(runtime: Runtime, completion: Completion<Unit>) {
+    actual fun runtimeClearEventHandler(runtime: MapLibreRuntime, completion: Completion<Unit>) {
         call(Jni::runtimeClearEventHandler) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) {  })
             }
     }
 
-    actual fun runtimeSetCacheLimit(runtime: Runtime, bytes: ULong, completion: Completion<Unit>) {
+    actual fun runtimeSetCacheLimit(runtime: MapLibreRuntime, bytes: ULong, completion: Completion<Unit>) {
         call(Jni::runtimeSetCacheLimit) {
                 writeHandle(runtime.handle)
                 writeULong(bytes)
@@ -210,7 +210,7 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeFindRegion(runtime: Runtime, name: String, completion: Completion<Region?>) {
+    actual fun runtimeFindRegion(runtime: MapLibreRuntime, name: String, completion: Completion<Region?>) {
         call(Jni::runtimeFindRegion) {
                 writeHandle(runtime.handle)
                 writeString(name)
@@ -218,49 +218,49 @@ internal actual object NativeApi {
             }
     }
 
-    actual fun runtimeListRegions(runtime: Runtime, completion: Completion<List<Region>>) {
+    actual fun runtimeListRegions(runtime: MapLibreRuntime, completion: Completion<List<Region>>) {
         call(Jni::runtimeListRegions) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) { readList { readRegion() } })
             }
     }
 
-    actual fun runtimeReadSettings(runtime: Runtime, completion: Completion<JsonElement>) {
+    actual fun runtimeReadSettings(runtime: MapLibreRuntime, completion: Completion<JsonElement>) {
         call(Jni::runtimeReadSettings) {
                 writeHandle(runtime.handle)
                 writeRef(JniCompletion(completion) { readJson() })
             }
     }
 
-    actual fun runtimeRegions(runtime: Runtime): List<Region> =
+    actual fun runtimeRegions(runtime: MapLibreRuntime): List<Region> =
         call(Jni::runtimeRegions) {
             writeHandle(runtime.handle)
         }.run { readList { readRegion() } }
 
-    actual fun runtimeGetLastBatch(runtime: Runtime): RegionBatch =
+    actual fun runtimeGetLastBatch(runtime: MapLibreRuntime): RegionBatch =
         call(Jni::runtimeGetLastBatch) {
             writeHandle(runtime.handle)
         }.readRegionBatch()
 
-    actual fun runtimeGetZoomLevels(runtime: Runtime): ZoomLevels =
+    actual fun runtimeGetZoomLevels(runtime: MapLibreRuntime): ZoomLevels =
         call(Jni::runtimeGetZoomLevels) {
             writeHandle(runtime.handle)
         }.readZoomLevels()
 
-    actual fun runtimeDownloadZoomLevels(runtime: Runtime, levels: ZoomLevels) {
+    actual fun runtimeDownloadZoomLevels(runtime: MapLibreRuntime, levels: ZoomLevels) {
         call(Jni::runtimeDownloadZoomLevels) {
                 writeHandle(runtime.handle)
                 writeZoomLevels(levels)
             }
     }
 
-    actual fun runtimeMeasureRegions(runtime: Runtime, ids: List<Long>): List<ULong> =
+    actual fun runtimeMeasureRegions(runtime: MapLibreRuntime, ids: List<Long>): List<ULong> =
         call(Jni::runtimeMeasureRegions) {
             writeHandle(runtime.handle)
             writeList(ids) { item -> writeLong(item) }
         }.run { readList { readULong() } }
 
-    actual fun runtimeRequest(runtime: Runtime, url: String) {
+    actual fun runtimeRequest(runtime: MapLibreRuntime, url: String) {
         call(Jni::runtimeRequest) {
                 writeHandle(runtime.handle)
                 writeString(url)
@@ -329,88 +329,88 @@ internal actual object NativeApi {
             writeSurface(surface)
         }.readHandle()
 
-    actual fun mapJumpTo(map: Map, options: CameraOptions) {
+    actual fun mapJumpTo(map: MapLibreMap, options: CameraOptions) {
         call(Jni::mapJumpTo) {
                 writeHandle(map.handle)
                 writeCameraOptions(options)
             }
     }
 
-    actual fun mapPad(map: Map, options: PaddingOptions) {
+    actual fun mapPad(map: MapLibreMap, options: PaddingOptions) {
         call(Jni::mapPad) {
                 writeHandle(map.handle)
                 writePaddingOptions(options)
             }
     }
 
-    actual fun mapGetCenter(map: Map): LatLng =
+    actual fun mapGetCenter(map: MapLibreMap): LatLng =
         call(Jni::mapGetCenter) {
             writeHandle(map.handle)
         }.readLatLng()
 
-    actual fun mapGetZoom(map: Map): Double? =
+    actual fun mapGetZoom(map: MapLibreMap): Double? =
         call(Jni::mapGetZoom) {
             writeHandle(map.handle)
         }.run { readOptional { readDouble() } }
 
-    actual fun mapGetDebug(map: Map): DebugOverlays =
+    actual fun mapGetDebug(map: MapLibreMap): DebugOverlays =
         call(Jni::mapGetDebug) {
             writeHandle(map.handle)
         }.run { DebugOverlays(readULong()) }
 
-    actual fun mapGetSourceState(map: Map, id: String): SourceState? =
+    actual fun mapGetSourceState(map: MapLibreMap, id: String): SourceState? =
         call(Jni::mapGetSourceState) {
             writeHandle(map.handle)
             writeString(id)
         }.run { readOptional { readSourceState() } }
 
-    actual fun mapGetSurface(map: Map): Surface =
+    actual fun mapGetSurface(map: MapLibreMap): Surface =
         call(Jni::mapGetSurface) {
             writeHandle(map.handle)
         }.readSurface()
 
-    actual fun mapGetCamera(map: Map): CameraOptions =
+    actual fun mapGetCamera(map: MapLibreMap): CameraOptions =
         call(Jni::mapGetCamera) {
             writeHandle(map.handle)
         }.readCameraOptions()
 
-    actual fun mapReadCamera(map: Map, completion: Completion<CameraOptions>) {
+    actual fun mapReadCamera(map: MapLibreMap, completion: Completion<CameraOptions>) {
         call(Jni::mapReadCamera) {
                 writeHandle(map.handle)
                 writeRef(JniCompletion(completion) { readCameraOptions() })
             }
     }
 
-    actual fun mapGetStatus(map: Map): MapStatus =
+    actual fun mapGetStatus(map: MapLibreMap): MapStatus =
         call(Jni::mapGetStatus) {
             writeHandle(map.handle)
         }.readMapStatus()
 
-    actual fun mapGetLeader(map: Map): Map? =
+    actual fun mapGetLeader(map: MapLibreMap): MapLibreMap? =
         call(Jni::mapGetLeader) {
             writeHandle(map.handle)
-        }.run { readOptional { readObject(owned = true) { Map(it) } } }
+        }.run { readOptional { readObject(owned = true) { MapLibreMap(it) } } }
 
-    actual fun mapFollow(map: Map, leader: Map?) {
+    actual fun mapFollow(map: MapLibreMap, leader: MapLibreMap?) {
         call(Jni::mapFollow) {
                 writeHandle(map.handle)
                 writeOptional(leader) { item -> writeHandle(item.handle) }
             }
     }
 
-    actual fun mapSetWindow(map: Map, window: NativeWindow) {
+    actual fun mapSetWindow(map: MapLibreMap, window: NativeWindow) {
         call(Jni::mapSetWindow) {
                 writeHandle(map.handle)
                 writeNativeWindow(window)
             }
     }
 
-    actual fun mapGetWindow(map: Map): NativeWindow =
+    actual fun mapGetWindow(map: MapLibreMap): NativeWindow =
         call(Jni::mapGetWindow) {
             writeHandle(map.handle)
         }.readNativeWindow()
 
-    actual fun mapAcquireFrame(map: Map, images: FrameImages): Frame? =
+    actual fun mapAcquireFrame(map: MapLibreMap, images: FrameImages): Frame? =
         call(Jni::mapAcquireFrame) {
             writeHandle(map.handle)
             writeFrameImages(images)
@@ -431,7 +431,7 @@ internal actual object NativeApi {
         question.handle.close()
     }
 
-    actual fun mapRelease(map: Map) {
+    actual fun mapRelease(map: MapLibreMap) {
         map.handle.close()
     }
 }

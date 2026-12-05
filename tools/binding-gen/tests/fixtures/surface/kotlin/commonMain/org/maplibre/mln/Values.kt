@@ -119,7 +119,7 @@ public sealed interface Surface {
  */
 public data class MapStatus(
     val surface: Surface,
-    val leader: Map? = null,
+    val leader: MapLibreMap? = null,
 )
 
 /**
@@ -198,7 +198,7 @@ public class Frame internal constructor(
 /**
  * A map.
  */
-public class Map internal constructor(
+public class MapLibreMap internal constructor(
     internal val handle: ObjectHandle,
 ) : AutoCloseable {
     init {
@@ -257,14 +257,14 @@ public class Map internal constructor(
         NativeApi.mapGetSurface(this)
 
     /**
-     * Reads how the camera was last moved, as [Map.jumpTo] takes it.
+     * Reads how the camera was last moved, as [MapLibreMap.jumpTo] takes it.
      */
     public fun getCamera(): CameraOptions =
         NativeApi.mapGetCamera(this)
 
     /**
-     * Reads how the camera was last moved, as [Map.getCamera] does, once the map has applied its
-     * earlier commands.
+     * Reads how the camera was last moved, as [MapLibreMap.getCamera] does, once the map has
+     * applied its earlier commands.
      *
      * The call suspends until the library completes it. Cancelling the coroutine ends the wait, not
      * the call.
@@ -281,13 +281,13 @@ public class Map internal constructor(
     /**
      * Reads the map that this one follows, if any.
      */
-    public fun getLeader(): Map? =
+    public fun getLeader(): MapLibreMap? =
         NativeApi.mapGetLeader(this)
 
     /**
      * Follows another map, or stops following for none.
      */
-    public fun follow(leader: Map? = null): Unit =
+    public fun follow(leader: MapLibreMap? = null): Unit =
         NativeApi.mapFollow(this, leader)
 
     /**

@@ -31,7 +31,7 @@ class LibraryStreamTest {
     private suspend fun openCorruptCache() {
         val path = temporaryFile("not a database".repeat(100))
         try {
-            Runtime(cachePath = path).use { runtime ->
+            MapLibreRuntime(cachePath = path).use { runtime ->
                 runtime.runCacheDatabaseOperation(CacheDatabaseOperation.PACK)
                 runtime.release()
             }
@@ -59,7 +59,7 @@ class LibraryStreamTest {
         runTest {
             val gate = CompletableDeferred<Unit>()
             val received = mutableListOf<RuntimeEvent>()
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 val error =
                     async(start = CoroutineStart.UNDISPATCHED) {
                         var caught: Throwable? = null
@@ -96,7 +96,7 @@ class LibraryStreamTest {
     @Test
     fun aRegistrationThatTheLibraryRefusesEndsTheStreamWithItsError() =
         runTest {
-            val runtime = Runtime()
+            val runtime = MapLibreRuntime()
             runtime.release()
             assertFailsWith<InvalidStateException> { runtime.events().toList() }
         }

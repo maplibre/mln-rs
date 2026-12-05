@@ -13,7 +13,7 @@ class LifetimeTest {
     // runBlocking, not runTest, whose scheduler can keep the last value that it resumed with.
     @Test
     fun anObjectThatItsOwnerDropsIsDisposed() {
-        val runtime = Runtime()
+        val runtime = MapLibreRuntime()
         runBlocking { abandonMap(runtime) }
         // A runtime refuses its release while it has a map, so it releases once the collector
         // finds the dropped map and the binding disposes it, which finishes in the background.
@@ -35,7 +35,7 @@ class LifetimeTest {
     @Test
     fun aRuntimeWithALiveMapRefusesItsRelease() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC).use {
                     assertFailsWith<InvalidStateException> { runtime.release() }
                 }
@@ -61,7 +61,7 @@ class LifetimeTest {
     }
 
     /** Creates a map of [runtime]'s that nothing holds once this returns. */
-    private suspend fun abandonMap(runtime: Runtime) {
+    private suspend fun abandonMap(runtime: MapLibreRuntime) {
         runtime.map(MapMode.STATIC)
     }
 }

@@ -16,25 +16,25 @@ class ObjectTest {
     @Test
     fun aReleasedObjectRefusesCalls() =
         runTest {
-            val runtime = Runtime()
+            val runtime = MapLibreRuntime()
             runtime.release()
             val thrown = assertFailsWith<InvalidStateException> { runtime.release() }
             assertTrue(thrown.message.orEmpty().contains("released"))
         }
 
     @Test
-    fun afterATeardownADisposeDoesNothing() =
+    fun afterATeardownClosingDoesNothing() =
         runTest {
-            val runtime = Runtime()
+            val runtime = MapLibreRuntime()
             runtime.release()
-            runtime.dispose()
+            runtime.close()
             runtime.close()
         }
 
     @Test
     fun useDisposesTheObject() =
         runTest {
-            val runtime = Runtime().use { it }
+            val runtime = MapLibreRuntime().use { it }
             assertFailsWith<InvalidStateException> { runtime.release() }
         }
 
@@ -48,7 +48,7 @@ class ObjectTest {
     @Test
     fun anObjectThatTheLibraryHandsBackIsTheOneItsOwnerHolds() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 val loaded =
                     async(start = CoroutineStart.UNDISPATCHED) {
                         runtime.events().first { it.eventType == RuntimeEventType.MAP_STYLE_LOADED }

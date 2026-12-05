@@ -17,7 +17,7 @@ class CompletionTest {
     @Test
     fun aCompletionEndsItsSuspensionWithItsValue() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC).use { map ->
                     map.setStyleJson(RED)
                     val style = assertIs<JsonObject>(map.getLoadedStyleJson())
@@ -29,7 +29,7 @@ class CompletionTest {
     @Test
     fun callsRunTogether() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC).use { map ->
                     val updates = listOf(RED, WEST_BLUE).map { style -> async { map.setStyleJson(style) } }
                     updates.awaitAll()
@@ -40,7 +40,7 @@ class CompletionTest {
     @Test
     fun aCallThatTheLibraryRefusesThrowsAtOnce() =
         runTest {
-            val runtime = Runtime()
+            val runtime = MapLibreRuntime()
             runtime.release()
             assertFailsWith<InvalidStateException> { runtime.map(MapMode.STATIC) }
         }
@@ -58,7 +58,7 @@ class CompletionTest {
     @Test
     fun cancellingAWaitLeavesTheCallToGoAhead() =
         runTest {
-            val runtime = Runtime()
+            val runtime = MapLibreRuntime()
             val release = async(start = CoroutineStart.UNDISPATCHED) { runtime.release() }
             release.cancel()
             // The library may have finished before the cancellation, so the wait's end varies.

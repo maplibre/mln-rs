@@ -13,79 +13,83 @@ internal expect object NativeApi {
 
     fun loggingReset()
 
-    fun runtimeSetLogSeverity(runtime: Runtime, severity: LogSeverity)
+    fun runtimeSetLogSeverity(runtime: MapLibreRuntime, severity: LogSeverity)
 
     fun runtimeNew(options: RuntimeOptions): ObjectHandle
 
-    fun runtimeRelease(runtime: Runtime, completion: Completion<Unit>)
+    fun runtimeRelease(runtime: MapLibreRuntime, completion: Completion<Unit>)
 
-    fun runtimeDispose(runtime: Runtime)
+    fun runtimeDispose(runtime: MapLibreRuntime)
 
     fun runtimeRunCacheDatabaseOperation(
-        runtime: Runtime,
+        runtime: MapLibreRuntime,
         operation: CacheDatabaseOperation,
         completion: Completion<Unit>,
     )
 
-    fun runtimeGetCacheSize(runtime: Runtime, completion: Completion<ULong>)
+    fun runtimeGetCacheSize(runtime: MapLibreRuntime, completion: Completion<ULong>)
 
-    fun runtimeGetInfo(runtime: Runtime): RuntimeInfo
+    fun runtimeGetInfo(runtime: MapLibreRuntime): RuntimeInfo
 
-    fun runtimeReadInfo(runtime: Runtime, completion: Completion<RuntimeInfo>)
+    fun runtimeReadInfo(runtime: MapLibreRuntime, completion: Completion<RuntimeInfo>)
 
-    fun runtimeRestore(runtime: Runtime, snapshot: ByteArray)
+    fun runtimeRestore(runtime: MapLibreRuntime, snapshot: ByteArray)
 
-    fun runtimeSetLabel(runtime: Runtime, label: String, registry: Registry)
+    fun runtimeSetLabel(runtime: MapLibreRuntime, label: String, registry: Registry)
 
-    fun runtimeMergeInto(runtime: Runtime, other: Runtime)
+    fun runtimeMergeInto(runtime: MapLibreRuntime, other: MapLibreRuntime)
 
-    fun runtimeBeginCacheView(runtime: Runtime): CacheView
+    fun runtimeBeginCacheView(runtime: MapLibreRuntime): CacheView
 
-    fun runtimeTake(runtime: Runtime, registry: Registry?)
+    fun runtimeTake(runtime: MapLibreRuntime, registry: Registry?)
 
-    fun runtimeCreateMap(runtime: Runtime, surface: Surface): Map
+    fun runtimeCreateMap(runtime: MapLibreRuntime, surface: Surface): MapLibreMap
 
     fun runtimeReset()
 
-    fun runtimeSetRequestFilter(runtime: Runtime, handler: RequestFilter)
+    fun runtimeSetRequestFilter(runtime: MapLibreRuntime, handler: RequestFilter)
 
-    fun runtimeCreateWork(runtime: Runtime, services: UInt, handler: RequestFilter): HostWork
+    fun runtimeCreateWork(runtime: MapLibreRuntime, services: UInt, handler: RequestFilter): HostWork
 
-    fun runtimeSetHeaderSource(runtime: Runtime, source: HeaderSource)
+    fun runtimeSetHeaderSource(runtime: MapLibreRuntime, source: HeaderSource)
 
-    fun runtimePrefetch(runtime: Runtime, options: PrefetchOptions)
+    fun runtimePrefetch(runtime: MapLibreRuntime, options: PrefetchOptions)
 
-    fun runtimeWatch(runtime: Runtime, options: WatchOptions)
+    fun runtimeWatch(runtime: MapLibreRuntime, options: WatchOptions)
 
-    fun runtimeSetUrlRewriter(runtime: Runtime, rewriting: UrlRewriter)
+    fun runtimeSetUrlRewriter(runtime: MapLibreRuntime, rewriting: UrlRewriter)
 
     fun requestQuestionBlock(question: RequestQuestion)
 
-    fun runtimeSetRequestCallback(runtime: Runtime, sink: StreamSink<RequestAsked>)
+    fun runtimeSetRequestCallback(runtime: MapLibreRuntime, sink: StreamSink<RequestAsked>)
 
-    fun runtimeSetEventHandler(runtime: Runtime, sink: StreamSink<RuntimeEvent>, completion: Completion<Unit>)
+    fun runtimeSetEventHandler(
+        runtime: MapLibreRuntime,
+        sink: StreamSink<RuntimeEvent>,
+        completion: Completion<Unit>,
+    )
 
-    fun runtimeClearEventHandler(runtime: Runtime, completion: Completion<Unit>)
+    fun runtimeClearEventHandler(runtime: MapLibreRuntime, completion: Completion<Unit>)
 
-    fun runtimeSetCacheLimit(runtime: Runtime, bytes: ULong, completion: Completion<Unit>)
+    fun runtimeSetCacheLimit(runtime: MapLibreRuntime, bytes: ULong, completion: Completion<Unit>)
 
-    fun runtimeFindRegion(runtime: Runtime, name: String, completion: Completion<Region?>)
+    fun runtimeFindRegion(runtime: MapLibreRuntime, name: String, completion: Completion<Region?>)
 
-    fun runtimeListRegions(runtime: Runtime, completion: Completion<List<Region>>)
+    fun runtimeListRegions(runtime: MapLibreRuntime, completion: Completion<List<Region>>)
 
-    fun runtimeReadSettings(runtime: Runtime, completion: Completion<JsonElement>)
+    fun runtimeReadSettings(runtime: MapLibreRuntime, completion: Completion<JsonElement>)
 
-    fun runtimeRegions(runtime: Runtime): List<Region>
+    fun runtimeRegions(runtime: MapLibreRuntime): List<Region>
 
-    fun runtimeGetLastBatch(runtime: Runtime): RegionBatch
+    fun runtimeGetLastBatch(runtime: MapLibreRuntime): RegionBatch
 
-    fun runtimeGetZoomLevels(runtime: Runtime): ZoomLevels
+    fun runtimeGetZoomLevels(runtime: MapLibreRuntime): ZoomLevels
 
-    fun runtimeDownloadZoomLevels(runtime: Runtime, levels: ZoomLevels)
+    fun runtimeDownloadZoomLevels(runtime: MapLibreRuntime, levels: ZoomLevels)
 
-    fun runtimeMeasureRegions(runtime: Runtime, ids: List<Long>): List<ULong>
+    fun runtimeMeasureRegions(runtime: MapLibreRuntime, ids: List<Long>): List<ULong>
 
-    fun runtimeRequest(runtime: Runtime, url: String)
+    fun runtimeRequest(runtime: MapLibreRuntime, url: String)
 
     fun registryLoad(path: String, completion: Completion<Unit>): ObjectHandle
 
@@ -107,35 +111,35 @@ internal expect object NativeApi {
 
     fun mapNew(surface: Surface): ObjectHandle
 
-    fun mapJumpTo(map: Map, options: CameraOptions)
+    fun mapJumpTo(map: MapLibreMap, options: CameraOptions)
 
-    fun mapPad(map: Map, options: PaddingOptions)
+    fun mapPad(map: MapLibreMap, options: PaddingOptions)
 
-    fun mapGetCenter(map: Map): LatLng
+    fun mapGetCenter(map: MapLibreMap): LatLng
 
-    fun mapGetZoom(map: Map): Double?
+    fun mapGetZoom(map: MapLibreMap): Double?
 
-    fun mapGetDebug(map: Map): DebugOverlays
+    fun mapGetDebug(map: MapLibreMap): DebugOverlays
 
-    fun mapGetSourceState(map: Map, id: String): SourceState?
+    fun mapGetSourceState(map: MapLibreMap, id: String): SourceState?
 
-    fun mapGetSurface(map: Map): Surface
+    fun mapGetSurface(map: MapLibreMap): Surface
 
-    fun mapGetCamera(map: Map): CameraOptions
+    fun mapGetCamera(map: MapLibreMap): CameraOptions
 
-    fun mapReadCamera(map: Map, completion: Completion<CameraOptions>)
+    fun mapReadCamera(map: MapLibreMap, completion: Completion<CameraOptions>)
 
-    fun mapGetStatus(map: Map): MapStatus
+    fun mapGetStatus(map: MapLibreMap): MapStatus
 
-    fun mapGetLeader(map: Map): Map?
+    fun mapGetLeader(map: MapLibreMap): MapLibreMap?
 
-    fun mapFollow(map: Map, leader: Map?)
+    fun mapFollow(map: MapLibreMap, leader: MapLibreMap?)
 
-    fun mapSetWindow(map: Map, window: NativeWindow)
+    fun mapSetWindow(map: MapLibreMap, window: NativeWindow)
 
-    fun mapGetWindow(map: Map): NativeWindow
+    fun mapGetWindow(map: MapLibreMap): NativeWindow
 
-    fun mapAcquireFrame(map: Map, images: FrameImages): Frame?
+    fun mapAcquireFrame(map: MapLibreMap, images: FrameImages): Frame?
 
     fun valuesMaxMaps(): UInt
 
@@ -145,5 +149,5 @@ internal expect object NativeApi {
 
     fun requestQuestionRelease(question: RequestQuestion)
 
-    fun mapRelease(map: Map)
+    fun mapRelease(map: MapLibreMap)
 }

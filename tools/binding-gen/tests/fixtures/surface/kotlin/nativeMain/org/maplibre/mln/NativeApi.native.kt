@@ -115,7 +115,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetLogSeverity(runtime: Runtime, severity: LogSeverity): Unit =
+    actual fun runtimeSetLogSeverity(runtime: MapLibreRuntime, severity: LogSeverity): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_log_severity(scope.handle(runtime.handle), severity.value, scope.diagnostic)
@@ -134,7 +134,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeRelease(runtime: Runtime, completion: Completion<Unit>): Unit =
+    actual fun runtimeRelease(runtime: MapLibreRuntime, completion: Completion<Unit>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_release(scope.handle(runtime.handle), scope.completion(completion) { }, scope.diagnostic)
@@ -143,12 +143,12 @@ internal actual object NativeApi {
             runtime.handle.retire()
         }
 
-    actual fun runtimeDispose(runtime: Runtime): Unit {
+    actual fun runtimeDispose(runtime: MapLibreRuntime): Unit {
         runtime.handle.disposeWith { mln_runtime_dispose(it.toULong(), null) }
     }
 
     actual fun runtimeRunCacheDatabaseOperation(
-        runtime: Runtime,
+        runtime: MapLibreRuntime,
         operation: CacheDatabaseOperation,
         completion: Completion<Unit>,
     ): Unit =
@@ -164,7 +164,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeGetCacheSize(runtime: Runtime, completion: Completion<ULong>): Unit =
+    actual fun runtimeGetCacheSize(runtime: MapLibreRuntime, completion: Completion<ULong>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_get_cache_size(
@@ -176,7 +176,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeGetInfo(runtime: Runtime): RuntimeInfo =
+    actual fun runtimeGetInfo(runtime: MapLibreRuntime): RuntimeInfo =
         call { scope ->
             val outOutInfo = scope.arena.alloc<mln_runtime_info>()
             outOutInfo.size = sizeOf<mln_runtime_info>().toUInt()
@@ -190,7 +190,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeReadInfo(runtime: Runtime, completion: Completion<RuntimeInfo>): Unit =
+    actual fun runtimeReadInfo(runtime: MapLibreRuntime, completion: Completion<RuntimeInfo>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_read_info(
@@ -202,7 +202,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeRestore(runtime: Runtime, snapshot: ByteArray): Unit =
+    actual fun runtimeRestore(runtime: MapLibreRuntime, snapshot: ByteArray): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_restore(
@@ -215,7 +215,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetLabel(runtime: Runtime, label: String, registry: Registry): Unit =
+    actual fun runtimeSetLabel(runtime: MapLibreRuntime, label: String, registry: Registry): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_label(
@@ -228,7 +228,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeMergeInto(runtime: Runtime, other: Runtime): Unit =
+    actual fun runtimeMergeInto(runtime: MapLibreRuntime, other: MapLibreRuntime): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_merge_into(scope.handle(runtime.handle), scope.handle(other.handle), scope.diagnostic)
@@ -238,7 +238,7 @@ internal actual object NativeApi {
             other.handle.retire()
         }
 
-    actual fun runtimeBeginCacheView(runtime: Runtime): CacheView =
+    actual fun runtimeBeginCacheView(runtime: MapLibreRuntime): CacheView =
         call { scope ->
             val outOutView = scope.arena.alloc<ULongVar>()
             scope.check(
@@ -249,7 +249,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeTake(runtime: Runtime, registry: Registry?): Unit =
+    actual fun runtimeTake(runtime: MapLibreRuntime, registry: Registry?): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_take(
@@ -262,7 +262,7 @@ internal actual object NativeApi {
             registry?.handle?.retire()
         }
 
-    actual fun runtimeCreateMap(runtime: Runtime, surface: Surface): Map =
+    actual fun runtimeCreateMap(runtime: MapLibreRuntime, surface: Surface): MapLibreMap =
         call { scope ->
             val outOutMap = scope.arena.alloc<ULongVar>()
             scope.check(
@@ -273,7 +273,7 @@ internal actual object NativeApi {
                 scope.diagnostic,
             )
             )
-            val result = Objects.own(outOutMap.value.toLong()) { Map(it) }
+            val result = Objects.own(outOutMap.value.toLong()) { MapLibreMap(it) }
             scope.commit()
             result
         }
@@ -286,7 +286,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetRequestFilter(runtime: Runtime, handler: RequestFilter): Unit =
+    actual fun runtimeSetRequestFilter(runtime: MapLibreRuntime, handler: RequestFilter): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_request_filter(
@@ -298,7 +298,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeCreateWork(runtime: Runtime, services: UInt, handler: RequestFilter): HostWork =
+    actual fun runtimeCreateWork(runtime: MapLibreRuntime, services: UInt, handler: RequestFilter): HostWork =
         call { scope ->
             val outOutWork = scope.arena.alloc<ULongVar>()
             scope.check(
@@ -315,7 +315,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeSetHeaderSource(runtime: Runtime, source: HeaderSource): Unit =
+    actual fun runtimeSetHeaderSource(runtime: MapLibreRuntime, source: HeaderSource): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_header_source(
@@ -327,7 +327,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimePrefetch(runtime: Runtime, options: PrefetchOptions): Unit =
+    actual fun runtimePrefetch(runtime: MapLibreRuntime, options: PrefetchOptions): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_prefetch(scope.handle(runtime.handle), scope.newPrefetchOptions(options).ptr, scope.diagnostic)
@@ -335,7 +335,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeWatch(runtime: Runtime, options: WatchOptions): Unit =
+    actual fun runtimeWatch(runtime: MapLibreRuntime, options: WatchOptions): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_watch(scope.handle(runtime.handle), scope.newWatchOptions(options).ptr, scope.diagnostic)
@@ -343,7 +343,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetUrlRewriter(runtime: Runtime, rewriting: UrlRewriter): Unit =
+    actual fun runtimeSetUrlRewriter(runtime: MapLibreRuntime, rewriting: UrlRewriter): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_url_rewriter(
@@ -363,7 +363,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetRequestCallback(runtime: Runtime, sink: StreamSink<RequestAsked>): Unit =
+    actual fun runtimeSetRequestCallback(runtime: MapLibreRuntime, sink: StreamSink<RequestAsked>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_request_callback(
@@ -376,7 +376,7 @@ internal actual object NativeApi {
         }
 
     actual fun runtimeSetEventHandler(
-        runtime: Runtime,
+        runtime: MapLibreRuntime,
         sink: StreamSink<RuntimeEvent>,
         completion: Completion<Unit>,
     ): Unit =
@@ -392,7 +392,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeClearEventHandler(runtime: Runtime, completion: Completion<Unit>): Unit =
+    actual fun runtimeClearEventHandler(runtime: MapLibreRuntime, completion: Completion<Unit>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_clear_event_handler(
@@ -404,7 +404,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeSetCacheLimit(runtime: Runtime, bytes: ULong, completion: Completion<Unit>): Unit =
+    actual fun runtimeSetCacheLimit(runtime: MapLibreRuntime, bytes: ULong, completion: Completion<Unit>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_set_cache_limit(
@@ -417,7 +417,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeFindRegion(runtime: Runtime, name: String, completion: Completion<Region?>): Unit =
+    actual fun runtimeFindRegion(runtime: MapLibreRuntime, name: String, completion: Completion<Region?>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_find_region(
@@ -430,7 +430,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeListRegions(runtime: Runtime, completion: Completion<List<Region>>): Unit =
+    actual fun runtimeListRegions(runtime: MapLibreRuntime, completion: Completion<List<Region>>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_list_regions(
@@ -442,7 +442,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeReadSettings(runtime: Runtime, completion: Completion<JsonElement>): Unit =
+    actual fun runtimeReadSettings(runtime: MapLibreRuntime, completion: Completion<JsonElement>): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_read_settings(
@@ -454,7 +454,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeRegions(runtime: Runtime): List<Region> =
+    actual fun runtimeRegions(runtime: MapLibreRuntime): List<Region> =
         call { scope ->
             val outOutRegions = scope.arena.alloc<mln_region_list>()
             outOutRegions.size = sizeOf<mln_region_list>().toUInt()
@@ -468,7 +468,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeGetLastBatch(runtime: Runtime): RegionBatch =
+    actual fun runtimeGetLastBatch(runtime: MapLibreRuntime): RegionBatch =
         call { scope ->
             val outOutBatch = scope.arena.alloc<mln_region_batch>()
             val result = synchronized(runtime.handle) {
@@ -481,7 +481,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeGetZoomLevels(runtime: Runtime): ZoomLevels =
+    actual fun runtimeGetZoomLevels(runtime: MapLibreRuntime): ZoomLevels =
         call { scope ->
             val outOutLevels = scope.arena.alloc<mln_zoom_levels>()
             scope.check(
@@ -492,7 +492,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeDownloadZoomLevels(runtime: Runtime, levels: ZoomLevels): Unit =
+    actual fun runtimeDownloadZoomLevels(runtime: MapLibreRuntime, levels: ZoomLevels): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_download_zoom_levels(
@@ -504,7 +504,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun runtimeMeasureRegions(runtime: Runtime, ids: List<Long>): List<ULong> =
+    actual fun runtimeMeasureRegions(runtime: MapLibreRuntime, ids: List<Long>): List<ULong> =
         call { scope ->
             val outOutSizes = scope.arena.allocArray<ULongVar>(maxOf(ids.size, 1))
             scope.check(
@@ -521,7 +521,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun runtimeRequest(runtime: Runtime, url: String): Unit =
+    actual fun runtimeRequest(runtime: MapLibreRuntime, url: String): Unit =
         call { scope ->
             scope.check(
                 mln_runtime_request(scope.handle(runtime.handle), scope.text(url), scope.diagnostic)
@@ -627,7 +627,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapJumpTo(map: Map, options: CameraOptions): Unit =
+    actual fun mapJumpTo(map: MapLibreMap, options: CameraOptions): Unit =
         call { scope ->
             scope.check(
                 mln_map_jump_to(scope.handle(map.handle), scope.newCameraOptions(options).ptr, scope.diagnostic)
@@ -635,7 +635,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun mapPad(map: Map, options: PaddingOptions): Unit =
+    actual fun mapPad(map: MapLibreMap, options: PaddingOptions): Unit =
         call { scope ->
             scope.check(
                 mln_map_pad(scope.handle(map.handle), scope.newPaddingOptions(options).ptr, scope.diagnostic)
@@ -643,7 +643,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun mapGetCenter(map: Map): LatLng =
+    actual fun mapGetCenter(map: MapLibreMap): LatLng =
         call { scope ->
             val outOutCoordinate = scope.arena.alloc<mln_lat_lng>()
             scope.check(
@@ -654,7 +654,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetZoom(map: Map): Double? =
+    actual fun mapGetZoom(map: MapLibreMap): Double? =
         call { scope ->
             val outOutZoom = scope.arena.alloc<DoubleVar>()
             val outOutHasZoom = scope.arena.alloc<BooleanVar>()
@@ -666,7 +666,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetDebug(map: Map): DebugOverlays =
+    actual fun mapGetDebug(map: MapLibreMap): DebugOverlays =
         call { scope ->
             val outOutOverlays = scope.arena.alloc<ULongVar>()
             scope.check(
@@ -677,7 +677,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetSourceState(map: Map, id: String): SourceState? =
+    actual fun mapGetSourceState(map: MapLibreMap, id: String): SourceState? =
         call { scope ->
             val outOutState = scope.arena.alloc<mln_source_state>()
             val outOutHasState = scope.arena.alloc<BooleanVar>()
@@ -695,7 +695,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetSurface(map: Map): Surface =
+    actual fun mapGetSurface(map: MapLibreMap): Surface =
         call { scope ->
             val outOutSurface = scope.arena.alloc<mln_surface>()
             scope.check(
@@ -706,7 +706,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetCamera(map: Map): CameraOptions =
+    actual fun mapGetCamera(map: MapLibreMap): CameraOptions =
         call { scope ->
             val outOutOptions = scope.arena.alloc<mln_camera_options>()
             outOutOptions.size = sizeOf<mln_camera_options>().toUInt()
@@ -718,7 +718,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapReadCamera(map: Map, completion: Completion<CameraOptions>): Unit =
+    actual fun mapReadCamera(map: MapLibreMap, completion: Completion<CameraOptions>): Unit =
         call { scope ->
             scope.check(
                 mln_map_read_camera(
@@ -730,7 +730,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun mapGetStatus(map: Map): MapStatus =
+    actual fun mapGetStatus(map: MapLibreMap): MapStatus =
         call { scope ->
             val outOutStatus = scope.arena.alloc<mln_map_status>()
             outOutStatus.size = sizeOf<mln_map_status>().toUInt()
@@ -744,18 +744,18 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapGetLeader(map: Map): Map? =
+    actual fun mapGetLeader(map: MapLibreMap): MapLibreMap? =
         call { scope ->
             val outOutMap = scope.arena.alloc<ULongVar>()
             scope.check(
                 mln_map_get_leader(scope.handle(map.handle), outOutMap.ptr, scope.diagnostic)
             )
-            val result = outOutMap.value.takeIf { it != 0uL }?.let { raw -> Objects.own(raw.toLong()) { Map(it) } }
+            val result = outOutMap.value.takeIf { it != 0uL }?.let { raw -> Objects.own(raw.toLong()) { MapLibreMap(it) } }
             scope.commit()
             result
         }
 
-    actual fun mapFollow(map: Map, leader: Map?): Unit =
+    actual fun mapFollow(map: MapLibreMap, leader: MapLibreMap?): Unit =
         call { scope ->
             scope.check(
                 mln_map_follow(scope.handle(map.handle), (leader?.let { scope.handle(it.handle) } ?: 0uL), scope.diagnostic)
@@ -763,7 +763,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun mapSetWindow(map: Map, window: NativeWindow): Unit =
+    actual fun mapSetWindow(map: MapLibreMap, window: NativeWindow): Unit =
         call { scope ->
             scope.check(
                 mln_map_set_window(scope.handle(map.handle), scope.newNativeWindow(window).ptr, scope.diagnostic)
@@ -771,7 +771,7 @@ internal actual object NativeApi {
             scope.commit()
         }
 
-    actual fun mapGetWindow(map: Map): NativeWindow =
+    actual fun mapGetWindow(map: MapLibreMap): NativeWindow =
         call { scope ->
             val outOutWindow = scope.arena.alloc<mln_native_window>()
             outOutWindow.size = sizeOf<mln_native_window>().toUInt()
@@ -783,7 +783,7 @@ internal actual object NativeApi {
             result
         }
 
-    actual fun mapAcquireFrame(map: Map, images: FrameImages): Frame? =
+    actual fun mapAcquireFrame(map: MapLibreMap, images: FrameImages): Frame? =
         call { scope ->
             val outOutFrame = scope.arena.alloc<ULongVar>()
             scope.check(
@@ -814,7 +814,7 @@ internal actual object NativeApi {
         question.handle.releaseWith { mln_request_question_release(it.toULong()) }
     }
 
-    actual fun mapRelease(map: Map) {
+    actual fun mapRelease(map: MapLibreMap) {
         map.handle.releaseWith { mln_map_release(it.toULong()) }
     }
 }

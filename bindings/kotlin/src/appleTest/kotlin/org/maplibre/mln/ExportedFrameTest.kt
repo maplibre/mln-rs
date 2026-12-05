@@ -35,7 +35,7 @@ class ExportedFrameTest {
                 RenderTarget.ExportedRing(
                     ExportedRingTarget(LogicalSize(64u, 32u), 2u, GpuExportKinds.IO_SURFACE, emptyList(), 0uL),
                 )
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.CONTINUOUS).use { map ->
                     map.setStyleJson(RED)
                     val frames = Wake()

@@ -52,7 +52,7 @@ class PluginSourceTest {
             val registry = builder.build()
             builder.close()
             try {
-                Runtime(registry = registry).use { runtime ->
+                MapLibreRuntime(registry = registry).use { runtime ->
                     runtime.map(MapMode.STATIC).use { map ->
                         map.setStyleJson(style)
                         val image =

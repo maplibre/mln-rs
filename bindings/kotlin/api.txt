@@ -213,7 +213,7 @@ public object Logging
     public fun clearCallback(): Unit
     public fun setAsyncSeverityMask(mask: LogSeverities): Unit
 
-// Map.kt
+// MapLibreMap.kt
 
 public data class OfflineTilePyramidRegionDefinition(val styleUrl: String, val bounds: LatLngBounds, val minZoom: Double, val maxZoom: Double, val pixelRatio: Float, val includeIdeographs: Boolean)
 public data class OfflineGeometryRegionDefinition(val styleUrl: String, val geometry: JsonElement, val minZoom: Double, val maxZoom: Double, val pixelRatio: Float, val includeIdeographs: Boolean)
@@ -266,7 +266,7 @@ public enum class TerrainSkirtLength(internal val value: UInt)
     AUTO(0u)
     NONE(1u)
 public data class MapUpdate(val generation: ULong, val renderUpdateGeneration: ULong)
-public class Map internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+public class MapLibreMap internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public suspend fun dumpDebugLogs(): MapUpdate
     public suspend fun setViewportOptions(northOrientation: NorthOrientation? = null, constrainMode: ConstrainMode? = null, frustumOffset: EdgeInsets? = null, centerClampedToGround: Boolean? = null, globeFreeBearing: Boolean? = null): MapUpdate
     public suspend fun setTileOptions(prefetchZoomDelta: UInt? = null, lodMinRadius: Double? = null, lodScale: Double? = null, lodPitchThreshold: Double? = null, lodZoomShift: Double? = null, lodMode: TileLodMode? = null): MapUpdate
@@ -287,7 +287,7 @@ public class Map internal constructor(internal val handle: ObjectHandle) : AutoC
     public suspend fun setProjectionMode(axonometric: Boolean? = null, xSkew: Double? = null, ySkew: Double? = null): MapUpdate
     public fun createGestureRecognizer(axes: GestureAxes = GestureAxes(), gestures: GestureBehaviorOptions = GestureBehaviorOptions(), metrics: GestureMetrics = GestureMetrics()): GestureRecognizer
     public suspend fun release(): Unit
-    public fun dispose(): Unit
+    override fun close(): Unit
     public fun getSnapshot(): MapSnapshot
     public suspend fun resize(extent: LogicalExtent): MapUpdate
     public suspend fun requestRepaint(): MapUpdate
@@ -338,7 +338,6 @@ public class Map internal constructor(internal val handle: ObjectHandle) : AutoC
     public suspend fun setStyleLayerProperty(layerId: String, propertyName: String, propertyValue: JsonElement): MapUpdate
     public suspend fun getStyleLayerProperty(layerId: String, propertyName: String): JsonElement
     public suspend fun invalidateExpressionFunctions(functionNames: List<String>): MapUpdate
-    override fun close(): Unit
 public enum class TileLodMode(internal val value: UInt)
     DEFAULT(0u)
     DISTANCE(1u)
@@ -392,7 +391,7 @@ public data class ProjectedMeters(val northing: Double, val easting: Double)
 public data class CrsPoint(val x: Double, val y: Double)
 public data class CrsBounds(val min: CrsPoint, val max: CrsPoint)
 public class MapProjection internal constructor(internal val handle: ObjectHandle) : AutoCloseable
-    public constructor(forMap: Map, view: MapView? = null) : this(NativeApi.mapProjectionCreate(forMap, view))
+    public constructor(forMap: MapLibreMap, view: MapView? = null) : this(NativeApi.mapProjectionCreate(forMap, view))
     public fun getCamera(): Camera
     public fun setCamera(options: CameraOptions = CameraOptions()): Unit
     public fun pixelForLatLng(coordinate: LatLng): ScreenPoint
@@ -440,7 +439,7 @@ public class RenderSession internal constructor(internal val handle: ObjectHandl
     public suspend fun getClusterExpansionZoom(sourceId: String, clusterId: UInt): UInt
     public suspend fun detach(): Unit
     public suspend fun release(): Unit
-    public fun dispose(): Unit
+    override fun close(): Unit
     public suspend fun setTarget(target: RenderTarget): GpuSync?
     public fun serviceDriverWork(): Unit
     public fun abandon(): RenderAbandonResult
@@ -459,7 +458,6 @@ public class RenderSession internal constructor(internal val handle: ObjectHandl
     public suspend fun dumpDebugLogs(): Unit
     public fun acquireFrame(): AcquiredFrame?
     public suspend fun readTexture(): PremultipliedRgba8Image
-    override fun close(): Unit
     public companion object
         public const val FRAME_DEMAND_TOKEN_STILL_IMAGE: ULong
 public enum class RenderAbandonDisposition(internal val value: UInt)
@@ -695,7 +693,7 @@ public data class D3d12CompositionTarget(val logicalSize: LogicalSize, val kind:
 public data class DmaBufFormat(val fourcc: UInt, val modifier: ULong)
 public data class ExportedRingTarget(val logicalSize: LogicalSize, val textureCount: UInt, val exportKinds: GpuExportKinds, val dmaBufFormats: List<DmaBufFormat>, val androidHardwareBufferUsage: ULong)
 
-// Runtime.kt
+// MapLibreRuntime.kt
 
 public enum class CameraChangeMode(internal val value: UInt)
     IMMEDIATE(0u)
@@ -752,7 +750,7 @@ public sealed interface RuntimeEventPayload
     public data class OfflineRegionResponseError(val value: RuntimeEventOfflineRegionResponseError) : RuntimeEventPayload
     public data class Glyphs(val value: RuntimeEventGlyphs) : RuntimeEventPayload
     public data class Sprite(val value: RuntimeEventSprite) : RuntimeEventPayload
-public data class RuntimeEvent(val eventType: RuntimeEventType, val source: Map? = null, val generation: ULong, val message: String? = null, val payload: RuntimeEventPayload)
+public data class RuntimeEvent(val eventType: RuntimeEventType, val source: MapLibreMap? = null, val generation: ULong, val message: String? = null, val payload: RuntimeEventPayload)
 public enum class NetworkStatus(internal val value: UInt)
     ONLINE(1u)
     OFFLINE(2u)
@@ -903,7 +901,7 @@ public enum class CacheDatabaseOperation(internal val value: UInt)
     INVALIDATE(2u)
     PACK(3u)
     RESET(4u)
-public class Runtime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+public class MapLibreRuntime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public suspend fun createOfflineRegion(definition: OfflineRegionDefinition, metadata: ByteArray): OfflineRegionInfo
     public suspend fun getOfflineRegion(regionId: OfflineRegionId): OfflineRegionInfo?
     public suspend fun listOfflineRegions(): List<OfflineRegionInfo>
@@ -915,7 +913,7 @@ public class Runtime internal constructor(internal val handle: ObjectHandle) : A
     public suspend fun setOfflineRegionDownloadState(regionId: OfflineRegionId, state: OfflineRegionDownloadState): Unit
     public suspend fun invalidateOfflineRegion(regionId: OfflineRegionId): Unit
     public suspend fun deleteOfflineRegion(regionId: OfflineRegionId): Unit
-    public suspend fun createMap(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = null, tileCacheEnabled: Boolean? = null, fallbackFontFaces: JsonElement = JsonNull, systemFontsEnabled: Boolean? = null, localIdeographsEnabled: Boolean? = null, terrainSkirtLength: TerrainSkirtLength? = null, terrainDrapeMemoryLimit: ULong? = null): Map
+    public suspend fun createMap(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = null, tileCacheEnabled: Boolean? = null, fallbackFontFaces: JsonElement = JsonNull, systemFontsEnabled: Boolean? = null, localIdeographsEnabled: Boolean? = null, terrainSkirtLength: TerrainSkirtLength? = null, terrainDrapeMemoryLimit: ULong? = null): MapLibreMap
     public fun events(): Flow<RuntimeEvent>
     public fun resourceRequests(routes: List<ResourceRoute> = emptyList()): Flow<ResourceRequested>
     public suspend fun clearResourceProvider(): Unit
@@ -928,7 +926,6 @@ public class Runtime internal constructor(internal val handle: ObjectHandle) : A
     public suspend fun setMaximumAmbientCacheSize(size: ULong): Unit
     public suspend fun clearEventHandler(): Unit
     public suspend fun release(): Unit
-    public fun dispose(): Unit
     override fun close(): Unit
     public companion object
         public fun getNetworkStatus(): NetworkStatus

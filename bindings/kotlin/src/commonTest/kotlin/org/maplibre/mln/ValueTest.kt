@@ -32,21 +32,21 @@ class ValueTest {
 
     @Test
     fun aNetworkStatusRoundTripsThroughTheLibrary() {
-        val before = Runtime.getNetworkStatus()
+        val before = MapLibreRuntime.getNetworkStatus()
         try {
             for (status in NetworkStatus.entries) {
-                Runtime.setNetworkStatus(status)
-                assertEquals(status, Runtime.getNetworkStatus())
+                MapLibreRuntime.setNetworkStatus(status)
+                assertEquals(status, MapLibreRuntime.getNetworkStatus())
             }
         } finally {
-            Runtime.setNetworkStatus(before)
+            MapLibreRuntime.setNetworkStatus(before)
         }
     }
 
     @Test
     fun aMapsSnapshotHoldsItsExtent() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC, 48u, 24u).use { map ->
                     assertEquals(LogicalExtent(48u, 24u, 1.0), map.getSnapshot().view.extent)
                 }

@@ -356,12 +356,8 @@ impl<'a> Emitter<'_, 'a> {
             }
         }
         if *phases == Phases::Two {
-            let dispose = functions.iter().find(|function| function.role == Role::Dispose);
-            if dispose.is_some() {
-                out.push_str(
-                    "\n    /** Disposes the object, as [dispose] does, which [use] calls. */\n    override fun close(): Unit = dispose()\n",
-                );
-            } else {
+            // Its dispose is its `close()`.
+            if !functions.iter().any(|function| function.role == Role::Dispose) {
                 return Err(format!("`{}` has two phases and no dispose", def.id));
             }
         } else if let Some(release) = &def.c.release {
@@ -596,7 +592,8 @@ impl<'a> Emitter<'_, 'a> {
         }
         let name = Self::function_name(function);
         let suspend = matches!(shape, Shape::Completion(_) | Shape::Started(_));
-        let head = format!("{pad}public {}fun {name}(", if suspend { "suspend " } else { "" });
+        let modifier = if function.role == Role::Dispose { "override" } else { "public" };
+        let head = format!("{pad}{modifier} {}fun {name}(", if suspend { "suspend " } else { "" });
         let body = match shape {
             Shape::Value if function.role == Role::Constructor => format!("{returns}({})", call(&args)),
             Shape::Value => call(&args),

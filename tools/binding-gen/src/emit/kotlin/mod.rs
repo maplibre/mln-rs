@@ -23,7 +23,7 @@
 //! | options | `data class` of `val`s with their defaults, a parameter's flattened into its function's named arguments |
 //! | union | `sealed interface` of a `data class` or `data object` per variant |
 //! | newtype | `@JvmInline value class` of its `value` |
-//! | object | `class`: `AutoCloseable`, with `suspend fun release()` and `fun dispose()` with two phases |
+//! | object | `class`: `AutoCloseable`, with `suspend fun release()` and the dispose as `close()` with two phases |
 //! | error kind | `ErrorKind`, and an exception of each kind, each its category's Kotlin exception too |
 //! | text, JSON, bytes | `String`, `JsonElement`, `ByteArray` |
 //! | list | `List<T>` |
@@ -557,6 +557,11 @@ impl<'m, 'a> Emitter<'m, 'a> {
     /// The Kotlin name of `function` in its scope: a stream function's
     /// stream, and `create` for a constructor of the companion object.
     fn function_name(function: &Function) -> String {
+        // A two-phase object's dispose is its `AutoCloseable.close()`, which
+        // `use {}` calls.
+        if function.role == Role::Dispose {
+            return "close".to_owned();
+        }
         if let Some(stream) = &function.stream_name {
             return names::camel(stream);
         }
@@ -605,9 +610,10 @@ impl<'m, 'a> Emitter<'m, 'a> {
     }
 
     /// The class that holds `module`'s free functions and constants: the
-    /// type of its name, or an object of its own.
+    /// type of its name, or an object of its own, which takes the name that
+    /// Kotlin gives that type.
     fn module_class(module: &str) -> String {
-        names::pascal(module)
+        names::ty(module)
     }
 
     /// The type of `module`'s name, which holds its free functions and

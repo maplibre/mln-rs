@@ -92,7 +92,7 @@ internal object Trampolines {
                 RequestAsked(
                     info = decodeRequestInfo(cInfo!!.pointed),
                     question = Objects.own(cQuestion.toLong()) { RequestQuestion(it) },
-                    source = Objects.lent(cSource.toLong()) { Runtime(it) },
+                    source = Objects.lent(cSource.toLong()) { MapLibreRuntime(it) },
                 )
             }
         }

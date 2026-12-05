@@ -70,7 +70,7 @@ public object Logging
     public fun messages(platformSeverities: LogSeverities): Flow<LogMessage>
     public fun reset(): Unit
 
-// Runtime.kt
+// MapLibreRuntime.kt
 
 public data class RuntimeInfo(val mapCount: UInt, val cachePath: String? = null, val snapshot: ByteArray)
 public data class Region(val id: Long, val name: String)
@@ -85,21 +85,21 @@ public class Registry internal constructor(internal val handle: ObjectHandle) : 
         public suspend fun load(path: String): Registry
 public class CacheView internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     override fun close(): Unit
-public class Runtime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+public class MapLibreRuntime internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public fun setLogSeverity(severity: LogSeverity): Unit
     public constructor(cachePath: String? = null, registry: Registry? = null, maximumCacheSize: ULong? = null, tags: List<String> = emptyList(), statuses: List<UInt> = emptyList(), stretchX: List<Float> = emptyList()) : this(NativeApi.runtimeNew(RuntimeOptions(cachePath = cachePath, registry = registry, maximumCacheSize = maximumCacheSize, tags = tags, statuses = statuses, stretchX = stretchX)))
     public suspend fun release(): Unit
-    public fun dispose(): Unit
+    override fun close(): Unit
     public suspend fun runCacheDatabaseOperation(operation: CacheDatabaseOperation): Unit
     public suspend fun getCacheSize(): ULong
     public fun getInfo(): RuntimeInfo
     public suspend fun readInfo(): RuntimeInfo
     public fun restore(snapshot: ByteArray): Unit
     public fun setLabel(label: String, registry: Registry): Unit
-    public fun mergeInto(other: Runtime): Unit
+    public fun mergeInto(other: MapLibreRuntime): Unit
     public fun beginCacheView(): CacheView
     public fun take(registry: Registry? = null): Unit
-    public fun createMap(surface: Surface): Map
+    public fun createMap(surface: Surface): MapLibreMap
     public fun setRequestFilter(handler: RequestFilter): Unit
     public fun createWork(services: UInt, handler: RequestFilter): HostWork
     public fun setHeaderSource(source: HeaderSource): Unit
@@ -119,7 +119,6 @@ public class Runtime internal constructor(internal val handle: ObjectHandle) : A
     public fun downloadZoomLevels(levels: ZoomLevels): Unit
     public fun measureRegions(ids: List<Long>): List<ULong>
     public fun request(url: String): Unit
-    override fun close(): Unit
     public companion object
         public const val MAX_ZOOM_LEVELS: UInt
         public fun reset(): Unit
@@ -138,15 +137,14 @@ public class RequestQuestion internal constructor(internal val handle: ObjectHan
     public fun block(): Unit
     override fun close(): Unit
 public data class RequestInfo(val url: String, val levels: ZoomLevels)
-public data class RequestAsked(val info: RequestInfo, val question: RequestQuestion, val source: Runtime)
+public data class RequestAsked(val info: RequestInfo, val question: RequestQuestion, val source: MapLibreRuntime)
 public data class RuntimeEvent(val region: Long, val message: String, val levels: ZoomLevels)
 public class HostWork internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public constructor(services: UInt) : this(NativeApi.hostWorkNew(services))
     public suspend fun release(): Unit
-    public fun dispose(): Unit
+    override fun close(): Unit
     public fun service(): UInt
     public fun getServiceCount(): UInt
-    override fun close(): Unit
 
 // Values.kt
 
@@ -166,7 +164,7 @@ public data class SourceState(val zoom: Double? = null, val error: ErrorKind? = 
 public sealed interface Surface
     public data object Detached : Surface
     public data class Anchored(val value: LatLng) : Surface
-public data class MapStatus(val surface: Surface, val leader: Map? = null)
+public data class MapStatus(val surface: Surface, val leader: MapLibreMap? = null)
 public data class NativeWindow(val window: Long, val display: Long? = null, val texture: UInt? = null, val canvas: UInt? = null)
 public value class ImageId(/** The value that the type names. */ public val value: ULong)
 public data class FrameImages(val color: ImageId, val depth: ImageId? = null)
@@ -174,7 +172,7 @@ public class Frame internal constructor(internal val handle: ObjectHandle)
     public fun getImages(): FrameImages
     public fun present(times: UInt): Unit
     public fun discard(): Unit
-public class Map internal constructor(internal val handle: ObjectHandle) : AutoCloseable
+public class MapLibreMap internal constructor(internal val handle: ObjectHandle) : AutoCloseable
     public constructor(surface: Surface) : this(NativeApi.mapNew(surface))
     public fun jumpTo(options: CameraOptions = CameraOptions()): Unit
     public fun pad(edges: Edges? = null, zooms: List<Double>? = null): Unit
@@ -186,8 +184,8 @@ public class Map internal constructor(internal val handle: ObjectHandle) : AutoC
     public fun getCamera(): CameraOptions
     public suspend fun readCamera(): CameraOptions
     public fun getStatus(): MapStatus
-    public fun getLeader(): Map?
-    public fun follow(leader: Map? = null): Unit
+    public fun getLeader(): MapLibreMap?
+    public fun follow(leader: MapLibreMap? = null): Unit
     public fun setWindow(window: NativeWindow): Unit
     public fun getWindow(): NativeWindow
     public fun acquireFrame(images: FrameImages): Frame?

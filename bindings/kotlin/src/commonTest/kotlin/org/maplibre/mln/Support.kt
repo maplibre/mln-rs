@@ -44,14 +44,14 @@ fun offscreen(
 ): RenderTarget = RenderTarget.Offscreen(OffscreenTarget(LogicalSize(width, height)))
 
 /** A map of [mode] on [runtime], [width] by [height] logical pixels. */
-suspend fun Runtime.map(
+suspend fun MapLibreRuntime.map(
     mode: MapMode,
     width: UInt = 64u,
     height: UInt = 32u,
-): Map = createMap(initialExtent = LogicalExtent(width, height, 1.0), mapMode = mode)
+): MapLibreMap = createMap(initialExtent = LogicalExtent(width, height, 1.0), mapMode = mode)
 
 /** Attaches an offscreen session of [map]'s, which the library's core worker drives. */
-suspend fun Map.attachOffscreen(
+suspend fun MapLibreMap.attachOffscreen(
     width: UInt = 64u,
     height: UInt = 32u,
     frames: Wake? = null,

@@ -12,7 +12,7 @@ class RenderSessionTest {
     @Test
     fun aStaticMapRendersOffscreenAndReadsBack() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.STATIC).use { map ->
                     map.setStyleJson(WEST_BLUE)
                     val image =
@@ -32,7 +32,7 @@ class RenderSessionTest {
     @Test
     fun aContinuousSessionRendersADemandedFrameThatItsWakeAnnounces() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.CONTINUOUS).use { map ->
                     map.setStyleJson(RED)
                     val frames = Wake()
@@ -53,7 +53,7 @@ class RenderSessionTest {
     @Test
     fun anOffscreenSessionHasNoFramesToAcquire() =
         runTest {
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.CONTINUOUS, 16u, 16u).use { map ->
                     map.attachOffscreen(16u, 16u).use { session ->
                         assertFailsWith<UnsupportedException> { session.acquireFrame() }
@@ -72,7 +72,7 @@ class RenderSessionTest {
                 RenderTarget.ExportedRing(
                     ExportedRingTarget(LogicalSize(64u, 32u), 3u, GpuExportKinds.IO_SURFACE + GpuExportKinds.OPAQUE_FD, emptyList(), 0uL),
                 )
-            Runtime().use { runtime ->
+            MapLibreRuntime().use { runtime ->
                 runtime.map(MapMode.CONTINUOUS).use { map ->
                     map.setStyleJson(RED)
                     val frames = Wake()

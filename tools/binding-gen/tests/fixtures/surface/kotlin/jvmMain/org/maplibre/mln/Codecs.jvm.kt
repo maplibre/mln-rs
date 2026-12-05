@@ -366,7 +366,7 @@ internal fun decodeSurface(segment: MemorySegment): Surface {
 internal fun decodeMapStatus(segment: MemorySegment): MapStatus {
     return MapStatus(
         surface = decodeSurface(mln_map_status.surface(segment)),
-        leader = mln_map_status.leader(segment).takeIf { it != 0L }?.let { raw -> Objects.lent(raw) { Map(it) } },
+        leader = mln_map_status.leader(segment).takeIf { it != 0L }?.let { raw -> Objects.lent(raw) { MapLibreMap(it) } },
     )
 }
 

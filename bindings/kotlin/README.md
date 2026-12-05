@@ -37,16 +37,27 @@ binding-gen generates over the binding surface (`ffi/runtime`).
   and the JNI backend's projects.
 
 ```kotlin
-import org.maplibre.mln.*
+import org.maplibre.mln.LogicalExtent
+import org.maplibre.mln.MapLibreRuntime
+import org.maplibre.mln.MapMode
 
-Runtime().use { runtime ->
+MapLibreRuntime().use { runtime ->
     runtime.createMap(LogicalExtent(512u, 512u, 2.0), MapMode.STATIC).use { map ->
         map.setStyleUrl("https://demotiles.maplibre.org/style.json")
     }
 }
 ```
 
-## How the C API looks in Kotlin
+The binding's targets are the JVM, Android and Kotlin/Native. Kotlin/JS and
+Kotlin/Wasm, which would call the TypeScript binding's browser package, are
+still to come, and so are examples of a Kotlin app, such as one with Compose.
+
+## How the library looks in Kotlin
+
+- Names come from the binding model, in Kotlin's case, except the runtime and
+  the map, which are `MapLibreRuntime` and `MapLibreMap`: as `Runtime` and
+  `Map`, a file that star-imports the package would take them for
+  `java.lang.Runtime` and `kotlin.collections.Map`.
 
 - A failed call throws the exception of its error's kind, such as
   `InvalidArgumentException`, an `IllegalArgumentException`, or
@@ -54,11 +65,11 @@ Runtime().use { runtime ->
   `MapLibreException`, whose `kind` is its `ErrorKind`, and carries the
   library's message. `CancelledException`, the library's cancellation, is a
   `RuntimeException` of its own, so that coroutines don't take it for theirs.
-- An object is a class that owns its C handle. One whose teardown is immediate
+- An object is a class that owns its handle. One whose teardown is immediate
   is `AutoCloseable`. One whose teardown takes time, such as a runtime, map or
   render session, has `suspend fun release()`, which returns once its teardown
-  has, and `dispose()`, which ends it at once and lets the teardown finish in
-  the background; its `close()`, and so `use {}`, disposes it. An object that
+  has, and `close()`, which `use {}` calls: it disposes the object, ending it at
+  once and letting the teardown finish in the background. An object that
   nobody closes is disposed once the garbage collector finds it. An object that
   the library hands back, such as an event's map, is the one its owner holds.
 - A call that the library completes later is a `suspend fun`, which sends the
@@ -154,6 +165,12 @@ with the library live is skipped there.
 
 `mise -E target-apple run kotlin:ios-test` builds the C library for the iPhone
 simulator and runs the tests on this checkout's own simulator.
+
+CI runs the tests on the JVM and `linuxX64`, over the JNI library on the
+desktop's JVM, and on the Android emulator. It builds none of the Apple targets
+(`macosArm64`, `iosArm64` and `iosSimulatorArm64`), so `src/appleTest`'s
+exported-frame test runs only where someone runs `kotlin:test` or
+`kotlin:ios-test` on a Mac.
 
 `mise run kotlin:fixture` compiles binding-gen's fixture binding, the emitter's
 snapshot of the shapes that the C API lacks, with the runtime, against

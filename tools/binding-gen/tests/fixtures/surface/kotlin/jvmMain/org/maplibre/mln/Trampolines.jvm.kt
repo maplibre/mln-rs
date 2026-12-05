@@ -96,7 +96,7 @@ internal object Trampolines {
                     RequestAsked(
                         info = decodeRequestInfo(cInfo.reinterpret(mln_request_info.sizeof())),
                         question = Objects.own(cQuestion) { RequestQuestion(it) },
-                        source = Objects.lent(cSource) { Runtime(it) },
+                        source = Objects.lent(cSource) { MapLibreRuntime(it) },
                     )
                 }
             },

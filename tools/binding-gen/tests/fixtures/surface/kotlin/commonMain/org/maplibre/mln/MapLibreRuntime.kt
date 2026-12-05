@@ -32,7 +32,7 @@ public data class RegionBatch(
 )
 
 /**
- * The zoom levels that a runtime downloads, at most [Runtime.MAX_ZOOM_LEVELS].
+ * The zoom levels that a runtime downloads, at most [MapLibreRuntime.MAX_ZOOM_LEVELS].
  */
 public data class ZoomLevels(
     val levels: List<UShort>,
@@ -96,7 +96,7 @@ public class CacheView internal constructor(
 /**
  * A runtime, which owns maps and their resources.
  */
-public class Runtime internal constructor(
+public class MapLibreRuntime internal constructor(
     internal val handle: ObjectHandle,
 ) : AutoCloseable {
     init {
@@ -146,7 +146,7 @@ public class Runtime internal constructor(
     /**
      * Releases the runtime in the background.
      */
-    public fun dispose(): Unit =
+    override fun close(): Unit =
         NativeApi.runtimeDispose(this)
 
     /**
@@ -170,7 +170,7 @@ public class Runtime internal constructor(
         awaitCompletion { NativeApi.runtimeGetCacheSize(this, it) }
 
     /**
-     * Reads the runtime's [info][RuntimeInfo]; see [Runtime.dispose].
+     * Reads the runtime's [info][RuntimeInfo]; see [MapLibreRuntime.close].
      */
     public fun getInfo(): RuntimeInfo =
         NativeApi.runtimeGetInfo(this)
@@ -205,7 +205,7 @@ public class Runtime internal constructor(
      *
      * The call ends the object once it succeeds.
      */
-    public fun mergeInto(other: Runtime): Unit =
+    public fun mergeInto(other: MapLibreRuntime): Unit =
         NativeApi.runtimeMergeInto(this, other)
 
     /**
@@ -225,7 +225,7 @@ public class Runtime internal constructor(
     /**
      * Creates a map on `surface`, a union of another module.
      */
-    public fun createMap(surface: Surface): Map =
+    public fun createMap(surface: Surface): MapLibreMap =
         NativeApi.runtimeCreateMap(this, surface)
 
     /**
@@ -384,16 +384,13 @@ public class Runtime internal constructor(
 
     /**
      * Makes a request of `url`, which the runtime's [UrlRewriter] rewrites, its [RequestFilter]
-     * allows or not, with the headers of its [HeaderSource], and which its [Runtime.requests] asks
-     * about.
+     * allows or not, with the headers of its [HeaderSource], and which its
+     * [MapLibreRuntime.requests] asks about.
      *
      * @throws NotFoundException When the filter doesn't allow the request.
      */
     public fun request(url: String): Unit =
         NativeApi.runtimeRequest(this, url)
-
-    /** Disposes the object, as [dispose] does, which [use] calls. */
-    override fun close(): Unit = dispose()
 
     public companion object {
         /**
@@ -402,7 +399,7 @@ public class Runtime internal constructor(
         public const val MAX_ZOOM_LEVELS: UInt = 8u
 
         /**
-         * Resets every runtime, unlike [Logging.reset]; see [Runtime.reset].
+         * Resets every runtime, unlike [Logging.reset]; see [MapLibreRuntime.reset].
          */
         public fun reset(): Unit =
             NativeApi.runtimeReset()
@@ -535,7 +532,7 @@ public class RequestQuestion internal constructor(
 }
 
 /**
- * What a [Runtime.requests] learns of a request.
+ * What a [MapLibreRuntime.requests] learns of a request.
  *
  * @property levels The zoom levels that the runtime downloads.
  */
@@ -545,7 +542,7 @@ public data class RequestInfo(
 )
 
 /**
- * A request that a [Runtime.requests] asks about.
+ * A request that a [MapLibreRuntime.requests] asks about.
  *
  * @property question The question, which dropping answers.
  * @property source The runtime that makes the request.
@@ -553,7 +550,7 @@ public data class RequestInfo(
 public data class RequestAsked(
     val info: RequestInfo,
     val question: RequestQuestion,
-    val source: Runtime,
+    val source: MapLibreRuntime,
 )
 
 /**
@@ -596,7 +593,7 @@ public class HostWork internal constructor(
     /**
      * Ends the work in the background, once a service runs what it left.
      */
-    public fun dispose(): Unit =
+    override fun close(): Unit =
         NativeApi.hostWorkDispose(this)
 
     /**
@@ -611,7 +608,4 @@ public class HostWork internal constructor(
      */
     public fun getServiceCount(): UInt =
         NativeApi.hostWorkGetServiceCount(this)
-
-    /** Disposes the object, as [dispose] does, which [use] calls. */
-    override fun close(): Unit = dispose()
 }
