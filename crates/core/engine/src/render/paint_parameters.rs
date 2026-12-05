@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use glam::{DMat4, DVec4};
-use mln_gfx::gpu::{ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, TargetFormats};
+use mln_gfx::gpu::{
+    ColorAttachment, DepthStencilAttachment, Gpu, GpuError, LoadOp, PassDesc, Scissor, StoreOp, TargetFormats,
+};
 use mln_gfx::shaders::layer_ubo::GlobalPaintParamsUBO;
 use mln_gfx::stencil_mode::Test;
 use mln_gfx::types::{CompareFunction, StencilOpType};
@@ -158,7 +160,9 @@ pub(crate) struct DrawTarget {
 pub(crate) struct FrameStencil(VecMap<UnwrappedTileID, i32>, i32);
 
 /// A pass of the backend's `Gpu` that draws draw into, and its
-/// attachments' size and formats.
+/// attachments' size and formats. Its depth and stencil's store ops say what
+/// reads them once the pass is done; [`PaintParameters::begin_pass`] stores
+/// them too where the encode ends the pass and resumes it.
 #[derive(Clone, Copy)]
 pub(crate) struct OpenPass {
     pub(crate) label: &'static str,
@@ -195,6 +199,9 @@ pub struct PaintParameters<'a> {
     /// The pass of the backend's `Gpu` that draws draw into, while one
     /// is open.
     open_pass: Option<OpenPass>,
+    /// Whether a composited draw group can end the open pass and resume it
+    /// ([`begin_composited`](Self::begin_composited)).
+    open_pass_suspends: bool,
 
     pub(crate) transform_params: &'a TransformParameters,
     pub(crate) view: &'a View,
@@ -249,9 +256,14 @@ pub struct PaintParameters<'a> {
     /// The ground that the layers that stand on terrain stand on, where the
     /// frame has terrain and such layers.
     pub(crate) ground: Option<Rc<FrameGround>>,
-    /// The number of the frame's draw groups above its lowest 3D layer's,
-    /// which draw without a depth test
-    /// ([`RenderOrchestrator::opaque_pass_cutoff`](crate::render::orchestrator::RenderOrchestrator::opaque_pass_cutoff)).
+    /// The number of draw groups above the lowest active 3D volume layer,
+    /// which draw without sublayer depth testing
+    /// ([`RenderOrchestrator::pass_cutoffs`](crate::render::orchestrator::RenderOrchestrator::pass_cutoffs)).
+    pub(crate) depth_test_cutoff: u32,
+    /// The number of draw groups above the lowest active layer that draws 3D
+    /// volume geometry or bypasses depth testing (`Depth::Off`), which draw in
+    /// the translucent pass rather than ahead of it in the opaque pass
+    /// ([`RenderOrchestrator::pass_cutoffs`](crate::render::orchestrator::RenderOrchestrator::pass_cutoffs)).
     pub(crate) opaque_pass_cutoff: u32,
     pub(crate) symbol_fade_change: f32,
 
@@ -292,6 +304,7 @@ impl<'a> PaintParameters<'a> {
         PaintParameters {
             context,
             open_pass: None,
+            open_pass_suspends: false,
             transform_params,
             view: state,
             camera_moving: frame.camera_moving,
@@ -316,6 +329,7 @@ impl<'a> PaintParameters<'a> {
             depth_range_size: 1.0,
             terrain: frame.terrain,
             ground: None,
+            depth_test_cutoff: 0,
             opaque_pass_cutoff: 0,
             symbol_fade_change: frame.symbol_fade_change,
             scissor_rect: target.scissor_rect,
@@ -346,6 +360,7 @@ impl<'a> PaintParameters<'a> {
         PaintParameters {
             context: &mut *self.context,
             open_pass: None,
+            open_pass_suspends: false,
             transform_params: transform,
             view: &transform.view,
             camera_moving: self.camera_moving,
@@ -372,6 +387,7 @@ impl<'a> PaintParameters<'a> {
             depth_range_size: 1.0,
             terrain: false,
             ground: None,
+            depth_test_cutoff: 0,
             opaque_pass_cutoff: 0,
             // A drape draws no symbols, and keeps no fade of theirs.
             symbol_fade_change: 1.0,
@@ -451,11 +467,47 @@ impl<'a> PaintParameters<'a> {
     }
 
     /// Begins `pass` on `gpu`, the context's, which draws then draw
-    /// into.
+    /// into. A composited draw group can end it and resume it, where the
+    /// layer composite composites any.
     pub(crate) fn begin_pass(&mut self, gpu: &mut dyn Gpu, pass: OpenPass) -> Result<(), GpuError> {
+        let suspends = self.layer_composite.composites_any();
+        self.begin(gpu, pass, suspends)
+    }
+
+    /// Begins a self-contained pass on `gpu` that neither composites nor
+    /// restarts for stencil clears, honoring its own depth/stencil store ops.
+    pub(crate) fn begin_self_contained_pass(&mut self, gpu: &mut dyn Gpu, pass: OpenPass) -> Result<(), GpuError> {
         gpu.begin_pass(&pass.desc())?;
         self.open_pass = Some(pass);
+        self.open_pass_suspends = false;
         Ok(())
+    }
+
+    /// Begins `pass` on `gpu`, the context's, which a composited draw group
+    /// can end and resume where `suspends`.
+    fn begin(&mut self, gpu: &mut dyn Gpu, pass: OpenPass, suspends: bool) -> Result<(), GpuError> {
+        gpu.begin_pass(&self.resumable(&pass, suspends))?;
+        self.open_pass = Some(pass);
+        self.open_pass_suspends = suspends;
+        Ok(())
+    }
+
+    /// The desc of `pass`, storing the depth and stencil that a pass that
+    /// resumes it loads, whatever `pass` does with them: the depth where
+    /// [`clear_stencil`](Self::clear_stencil) restarts the pass, which
+    /// clears the stencil, and both where a composited draw group can end
+    /// the pass and resume it, where `suspends`.
+    fn resumable(&self, pass: &OpenPass, suspends: bool) -> PassDesc<'static> {
+        let mut desc = pass.desc();
+        if let Some(attachment) = &mut desc.depth_stencil {
+            if suspends || self.context.caps().clear_stencil_with_pass {
+                attachment.depth_store = StoreOp::Store;
+            }
+            if suspends {
+                attachment.stencil_store = StoreOp::Store;
+            }
+        }
+        desc
     }
 
     /// Ends the pass begun on `gpu`, the context's, if any.
@@ -472,7 +524,8 @@ impl<'a> PaintParameters<'a> {
         let Some(pass) = self.open_pass else {
             return;
         };
-        let restarted = self.end_pass(gpu).and_then(|()| self.begin_pass(gpu, pass.loading(stencil)));
+        let suspends = self.open_pass_suspends;
+        let restarted = self.end_pass(gpu).and_then(|()| self.begin(gpu, pass.loading(stencil), suspends));
         if let Err(error) = restarted {
             self.context.fail(format!("Restarting the {} pass failed: {error}", pass.label));
         }
@@ -503,7 +556,9 @@ impl<'a> PaintParameters<'a> {
                 drawn = self.end_pass(gpu);
             }
         }
-        drawn = drawn.and_then(|()| self.begin_pass(gpu, composite));
+        // The group's draws don't end the pass of the layer composite's
+        // texture.
+        drawn = drawn.and_then(|()| self.begin(gpu, composite, false));
         let began = drawn.is_ok();
         if let Err(error) = drawn {
             self.context.fail(format!("Beginning the layer composite's pass failed: {error}"));
@@ -585,9 +640,18 @@ impl<'a> PaintParameters<'a> {
         self.current_layer >= self.opaque_pass_cutoff && !self.view.is_globe() && !self.terrain
     }
 
+    /// Whether the current 2D layer tests and writes the sublayer depth buffer.
+    /// Layers above a `Depth::Off` layer (with no 3D volume below) are kept out
+    /// of the opaque pass so they draw after it, while still keeping sublayer
+    /// depth testing in the translucent pass.
+    #[must_use]
+    pub(crate) fn depth_test_enabled_for_layer(&self) -> bool {
+        self.current_layer >= self.depth_test_cutoff && !self.view.is_globe() && !self.terrain
+    }
+
     #[must_use]
     pub(crate) fn depth_mode_for_sublayer(&self, n: u8, mask: DepthMaskType) -> DepthMode {
-        if !self.opaque_pass_enabled_for_layer() {
+        if !self.depth_test_enabled_for_layer() {
             return DepthMode::disabled();
         }
 
