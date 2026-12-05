@@ -127,6 +127,7 @@ func (cdo CacheDatabaseOperation) String() string {
 // released.
 type Registry struct {
 	handle  C.mln_registry
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 }
 
@@ -134,16 +135,16 @@ var registryObjects objects[Registry]
 
 // newRegistry returns the wrapper of handle, a new registry of the caller's.
 func newRegistry(handle C.mln_registry) *Registry {
-	r := &Registry{handle: handle}
-	r.cleanup = runtime.AddCleanup(r, releaseRegistry, handle)
+	r := &Registry{handle: handle, owner: own(uint64(handle))}
+	r.cleanup = runtime.AddCleanup(r, releaseRegistry, r.owner)
 	registryObjects.add(uint64(handle), r)
 	return r
 }
 
-// releaseRegistry releases handle once its wrapper is unreachable.
-func releaseRegistry(handle C.mln_registry) {
-	registryObjects.remove(uint64(handle))
-	C.mln_registry_release(handle)
+// releaseRegistry disposes of owner's handle once its wrapper is unreachable.
+func releaseRegistry(owner *ownerToken) {
+	registryObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // registryOf returns the wrapper of handle, which the library lends: the
@@ -161,6 +162,7 @@ func registryOf(handle C.mln_registry) *Registry {
 // retire stops the release of r's handle, which a call ended.
 func (r *Registry) retire() {
 	r.cleanup.Stop()
+	r.owner.retire()
 	registryObjects.forget(uint64(r.handle), r)
 }
 
@@ -207,6 +209,7 @@ func (r *Registry) Close() {
 // is released.
 type CacheView struct {
 	handle  C.mln_cache_view
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 }
 
@@ -214,16 +217,16 @@ var cacheViewObjects objects[CacheView]
 
 // newCacheView returns the wrapper of handle, a new cache view of the caller's.
 func newCacheView(handle C.mln_cache_view) *CacheView {
-	cv := &CacheView{handle: handle}
-	cv.cleanup = runtime.AddCleanup(cv, releaseCacheView, handle)
+	cv := &CacheView{handle: handle, owner: own(uint64(handle))}
+	cv.cleanup = runtime.AddCleanup(cv, releaseCacheView, cv.owner)
 	cacheViewObjects.add(uint64(handle), cv)
 	return cv
 }
 
-// releaseCacheView releases handle once its wrapper is unreachable.
-func releaseCacheView(handle C.mln_cache_view) {
-	cacheViewObjects.remove(uint64(handle))
-	C.mln_runtime_cache_view_end(handle)
+// releaseCacheView disposes of owner's handle once its wrapper is unreachable.
+func releaseCacheView(owner *ownerToken) {
+	cacheViewObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // cacheViewOf returns the wrapper of handle, which the library lends: the
@@ -241,6 +244,7 @@ func cacheViewOf(handle C.mln_cache_view) *CacheView {
 // retire stops the release of cv's handle, which a call ended.
 func (cv *CacheView) retire() {
 	cv.cleanup.Stop()
+	cv.owner.retire()
 	cacheViewObjects.forget(uint64(cv.handle), cv)
 }
 
@@ -268,6 +272,7 @@ func (cv *CacheView) Close() {
 // becomes unreachable is disposed of.
 type Runtime struct {
 	handle  C.mln_runtime
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 	// mu makes one call at a time of the methods whose results the library
 	// lends from the runtime.
@@ -278,16 +283,16 @@ var runtimeObjects objects[Runtime]
 
 // newRuntime returns the wrapper of handle, a new runtime of the caller's.
 func newRuntime(handle C.mln_runtime) *Runtime {
-	r := &Runtime{handle: handle}
-	r.cleanup = runtime.AddCleanup(r, releaseRuntime, handle)
+	r := &Runtime{handle: handle, owner: own(uint64(handle))}
+	r.cleanup = runtime.AddCleanup(r, releaseRuntime, r.owner)
 	runtimeObjects.add(uint64(handle), r)
 	return r
 }
 
-// releaseRuntime releases handle once its wrapper is unreachable.
-func releaseRuntime(handle C.mln_runtime) {
-	runtimeObjects.remove(uint64(handle))
-	C.mln_runtime_dispose(handle, nil)
+// releaseRuntime disposes of owner's handle once its wrapper is unreachable.
+func releaseRuntime(owner *ownerToken) {
+	runtimeObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // runtimeOf returns the wrapper of handle, which the library lends: the
@@ -305,6 +310,7 @@ func runtimeOf(handle C.mln_runtime) *Runtime {
 // retire stops the release of r's handle, which a call ended.
 func (r *Runtime) retire() {
 	r.cleanup.Stop()
+	r.owner.retire()
 	runtimeObjects.forget(uint64(r.handle), r)
 }
 
@@ -1306,6 +1312,7 @@ func (v URLRewriting) toC(a *arena) (C.mln_url_rewriting, error) {
 // unreachable is released.
 type RequestQuestion struct {
 	handle  C.mln_request_question
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 }
 
@@ -1313,16 +1320,16 @@ var requestQuestionObjects objects[RequestQuestion]
 
 // newRequestQuestion returns the wrapper of handle, a new request question of the caller's.
 func newRequestQuestion(handle C.mln_request_question) *RequestQuestion {
-	rq := &RequestQuestion{handle: handle}
-	rq.cleanup = runtime.AddCleanup(rq, releaseRequestQuestion, handle)
+	rq := &RequestQuestion{handle: handle, owner: own(uint64(handle))}
+	rq.cleanup = runtime.AddCleanup(rq, releaseRequestQuestion, rq.owner)
 	requestQuestionObjects.add(uint64(handle), rq)
 	return rq
 }
 
-// releaseRequestQuestion releases handle once its wrapper is unreachable.
-func releaseRequestQuestion(handle C.mln_request_question) {
-	requestQuestionObjects.remove(uint64(handle))
-	C.mln_request_question_release(handle)
+// releaseRequestQuestion disposes of owner's handle once its wrapper is unreachable.
+func releaseRequestQuestion(owner *ownerToken) {
+	requestQuestionObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // requestQuestionOf returns the wrapper of handle, which the library lends: the
@@ -1340,6 +1347,7 @@ func requestQuestionOf(handle C.mln_request_question) *RequestQuestion {
 // retire stops the release of rq's handle, which a call ended.
 func (rq *RequestQuestion) retire() {
 	rq.cleanup.Stop()
+	rq.owner.retire()
 	requestQuestionObjects.forget(uint64(rq.handle), rq)
 }
 
@@ -1472,6 +1480,7 @@ func (v RuntimeEventHandler) toC(a *arena, sink unsafe.Pointer) (C.mln_runtime_e
 // that becomes unreachable is disposed of.
 type HostWork struct {
 	handle  C.mln_host_work
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 }
 
@@ -1479,16 +1488,16 @@ var hostWorkObjects objects[HostWork]
 
 // newHostWork returns the wrapper of handle, a new host work of the caller's.
 func newHostWork(handle C.mln_host_work) *HostWork {
-	hw := &HostWork{handle: handle}
-	hw.cleanup = runtime.AddCleanup(hw, releaseHostWork, handle)
+	hw := &HostWork{handle: handle, owner: own(uint64(handle))}
+	hw.cleanup = runtime.AddCleanup(hw, releaseHostWork, hw.owner)
 	hostWorkObjects.add(uint64(handle), hw)
 	return hw
 }
 
-// releaseHostWork releases handle once its wrapper is unreachable.
-func releaseHostWork(handle C.mln_host_work) {
-	hostWorkObjects.remove(uint64(handle))
-	C.mln_host_work_dispose(handle, nil)
+// releaseHostWork disposes of owner's handle once its wrapper is unreachable.
+func releaseHostWork(owner *ownerToken) {
+	hostWorkObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // hostWorkOf returns the wrapper of handle, which the library lends: the
@@ -1506,6 +1515,7 @@ func hostWorkOf(handle C.mln_host_work) *HostWork {
 // retire stops the release of hw's handle, which a call ended.
 func (hw *HostWork) retire() {
 	hw.cleanup.Stop()
+	hw.owner.retire()
 	hostWorkObjects.forget(uint64(hw.handle), hw)
 }
 

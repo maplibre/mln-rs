@@ -67,9 +67,11 @@ caller's way:
   immediate has `Close`. One torn down in two phases, such as a runtime, has
   `Release(ctx)`, which waits for its teardown, and `Dispose`, which doesn't; a
   dispose after either does nothing. A `runtime.AddCleanup` releases an object
-  that becomes unreachable, without waiting. An object that the library lends,
-  such as the map of a runtime's event, is the caller's own wrapper of it, so
-  `==` compares objects.
+  that becomes unreachable, without waiting, through the C library's finalizer
+  token: a collected render session makes no graphics call, since the host may
+  have torn down its window or device. An object that the library lends, such as
+  the map of a runtime's event, is the caller's own wrapper of it, so `==`
+  compares objects.
 - Work that returns an object at once and readies it later, such as
   `Runtime.CreateMap`, returns a `*Started[T]`, whose `Object` is there at once
   and whose `Wait(ctx)` waits until it's ready.

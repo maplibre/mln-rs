@@ -1,10 +1,53 @@
 package mln
 
+// #include "capi.h"
+import "C"
+
 import (
 	"log/slog"
 	"sync"
+	"sync/atomic"
+	"unsafe"
 	"weak"
 )
+
+// ownerToken is the finalizer token of a handle that a wrapper owns
+// (binding_support.h). A cleanup runs on a goroutine of the runtime's, at a
+// time of the garbage collector's, perhaps after the host has torn down the
+// window or graphics device behind a render session: the token's finalize
+// disposes of the handle as any thread may, keeping a render session's
+// graphics resources and making no graphics call after the one in flight.
+type ownerToken struct {
+	handle uint64
+	token  atomic.Pointer[byte]
+}
+
+// own returns the owner token of handle, a new handle of the caller's. A
+// token that the library can't make leaves the handle disposed of, and
+// later calls fail as the C API's do for a handle that's gone.
+func own(handle uint64) *ownerToken {
+	owner := &ownerToken{handle: handle}
+	owner.token.Store((*byte)(C.mln_binding_owner_token_create(C.uint64_t(handle))))
+	return owner
+}
+
+// finalize disposes of the handle, once its wrapper is unreachable.
+func (o *ownerToken) finalize() {
+	if token := o.token.Swap(nil); token != nil {
+		C.mln_binding_owner_finalize(unsafe.Pointer(token))
+	}
+}
+
+// retire destroys the token once a call ended the handle. A wrapper of a
+// lent handle has no token.
+func (o *ownerToken) retire() {
+	if o == nil {
+		return
+	}
+	if token := o.token.Swap(nil); token != nil {
+		C.mln_binding_owner_token_destroy(unsafe.Pointer(token))
+	}
+}
 
 // objects is the wrappers of one type of object that the caller owns, by
 // handle, so that an object that the library lends, such as the map of a

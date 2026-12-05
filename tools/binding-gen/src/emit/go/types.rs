@@ -756,8 +756,10 @@ impl Emitter<'_, '_> {
         let lends = self.api().functions.iter().any(|function| {
             function.owner.as_deref() == Some(def.id.as_str()) && c_abi::lent_result(self.model, function)
         });
-        // The release that a cleanup makes: the C API's, or a method that
-        // retires the object without parameters.
+        // How the object is torn down: the C API's release or dispose, or a
+        // method that retires the object without parameters. A wrapper that
+        // has one holds an owner token, whose finalize tears the handle down
+        // as these do once the wrapper is unreachable.
         let release = match (phases, &def.c.release) {
             (Phases::Two, _) => {
                 let dispose = self
@@ -794,7 +796,11 @@ impl Emitter<'_, '_> {
             _ => {}
         }
         let mut source = self.doc(&name, &def.doc, &Extra { notes, ..Extra::default() }, 0);
-        let _ = write!(source, "type {name} struct {{\n\thandle{CELL}{c_type}\n\tcleanup{CELL}runtime.Cleanup\n");
+        let _ = write!(source, "type {name} struct {{\n\thandle{CELL}{c_type}\n");
+        if release.is_some() {
+            let _ = writeln!(source, "\towner{CELL}*ownerToken");
+        }
+        let _ = writeln!(source, "\tcleanup{CELL}runtime.Cleanup");
         if lends {
             let _ = write!(
                 source,
@@ -807,17 +813,23 @@ impl Emitter<'_, '_> {
         let _ = write!(source, "\nvar {unexported}Objects objects[{name}]\n");
         let _ = write!(
             source,
-            "\n// new{name} returns the wrapper of handle, a new {} of the caller's.\nfunc new{name}(handle {c_type}) *{name} {{\n\t{receiver} := &{name}{{handle: handle}}\n",
+            "\n// new{name} returns the wrapper of handle, a new {} of the caller's.\nfunc new{name}(handle {c_type}) *{name} {{\n",
             words(&def.id)
         );
         if release.is_some() {
-            let _ = writeln!(source, "\t{receiver}.cleanup = runtime.AddCleanup({receiver}, release{name}, handle)");
+            let _ = writeln!(source, "\t{receiver} := &{name}{{handle: handle, owner: own(uint64(handle))}}");
+            let _ = writeln!(
+                source,
+                "\t{receiver}.cleanup = runtime.AddCleanup({receiver}, release{name}, {receiver}.owner)"
+            );
+        } else {
+            let _ = writeln!(source, "\t{receiver} := &{name}{{handle: handle}}");
         }
         let _ = write!(source, "\t{unexported}Objects.add(uint64(handle), {receiver})\n\treturn {receiver}\n}}\n");
-        if let Some(release) = &release {
+        if release.is_some() {
             let _ = write!(
                 source,
-                "\n// release{name} releases handle once its wrapper is unreachable.\nfunc release{name}(handle {c_type}) {{\n\t{unexported}Objects.remove(uint64(handle))\n\t{release}\n}}\n"
+                "\n// release{name} disposes of owner's handle once its wrapper is unreachable.\nfunc release{name}(owner *ownerToken) {{\n\t{unexported}Objects.remove(owner.handle)\n\towner.finalize()\n}}\n"
             );
         }
         let _ = write!(
@@ -826,7 +838,8 @@ impl Emitter<'_, '_> {
         );
         let _ = write!(
             source,
-            "\n// retire stops the release of {receiver}'s handle, which a call ended.\nfunc ({receiver} *{name}) retire() {{\n\t{receiver}.cleanup.Stop()\n\t{unexported}Objects.forget(uint64({receiver}.handle), {receiver})\n}}\n"
+            "\n// retire stops the release of {receiver}'s handle, which a call ended.\nfunc ({receiver} *{name}) retire() {{\n\t{receiver}.cleanup.Stop()\n{}\t{unexported}Objects.forget(uint64({receiver}.handle), {receiver})\n}}\n",
+            if release.is_some() { format!("\t{receiver}.owner.retire()\n") } else { String::new() }
         );
         let _ = write!(
             source,

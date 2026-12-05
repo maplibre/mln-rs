@@ -295,6 +295,7 @@ func frameImagesFromC(raw *C.mln_frame_images) FrameImages {
 // Dropping it discards it.
 type Frame struct {
 	handle  C.mln_frame
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 }
 
@@ -302,16 +303,16 @@ var frameObjects objects[Frame]
 
 // newFrame returns the wrapper of handle, a new frame of the caller's.
 func newFrame(handle C.mln_frame) *Frame {
-	f := &Frame{handle: handle}
-	f.cleanup = runtime.AddCleanup(f, releaseFrame, handle)
+	f := &Frame{handle: handle, owner: own(uint64(handle))}
+	f.cleanup = runtime.AddCleanup(f, releaseFrame, f.owner)
 	frameObjects.add(uint64(handle), f)
 	return f
 }
 
-// releaseFrame releases handle once its wrapper is unreachable.
-func releaseFrame(handle C.mln_frame) {
-	frameObjects.remove(uint64(handle))
-	C.mln_frame_discard(handle, nil)
+// releaseFrame disposes of owner's handle once its wrapper is unreachable.
+func releaseFrame(owner *ownerToken) {
+	frameObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // frameOf returns the wrapper of handle, which the library lends: the
@@ -329,6 +330,7 @@ func frameOf(handle C.mln_frame) *Frame {
 // retire stops the release of f's handle, which a call ended.
 func (f *Frame) retire() {
 	f.cleanup.Stop()
+	f.owner.retire()
 	frameObjects.forget(uint64(f.handle), f)
 }
 
@@ -397,6 +399,7 @@ func (f *Frame) Discard() error {
 // Its [Map.Close] releases it, and a map that becomes unreachable is released.
 type Map struct {
 	handle  C.mln_map
+	owner   *ownerToken
 	cleanup runtime.Cleanup
 	// mu makes one call at a time of the methods whose results the library
 	// lends from the map.
@@ -407,16 +410,16 @@ var mapObjects objects[Map]
 
 // newMap returns the wrapper of handle, a new map of the caller's.
 func newMap(handle C.mln_map) *Map {
-	m := &Map{handle: handle}
-	m.cleanup = runtime.AddCleanup(m, releaseMap, handle)
+	m := &Map{handle: handle, owner: own(uint64(handle))}
+	m.cleanup = runtime.AddCleanup(m, releaseMap, m.owner)
 	mapObjects.add(uint64(handle), m)
 	return m
 }
 
-// releaseMap releases handle once its wrapper is unreachable.
-func releaseMap(handle C.mln_map) {
-	mapObjects.remove(uint64(handle))
-	C.mln_map_release(handle)
+// releaseMap disposes of owner's handle once its wrapper is unreachable.
+func releaseMap(owner *ownerToken) {
+	mapObjects.remove(owner.handle)
+	owner.finalize()
 }
 
 // mapOf returns the wrapper of handle, which the library lends: the
@@ -434,6 +437,7 @@ func mapOf(handle C.mln_map) *Map {
 // retire stops the release of m's handle, which a call ended.
 func (m *Map) retire() {
 	m.cleanup.Stop()
+	m.owner.retire()
 	mapObjects.forget(uint64(m.handle), m)
 }
 
