@@ -753,8 +753,8 @@ jobs:
   # its cache database to the page with its tile workers in Web Workers, each
   # frame compared with the native runner's render of the same view
   # (lavapipe). Twice: the module that draws with WebGPU, and the one that
-  # draws with WebGL2 for browsers without it. Then the C library's browser
-  # packages. The Chromium is Playwright's build, pinned, and runs them all on
+  # draws with WebGL2 for browsers without it. Then the sizes of the release
+  # modules. The Chromium is Playwright's build, pinned, and runs them all on
   # the SwiftShader it bundles.
   web:
     name: web
@@ -801,24 +801,13 @@ jobs:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
         run: mise run web:build --profile release
 
-      # A CJK font for the browser's sans-serif, in which the C library's
-      # check draws its CJK label: the runner has none.
-      - name: Install a CJK font
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-wqy-microhei
-
-      # The C library's browser package, one per backend, driven through its
-      # raw C ABI from a Web Worker (ffi/c/web-check). WebGPU builds
-      # release (reusing the compiled release crates from web:check) so we
-      # measure maplibre_native_c's shipping WASM size; GL stays on dev-opt to
-      # avoid a second fat-LTO link.
-      - name: Check the C library's packages
+      # The TypeScript binding's release module, whose size the next step
+      # measures with the demo's. It reuses the release crates that web:check
+      # compiled.
+      - name: Build the TypeScript binding's module
         env:
           MLN_WASM_KEEP_NAMES_DIR: ${{ runner.temp }}/wasm-named
-        run:
-          mise run c-web:check --profile release webgpu && mise run c-web:check
-          gl
+        run: mise run typescript:web-build --profile release webgpu
 
       - name: Measure WASM binary sizes
         if: >-

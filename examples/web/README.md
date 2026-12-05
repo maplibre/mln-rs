@@ -122,16 +122,16 @@ page (main thread, no wasm)
 
 ## Size
 
-`mise run web:size` reports how much of the C library's browser package
-(`mise run c-web:build`) each crate and function takes, and the module's total
-with brotli, and `mise run web:size main` how that changed from another commit.
-The package exports the whole C API, so all of it is linked, as for a host that
-ships it. `--open` also opens a zoomable treemap of crate, module and function
-in the browser, colored by change in a comparison. The task builds the module as
-the release build does, keeping the function names that tools/binary-size reads,
-and leaves out the name section, which the shipped module doesn't have.
-`--module` picks the package's WebGL2 build, the shaper, or this demo's modules
-instead.
+`mise run web:size` reports how much of the TypeScript binding's browser module
+(bindings/typescript, `mise run typescript:web-build`) each crate and function
+takes, and the module's total with brotli, and `mise run web:size main` how that
+changed from another commit. The module exports the whole binding surface, so
+all of it is linked, as for an app that ships it. `--open` also opens a zoomable
+treemap of crate, module and function in the browser, colored by change in a
+comparison. The task builds the module as the release build does, keeping the
+function names that tools/binary-size reads, and leaves out the name section,
+which the shipped module doesn't have. `--module` picks the binding's WebGL2
+build, the shaper, or this demo's modules instead.
 
 ## Check
 

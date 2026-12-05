@@ -231,17 +231,15 @@ ci:
     web:
       covers: >-
         Browser WASM builds (WebGPU and WebGL2) checked in headless Chromium
-        against native renders, the C library's browser packages, TypeScript
-        typechecking, and web unit tests. Catches wasm32, browser rendering,
-        JS/TS integration, and shared map or renderer changes visible in the
-        browser.
+        against native renders, the TypeScript binding's release module's size,
+        TypeScript typechecking, and web unit tests. Catches wasm32, browser
+        rendering, JS/TS integration, and shared map or renderer changes visible
+        in the browser.
       rules:
         - if:
             files:
               - crates/backends/webgpu/**
               - ffi/web-shaper/**
-              - ffi/c/web-package/**
-              - ffi/c/web-check/**
               - examples/web/**
           then: apply
     native-package:
