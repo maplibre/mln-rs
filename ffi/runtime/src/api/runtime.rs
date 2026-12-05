@@ -15,8 +15,10 @@ use crate::vocab::Completion;
 use crate::{ffi, network, process_exit};
 
 mod network_status;
+mod offline;
 
 pub use network_status::*;
+pub use offline::*;
 
 /// The kind of an event.
 ///

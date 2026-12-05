@@ -1811,49 +1811,49 @@ const _: unsafe extern "C" fn(
     usize,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_create_offline_region;
+) -> mln_status = crate::exports::map::mln_runtime_create_offline_region;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_delete_offline_region;
+) -> mln_status = crate::exports::map::mln_runtime_delete_offline_region;
 const _: unsafe extern "C" fn(mln_runtime, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_runtime_dispose;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_get_offline_region;
+) -> mln_status = crate::exports::map::mln_runtime_get_offline_region;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_get_offline_region_expiry;
+) -> mln_status = crate::exports::map::mln_runtime_get_offline_region_expiry;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_get_offline_region_status;
+) -> mln_status = crate::exports::map::mln_runtime_get_offline_region_status;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_invalidate_offline_region;
+) -> mln_status = crate::exports::map::mln_runtime_invalidate_offline_region;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_list_offline_regions;
+) -> mln_status = crate::exports::map::mln_runtime_list_offline_regions;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_buffer_view,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_merge_offline_regions;
+) -> mln_status = crate::exports::map::mln_runtime_merge_offline_regions;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_completion,
@@ -1889,14 +1889,14 @@ const _: unsafe extern "C" fn(
     mln_offline_region_download_state,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_set_offline_region_download_state;
+) -> mln_status = crate::exports::map::mln_runtime_set_offline_region_download_state;
 const _: unsafe extern "C" fn(
     mln_runtime,
     mln_offline_region_id,
     mln_runtime_event_flags,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_set_offline_region_observed;
+) -> mln_status = crate::exports::map::mln_runtime_set_offline_region_observed;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_resource_provider,
@@ -1916,7 +1916,7 @@ const _: unsafe extern "C" fn(
     usize,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::offline::mln_runtime_update_offline_region_metadata;
+) -> mln_status = crate::exports::map::mln_runtime_update_offline_region_metadata;
 const _: unsafe extern "C" fn(
     mln_buffer_view,
     *const mln_style_expression_options,

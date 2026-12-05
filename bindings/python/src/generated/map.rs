@@ -9,6 +9,220 @@ use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
+/// The class `mln.maps.OfflineTilePyramidRegionDefinition`.
+pub(crate) fn offline_tile_pyramid_region_definition_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "OfflineTilePyramidRegionDefinition")
+}
+
+/// `value`, an instance of `OfflineTilePyramidRegionDefinition`.
+pub(crate) fn decode_offline_tile_pyramid_region_definition(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::OfflineTilePyramidRegionDefinition> {
+    runtime::value::instance(
+        value,
+        offline_tile_pyramid_region_definition_class(value.py())?,
+        name,
+    )?;
+    Ok(api::map::OfflineTilePyramidRegionDefinition {
+        style_url: runtime::value::text(
+            &runtime::value::field(value, "style_url")?,
+            name.field("style_url"),
+        )?,
+        bounds: decode_lat_lng_bounds(
+            &runtime::value::field(value, "bounds")?,
+            name.field("bounds"),
+        )?,
+        min_zoom: runtime::value::extract(
+            &runtime::value::field(value, "min_zoom")?,
+            name.field("min_zoom"),
+        )?,
+        max_zoom: runtime::value::extract(
+            &runtime::value::field(value, "max_zoom")?,
+            name.field("max_zoom"),
+        )?,
+        pixel_ratio: runtime::value::extract(
+            &runtime::value::field(value, "pixel_ratio")?,
+            name.field("pixel_ratio"),
+        )?,
+        include_ideographs: runtime::value::extract(
+            &runtime::value::field(value, "include_ideographs")?,
+            name.field("include_ideographs"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `OfflineTilePyramidRegionDefinition`.
+pub(crate) fn encode_offline_tile_pyramid_region_definition(
+    py: Python<'_>,
+    value: api::map::OfflineTilePyramidRegionDefinition,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.style_url)?,
+        encode_lat_lng_bounds(py, value.bounds)?,
+        runtime::value::encode(py, value.min_zoom)?,
+        runtime::value::encode(py, value.max_zoom)?,
+        runtime::value::encode(py, value.pixel_ratio)?,
+        runtime::value::encode(py, value.include_ideographs)?,
+    ];
+    offline_tile_pyramid_region_definition_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.OfflineGeometryRegionDefinition`.
+pub(crate) fn offline_geometry_region_definition_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "OfflineGeometryRegionDefinition")
+}
+
+/// `value`, an instance of `OfflineGeometryRegionDefinition`.
+pub(crate) fn decode_offline_geometry_region_definition(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::OfflineGeometryRegionDefinition> {
+    runtime::value::instance(
+        value,
+        offline_geometry_region_definition_class(value.py())?,
+        name,
+    )?;
+    Ok(api::map::OfflineGeometryRegionDefinition {
+        style_url: runtime::value::text(
+            &runtime::value::field(value, "style_url")?,
+            name.field("style_url"),
+        )?,
+        geometry: runtime::value::json(
+            &runtime::value::field(value, "geometry")?,
+            name.field("geometry"),
+        )?,
+        min_zoom: runtime::value::extract(
+            &runtime::value::field(value, "min_zoom")?,
+            name.field("min_zoom"),
+        )?,
+        max_zoom: runtime::value::extract(
+            &runtime::value::field(value, "max_zoom")?,
+            name.field("max_zoom"),
+        )?,
+        pixel_ratio: runtime::value::extract(
+            &runtime::value::field(value, "pixel_ratio")?,
+            name.field("pixel_ratio"),
+        )?,
+        include_ideographs: runtime::value::extract(
+            &runtime::value::field(value, "include_ideographs")?,
+            name.field("include_ideographs"),
+        )?,
+    })
+}
+
+/// `value` as an instance of `OfflineGeometryRegionDefinition`.
+pub(crate) fn encode_offline_geometry_region_definition(
+    py: Python<'_>,
+    value: api::map::OfflineGeometryRegionDefinition,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.style_url)?,
+        runtime::value::encode_json(py, &value.geometry)?,
+        runtime::value::encode(py, value.min_zoom)?,
+        runtime::value::encode(py, value.max_zoom)?,
+        runtime::value::encode(py, value.pixel_ratio)?,
+        runtime::value::encode(py, value.include_ideographs)?,
+    ];
+    offline_geometry_region_definition_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// `value`, an instance of one of `OfflineRegionDefinition`'s classes.
+pub(crate) fn decode_offline_region_definition(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::map::OfflineRegionDefinition> {
+    let py = value.py();
+    if value.is_instance(offline_tile_pyramid_region_definition_class(py)?)? {
+        return Ok(
+            api::map::OfflineRegionDefinition::TilePyramid(
+                decode_offline_tile_pyramid_region_definition(value, name)?,
+            ),
+        );
+    }
+
+    if value.is_instance(offline_geometry_region_definition_class(py)?)? {
+        return Ok(
+            api::map::OfflineRegionDefinition::Geometry(
+                decode_offline_geometry_region_definition(value, name)?,
+            ),
+        );
+    }
+
+    Err(runtime::value::type_error(value, name, "a OfflineRegionDefinition"))
+}
+
+/// `value` as an instance of its `OfflineRegionDefinition` class.
+pub(crate) fn encode_offline_region_definition(
+    py: Python<'_>,
+    value: api::map::OfflineRegionDefinition,
+) -> PyResult<Bound<'_, PyAny>> {
+    match value {
+        api::map::OfflineRegionDefinition::TilePyramid(payload) => {
+            encode_offline_tile_pyramid_region_definition(py, payload)
+        }
+
+        api::map::OfflineRegionDefinition::Geometry(payload) => {
+            encode_offline_geometry_region_definition(py, payload)
+        }
+    }
+}
+
+/// The class `mln.maps.OfflineRegionInfo`.
+pub(crate) fn offline_region_info_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "OfflineRegionInfo")
+}
+
+/// `value` as an instance of `OfflineRegionInfo`.
+pub(crate) fn encode_offline_region_info(
+    py: Python<'_>,
+    value: api::map::OfflineRegionInfo,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        crate::generated::runtime::encode_offline_region_id(py, value.id)?,
+        encode_offline_region_definition(py, value.definition)?,
+        runtime::value::encode_bytes(py, &value.metadata)?,
+    ];
+    offline_region_info_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.maps.OfflineRegionExpiry`.
+pub(crate) fn offline_region_expiry_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.maps", "OfflineRegionExpiry")
+}
+
+/// `value` as an instance of `OfflineRegionExpiry`.
+pub(crate) fn encode_offline_region_expiry(
+    py: Python<'_>,
+    value: api::map::OfflineRegionExpiry,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_optional(
+            py,
+            value.stale_after_unix_ms,
+            runtime::value::encode,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.usable_offline_until_unix_ms,
+            runtime::value::encode,
+        )?,
+        runtime::value::encode(py, value.stale_resource_count)?,
+        runtime::value::encode(py, value.unusable_resource_count)?,
+    ];
+    offline_region_expiry_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.maps.LogicalSize`.
 pub(crate) fn logical_size_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();

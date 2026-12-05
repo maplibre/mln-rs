@@ -239,6 +239,51 @@ pub const logging = struct {
     pub fn clearCallback() void;
     pub fn setAsyncSeverityMask(mask: LogSeverities) void;
 };
+pub const OfflineTilePyramidRegionDefinition = struct {
+    style_url: []const u8,
+    bounds: LatLngBounds,
+    min_zoom: f64,
+    max_zoom: f64,
+    pixel_ratio: f32,
+    include_ideographs: bool,
+    pub fn toC(self: OfflineTilePyramidRegionDefinition) c.mln_offline_tile_pyramid_region_definition;
+    pub fn fromC(raw: c.mln_offline_tile_pyramid_region_definition) OfflineTilePyramidRegionDefinition;
+};
+pub const OfflineGeometryRegionDefinition = struct {
+    style_url: []const u8,
+    geometry: []const u8,
+    min_zoom: f64,
+    max_zoom: f64,
+    pixel_ratio: f32,
+    include_ideographs: bool,
+    pub fn toC(self: OfflineGeometryRegionDefinition) c.mln_offline_geometry_region_definition;
+    pub fn fromC(raw: c.mln_offline_geometry_region_definition) OfflineGeometryRegionDefinition;
+};
+pub const OfflineRegionDefinition = union(OfflineRegionDefinition.Kind) {
+    tile_pyramid: OfflineTilePyramidRegionDefinition,
+    geometry: OfflineGeometryRegionDefinition,
+    pub const Kind = enum(u32) {
+        tile_pyramid = 1,
+        geometry = 2,
+    };
+    pub fn toC(self: OfflineRegionDefinition) c.mln_offline_region_definition;
+    pub fn fromC(raw: c.mln_offline_region_definition) error{Failed}!OfflineRegionDefinition;
+};
+pub const OfflineRegionInfo = struct {
+    id: OfflineRegionId,
+    definition: OfflineRegionDefinition,
+    metadata: []const u8,
+    pub fn toC(self: OfflineRegionInfo) c.mln_offline_region_info;
+    pub fn fromC(raw: c.mln_offline_region_info) error{Failed}!OfflineRegionInfo;
+};
+pub const OfflineRegionExpiry = struct {
+    stale_after_unix_ms: ?i64 = null,
+    usable_offline_until_unix_ms: ?i64 = null,
+    stale_resource_count: u64,
+    unusable_resource_count: u64,
+    pub fn toC(self: OfflineRegionExpiry) c.mln_offline_region_expiry;
+    pub fn fromC(raw: c.mln_offline_region_expiry) OfflineRegionExpiry;
+};
 pub const LogicalSize = struct {
     width: u32,
     height: u32,
@@ -922,6 +967,25 @@ pub const NetworkStatus = enum(u32) {
     offline = 2,
     _,
 };
+pub const OfflineRegionId = enum(i64) { _ };
+pub const OfflineRegionDownloadState = enum(u32) {
+    inactive = 0,
+    active = 1,
+    _,
+};
+pub const OfflineRegionStatus = struct {
+    download_state: OfflineRegionDownloadState,
+    completed_resource_count: u64,
+    completed_resource_size: u64,
+    completed_tile_count: u64,
+    required_tile_count: u64,
+    completed_tile_size: u64,
+    required_resource_count: u64,
+    required_resource_count_is_precise: bool,
+    complete: bool,
+    pub fn toC(self: OfflineRegionStatus) c.mln_offline_region_status;
+    pub fn fromC(raw: c.mln_offline_region_status) OfflineRegionStatus;
+};
 pub const RuntimeEventType = enum(u32) {
     map_camera_will_change = 1,
     map_camera_is_changing = 2,
@@ -1004,6 +1068,17 @@ pub const Runtime = struct {
     pub fn clearEventHandler(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn release(self: Runtime, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn dispose(self: Runtime, diagnostic: ?*Diagnostic) Error!void;
+    pub fn createOfflineRegion(self: Runtime, definition: OfflineRegionDefinition, metadata: []const u8, completion: Completion(OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(?OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listOfflineRegions(self: Runtime, completion: Completion([]const OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn mergeOfflineRegions(self: Runtime, side_database_path: []const u8, completion: Completion([]const OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn updateOfflineRegionMetadata(self: Runtime, region_id: OfflineRegionId, metadata: []const u8, completion: Completion(OfflineRegionInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegionStatus(self: Runtime, region_id: OfflineRegionId, completion: Completion(OfflineRegionStatus), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getOfflineRegionExpiry(self: Runtime, region_id: OfflineRegionId, completion: Completion(OfflineRegionExpiry), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setOfflineRegionObserved(self: Runtime, region_id: OfflineRegionId, events: RuntimeEvents, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setOfflineRegionDownloadState(self: Runtime, region_id: OfflineRegionId, state: OfflineRegionDownloadState, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deleteOfflineRegion(self: Runtime, region_id: OfflineRegionId, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const runtime = struct {
     pub fn getNetworkStatus() NetworkStatus;

@@ -76,7 +76,6 @@ mod handles;
 mod lend;
 mod logging;
 mod map;
-mod offline;
 mod plugin_expression;
 mod plugin_layer;
 mod plugin_projection;

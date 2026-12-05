@@ -15,6 +15,60 @@ pub(crate) fn network_status_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType
     CLASS.import(py, "mln.runtime", "NetworkStatus")
 }
 
+/// `value` as a `OfflineRegionId`.
+pub(crate) fn decode_offline_region_id(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::OfflineRegionId> {
+    runtime::value::extract(value, name).map(api::runtime::OfflineRegionId)
+}
+
+/// `value` as its `OfflineRegionId`'s integer.
+pub(crate) fn encode_offline_region_id(
+    py: Python<'_>,
+    value: api::runtime::OfflineRegionId,
+) -> PyResult<Bound<'_, PyAny>> {
+    runtime::value::encode(py, value.0)
+}
+
+/// The class `mln.runtime.OfflineRegionDownloadState`.
+pub(crate) fn offline_region_download_state_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "OfflineRegionDownloadState")
+}
+
+/// The class `mln.runtime.OfflineRegionStatus`.
+pub(crate) fn offline_region_status_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "OfflineRegionStatus")
+}
+
+/// `value` as an instance of `OfflineRegionStatus`.
+pub(crate) fn encode_offline_region_status(
+    py: Python<'_>,
+    value: api::runtime::OfflineRegionStatus,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_enumeration(
+            offline_region_download_state_class(py)?,
+            value.download_state,
+        )?,
+        runtime::value::encode(py, value.completed_resource_count)?,
+        runtime::value::encode(py, value.completed_resource_size)?,
+        runtime::value::encode(py, value.completed_tile_count)?,
+        runtime::value::encode(py, value.required_tile_count)?,
+        runtime::value::encode(py, value.completed_tile_size)?,
+        runtime::value::encode(py, value.required_resource_count)?,
+        runtime::value::encode(py, value.required_resource_count_is_precise)?,
+        runtime::value::encode(py, value.complete)?,
+    ];
+    offline_region_status_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.runtime.RuntimeEvents`.
 pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -198,6 +252,328 @@ impl PyRuntime {
         runtime::call(py, move || object.dispose())?;
         self.0.release();
         Ok(())
+    }
+
+    /// Creates an offline region in the runtime's cache database.
+    ///
+    /// ``metadata`` holds any bytes to store with the region, such as its name. The region doesn't
+    /// download until :meth:`~mln.runtime.Runtime.set_offline_region_download_state` makes its download
+    /// active.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the definition has no style URL, bounds whose
+    ///     corners are off the globe or out of order, a geometry that isn't a GeoJSON geometry with a
+    ///     coordinate, a negative or reversed zoom range, or a negative or infinite pixel ratio.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    #[pyo3(signature = (definition, metadata))]
+    async fn create_offline_region(
+        &self,
+        definition: Py<PyAny>,
+        metadata: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let definition = definition.bind(py);
+            let metadata = metadata.bind(py);
+            let definition = crate::generated::map::decode_offline_region_definition(
+                definition,
+                Name::Arg("definition"),
+            )?;
+            let metadata = runtime::value::lent_bytes(metadata, Name::Arg("metadata"))?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.create_offline_region(definition, &metadata),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(crate::generated::map::encode_offline_region_info(py, value)?.unbind())
+        })
+    }
+
+    /// Reads the offline region ``region_id``, or none when the cache database has no region with that
+    /// ID.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    #[pyo3(signature = (region_id))]
+    async fn get_offline_region(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_offline_region(region_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        crate::generated::map::encode_offline_region_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Lists the offline regions in the runtime's cache database.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    #[pyo3(signature = ())]
+    async fn list_offline_regions(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.list_offline_regions())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::map::encode_offline_region_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Copies the offline regions of another cache database into the runtime's cache database.
+    ///
+    /// A region whose definition and metadata match one that the runtime's database already has isn't
+    /// copied again. The result lists the runtime's copy of each region in the other database.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``side_database_path`` isn't a readable database
+    ///     file.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    #[pyo3(signature = (side_database_path))]
+    async fn merge_offline_regions(
+        &self,
+        side_database_path: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let side_database_path = side_database_path.bind(py);
+            let side_database_path = runtime::value::lent_text(
+                side_database_path,
+                Name::Arg("side_database_path"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.merge_offline_regions(&side_database_path))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::map::encode_offline_region_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Replaces the metadata of the offline region ``region_id``.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id, metadata))]
+    async fn update_offline_region_metadata(
+        &self,
+        region_id: Py<PyAny>,
+        metadata: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let metadata = metadata.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let metadata = runtime::value::lent_bytes(metadata, Name::Arg("metadata"))?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.update_offline_region_metadata(region_id, &metadata),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(crate::generated::map::encode_offline_region_info(py, value)?.unbind())
+        })
+    }
+
+    /// Reads the download progress of the offline region ``region_id``.
+    ///
+    /// While the download is active, the counts cover what it has visited. Once it's inactive, they
+    /// cover every resource the region holds, including those that only earlier versions of its style
+    /// listed, so the completed counts can exceed the required counts.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id))]
+    async fn get_offline_region_status(
+        &self,
+        region_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_offline_region_status(region_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_offline_region_status(py, value)?.unbind())
+        })
+    }
+
+    /// Reads how long the resources of the offline region ``region_id`` stay usable.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id))]
+    async fn get_offline_region_expiry(
+        &self,
+        region_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_offline_region_expiry(region_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(crate::generated::map::encode_offline_region_expiry(py, value)?.unbind())
+        })
+    }
+
+    /// Selects the events that the runtime reports about the download of the offline region
+    /// ``region_id``.
+    ///
+    /// ``events`` holds events of :attr:`~mln.runtime.RuntimeEvents.ALL_RUNTIME_EVENTS` and replaces
+    /// the region's previous selection. No events stops the region's events.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``events`` holds a map's event.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id, events))]
+    async fn set_offline_region_observed(
+        &self,
+        region_id: Py<PyAny>,
+        events: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let events = events.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let events = decode_runtime_events(events, Name::Arg("events"))?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.set_offline_region_observed(region_id, events),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Starts or pauses the download of the offline region ``region_id``.
+    ///
+    /// A download fetches the resources that the region lacks, and checks those that are stale with the
+    /// server, keeping each stored copy until its refresh arrives. Setting the state that the download
+    /// already has does nothing. A download stops when the runtime closes.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id, state))]
+    async fn set_offline_region_download_state(
+        &self,
+        region_id: Py<PyAny>,
+        state: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let state = state.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let state = runtime::value::enumeration(state, Name::Arg("state"))?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.set_offline_region_download_state(region_id, state),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Makes each resource of the offline region ``region_id`` stale, so maps check it with the server
+    /// when they next use it.
+    ///
+    /// The region keeps its resources, and maps show them while they check them, except those that the
+    /// server requires checking first. Starting the region's download again checks every resource with
+    /// the server. If the style or a TileJSON document is then missing or invalid, the download reports
+    /// an offline region response error and goes on from the stored copy. Resources that the current
+    /// style no longer lists stay in the region until it's deleted.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id))]
+    async fn invalidate_offline_region(
+        &self,
+        region_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.invalidate_offline_region(region_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
+    }
+
+    /// Deletes the offline region ``region_id`` from the runtime's cache database.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    /// :raises ~mln.errors.UnsupportedError: without a cache database.
+    /// :raises ~mln.errors.NotFoundError: when the cache database has no region ``region_id``.
+    #[pyo3(signature = (region_id))]
+    async fn delete_offline_region(&self, region_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let region_id = region_id.bind(py);
+            let region_id = decode_offline_region_id(region_id, Name::Arg("region_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.delete_offline_region(region_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            result.map_err(|error| runtime::raise(py, error))?;
+            Ok(py.None())
+        })
     }
 
     /// Creates a map on the runtime.

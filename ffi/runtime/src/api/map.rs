@@ -11,6 +11,10 @@ use crate::api::runtime::{Runtime, RuntimeEvents};
 use crate::vocab::{Completion, Json, Started};
 use crate::{ffi, map};
 
+mod offline;
+
+pub use offline::*;
+
 /// A size in logical pixels, which the map's scale factor turns into pixels.
 #[ffi::remote(mln_style::size::Size)]
 pub struct LogicalSize {

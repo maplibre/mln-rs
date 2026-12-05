@@ -406,7 +406,7 @@ from typing import Self, final
 
 from mln import Json
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
-from mln.runtime import RuntimeEvents
+from mln.runtime import OfflineRegionId, RuntimeEvents
 from mln.style import (
     CanonicalTileId,
     ImageContent,
@@ -444,6 +444,11 @@ __all__ = [
     "Mat4",
     "NorthOrientation",
     "NumberFeatureId",
+    "OfflineGeometryRegionDefinition",
+    "OfflineRegionDefinition",
+    "OfflineRegionExpiry",
+    "OfflineRegionInfo",
+    "OfflineTilePyramidRegionDefinition",
     "ProjectionDefinition",
     "ProjectionMode",
     "ProjectionType",
@@ -459,6 +464,80 @@ __all__ = [
     "Vec3",
     "Vec4",
 ]
+
+@dataclass(frozen=True, slots=True)
+class OfflineTilePyramidRegionDefinition:
+    """An offline region that covers a rectangle of the map."""
+
+    style_url: str
+    """The style whose resources the region holds. Maps use the region when they load
+    the same style URL.
+    """
+    bounds: LatLngBounds
+    min_zoom: float
+    max_zoom: float
+    """Infinity covers every zoom level that the style's sources have."""
+    pixel_ratio: float
+    """The pixel ratio of the images to download, such as 2 for dense screens."""
+    include_ideographs: bool
+    """Whether the region holds the glyphs of CJK ideographs."""
+
+@dataclass(frozen=True, slots=True)
+class OfflineGeometryRegionDefinition:
+    """An offline region that covers a GeoJSON geometry.
+
+    The fields other than
+    :attr:``geometry` <mln.maps.OfflineGeometryRegionDefinition.geometry>` mean
+    the same as those of :class:`~mln.maps.OfflineTilePyramidRegionDefinition`.
+    """
+
+    style_url: str
+    geometry: Json
+    """A GeoJSON geometry with at least one coordinate."""
+    min_zoom: float
+    max_zoom: float
+    pixel_ratio: float
+    include_ideographs: bool
+
+type OfflineRegionDefinition = (
+    OfflineTilePyramidRegionDefinition
+    | OfflineGeometryRegionDefinition
+)
+"""The area, zoom range, and style that an offline region covers.
+
+- :class:`OfflineTilePyramidRegionDefinition`:
+- :class:`OfflineGeometryRegionDefinition`:
+"""
+
+@dataclass(frozen=True, slots=True)
+class OfflineRegionInfo:
+    """An offline region in the runtime's cache database."""
+
+    id: OfflineRegionId
+    definition: OfflineRegionDefinition
+    metadata: bytes
+    """The bytes stored with the region, such as its name."""
+
+@dataclass(frozen=True, slots=True)
+class OfflineRegionExpiry:
+    """How long the resources that an offline region holds stay usable."""
+
+    stale_after_unix_ms: int | None
+    """When the first of the region's resources goes stale, which may have passed.
+    Maps show a stale resource while they check it with the server, unless it must
+    be checked first, and the region's download refreshes it. Without it, no
+    resource ever goes stale.
+    """
+    usable_offline_until_unix_ms: int | None
+    """When the first of the region's resources that the server requires checking
+    once stale stops being usable without the server, which may have passed.
+    Refresh the region before then to keep all of it usable offline. Without it,
+    every resource stays usable offline.
+    """
+    stale_resource_count: int
+    """The resources that are stale now, tiles included."""
+    unusable_resource_count: int
+    """The stale resources that maps can't use now without the server."""
 
 @dataclass(frozen=True, slots=True)
 class LogicalSize:
@@ -3651,17 +3730,29 @@ events.
 """
 
 import enum
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass
 from types import TracebackType
-from typing import Self, final
+from typing import NewType, Self, final
 
 from mln import Json
-from mln.maps import LogicalExtent, Map, MapMode, TerrainSkirtLength
+from mln.maps import (
+    LogicalExtent,
+    Map,
+    MapMode,
+    OfflineRegionDefinition,
+    OfflineRegionExpiry,
+    OfflineRegionInfo,
+    TerrainSkirtLength,
+)
 from mln.registry import Registry
 
 __all__ = [
     "CacheDatabaseOperation",
     "NetworkStatus",
+    "OfflineRegionDownloadState",
+    "OfflineRegionId",
+    "OfflineRegionStatus",
     "RenderMode",
     "Runtime",
     "RuntimeEventType",
@@ -3675,6 +3766,37 @@ class NetworkStatus(enum.IntEnum):
 
     ONLINE = 1
     OFFLINE = 2
+
+OfflineRegionId = NewType("OfflineRegionId", int)
+"""The ID of an offline region in a runtime's database."""
+
+class OfflineRegionDownloadState(enum.IntEnum):
+    """Whether an offline region is downloading."""
+
+    INACTIVE = 0
+    ACTIVE = 1
+
+@dataclass(frozen=True, slots=True)
+class OfflineRegionStatus:
+    """The download progress of an offline region."""
+
+    download_state: OfflineRegionDownloadState
+    completed_resource_count: int
+    """The resources downloaded so far, tiles included."""
+    completed_resource_size: int
+    """The size of the downloaded resources in bytes, tiles included."""
+    completed_tile_count: int
+    required_tile_count: int
+    completed_tile_size: int
+    """The size of the downloaded tiles in bytes."""
+    required_resource_count: int
+    """The resources that the region needs, tiles included. Until
+    :attr:`~mln.runtime.OfflineRegionStatus.required_resource_count_is_precise` is
+    true, this is only a lower bound.
+    """
+    required_resource_count_is_precise: bool
+    complete: bool
+    """Whether the region has downloaded every resource it needs."""
 
 class RuntimeEventType(enum.IntEnum):
     """The kind of an event.
@@ -3891,6 +4013,170 @@ class Runtime:
 
         The runtime finishes its teardown after its maps are released. A runtime
         that was released or disposed already is left as it is.
+        """
+
+    async def create_offline_region(
+        self,
+        definition: OfflineRegionDefinition,
+        metadata: bytes,
+    ) -> OfflineRegionInfo:
+        """Creates an offline region in the runtime's cache database.
+
+        ``metadata`` holds any bytes to store with the region, such as its name.
+        The region doesn't download until
+        :meth:`~mln.runtime.Runtime.set_offline_region_download_state` makes its
+        download active.
+
+        :raises ~mln.errors.InvalidArgumentError: when the definition has no style
+            URL, bounds whose corners are off the globe or out of order, a
+            geometry that isn't a GeoJSON geometry with a coordinate, a negative
+            or reversed zoom range, or a negative or infinite pixel ratio.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        """
+
+    async def get_offline_region(
+        self,
+        region_id: OfflineRegionId,
+    ) -> OfflineRegionInfo | None:
+        """Reads the offline region ``region_id``, or none when the cache database
+        has no region with that ID.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        """
+
+    async def list_offline_regions(self) -> Sequence[OfflineRegionInfo]:
+        """Lists the offline regions in the runtime's cache database.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        """
+
+    async def merge_offline_regions(
+        self,
+        side_database_path: str,
+    ) -> Sequence[OfflineRegionInfo]:
+        """Copies the offline regions of another cache database into the runtime's
+        cache database.
+
+        A region whose definition and metadata match one that the runtime's
+        database already has isn't copied again. The result lists the runtime's
+        copy of each region in the other database.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``side_database_path``
+            isn't a readable database file.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        """
+
+    async def update_offline_region_metadata(
+        self,
+        region_id: OfflineRegionId,
+        metadata: bytes,
+    ) -> OfflineRegionInfo:
+        """Replaces the metadata of the offline region ``region_id``.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def get_offline_region_status(
+        self,
+        region_id: OfflineRegionId,
+    ) -> OfflineRegionStatus:
+        """Reads the download progress of the offline region ``region_id``.
+
+        While the download is active, the counts cover what it has visited. Once
+        it's inactive, they cover every resource the region holds, including those
+        that only earlier versions of its style listed, so the completed counts
+        can exceed the required counts.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def get_offline_region_expiry(
+        self,
+        region_id: OfflineRegionId,
+    ) -> OfflineRegionExpiry:
+        """Reads how long the resources of the offline region ``region_id`` stay
+        usable.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def set_offline_region_observed(
+        self,
+        region_id: OfflineRegionId,
+        events: RuntimeEvents,
+    ) -> None:
+        """Selects the events that the runtime reports about the download of the
+        offline region ``region_id``.
+
+        ``events`` holds events of
+        :attr:`~mln.runtime.RuntimeEvents.ALL_RUNTIME_EVENTS` and replaces the
+        region's previous selection. No events stops the region's events.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``events`` holds a map's
+            event.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def set_offline_region_download_state(
+        self,
+        region_id: OfflineRegionId,
+        state: OfflineRegionDownloadState,
+    ) -> None:
+        """Starts or pauses the download of the offline region ``region_id``.
+
+        A download fetches the resources that the region lacks, and checks those
+        that are stale with the server, keeping each stored copy until its refresh
+        arrives. Setting the state that the download already has does nothing. A
+        download stops when the runtime closes.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def invalidate_offline_region(self, region_id: OfflineRegionId) -> None:
+        """Makes each resource of the offline region ``region_id`` stale, so maps
+        check it with the server when they next use it.
+
+        The region keeps its resources, and maps show them while they check them,
+        except those that the server requires checking first. Starting the
+        region's download again checks every resource with the server. If the
+        style or a TileJSON document is then missing or invalid, the download
+        reports an offline region response error and goes on from the stored copy.
+        Resources that the current style no longer lists stay in the region until
+        it's deleted.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
+        """
+
+    async def delete_offline_region(self, region_id: OfflineRegionId) -> None:
+        """Deletes the offline region ``region_id`` from the runtime's cache
+        database.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        :raises ~mln.errors.UnsupportedError: without a cache database.
+        :raises ~mln.errors.NotFoundError: when the cache database has no region
+            ``region_id``.
         """
 
     async def create_map(

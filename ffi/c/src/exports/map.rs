@@ -5,10 +5,14 @@
 use mln_ffi_runtime::api::map::{
     Camera, CameraBounds, EdgeInsets, FeatureId, FeatureStateSelector, FreeCamera,
     LatLng, LatLngBounds, LogicalExtent, Map, MapOptions, MapSnapshot, MapTileSettings,
-    MapUpdate, MapView, MapViewport, ProjectionDefinition, ProjectionMode, Quaternion,
+    MapUpdate, MapView, MapViewport, OfflineGeometryRegionDefinition,
+    OfflineRegionDefinition, OfflineRegionExpiry, OfflineRegionInfo,
+    OfflineTilePyramidRegionDefinition, ProjectionDefinition, ProjectionMode, Quaternion,
     Vec3,
 };
-use mln_ffi_runtime::api::runtime::{Runtime, RuntimeEvents};
+use mln_ffi_runtime::api::runtime::{
+    OfflineRegionId, OfflineRegionStatus, Runtime, RuntimeEvents,
+};
 use mln_ffi_runtime::vocab::{Enumeration, Json};
 
 use crate::abi::{self, Fields};
@@ -21,15 +25,24 @@ use crate::generated::types::{
     MLN_FEATURE_STATE_SELECTOR_FEATURE_ID, MLN_MAP_OPTION_EVENT_MASK,
     MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, MLN_MAP_OPTION_SYSTEM_FONTS_ENABLED,
     MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT, MLN_MAP_OPTION_TERRAIN_SKIRT_LENGTH,
-    MLN_MAP_OPTION_TILE_CACHE_ENABLED, mln_buffer_view, mln_camera, mln_camera_bounds,
-    mln_completion, mln_diagnostic, mln_edge_insets, mln_feature_id,
+    MLN_MAP_OPTION_TILE_CACHE_ENABLED, MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
+    MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
+    MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS,
+    MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS, mln_buffer_view, mln_camera,
+    mln_camera_bounds, mln_completion, mln_diagnostic, mln_edge_insets, mln_feature_id,
     mln_feature_state_selector, mln_feature_state_selector_fields, mln_free_camera,
     mln_lat_lng, mln_lat_lng_bounds, mln_logical_extent, mln_map, mln_map_option_fields,
     mln_map_options, mln_map_snapshot, mln_map_tile_settings, mln_map_update,
-    mln_map_view, mln_map_viewport, mln_projection_definition, mln_projection_mode,
-    mln_quaternion, mln_runtime, mln_runtime_event_flags, mln_status, mln_vec3,
+    mln_map_view, mln_map_viewport, mln_offline_geometry_region_definition,
+    mln_offline_region_definition, mln_offline_region_definition_data,
+    mln_offline_region_download_state, mln_offline_region_expiry, mln_offline_region_id,
+    mln_offline_region_info, mln_offline_region_status,
+    mln_offline_tile_pyramid_region_definition, mln_projection_definition,
+    mln_projection_mode, mln_quaternion, mln_runtime, mln_runtime_event_flags,
+    mln_status, mln_vec3,
 };
 use crate::handles;
+use crate::lend::Memory;
 
 /// The bits of `mln_feature_state_selector_fields` that name a field.
 const KNOWN_FEATURE_STATE_SELECTOR_FIELDS: mln_feature_state_selector_fields = MLN_FEATURE_STATE_SELECTOR_FEATURE_ID;
@@ -135,6 +148,37 @@ unsafe fn read_map_options(
     })
 }
 
+/// Reads a caller's `mln_offline_region_definition`: the variant that its kind names.
+///
+/// # Safety
+///
+/// `definition` is null or points to a readable `mln_offline_region_definition` of the size it
+/// declares, whose kind names the member of its data that is initialized, with views and arrays
+/// that are valid for the header's use of them.
+pub(crate) unsafe fn read_offline_region_definition(
+    definition: *const mln_offline_region_definition,
+) -> Result<OfflineRegionDefinition, Error> {
+    // SAFETY: the caller's contract.
+    let definition = unsafe { abi::read_sized(definition) }?;
+    match definition.kind {
+        MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { definition.data.tile_pyramid };
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let data = unsafe { decode_offline_tile_pyramid_region_definition(data) }?;
+            Ok(OfflineRegionDefinition::TilePyramid(data))
+        }
+        MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY => {
+            // SAFETY: `kind` names the member of `data` that the caller initialized.
+            let data = unsafe { definition.data.geometry };
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let data = unsafe { decode_offline_geometry_region_definition(data) }?;
+            Ok(OfflineRegionDefinition::Geometry(data))
+        }
+        kind => Err(abi::unknown(kind, "mln_offline_region_definition.kind")),
+    }
+}
+
 /// Reads a caller's `mln_feature_id`: the variant that its kind names.
 ///
 /// # Safety
@@ -231,6 +275,141 @@ unsafe fn decode_feature_state_selector(
     })
 }
 
+/// Decodes a caller's `mln_offline_tile_pyramid_region_definition`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_offline_tile_pyramid_region_definition(
+    value: mln_offline_tile_pyramid_region_definition,
+) -> Result<OfflineTilePyramidRegionDefinition, Error> {
+    // SAFETY: the caller's view.
+    let style_url = unsafe {
+        buffer::text(
+            value.style_url,
+            "mln_offline_tile_pyramid_region_definition.style_url",
+        )
+    }?
+        .to_owned();
+    Ok(OfflineTilePyramidRegionDefinition {
+        style_url,
+        bounds: decode_lat_lng_bounds(value.bounds),
+        min_zoom: value.min_zoom,
+        max_zoom: value.max_zoom,
+        pixel_ratio: value.pixel_ratio,
+        include_ideographs: value.include_ideographs,
+    })
+}
+
+/// Decodes a caller's `mln_offline_geometry_region_definition`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_offline_geometry_region_definition(
+    value: mln_offline_geometry_region_definition,
+) -> Result<OfflineGeometryRegionDefinition, Error> {
+    // SAFETY: the caller's view.
+    let style_url = unsafe {
+        buffer::text(value.style_url, "mln_offline_geometry_region_definition.style_url")
+    }?
+        .to_owned();
+    // SAFETY: the caller's view.
+    let geometry = Json(
+        unsafe {
+            buffer::text(
+                value.geometry,
+                "mln_offline_geometry_region_definition.geometry",
+            )
+        }?
+            .to_owned(),
+    );
+    Ok(OfflineGeometryRegionDefinition {
+        style_url,
+        geometry,
+        min_zoom: value.min_zoom,
+        max_zoom: value.max_zoom,
+        pixel_ratio: value.pixel_ratio,
+        include_ideographs: value.include_ideographs,
+    })
+}
+
+/// Decodes a caller's `mln_lat_lng_bounds`.
+fn decode_lat_lng_bounds(value: mln_lat_lng_bounds) -> LatLngBounds {
+    LatLngBounds {
+        southwest: decode_lat_lng(value.southwest),
+        northeast: decode_lat_lng(value.northeast),
+    }
+}
+
+/// Decodes a caller's `mln_lat_lng`.
+fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
+    LatLng {
+        latitude: value.latitude,
+        longitude: value.longitude,
+    }
+}
+
+/// Encodes a `mln_offline_region_info` for the caller, copying what it points to into `memory`.
+fn encode_offline_region_info(
+    value: OfflineRegionInfo,
+    memory: &mut Memory,
+) -> mln_offline_region_info {
+    let OfflineRegionInfo { id, definition, metadata } = value;
+    let (metadata, metadata_size) = memory.items(metadata);
+    mln_offline_region_info {
+        id: id.0,
+        definition: {
+            let mut encoded = encode_offline_region_definition(definition, memory);
+            encoded.size = size_of::<mln_offline_region_definition>() as u32;
+            encoded
+        },
+        metadata,
+        metadata_size,
+    }
+}
+
+/// Encodes a `mln_offline_region_status` for the caller.
+fn encode_offline_region_status(
+    value: OfflineRegionStatus,
+) -> mln_offline_region_status {
+    mln_offline_region_status {
+        download_state: value.download_state.value(),
+        completed_resource_count: value.completed_resource_count,
+        completed_resource_size: value.completed_resource_size,
+        completed_tile_count: value.completed_tile_count,
+        required_tile_count: value.required_tile_count,
+        completed_tile_size: value.completed_tile_size,
+        required_resource_count: value.required_resource_count,
+        required_resource_count_is_precise: value.required_resource_count_is_precise,
+        complete: value.complete,
+    }
+}
+
+/// Encodes a `mln_offline_region_expiry` for the caller.
+fn encode_offline_region_expiry(
+    value: OfflineRegionExpiry,
+) -> mln_offline_region_expiry {
+    mln_offline_region_expiry {
+        fields: if value.stale_after_unix_ms.is_some() {
+            MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS
+        } else {
+            0
+        }
+            | if value.usable_offline_until_unix_ms.is_some() {
+                MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS
+            } else {
+                0
+            },
+        stale_after_unix_ms: value.stale_after_unix_ms.unwrap_or_default(),
+        usable_offline_until_unix_ms: value
+            .usable_offline_until_unix_ms
+            .unwrap_or_default(),
+        stale_resource_count: value.stale_resource_count,
+        unusable_resource_count: value.unusable_resource_count,
+    }
+}
+
 /// Encodes a `mln_map_snapshot` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
 fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
@@ -259,6 +438,37 @@ fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update {
         generation: value.generation,
         render_update_generation: value.render_update_generation,
+    }
+}
+
+/// Encodes a `mln_offline_region_definition` for the caller, copying what it points to into
+/// `memory`. Its `size` stays the caller's, as `abi::write_sized` writes it.
+fn encode_offline_region_definition(
+    value: OfflineRegionDefinition,
+    memory: &mut Memory,
+) -> mln_offline_region_definition {
+    match value {
+        OfflineRegionDefinition::TilePyramid(payload) => {
+            mln_offline_region_definition {
+                size: 0,
+                kind: MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
+                data: mln_offline_region_definition_data {
+                    tile_pyramid: encode_offline_tile_pyramid_region_definition(
+                        payload,
+                        memory,
+                    ),
+                },
+            }
+        }
+        OfflineRegionDefinition::Geometry(payload) => {
+            mln_offline_region_definition {
+                size: 0,
+                kind: MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
+                data: mln_offline_region_definition_data {
+                    geometry: encode_offline_geometry_region_definition(payload, memory),
+                },
+            }
+        }
     }
 }
 
@@ -304,6 +514,54 @@ fn encode_map_view(value: MapView) -> mln_map_view {
         projection_mode: encode_projection_mode(value.projection_mode),
         viewport: encode_map_viewport(value.viewport),
         projection: encode_projection_definition(value.projection),
+    }
+}
+
+/// Encodes a `mln_offline_tile_pyramid_region_definition` for the caller, copying what it points to
+/// into `memory`.
+fn encode_offline_tile_pyramid_region_definition(
+    value: OfflineTilePyramidRegionDefinition,
+    memory: &mut Memory,
+) -> mln_offline_tile_pyramid_region_definition {
+    let OfflineTilePyramidRegionDefinition {
+        style_url,
+        bounds,
+        min_zoom,
+        max_zoom,
+        pixel_ratio,
+        include_ideographs,
+    } = value;
+    mln_offline_tile_pyramid_region_definition {
+        style_url: memory.text(&style_url),
+        bounds: encode_lat_lng_bounds(bounds),
+        min_zoom,
+        max_zoom,
+        pixel_ratio,
+        include_ideographs,
+    }
+}
+
+/// Encodes a `mln_offline_geometry_region_definition` for the caller, copying what it points to
+/// into `memory`.
+fn encode_offline_geometry_region_definition(
+    value: OfflineGeometryRegionDefinition,
+    memory: &mut Memory,
+) -> mln_offline_geometry_region_definition {
+    let OfflineGeometryRegionDefinition {
+        style_url,
+        geometry,
+        min_zoom,
+        max_zoom,
+        pixel_ratio,
+        include_ideographs,
+    } = value;
+    mln_offline_geometry_region_definition {
+        style_url: memory.text(&style_url),
+        geometry: memory.text(&geometry.0),
+        min_zoom,
+        max_zoom,
+        pixel_ratio,
+        include_ideographs,
     }
 }
 
@@ -404,6 +662,383 @@ fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
         bottom: value.bottom,
         right: value.right,
     }
+}
+
+/// Creates an offline region in the runtime's cache database.
+///
+/// `metadata` holds any bytes to store with the region, such as its name. The region doesn't
+/// download until `mln_runtime_set_offline_region_download_state()` makes its download active.
+///
+/// # Safety
+///
+/// `definition`, `metadata`, `completion` and `out_diagnostic` are null or valid for the header's
+/// use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_create_offline_region(
+    runtime: mln_runtime,
+    definition: *const mln_offline_region_definition,
+    metadata: *const u8,
+    metadata_size: usize,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let definition = unsafe { read_offline_region_definition(definition) }?;
+        // SAFETY: the caller's array.
+        let metadata = unsafe {
+            buffer::items(metadata, metadata_size, ("metadata", "metadata_size"))
+        }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.create_offline_region(definition, metadata)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(value, encode_offline_region_info))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the offline region `region_id`, or none when the cache database has no region with that
+/// ID.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.get_offline_region(region_id)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::optional(value, encode_offline_region_info))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Lists the offline regions in the runtime's cache database.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_list_offline_regions(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.list_offline_regions()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::list(value, encode_offline_region_info))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Copies the offline regions of another cache database into the runtime's cache database.
+///
+/// A region whose definition and metadata match one that the runtime's database already has isn't
+/// copied again. The result lists the runtime's copy of each region in the other database.
+///
+/// # Safety
+///
+/// `side_database_path`, `completion` and `out_diagnostic` are null or valid for the header's use
+/// of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_merge_offline_regions(
+    runtime: mln_runtime,
+    side_database_path: mln_buffer_view,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's view.
+        let side_database_path = unsafe {
+            buffer::text(side_database_path, "side_database_path")
+        }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.merge_offline_regions(side_database_path)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::list(value, encode_offline_region_info))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Replaces the metadata of the offline region `region_id`.
+///
+/// # Safety
+///
+/// `metadata`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_update_offline_region_metadata(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    metadata: *const u8,
+    metadata_size: usize,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's array.
+        let metadata = unsafe {
+            buffer::items(metadata, metadata_size, ("metadata", "metadata_size"))
+        }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.update_offline_region_metadata(region_id, metadata)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(value, encode_offline_region_info))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads the download progress of the offline region `region_id`.
+///
+/// While the download is active, the counts cover what it has visited. Once it's inactive, they
+/// cover every resource the region holds, including those that only earlier versions of its style
+/// listed, so the completed counts can exceed the required counts.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region_status(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.get_offline_region_status(region_id)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_offline_region_status(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Reads how long the resources of the offline region `region_id` stay usable.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_get_offline_region_expiry(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.get_offline_region_expiry(region_id)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| encode_offline_region_expiry(value),
+                    ))
+            },
+        );
+        Ok(())
+    })
+}
+
+/// Selects the events that the runtime reports about the download of the offline region
+/// `region_id`.
+///
+/// `events` holds events of `MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS` and replaces the region's
+/// previous selection. No events stops the region's events.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_observed(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    events: mln_runtime_event_flags,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        let events = RuntimeEvents::from_bits(events, "events")?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.set_offline_region_observed(region_id, events)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Starts or pauses the download of the offline region `region_id`.
+///
+/// A download fetches the resources that the region lacks, and checks those that are stale with the
+/// server, keeping each stored copy until its refresh arrives. Setting the state that the download
+/// already has does nothing. A download stops when the runtime closes.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_offline_region_download_state(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    state: mln_offline_region_download_state,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        let state = abi::enumeration(state, "state")?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.set_offline_region_download_state(region_id, state)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Makes each resource of the offline region `region_id` stale, so maps check it with the server
+/// when they next use it.
+///
+/// The region keeps its resources, and maps show them while they check them, except those that the
+/// server requires checking first. Starting the region's download again checks every resource with
+/// the server. If the style or a TileJSON document is then missing or invalid, the download reports
+/// an offline region response error and goes on from the stored copy. Resources that the current
+/// style no longer lists stay in the region until it's deleted.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_invalidate_offline_region(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.invalidate_offline_region(region_id)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Deletes the offline region `region_id` from the runtime's cache database.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_delete_offline_region(
+    runtime: mln_runtime,
+    region_id: mln_offline_region_id,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        let region_id = OfflineRegionId(region_id);
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = runtime.delete_offline_region(region_id)?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
 }
 
 /// Creates a map on the runtime.

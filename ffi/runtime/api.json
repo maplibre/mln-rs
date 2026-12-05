@@ -1232,6 +1232,259 @@
       "revoke": "logging::clear_callback"
     },
     {
+      "id": "offline_tile_pyramid_region_definition",
+      "module": "map",
+      "rust": "map::OfflineTilePyramidRegionDefinition",
+      "c": {
+        "name": "mln_offline_tile_pyramid_region_definition",
+        "receiver": "definition"
+      },
+      "doc": {
+        "summary": "An offline region that covers a rectangle of the map."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "style_url",
+          "type": "string",
+          "doc": {
+            "summary": "The style whose resources the region holds. Maps use the region when they load the same style URL."
+          }
+        },
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "lat_lng_bounds"
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "Infinity covers every zoom level that the style's sources have."
+          }
+        },
+        {
+          "name": "pixel_ratio",
+          "type": {
+            "prim": "f32"
+          },
+          "doc": {
+            "summary": "The pixel ratio of the images to download, such as 2 for dense screens."
+          }
+        },
+        {
+          "name": "include_ideographs",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the region holds the glyphs of CJK ideographs."
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_geometry_region_definition",
+      "module": "map",
+      "rust": "map::OfflineGeometryRegionDefinition",
+      "c": {
+        "name": "mln_offline_geometry_region_definition",
+        "receiver": "definition"
+      },
+      "doc": {
+        "summary": "An offline region that covers a GeoJSON geometry.",
+        "body": "The fields other than [[offline_geometry_region_definition.geometry|`geometry`]] mean the same as those\nof [[offline_tile_pyramid_region_definition]]."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "style_url",
+          "type": "string"
+        },
+        {
+          "name": "geometry",
+          "type": "json",
+          "doc": {
+            "summary": "A GeoJSON geometry with at least one coordinate."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "pixel_ratio",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "include_ideographs",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_region_definition",
+      "module": "map",
+      "rust": "map::OfflineRegionDefinition",
+      "c": {
+        "name": "mln_offline_region_definition",
+        "receiver": "definition",
+        "kind": "mln_offline_region_definition_kind",
+        "data": "mln_offline_region_definition_data"
+      },
+      "doc": {
+        "summary": "The area, zoom range, and style that an offline region covers."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "tile_pyramid",
+          "value": 1,
+          "c": "MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID",
+          "payload": {
+            "ref": "offline_tile_pyramid_region_definition"
+          }
+        },
+        {
+          "name": "geometry",
+          "value": 2,
+          "c": "MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY",
+          "payload": {
+            "ref": "offline_geometry_region_definition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_region_info",
+      "module": "map",
+      "rust": "map::OfflineRegionInfo",
+      "c": {
+        "name": "mln_offline_region_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "An offline region in the runtime's cache database."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "definition",
+          "type": {
+            "ref": "offline_region_definition"
+          }
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "c": {
+            "count": "metadata_size"
+          },
+          "doc": {
+            "summary": "The bytes stored with the region, such as its name."
+          }
+        }
+      ]
+    },
+    {
+      "id": "offline_region_expiry",
+      "module": "map",
+      "rust": "map::OfflineRegionExpiry",
+      "c": {
+        "name": "mln_offline_region_expiry",
+        "receiver": "expiry",
+        "field": "mln_offline_region_expiry_field",
+        "fields": "mln_offline_region_expiry_fields"
+      },
+      "doc": {
+        "summary": "How long the resources that an offline region holds stay usable."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "stale_after_unix_ms",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS"
+          },
+          "doc": {
+            "summary": "When the first of the region's resources goes stale, which may have passed. Maps show a stale resource while they check it with the server, unless it must be checked first, and the region's download refreshes it. Without it, no resource ever goes stale."
+          }
+        },
+        {
+          "name": "usable_offline_until_unix_ms",
+          "type": {
+            "optional": {
+              "prim": "i64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS"
+          },
+          "doc": {
+            "summary": "When the first of the region's resources that the server requires checking once stale stops being usable without the server, which may have passed. Refresh the region before then to keep all of it usable offline. Without it, every resource stays usable offline."
+          }
+        },
+        {
+          "name": "stale_resource_count",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The resources that are stale now, tiles included."
+          }
+        },
+        {
+          "name": "unusable_resource_count",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The stale resources that maps can't use now without the server."
+          }
+        }
+      ]
+    },
+    {
       "id": "logical_size",
       "module": "map",
       "rust": "map::LogicalSize",
@@ -5023,6 +5276,132 @@
       ]
     },
     {
+      "id": "offline_region_id",
+      "module": "runtime",
+      "rust": "runtime::OfflineRegionId",
+      "c": {
+        "name": "mln_offline_region_id"
+      },
+      "doc": {
+        "summary": "The ID of an offline region in a runtime's database."
+      },
+      "kind": "newtype",
+      "inner": {
+        "prim": "i64"
+      }
+    },
+    {
+      "id": "offline_region_download_state",
+      "module": "runtime",
+      "rust": "runtime::OfflineRegionDownloadState",
+      "remote": "mln_engine::storage::offline::OfflineRegionDownloadState",
+      "c": {
+        "name": "mln_offline_region_download_state"
+      },
+      "doc": {
+        "summary": "Whether an offline region is downloading."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "inactive",
+          "value": 0,
+          "c": "MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE"
+        },
+        {
+          "name": "active",
+          "value": 1,
+          "c": "MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE"
+        }
+      ]
+    },
+    {
+      "id": "offline_region_status",
+      "module": "runtime",
+      "rust": "runtime::OfflineRegionStatus",
+      "c": {
+        "name": "mln_offline_region_status",
+        "receiver": "status"
+      },
+      "doc": {
+        "summary": "The download progress of an offline region."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "download_state",
+          "type": {
+            "ref": "offline_region_download_state"
+          }
+        },
+        {
+          "name": "completed_resource_count",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The resources downloaded so far, tiles included."
+          }
+        },
+        {
+          "name": "completed_resource_size",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The size of the downloaded resources in bytes, tiles included."
+          }
+        },
+        {
+          "name": "completed_tile_count",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "required_tile_count",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "completed_tile_size",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The size of the downloaded tiles in bytes."
+          }
+        },
+        {
+          "name": "required_resource_count",
+          "type": {
+            "prim": "u64"
+          },
+          "doc": {
+            "summary": "The resources that the region needs, tiles included. Until [[offline_region_status.required_resource_count_is_precise]] is true, this is only a lower bound."
+          }
+        },
+        {
+          "name": "required_resource_count_is_precise",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "complete",
+          "type": {
+            "prim": "bool"
+          },
+          "doc": {
+            "summary": "Whether the region has downloaded every resource it needs."
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime_event_type",
       "module": "runtime",
       "rust": "runtime::RuntimeEventType",
@@ -7900,6 +8279,487 @@
       "doc": {
         "summary": "Selects the severities that the library logs on a background thread.",
         "body": "The library logs other severities on the thread that logged them. `mask`\napplies to every runtime in the process."
+      }
+    },
+    {
+      "id": "runtime.create_offline_region",
+      "name": "create_offline_region",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_offline_region",
+      "c": "mln_runtime_create_offline_region",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "definition",
+          "type": {
+            "ref": "offline_region_definition"
+          }
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "pass": "lent",
+          "c_count": "metadata_size"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "offline_region_info"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the definition has no style URL, bounds whose corners are off the globe or out of order, a geometry that isn't a GeoJSON geometry with a coordinate, a negative or reversed zoom range, or a negative or infinite pixel ratio."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "doc": {
+        "summary": "Creates an offline region in the runtime's cache database.",
+        "body": "`metadata` holds any bytes to store with the region, such as its name.\nThe region doesn't download until\n[[runtime.set_offline_region_download_state]] makes its download\nactive."
+      }
+    },
+    {
+      "id": "runtime.get_offline_region",
+      "name": "get_offline_region",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_offline_region",
+      "c": "mln_runtime_get_offline_region",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "offline_region_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the offline region `region_id`, or none when the cache database has no region with that ID."
+      }
+    },
+    {
+      "id": "runtime.list_offline_regions",
+      "name": "list_offline_regions",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::list_offline_regions",
+      "c": "mln_runtime_list_offline_regions",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "offline_region_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "doc": {
+        "summary": "Lists the offline regions in the runtime's cache database."
+      }
+    },
+    {
+      "id": "runtime.merge_offline_regions",
+      "name": "merge_offline_regions",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::merge_offline_regions",
+      "c": "mln_runtime_merge_offline_regions",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "side_database_path",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "offline_region_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `side_database_path` isn't a readable database file."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "doc": {
+        "summary": "Copies the offline regions of another cache database into the runtime's cache database.",
+        "body": "A region whose definition and metadata match one that the runtime's\ndatabase already has isn't copied again. The result lists the\nruntime's copy of each region in the other database."
+      }
+    },
+    {
+      "id": "runtime.update_offline_region_metadata",
+      "name": "update_offline_region_metadata",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::update_offline_region_metadata",
+      "c": "mln_runtime_update_offline_region_metadata",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "metadata",
+          "type": "bytes",
+          "pass": "lent",
+          "c_count": "metadata_size"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "offline_region_info"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Replaces the metadata of the offline region `region_id`."
+      }
+    },
+    {
+      "id": "runtime.get_offline_region_status",
+      "name": "get_offline_region_status",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_offline_region_status",
+      "c": "mln_runtime_get_offline_region_status",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "offline_region_status"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the download progress of the offline region `region_id`.",
+        "body": "While the download is active, the counts cover what it has visited.\nOnce it's inactive, they cover every resource the region holds,\nincluding those that only earlier versions of its style listed, so the\ncompleted counts can exceed the required counts."
+      }
+    },
+    {
+      "id": "runtime.get_offline_region_expiry",
+      "name": "get_offline_region_expiry",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::get_offline_region_expiry",
+      "c": "mln_runtime_get_offline_region_expiry",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "offline_region_expiry"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Reads how long the resources of the offline region `region_id` stay usable."
+      }
+    },
+    {
+      "id": "runtime.set_offline_region_observed",
+      "name": "set_offline_region_observed",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_offline_region_observed",
+      "c": "mln_runtime_set_offline_region_observed",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "events",
+          "type": {
+            "ref": "runtime_events"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `events` holds a map's event."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Selects the events that the runtime reports about the download of the offline region `region_id`.",
+        "body": "`events` holds events of [[runtime_events.all_runtime_events]] and\nreplaces the region's previous selection. No events stops the\nregion's events."
+      }
+    },
+    {
+      "id": "runtime.set_offline_region_download_state",
+      "name": "set_offline_region_download_state",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::set_offline_region_download_state",
+      "c": "mln_runtime_set_offline_region_download_state",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        },
+        {
+          "name": "state",
+          "type": {
+            "ref": "offline_region_download_state"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Starts or pauses the download of the offline region `region_id`.",
+        "body": "A download fetches the resources that the region lacks, and checks\nthose that are stale with the server, keeping each stored copy until\nits refresh arrives. Setting the state that the download already has\ndoes nothing. A download stops when the runtime closes."
+      }
+    },
+    {
+      "id": "runtime.invalidate_offline_region",
+      "name": "invalidate_offline_region",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::invalidate_offline_region",
+      "c": "mln_runtime_invalidate_offline_region",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Makes each resource of the offline region `region_id` stale, so maps check it with the server when they next use it.",
+        "body": "The region keeps its resources, and maps show them while they check\nthem, except those that the server requires checking first. Starting\nthe region's download again checks every resource with the server. If\nthe style or a TileJSON document is then missing or invalid, the\ndownload reports an offline region response error and goes on from the\nstored copy. Resources that the current style no longer lists stay in\nthe region until it's deleted."
+      }
+    },
+    {
+      "id": "runtime.delete_offline_region",
+      "name": "delete_offline_region",
+      "module": "map",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::delete_offline_region",
+      "c": "mln_runtime_delete_offline_region",
+      "role": "method",
+      "execution": "operation",
+      "params": [
+        {
+          "name": "region_id",
+          "type": {
+            "ref": "offline_region_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": null
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the runtime was released."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "without a cache database."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the cache database has no region `region_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Deletes the offline region `region_id` from the runtime's cache database."
       }
     },
     {
