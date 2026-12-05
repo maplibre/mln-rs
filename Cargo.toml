@@ -21,6 +21,7 @@ members = [
   "tools/binary-size",
   "tools/binding-gen",
   "tools/binding-gen/fixture",
+  "tools/binding-gen/fixture-gobject",
   "tools/binding-gen/fixture-kotlin-android",
   "tools/binding-gen/fixture-python",
   "tools/binding-gen/fixture-typescript",
