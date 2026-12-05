@@ -6,9 +6,9 @@
 #
 # <work>/ets holds the ES modules (the suite's runner and ability, and
 # hypium's), and <work>/libs/<abi> the native libraries. es2abc compiles the
-# modules into one modules.abc, restool the resources, app_packing_tool packs
-# them into a HAP, and hap-sign-tool signs it with the SDK's signing keys for
-# the bundle <bundle>. The HAP is <work>/entry_test.hap.
+# modules into one modules.abc, restool the resources, and
+# tools/ohos-pack-hap.sh packs them into a HAP and signs it for the bundle
+# <bundle>. The HAP is <work>/entry_test.hap.
 set -euo pipefail
 
 usage="usage: build-hap.sh <work> <bundle>"
@@ -23,13 +23,6 @@ Darwin) ark=build-mac ;;
 esac
 es2abc="$sdk/ets/build-tools/ets-loader/bin/ark/$ark/bin/es2abc"
 tools="$sdk/toolchains"
-signing="$tools/lib"
-
-# The SDK's Java tools, without the warnings that new JDKs print about the
-# libraries that they bundle.
-java_tool() {
-    java "$@" 2> >(grep -v '^WARNING: ' >&2 || true)
-}
 
 # A module names a system module as @ohos.x and a packed library by its
 # file's name; their records are @ohos:x and @app:<bundle>/<module>/<name>,
@@ -50,9 +43,9 @@ done < <(find "$work/ets" -type f -name '*.js' -print0)
 
 # The module: its manifest, which names the ability that the runner starts
 # beside, and the resources that the manifest names.
-rm -rf "$work/module" "$work/compiled" "$work/pack"
+rm -rf "$work/module" "$work/compiled"
 mkdir -p "$work/module/resources/base/element" "$work/module/resources/base/media" \
-    "$work/compiled" "$work/pack"
+    "$work/compiled"
 cat >"$work/module/module.json" <<JSON
 {
   "app": {
@@ -111,61 +104,4 @@ with open(sys.argv[1], "wb") as out:
 PYTHON
 "$tools/restool" -i "$work/module" -o "$work/compiled" -p "$bundle" \
     -r "$work/compiled/ResourceTable.h" -f >/dev/null
-# The packing tool empties the directory that it runs in.
-(
-    cd "$work/pack"
-    java_tool -jar "$signing/app_packing_tool.jar" --mode hap --force true \
-        --json-path "$work/compiled/module.json" \
-        --ets-path "$work/modules.abc" \
-        --lib-path "$work/libs" \
-        --resources-path "$work/compiled/resources" \
-        --index-path "$work/compiled/resources.index" \
-        --out-path "$work/unsigned.hap" >/dev/null
-)
-
-# The SDK has signing keys and an unsigned profile template, but no
-# application certificate: its application CA issues one for the release
-# key, the template becomes the bundle's profile, and the profile key signs
-# it.
-password=123456
-keystore="$signing/OpenHarmony.p12"
-for alias in root:"openharmony application root ca" sub:"openharmony application ca"; do
-    keytool -exportcert -rfc -alias "${alias#*:}" -keystore "$keystore" \
-        -storetype PKCS12 -storepass "$password" >"$work/${alias%%:*}-ca.cer"
-done
-sign=(java_tool -jar "$signing/hap-sign-tool.jar")
-"${sign[@]}" generate-app-cert -keyAlias "openharmony application release" \
-    -issuer "C=CN, O=OpenHarmony, OU=OpenHarmony Team, CN=OpenHarmony Application CA" \
-    -issuerKeyAlias "openharmony application ca" \
-    -subject "C=CN, O=OpenHarmony, OU=MapLibre, CN=mln-rs tests" \
-    -signAlg SHA256withECDSA -keystoreFile "$keystore" -keystorePwd "$password" \
-    -keyPwd "$password" -issuerKeyPwd "$password" -outForm certChain \
-    -rootCaCertFile "$work/root-ca.cer" -subCaCertFile "$work/sub-ca.cer" \
-    -outFile "$work/app.cer" >/dev/null
-python3 - "$signing/UnsgnedReleasedProfileTemplate.json" "$work/profile.json" \
-    "$bundle" "$work/app.cer" <<'PYTHON'
-import json, sys
-
-template, target, bundle, chain = sys.argv[1:]
-with open(template) as source:
-    profile = json.load(source)
-with open(chain) as source:
-    certificates = source.read()
-marker = "-----BEGIN CERTIFICATE-----"
-profile["bundle-info"]["bundle-name"] = bundle
-profile["bundle-info"]["distribution-certificate"] = certificates[: certificates.index(marker, len(marker))]
-# The template's validity ended in 2023.
-profile["validity"] = {"not-before": 1600000000, "not-after": 2500000000}
-with open(target, "w") as out:
-    json.dump(profile, out)
-PYTHON
-"${sign[@]}" sign-profile -keyAlias "openharmony application profile release" \
-    -signAlg SHA256withECDSA -mode localSign \
-    -profileCertFile "$signing/OpenHarmonyProfileRelease.pem" \
-    -inFile "$work/profile.json" -outFile "$work/profile.p7b" \
-    -keystoreFile "$keystore" -keystorePwd "$password" -keyPwd "$password" >/dev/null
-"${sign[@]}" sign-app -keyAlias "openharmony application release" \
-    -signAlg SHA256withECDSA -mode localSign -appCertFile "$work/app.cer" \
-    -profileFile "$work/profile.p7b" -inFile "$work/unsigned.hap" \
-    -outFile "$work/$module.hap" \
-    -keystoreFile "$keystore" -keystorePwd "$password" -keyPwd "$password" >/dev/null
+"$(dirname "$0")/../../../../tools/ohos-pack-hap.sh" "$work" "$bundle" "$work/$module.hap"

@@ -436,6 +436,7 @@ ci:
               - examples/arkui/**
               - examples/styles.json
               - .config/mise/tasks/arkui/**
+              - tools/ohos-pack-hap.sh
           then: apply
     typescript-web:
       covers: >-

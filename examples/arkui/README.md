@@ -45,6 +45,6 @@ ArkTS suite does: CMake builds the native module with the SDK's toolchain file,
 ets-loader compiles the pages with its webpack configuration (with the ArkTS
 linter's findings as errors: `webpack.config.cjs` gives it the app's API level),
 es2abc merges them with the HAR's module, restool compiles the resources, and
-the SDK's packing and signing tools make the HAP. That pipeline of ets-loader
-rejects components that a `ForEach` builds, so the page offers the styles in a
-`Select` menu rather than a list.
+`tools/ohos-pack-hap.sh` packs and signs the HAP with the SDK's tools. That
+pipeline of ets-loader rejects components that a `ForEach` builds, so the page
+offers the styles in a `Select` menu rather than a list.
