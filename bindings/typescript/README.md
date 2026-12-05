@@ -1,9 +1,9 @@
 # mln-rs for TypeScript
 
 The `@maplibre/native` package: mln-rs's binding surface (ffi/runtime/src/api)
-for TypeScript on Node 24 and later, Bun, Deno and browsers, over a native
-module, `mln_js`, that calls the FFI runtime directly: a Node-API module, or in
-a browser, a WebAssembly module.
+for TypeScript on Node 24 and later, Bun, Deno, browsers, React Native and
+OpenHarmony's ArkTS, over a native module, `mln_js`, that calls the FFI runtime
+directly: a Node-API module, or in a browser, a WebAssembly module.
 
 ```ts
 import { log, Runtime, StyleExpression } from "@maplibre/native";
@@ -42,6 +42,10 @@ re-exports:
   `build/mln_js.node`, or the path that `MLN_JS_ADDON` names.
 - `src/browser.ts`, a browser's (package.json's `browser` condition), and
   `src/web`, its loader and the script of its tile workers' Web Workers.
+- `src/hermes.ts`, React Native's (the `react-native` condition), binds the
+  native module that the `react-native` package's TurboModule installs.
+- `src/arkts.ts`, ArkTS's, which the `ohpm` package builds, imports the native
+  module as `libmln_js.so`.
 
 ## Hosts
 
@@ -56,6 +60,23 @@ node app.ts
 bun app.ts
 deno run --allow-ffi --allow-read --allow-env=MLN_JS_ADDON app.ts
 ```
+
+## React Native and ArkTS
+
+React Native's Hermes has no Node-API, so the `react-native` package
+(react-native/README.md) links `mln_js` into a TurboModule over Node-API on JSI,
+a C++ shim of the Node-API functions that the module calls
+(src/runtime/README.md lists them). The shim's thread-safe functions post to
+React Native's `CallInvoker`, which runs each call on the JavaScript thread.
+
+OpenHarmony and HarmonyOS have Node-API, and load `libmln_js.so` from a HAR:
+`mise -E target-ohos run typescript:ohpm` builds it into
+`build/ohpm/maplibre-native-<version>.har`, for the arm64-v8a and x86_64 ABIs,
+with the package's TypeScript bundled into JavaScript by Vite (ohpm/README.md).
+
+Neither engine has `Symbol.asyncDispose` or `using` declarations: their entries
+define the symbol, so `release()` and `dispose()` work as elsewhere, while an
+app's own `await using` needs its compiler to lower it.
 
 ## Browsers
 
@@ -157,6 +178,11 @@ mise run typescript:build      # the native module and modules, into the package
 mise run typescript:test       # tsc and oxlint, then the suite on Node, Bun and Deno
 mise run typescript:web-build  # the browser package, into build/web
 mise run typescript:web-test   # the suite in headless Chromium, with WebGPU and WebGL2
+mise run typescript:hermes-test  # the suite on Hermes, in a desktop host
+mise -E target-ohos run typescript:ohpm        # the ArkTS HAR, into build/ohpm
+mise -E target-ohos run typescript:arkts-test  # the suite on the OpenHarmony emulator
+mise -E target-android run typescript:react-native-build android  # the TurboModule's libraries
+mise -E target-apple run typescript:react-native-build ios
 ```
 
 The tests run with their own harness and assertions (`test/harness.ts`,
@@ -166,8 +192,13 @@ which run scripts, threads and servers of their own; `test/run.ts` says how to
 run them on one, with a pattern that selects the tests whose names it matches.
 `test/web/run.ts` runs them in a Web Worker of headless Chromium, the one that
 examples/web's playwright-core pins, after a Web Worker that the page terminates
-with the library live. A host's runner installs what the suite needs of it
-(`test/host.ts`), and a test that needs what it lacks, such as files in a
-browser, skips there. They render offscreen, on Metal on macOS and on Vulkan
-elsewhere, such as Mesa's lavapipe on a machine without a GPU, or in a browser
-into canvases and WebGL2 textures, and skip what the machine can't do.
+with the library live. `test/hermes` runs them on Hermes in a desktop host
+(`host.cpp`, which CMake builds over Hermes, built from a pinned release by
+tools/hermes-build.sh), as React Native runs the package: compiled to Hermes
+bytecode by `hermesc`, over the Node-API shim. `test/arkts` runs them in a
+hypium test HAP on the OpenHarmony emulator, which the SDK's own tools pack and
+sign without DevEco Studio's hvigor. A host's runner installs what the suite
+needs of it (`test/host.ts`), and a test that needs what it lacks, such as files
+in a browser, skips there. They render offscreen, on Metal on macOS and on
+Vulkan elsewhere, such as Mesa's lavapipe on a machine without a GPU, or in a
+browser into canvases and WebGL2 textures, and skip what the machine can't do.
