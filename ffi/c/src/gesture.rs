@@ -21,7 +21,7 @@ use crate::abi::{self, Fields};
 use crate::error::Error;
 use crate::generated::abi::{
     KNOWN_GESTURE_AXIS_OPTION_FIELDS, KNOWN_GESTURE_BOX_ZOOM_OPTION_FIELDS, KNOWN_GESTURE_DELTA_OPTION_FIELDS,
-    KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS, KNOWN_GESTURE_MODES,
+    KNOWN_GESTURE_DRAG_OPTION_FIELDS, KNOWN_GESTURE_METRIC_FIELDS, KNOWN_GESTURE_MODE_FLAGS,
     KNOWN_GESTURE_PAN_OPTION_FIELDS, KNOWN_GESTURE_PINCH_OPTION_FIELDS, KNOWN_GESTURE_POINTER_FLAGS,
     KNOWN_GESTURE_TAP_DRAG_OPTION_FIELDS, KNOWN_GESTURE_TAP_ZOOM_OPTION_FIELDS, KNOWN_MOMENTUM_DECAY_FIELDS,
     KNOWN_MOMENTUM_SNAP_FIELDS,
@@ -31,39 +31,41 @@ use crate::generated::types::{
     MLN_GESTURE_AXIS_OPTION_ENABLED, MLN_GESTURE_AXIS_OPTION_GLIDES, MLN_GESTURE_AXIS_OPTION_MOMENTUM,
     MLN_GESTURE_AXIS_OPTION_NOTCHES, MLN_GESTURE_AXIS_OPTION_SNAP, MLN_GESTURE_AXIS_OPTION_SNAPS,
     MLN_GESTURE_AXIS_PITCH, MLN_GESTURE_AXIS_ZOOM, MLN_GESTURE_BOX_ZOOM_OPTION_DURATION_MS,
-    MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, MLN_GESTURE_DELTA_OPTION_IDLE_MS, MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
-    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_BOX_ZOOM, MLN_GESTURE_DRAG_DEFER,
-    MLN_GESTURE_DRAG_NONE, MLN_GESTURE_DRAG_OPTION_PAN, MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR,
-    MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX, MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, MLN_GESTURE_DRAG_PAN,
-    MLN_GESTURE_DRAG_ROTATE, MLN_GESTURE_EVENT_DOUBLE_TAP, MLN_GESTURE_EVENT_DRAG_PENDING,
-    MLN_GESTURE_EVENT_LONG_PRESS, MLN_GESTURE_EVENT_NOTCH, MLN_GESTURE_EVENT_SINGLE_TAP, MLN_GESTURE_EVENT_TAP,
-    MLN_GESTURE_EVENT_TWO_FINGER_TAP, MLN_GESTURE_INPUT_DELTA, MLN_GESTURE_INPUT_DELTA_CANCEL,
-    MLN_GESTURE_INPUT_DELTA_END, MLN_GESTURE_INPUT_DRAG_DECISION, MLN_GESTURE_INPUT_MODES,
-    MLN_GESTURE_INPUT_POINTER_CANCEL, MLN_GESTURE_INPUT_POINTER_DOWN, MLN_GESTURE_INPUT_POINTER_MOVE,
-    MLN_GESTURE_INPUT_POINTER_UP, MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP,
+    MLN_GESTURE_BOX_ZOOM_OPTION_ENABLED, MLN_GESTURE_DELTA_ANCHOR, MLN_GESTURE_DELTA_END_FLING,
+    MLN_GESTURE_DELTA_OPTION_IDLE_MS, MLN_GESTURE_DELTA_OPTION_MAX_STEP_ZOOM,
+    MLN_GESTURE_DELTA_OPTION_STEP_DURATION_MS, MLN_GESTURE_DRAG_ACTION_BOX_ZOOM, MLN_GESTURE_DRAG_ACTION_DEFER,
+    MLN_GESTURE_DRAG_ACTION_NONE, MLN_GESTURE_DRAG_ACTION_PAN, MLN_GESTURE_DRAG_ACTION_ROTATE,
+    MLN_GESTURE_DRAG_OPTION_PAN, MLN_GESTURE_DRAG_OPTION_ROTATE_ANCHOR, MLN_GESTURE_DRAG_OPTION_ROTATE_BEARING_PER_PX,
+    MLN_GESTURE_DRAG_OPTION_ROTATE_PITCH_PER_PX, MLN_GESTURE_EVENT_KIND_DOUBLE_TAP,
+    MLN_GESTURE_EVENT_KIND_DRAG_PENDING, MLN_GESTURE_EVENT_KIND_LONG_PRESS, MLN_GESTURE_EVENT_KIND_NOTCH,
+    MLN_GESTURE_EVENT_KIND_SINGLE_TAP, MLN_GESTURE_EVENT_KIND_TAP, MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP,
+    MLN_GESTURE_FLING_ANCHOR, MLN_GESTURE_INPUT_KIND_DELTA, MLN_GESTURE_INPUT_KIND_DELTA_CANCEL,
+    MLN_GESTURE_INPUT_KIND_DELTA_END, MLN_GESTURE_INPUT_KIND_DRAG_DECISION, MLN_GESTURE_INPUT_KIND_MODES,
+    MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, MLN_GESTURE_INPUT_KIND_POINTER_DOWN, MLN_GESTURE_INPUT_KIND_POINTER_MOVE,
+    MLN_GESTURE_INPUT_KIND_POINTER_UP, MLN_GESTURE_METRIC_DOUBLE_TAP_INTERVAL_MS, MLN_GESTURE_METRIC_DOUBLE_TAP_SLOP,
     MLN_GESTURE_METRIC_LONG_PRESS_MS, MLN_GESTURE_METRIC_PINCH_PITCH_SLOP, MLN_GESTURE_METRIC_PINCH_ROTATE_THRESHOLD,
     MLN_GESTURE_METRIC_PINCH_ZOOM_THRESHOLD, MLN_GESTURE_METRIC_POINTER_SLOP, MLN_GESTURE_METRIC_TOUCH_SLOP,
-    MLN_GESTURE_MODE_BOX_ZOOM, MLN_GESTURE_MODE_ROTATE, MLN_GESTURE_MODE_ZOOM_OUT, MLN_GESTURE_NEXT_TICK_AT,
-    MLN_GESTURE_NEXT_TICK_FRAME, MLN_GESTURE_NEXT_TICK_NONE, MLN_GESTURE_PAN_OPTION_ENABLED,
+    MLN_GESTURE_MODE_FLAG_BOX_ZOOM, MLN_GESTURE_MODE_FLAG_ROTATE, MLN_GESTURE_MODE_FLAG_ZOOM_OUT,
+    MLN_GESTURE_NEXT_TICK_AT, MLN_GESTURE_NEXT_TICK_FRAME, MLN_GESTURE_NEXT_TICK_NONE, MLN_GESTURE_PAN_OPTION_ENABLED,
     MLN_GESTURE_PAN_OPTION_GLIDES, MLN_GESTURE_PAN_OPTION_MOMENTUM, MLN_GESTURE_PINCH_OPTION_PAN,
     MLN_GESTURE_PINCH_OPTION_PITCH, MLN_GESTURE_PINCH_OPTION_PITCH_PER_PX, MLN_GESTURE_PINCH_OPTION_ROTATE,
     MLN_GESTURE_PINCH_OPTION_ROTATE_ANCHOR, MLN_GESTURE_PINCH_OPTION_ROTATE_DURING_ZOOM, MLN_GESTURE_PINCH_OPTION_ZOOM,
-    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, MLN_GESTURE_POINTER_ALLOW_PINCH, MLN_GESTURE_POINTER_ALLOW_TAP_DRAG,
-    MLN_GESTURE_POINTER_ZOOM_OUT, MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR,
-    MLN_GESTURE_TAP_DRAG_OPTION_ENABLED, MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX, MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR,
-    MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED, MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT,
-    MLN_MOMENTUM_DECAY_DURATION_MS, MLN_MOMENTUM_DECAY_EASING, MLN_MOMENTUM_DECAY_HALF_LIFE_MS,
-    MLN_MOMENTUM_DECAY_MAX_DISTANCE, MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED,
-    MLN_MOMENTUM_DECAY_MODEL, MLN_MOMENTUM_DECAY_MODEL_CURVE, MLN_MOMENTUM_DECAY_MODEL_FRICTION,
-    MLN_MOMENTUM_DECAY_REFERENCE_SPEED, MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS,
-    MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING, MLN_MOMENTUM_SNAP_TOLERANCE, MLN_POINTER_KIND_MOUSE,
-    MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic, mln_gesture_anchor, mln_gesture_axis_options,
-    mln_gesture_behavior_options, mln_gesture_box_zoom_options, mln_gesture_delta_options, mln_gesture_drag_options,
-    mln_gesture_drag_pending, mln_gesture_event, mln_gesture_event_data, mln_gesture_input, mln_gesture_metrics,
-    mln_gesture_notch, mln_gesture_notch_event, mln_gesture_options, mln_gesture_pan_options,
-    mln_gesture_pinch_options, mln_gesture_recognizer, mln_gesture_result, mln_gesture_tap,
-    mln_gesture_tap_drag_options, mln_gesture_tap_zoom_options, mln_map, mln_momentum_decay, mln_momentum_snap,
-    mln_screen_box, mln_status,
+    MLN_GESTURE_PINCH_OPTION_ZOOM_ANCHOR, MLN_GESTURE_POINTER_FLAG_ALLOW_PINCH,
+    MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG, MLN_GESTURE_POINTER_FLAG_ZOOM_OUT, MLN_GESTURE_RESULT_BOX_ZOOM,
+    MLN_GESTURE_RESULT_EVENT_CAPACITY, MLN_GESTURE_TAP_DRAG_OPTION_ANCHOR, MLN_GESTURE_TAP_DRAG_OPTION_ENABLED,
+    MLN_GESTURE_TAP_DRAG_OPTION_ZOOM_PER_PX, MLN_GESTURE_TAP_ZOOM_OPTION_ANCHOR, MLN_GESTURE_TAP_ZOOM_OPTION_ENABLED,
+    MLN_GESTURE_TAP_ZOOM_OPTION_ZOOM_LEVELS, MLN_MOMENTUM_DECAY_DURATION_EXPONENT, MLN_MOMENTUM_DECAY_DURATION_MS,
+    MLN_MOMENTUM_DECAY_EASING, MLN_MOMENTUM_DECAY_HALF_LIFE_MS, MLN_MOMENTUM_DECAY_MAX_DISTANCE,
+    MLN_MOMENTUM_DECAY_MAX_SPEED, MLN_MOMENTUM_DECAY_MIN_SPEED, MLN_MOMENTUM_DECAY_MODEL,
+    MLN_MOMENTUM_DECAY_MODEL_CURVE, MLN_MOMENTUM_DECAY_MODEL_FRICTION, MLN_MOMENTUM_DECAY_REFERENCE_SPEED,
+    MLN_MOMENTUM_DECAY_STOP_SPEED, MLN_MOMENTUM_SNAP_DURATION_MS, MLN_MOMENTUM_SNAP_OFFSET, MLN_MOMENTUM_SNAP_SPACING,
+    MLN_MOMENTUM_SNAP_TOLERANCE, MLN_POINTER_KIND_MOUSE, MLN_POINTER_KIND_PEN, MLN_POINTER_KIND_TOUCH, mln_diagnostic,
+    mln_gesture_anchor, mln_gesture_axis_options, mln_gesture_behavior_options, mln_gesture_box_zoom_options,
+    mln_gesture_delta_options, mln_gesture_drag_options, mln_gesture_drag_pending, mln_gesture_event,
+    mln_gesture_event_data, mln_gesture_input, mln_gesture_metrics, mln_gesture_notch, mln_gesture_notch_event,
+    mln_gesture_options, mln_gesture_pan_options, mln_gesture_pinch_options, mln_gesture_recognizer,
+    mln_gesture_result, mln_gesture_tap, mln_gesture_tap_drag_options, mln_gesture_tap_zoom_options, mln_map,
+    mln_momentum_decay, mln_momentum_snap, mln_screen_box, mln_status,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 use crate::{geo, map};
@@ -562,18 +564,18 @@ unsafe fn snap(options: *const mln_momentum_snap, mut snap: MomentumSnap) -> Res
 fn pointer_flags(bits: u32) -> Result<PointerFlags, Error> {
     let fields = Fields::new(bits, KNOWN_GESTURE_POINTER_FLAGS, "mln_gesture_pointer_flags")?;
     Ok(PointerFlags {
-        allow_pinch: fields.get(MLN_GESTURE_POINTER_ALLOW_PINCH, ()).is_some(),
-        allow_tap_drag: fields.get(MLN_GESTURE_POINTER_ALLOW_TAP_DRAG, ()).is_some(),
-        zoom_out: fields.get(MLN_GESTURE_POINTER_ZOOM_OUT, ()).is_some(),
+        allow_pinch: fields.get(MLN_GESTURE_POINTER_FLAG_ALLOW_PINCH, ()).is_some(),
+        allow_tap_drag: fields.get(MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG, ()).is_some(),
+        zoom_out: fields.get(MLN_GESTURE_POINTER_FLAG_ZOOM_OUT, ()).is_some(),
     })
 }
 
 fn modes(bits: u32) -> Result<Modes, Error> {
-    let fields = Fields::new(bits, KNOWN_GESTURE_MODES, "mln_gesture_modes")?;
+    let fields = Fields::new(bits, KNOWN_GESTURE_MODE_FLAGS, "mln_gesture_mode_flags")?;
     Ok(Modes {
-        rotate: fields.get(MLN_GESTURE_MODE_ROTATE, ()).is_some(),
-        box_zoom: fields.get(MLN_GESTURE_MODE_BOX_ZOOM, ()).is_some(),
-        zoom_out: fields.get(MLN_GESTURE_MODE_ZOOM_OUT, ()).is_some(),
+        rotate: fields.get(MLN_GESTURE_MODE_FLAG_ROTATE, ()).is_some(),
+        box_zoom: fields.get(MLN_GESTURE_MODE_FLAG_BOX_ZOOM, ()).is_some(),
+        zoom_out: fields.get(MLN_GESTURE_MODE_FLAG_ZOOM_OUT, ()).is_some(),
     })
 }
 
@@ -582,26 +584,26 @@ fn finite(value: f64, name: &str) -> Result<f64, Error> {
 }
 
 fn drag_action(value: u32, allow_defer: bool, name: &str) -> Result<DragAction, Error> {
-    let max = if allow_defer { MLN_GESTURE_DRAG_DEFER } else { MLN_GESTURE_DRAG_BOX_ZOOM };
-    match abi::enum_value(value, MLN_GESTURE_DRAG_PAN..=max, name)? {
-        MLN_GESTURE_DRAG_NONE => Ok(DragAction::None),
-        MLN_GESTURE_DRAG_ROTATE => Ok(DragAction::Rotate),
-        MLN_GESTURE_DRAG_BOX_ZOOM => Ok(DragAction::BoxZoom),
-        MLN_GESTURE_DRAG_DEFER => Ok(DragAction::Defer),
+    let max = if allow_defer { MLN_GESTURE_DRAG_ACTION_DEFER } else { MLN_GESTURE_DRAG_ACTION_BOX_ZOOM };
+    match abi::enum_value(value, MLN_GESTURE_DRAG_ACTION_PAN..=max, name)? {
+        MLN_GESTURE_DRAG_ACTION_NONE => Ok(DragAction::None),
+        MLN_GESTURE_DRAG_ACTION_ROTATE => Ok(DragAction::Rotate),
+        MLN_GESTURE_DRAG_ACTION_BOX_ZOOM => Ok(DragAction::BoxZoom),
+        MLN_GESTURE_DRAG_ACTION_DEFER => Ok(DragAction::Defer),
         _ => Ok(DragAction::Pan),
     }
 }
 
 /// # Safety
 ///
-/// `input` points to a readable `mln_gesture_input` whose `type_` and the
-/// active union member for that `type_` are initialized.
+/// `input` points to a readable `mln_gesture_input` whose `kind` and the
+/// active union member for that `kind` are initialized.
 unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
-    // SAFETY: each arm reads only the active member that `type_` names.
+    // SAFETY: each arm reads only the active member that `kind` names.
     Ok(unsafe {
         let data = &raw const (*input).data;
-        match (*input).type_ {
-            MLN_GESTURE_INPUT_POINTER_DOWN => {
+        match (*input).kind {
+            MLN_GESTURE_INPUT_KIND_POINTER_DOWN => {
                 let down = (*data).pointer_down;
                 let kind = match down.kind {
                     MLN_POINTER_KIND_MOUSE => PointerKind::Mouse,
@@ -618,22 +620,26 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                     flags: pointer_flags(down.flags)?,
                 }
             }
-            MLN_GESTURE_INPUT_POINTER_MOVE => {
+            MLN_GESTURE_INPUT_KIND_POINTER_MOVE => {
                 let pointer = (*data).pointer_move;
                 Input::PointerMove { id: pointer.id, position: geo::screen_point(pointer.position)? }
             }
-            MLN_GESTURE_INPUT_POINTER_UP => {
+            MLN_GESTURE_INPUT_KIND_POINTER_UP => {
                 let pointer = (*data).pointer_up;
                 Input::PointerUp { id: pointer.id, position: geo::screen_point(pointer.position)? }
             }
-            MLN_GESTURE_INPUT_POINTER_CANCEL => Input::PointerCancel { id: (*data).pointer_cancel.id },
-            MLN_GESTURE_INPUT_MODES => Input::Modes(modes((*data).modes)?),
-            MLN_GESTURE_INPUT_DELTA => {
-                // Without `has_anchor`, `anchor` may be uninitialized: read
+            MLN_GESTURE_INPUT_KIND_POINTER_CANCEL => Input::PointerCancel { id: (*data).pointer_cancel.id },
+            MLN_GESTURE_INPUT_KIND_MODES => Input::Modes(modes((*data).modes)?),
+            MLN_GESTURE_INPUT_KIND_DELTA => {
+                // Without its bit, `anchor` may be uninitialized: read
                 // each initialized member directly rather than copying the
                 // whole struct.
                 let delta = &raw const (*data).delta;
-                let anchor = if (*delta).has_anchor { Some(geo::screen_point((*delta).anchor)?) } else { None };
+                let anchor = if (*delta).fields & MLN_GESTURE_DELTA_ANCHOR != 0 {
+                    Some(geo::screen_point((*delta).anchor)?)
+                } else {
+                    None
+                };
                 Input::Delta {
                     anchor,
                     discrete: (*delta).discrete,
@@ -643,13 +649,17 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                     pitch: finite((*delta).pitch, "a delta's pitch")?,
                 }
             }
-            MLN_GESTURE_INPUT_DELTA_END => {
-                // Without `has_fling` or `has_anchor`, the inactive payload
+            MLN_GESTURE_INPUT_KIND_DELTA_END => {
+                // Without their bits, the inactive payload
                 // may be uninitialized: read only the active members.
                 let end = &raw const (*data).delta_end;
-                let fling = if (*end).has_fling {
+                let fling = if (*end).fields & MLN_GESTURE_DELTA_END_FLING != 0 {
                     let fling = &raw const (*end).fling;
-                    let anchor = if (*fling).has_anchor { Some(geo::screen_point((*fling).anchor)?) } else { None };
+                    let anchor = if (*fling).fields & MLN_GESTURE_FLING_ANCHOR != 0 {
+                        Some(geo::screen_point((*fling).anchor)?)
+                    } else {
+                        None
+                    };
                     Some(Fling {
                         anchor,
                         pan: geo::screen_point((*fling).pan)?,
@@ -662,8 +672,8 @@ unsafe fn input(input: *const mln_gesture_input) -> Result<Input, Error> {
                 };
                 Input::DeltaEnd { fling }
             }
-            MLN_GESTURE_INPUT_DELTA_CANCEL => Input::DeltaCancel,
-            MLN_GESTURE_INPUT_DRAG_DECISION => {
+            MLN_GESTURE_INPUT_KIND_DELTA_CANCEL => Input::DeltaCancel,
+            MLN_GESTURE_INPUT_KIND_DRAG_DECISION => {
                 let decision = (*data).drag_decision;
                 let drag_action = drag_action(decision.drag_action, false, "drag_decision.drag_action")?;
                 Input::DragDecision { id: decision.id, drag_action }
@@ -677,19 +687,19 @@ fn event(event: GestureEvent) -> mln_gesture_event {
     let tap = |id: u32, position: ScreenCoordinate| mln_gesture_tap { id, position: geo::from_screen_point(position) };
     let (kind, data) = match event {
         GestureEvent::Tap { id, position } => {
-            (MLN_GESTURE_EVENT_TAP, mln_gesture_event_data { tap: tap(id, position) })
+            (MLN_GESTURE_EVENT_KIND_TAP, mln_gesture_event_data { tap: tap(id, position) })
         }
         GestureEvent::SingleTap { id, position } => {
-            (MLN_GESTURE_EVENT_SINGLE_TAP, mln_gesture_event_data { single_tap: tap(id, position) })
+            (MLN_GESTURE_EVENT_KIND_SINGLE_TAP, mln_gesture_event_data { single_tap: tap(id, position) })
         }
         GestureEvent::LongPress { id, position } => {
-            (MLN_GESTURE_EVENT_LONG_PRESS, mln_gesture_event_data { long_press: tap(id, position) })
+            (MLN_GESTURE_EVENT_KIND_LONG_PRESS, mln_gesture_event_data { long_press: tap(id, position) })
         }
         GestureEvent::DoubleTap { id, position } => {
-            (MLN_GESTURE_EVENT_DOUBLE_TAP, mln_gesture_event_data { double_tap: tap(id, position) })
+            (MLN_GESTURE_EVENT_KIND_DOUBLE_TAP, mln_gesture_event_data { double_tap: tap(id, position) })
         }
         GestureEvent::TwoFingerTap { position } => {
-            (MLN_GESTURE_EVENT_TWO_FINGER_TAP, mln_gesture_event_data { two_finger_tap: tap(0, position) })
+            (MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP, mln_gesture_event_data { two_finger_tap: tap(0, position) })
         }
         GestureEvent::Notch { axis, value, kind } => {
             let axis = match axis {
@@ -697,10 +707,13 @@ fn event(event: GestureEvent) -> mln_gesture_event {
                 mln_engine::gestures::Axis::Bearing => MLN_GESTURE_AXIS_BEARING,
                 mln_engine::gestures::Axis::Pitch => MLN_GESTURE_AXIS_PITCH,
             };
-            (MLN_GESTURE_EVENT_NOTCH, mln_gesture_event_data { notch: mln_gesture_notch_event { axis, kind, value } })
+            (
+                MLN_GESTURE_EVENT_KIND_NOTCH,
+                mln_gesture_event_data { notch: mln_gesture_notch_event { axis, kind, value } },
+            )
         }
         GestureEvent::DragPending { id, origin, position } => (
-            MLN_GESTURE_EVENT_DRAG_PENDING,
+            MLN_GESTURE_EVENT_KIND_DRAG_PENDING,
             mln_gesture_event_data {
                 drag_pending: mln_gesture_drag_pending {
                     id,
@@ -710,7 +723,7 @@ fn event(event: GestureEvent) -> mln_gesture_event {
             },
         ),
     };
-    mln_gesture_event { type_: kind, data }
+    mln_gesture_event { kind, data }
 }
 
 impl Recognizer {
@@ -726,7 +739,7 @@ impl Recognizer {
             Some(NextTick::At(ms)) => (MLN_GESTURE_NEXT_TICK_AT, ms),
         };
         if let Some([a, b]) = outcome.box_zoom {
-            result.box_zoom_active = true;
+            result.fields |= MLN_GESTURE_RESULT_BOX_ZOOM;
             result.box_zoom = mln_screen_box { min: geo::from_screen_point(a), max: geo::from_screen_point(b) };
         }
         result.pointer_gesture_active = outcome.pointer_gesture_active;
@@ -826,7 +839,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_handle(
         unsafe { abi::check_out_size(out_result) }?;
         // SAFETY: the caller's contract.
         let raw = unsafe { abi::read_sized_uninit(input) }?;
-        // SAFETY: the caller's contract covers `type_` and its active payload.
+        // SAFETY: the caller's contract covers `kind` and its active payload.
         let input = unsafe { self::input(raw.as_ptr()) }?;
         let time = finite(time_ms, "time_ms")?;
         let mut recognizer = recognizer.lock();

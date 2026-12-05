@@ -25,19 +25,19 @@ fn zeroed<T>() -> T {
 }
 
 fn input(kind: u32, data: mln_gesture_input_data) -> mln_gesture_input {
-    mln_gesture_input { size: size_of::<mln_gesture_input>() as u32, type_: kind, data }
+    mln_gesture_input { size: size_of::<mln_gesture_input>() as u32, kind, data }
 }
 
 fn down(id: u32, x: f64, y: f64, drag_action: u32, flags: u32) -> mln_gesture_input {
     let down = mln_gesture_pointer_down { id, kind: MLN_POINTER_KIND_MOUSE, position: point(x, y), drag_action, flags };
-    input(MLN_GESTURE_INPUT_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
+    input(MLN_GESTURE_INPUT_KIND_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
 }
 
 fn pointer(kind: u32, id: u32, x: f64, y: f64) -> mln_gesture_input {
     let pointer = mln_gesture_pointer { id, position: point(x, y) };
     let data = match kind {
-        MLN_GESTURE_INPUT_POINTER_MOVE => mln_gesture_input_data { pointer_move: pointer },
-        MLN_GESTURE_INPUT_POINTER_UP => mln_gesture_input_data { pointer_up: pointer },
+        MLN_GESTURE_INPUT_KIND_POINTER_MOVE => mln_gesture_input_data { pointer_move: pointer },
+        MLN_GESTURE_INPUT_KIND_POINTER_UP => mln_gesture_input_data { pointer_up: pointer },
         _ => mln_gesture_input_data { pointer_cancel: pointer },
     };
     input(kind, data)
@@ -84,16 +84,16 @@ fn a_drag_moves_the_recognizers_map() {
     let recognizer = create_recognizer(map, None).unwrap();
 
     // A drag to the right moves the content right: the center goes west.
-    assert_eq!(handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_PAN, 0), 0.0).0, MLN_STATUS_OK);
+    assert_eq!(handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_ACTION_PAN, 0), 0.0).0, MLN_STATUS_OK);
     for step in 1..=5 {
         let x = 10.0 + 6.0 * f64::from(step);
         let (status, result) =
-            handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, x, 16.0), 16.0 * f64::from(step));
+            handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, x, 16.0), 16.0 * f64::from(step));
         assert_eq!(status, MLN_STATUS_OK);
         assert!(result.handled);
     }
     // Held still past the release window, so no glide follows.
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 40.0, 16.0), 1000.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 40.0, 16.0), 1000.0);
     let camera = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
@@ -124,9 +124,15 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
 
-    let delta =
-        mln_gesture_delta { has_anchor: true, anchor: point(32.0, 16.0), discrete: true, zoom: 1.0, ..zeroed() };
-    let (status, result) = handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 0.0);
+    let delta = mln_gesture_delta {
+        fields: MLN_GESTURE_DELTA_ANCHOR,
+        anchor: point(32.0, 16.0),
+        discrete: true,
+        zoom: 1.0,
+        ..zeroed()
+    };
+    let (status, result) =
+        handle(recognizer, &input(MLN_GESTURE_INPUT_KIND_DELTA, mln_gesture_input_data { delta }), 0.0);
     assert_eq!((status, result.handled, result.next_tick), (MLN_STATUS_OK, true, MLN_GESTURE_NEXT_TICK_FRAME));
     let mut time = 0.0;
     while tick(recognizer, time).next_tick != MLN_GESTURE_NEXT_TICK_NONE {
@@ -136,26 +142,26 @@ fn a_result_says_when_the_recognizer_next_needs_a_tick() {
     assert_abs_diff_eq!(zoom(map), 1.0, epsilon = 1e-6);
 
     let time = time + 1000.0;
-    let (_, result) = handle(recognizer, &down(2, 30.0, 16.0, MLN_GESTURE_DRAG_PAN, 0), time);
+    let (_, result) = handle(recognizer, &down(2, 30.0, 16.0, MLN_GESTURE_DRAG_ACTION_PAN, 0), time);
     assert_eq!((result.next_tick, result.next_tick_ms), (MLN_GESTURE_NEXT_TICK_AT, time + 500.0));
     let result = tick(recognizer, result.next_tick_ms);
     assert_eq!(result.event_count, 1);
     let event = result.events[0];
-    assert_eq!(event.type_, MLN_GESTURE_EVENT_LONG_PRESS);
+    assert_eq!(event.kind, MLN_GESTURE_EVENT_KIND_LONG_PRESS);
     // SAFETY: a long press event carries its `long_press` member.
     let long_press = unsafe { event.data.long_press };
     assert_eq!((long_press.id, long_press.position.x, long_press.position.y), (2, 30.0, 16.0));
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 30.0, 16.0), result.next_tick_ms + 10.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 2, 30.0, 16.0), result.next_tick_ms + 10.0);
 
     // A tap reports TAP on lift and confirms SINGLE_TAP when the double-tap window elapses.
     let time = result.next_tick_ms + 100.0;
-    handle(recognizer, &down(3, 24.0, 20.0, MLN_GESTURE_DRAG_PAN, 0), time);
-    let (_, up_result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 3, 24.0, 20.0), time + 50.0);
+    handle(recognizer, &down(3, 24.0, 20.0, MLN_GESTURE_DRAG_ACTION_PAN, 0), time);
+    let (_, up_result) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 3, 24.0, 20.0), time + 50.0);
     assert_eq!(up_result.event_count, 1);
-    assert_eq!(up_result.events[0].type_, MLN_GESTURE_EVENT_TAP);
+    assert_eq!(up_result.events[0].kind, MLN_GESTURE_EVENT_KIND_TAP);
     let confirm = tick(recognizer, time + 350.0);
     assert_eq!(confirm.event_count, 1);
-    assert_eq!(confirm.events[0].type_, MLN_GESTURE_EVENT_SINGLE_TAP);
+    assert_eq!(confirm.events[0].kind, MLN_GESTURE_EVENT_KIND_SINGLE_TAP);
     // SAFETY: a single tap event carries its `single_tap` member.
     let single_tap = unsafe { confirm.events[0].data.single_tap };
     assert_eq!((single_tap.id, single_tap.position.x, single_tap.position.y), (3, 24.0, 20.0));
@@ -170,9 +176,9 @@ fn each_mode_and_pointer_flag_bit_sets_only_its_own_flag() {
     let none = Modes::default();
     for (bits, expected) in [
         (0, none),
-        (MLN_GESTURE_MODE_ROTATE, Modes { rotate: true, ..none }),
-        (MLN_GESTURE_MODE_BOX_ZOOM, Modes { box_zoom: true, ..none }),
-        (MLN_GESTURE_MODE_ZOOM_OUT, Modes { zoom_out: true, ..none }),
+        (MLN_GESTURE_MODE_FLAG_ROTATE, Modes { rotate: true, ..none }),
+        (MLN_GESTURE_MODE_FLAG_BOX_ZOOM, Modes { box_zoom: true, ..none }),
+        (MLN_GESTURE_MODE_FLAG_ZOOM_OUT, Modes { zoom_out: true, ..none }),
     ] {
         assert_eq!(modes(bits).unwrap(), expected, "bits {bits:#x}");
     }
@@ -180,9 +186,9 @@ fn each_mode_and_pointer_flag_bit_sets_only_its_own_flag() {
     let none = PointerFlags::default();
     for (bits, expected) in [
         (0, none),
-        (MLN_GESTURE_POINTER_ALLOW_PINCH, PointerFlags { allow_pinch: true, ..none }),
-        (MLN_GESTURE_POINTER_ALLOW_TAP_DRAG, PointerFlags { allow_tap_drag: true, ..none }),
-        (MLN_GESTURE_POINTER_ZOOM_OUT, PointerFlags { zoom_out: true, ..none }),
+        (MLN_GESTURE_POINTER_FLAG_ALLOW_PINCH, PointerFlags { allow_pinch: true, ..none }),
+        (MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG, PointerFlags { allow_tap_drag: true, ..none }),
+        (MLN_GESTURE_POINTER_FLAG_ZOOM_OUT, PointerFlags { zoom_out: true, ..none }),
     ] {
         assert_eq!(pointer_flags(bits).unwrap(), expected, "bits {bits:#x}");
     }
@@ -194,10 +200,13 @@ fn deltas_end_with_the_platforms_fling_or_cancel() {
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
     let end = |fling: Option<mln_gesture_fling>| {
-        let delta_end = mln_gesture_delta_end { has_fling: fling.is_some(), fling: fling.unwrap_or_else(zeroed) };
-        input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end })
+        let delta_end = mln_gesture_delta_end {
+            fields: if fling.is_some() { MLN_GESTURE_DELTA_END_FLING } else { 0 },
+            fling: fling.unwrap_or_else(zeroed),
+        };
+        input(MLN_GESTURE_INPUT_KIND_DELTA_END, mln_gesture_input_data { delta_end })
     };
-    let cancel = input(MLN_GESTURE_INPUT_DELTA_CANCEL, zeroed());
+    let cancel = input(MLN_GESTURE_INPUT_KIND_DELTA_CANCEL, zeroed());
     // Nothing under way: only a fling has something to do.
     assert!(!handle(recognizer, &end(None), 0.0).1.handled);
     assert!(!handle(recognizer, &cancel, 0.0).1.handled);
@@ -206,14 +215,12 @@ fn deltas_end_with_the_platforms_fling_or_cancel() {
     assert_eq!(status, MLN_STATUS_OK);
     assert!(result.handled);
 
-    // Without `has_anchor`, `anchor` is ignored even if it holds non-finite garbage.
-    let delta = mln_gesture_delta {
-        has_anchor: false,
-        anchor: point(f64::NAN, f64::INFINITY),
-        pan: point(10.0, 0.0),
-        ..zeroed()
-    };
-    assert!(handle(recognizer, &input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta }), 100.0).1.handled);
+    // Without its bit, `anchor` is ignored even if it holds non-finite garbage.
+    let delta =
+        mln_gesture_delta { fields: 0, anchor: point(f64::NAN, f64::INFINITY), pan: point(10.0, 0.0), ..zeroed() };
+    assert!(
+        handle(recognizer, &input(MLN_GESTURE_INPUT_KIND_DELTA, mln_gesture_input_data { delta }), 100.0).1.handled
+    );
     assert!(handle(recognizer, &cancel, 116.0).1.handled);
     mln_gesture_recognizer_release(recognizer);
     release_map(map);
@@ -378,7 +385,7 @@ fn options_change_only_what_their_bits_set() {
 
 fn drag_decision(id: u32, drag_action: u32) -> mln_gesture_input {
     input(
-        MLN_GESTURE_INPUT_DRAG_DECISION,
+        MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
         mln_gesture_input_data { drag_decision: mln_gesture_drag_decision { id, drag_action } },
     )
 }
@@ -390,36 +397,36 @@ fn deferred_drag_waits_for_host_decision() {
     let recognizer = create_recognizer(map, None).unwrap();
 
     // Deferred drag emits DRAG_PENDING with origin and position, then pans on decision.
-    let (status, pressed) = handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 0.0);
+    let (status, pressed) = handle(recognizer, &down(1, 10.0, 16.0, MLN_GESTURE_DRAG_ACTION_DEFER, 0), 0.0);
     assert_eq!((status, pressed.pointer_gesture_active), (MLN_STATUS_OK, false));
-    let (status, pending) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 30.0, 16.0), 16.0);
+    let (status, pending) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, 30.0, 16.0), 16.0);
     assert_eq!(
         (status, pending.handled, pending.pointer_gesture_active, pending.event_count),
         (MLN_STATUS_OK, true, false, 1)
     );
-    assert_eq!(pending.events[0].type_, MLN_GESTURE_EVENT_DRAG_PENDING);
+    assert_eq!(pending.events[0].kind, MLN_GESTURE_EVENT_KIND_DRAG_PENDING);
     // SAFETY: a drag pending event carries its `drag_pending` member.
     let event = unsafe { pending.events[0].data.drag_pending };
     assert_eq!(
         (event.id, event.origin.x, event.origin.y, event.position.x, event.position.y),
         (1, 10.0, 16.0, 30.0, 16.0)
     );
-    let (status, decided) = handle(recognizer, &drag_decision(1, MLN_GESTURE_DRAG_PAN), 24.0);
+    let (status, decided) = handle(recognizer, &drag_decision(1, MLN_GESTURE_DRAG_ACTION_PAN), 24.0);
     assert_eq!((status, decided.handled, decided.pointer_gesture_active), (MLN_STATUS_OK, true, true));
-    let (_, lifted) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 1, 30.0, 16.0), 1000.0);
+    let (_, lifted) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 1, 30.0, 16.0), 1000.0);
     assert!(!lifted.pointer_gesture_active);
     let camera = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera;
     assert!(camera.center.longitude() < 0.0, "{:?}", camera.center);
 
     // Resolving to NONE keeps the camera where it was.
     let before = camera.center;
-    handle(recognizer, &down(2, 10.0, 16.0, MLN_GESTURE_DRAG_DEFER, 0), 1100.0);
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 40.0, 16.0), 1116.0);
-    let (_, declined) = handle(recognizer, &drag_decision(2, MLN_GESTURE_DRAG_NONE), 1124.0);
+    handle(recognizer, &down(2, 10.0, 16.0, MLN_GESTURE_DRAG_ACTION_DEFER, 0), 1100.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 2, 40.0, 16.0), 1116.0);
+    let (_, declined) = handle(recognizer, &drag_decision(2, MLN_GESTURE_DRAG_ACTION_NONE), 1124.0);
     assert_eq!((declined.handled, declined.pointer_gesture_active), (true, false));
-    let (_, ignored_move) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
+    let (_, ignored_move) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 2, 70.0, 16.0), 1140.0);
     assert_eq!((ignored_move.handled, ignored_move.pointer_gesture_active), (false, false));
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_UP, 2, 70.0, 16.0), 2000.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_UP, 2, 70.0, 16.0), 2000.0);
     let after = map::resolve(map).unwrap().inner().camera().and_then(Completion::wait).unwrap().camera.center;
     assert_abs_diff_eq!(after.longitude(), before.longitude(), epsilon = 1e-9);
 
@@ -442,10 +449,10 @@ fn pinch_waits_for_touch_slop_and_reports_pointer_gesture_active() {
             id,
             kind: MLN_POINTER_KIND_TOUCH,
             position: point(x, y),
-            drag_action: MLN_GESTURE_DRAG_PAN,
-            flags: MLN_GESTURE_POINTER_ALLOW_PINCH | MLN_GESTURE_POINTER_ALLOW_TAP_DRAG,
+            drag_action: MLN_GESTURE_DRAG_ACTION_PAN,
+            flags: MLN_GESTURE_POINTER_FLAG_ALLOW_PINCH | MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG,
         };
-        input(MLN_GESTURE_INPUT_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
+        input(MLN_GESTURE_INPUT_KIND_POINTER_DOWN, mln_gesture_input_data { pointer_down: down })
     };
 
     assert!(!handle(recognizer, &touch_down(1, 90.0, 150.0), 0.0).1.pointer_gesture_active);
@@ -453,19 +460,23 @@ fn pinch_waits_for_touch_slop_and_reports_pointer_gesture_active() {
 
     // 10 px spread exceeds pinch_zoom_threshold (0.1 levels) but stays below touch_slop (18 px).
     assert!(
-        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 80.0, 150.0), 16.0).1.pointer_gesture_active
+        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, 80.0, 150.0), 16.0)
+            .1
+            .pointer_gesture_active
     );
     assert!(
-        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 220.0, 150.0), 16.0).1.pointer_gesture_active
+        !handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 2, 220.0, 150.0), 16.0)
+            .1
+            .pointer_gesture_active
     );
 
     // Crossing touch_slop claims the pinch.
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 1, 60.0, 150.0), 32.0);
-    let (status, active) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_MOVE, 2, 240.0, 150.0), 32.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 1, 60.0, 150.0), 32.0);
+    let (status, active) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_MOVE, 2, 240.0, 150.0), 32.0);
     assert_eq!((status, active.handled, active.pointer_gesture_active), (MLN_STATUS_OK, true, true));
 
-    handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 1, 60.0, 150.0), 48.0);
-    let (_, ended) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_POINTER_CANCEL, 2, 240.0, 150.0), 48.0);
+    handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, 1, 60.0, 150.0), 48.0);
+    let (_, ended) = handle(recognizer, &pointer(MLN_GESTURE_INPUT_KIND_POINTER_CANCEL, 2, 240.0, 150.0), 48.0);
     assert!(!ended.pointer_gesture_active);
 
     mln_gesture_recognizer_release(recognizer);
@@ -479,21 +490,25 @@ fn invalid_inputs_fail() {
     let map = create_map(runtime, &map_options(1.0));
     let recognizer = create_recognizer(map, None).unwrap();
     let nan_delta = mln_gesture_delta { zoom: f64::NAN, ..zeroed() };
-    let nan_anchor_delta = mln_gesture_delta { has_anchor: true, anchor: point(f64::NAN, 0.0), ..zeroed() };
-    let nan_fling = mln_gesture_delta_end { has_fling: true, fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() } };
+    let nan_anchor_delta =
+        mln_gesture_delta { fields: MLN_GESTURE_DELTA_ANCHOR, anchor: point(f64::NAN, 0.0), ..zeroed() };
+    let nan_fling = mln_gesture_delta_end {
+        fields: MLN_GESTURE_DELTA_END_FLING,
+        fling: mln_gesture_fling { zoom: f64::NAN, ..zeroed() },
+    };
     for invalid in [
         input(10, zeroed()),
-        input(MLN_GESTURE_INPUT_MODES, mln_gesture_input_data { modes: 8 }),
-        input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_delta }),
-        input(MLN_GESTURE_INPUT_DELTA, mln_gesture_input_data { delta: nan_anchor_delta }),
-        down(1, f64::INFINITY, 0.0, MLN_GESTURE_DRAG_PAN, 0),
+        input(MLN_GESTURE_INPUT_KIND_MODES, mln_gesture_input_data { modes: 8 }),
+        input(MLN_GESTURE_INPUT_KIND_DELTA, mln_gesture_input_data { delta: nan_delta }),
+        input(MLN_GESTURE_INPUT_KIND_DELTA, mln_gesture_input_data { delta: nan_anchor_delta }),
+        down(1, f64::INFINITY, 0.0, MLN_GESTURE_DRAG_ACTION_PAN, 0),
         down(1, 0.0, 0.0, 5, 0),
-        down(1, 0.0, 0.0, MLN_GESTURE_DRAG_PAN, 8),
-        input(MLN_GESTURE_INPUT_DELTA_END, mln_gesture_input_data { delta_end: nan_fling }),
-        drag_decision(1, MLN_GESTURE_DRAG_DEFER),
+        down(1, 0.0, 0.0, MLN_GESTURE_DRAG_ACTION_PAN, 8),
+        input(MLN_GESTURE_INPUT_KIND_DELTA_END, mln_gesture_input_data { delta_end: nan_fling }),
+        drag_decision(1, MLN_GESTURE_DRAG_ACTION_DEFER),
         drag_decision(1, 5),
     ] {
-        assert_eq!(handle(recognizer, &invalid, 0.0).0, MLN_STATUS_INVALID_ARGUMENT, "input {}", invalid.type_);
+        assert_eq!(handle(recognizer, &invalid, 0.0).0, MLN_STATUS_INVALID_ARGUMENT, "input {}", invalid.kind);
     }
     mln_gesture_recognizer_release(recognizer);
     release_map(map);

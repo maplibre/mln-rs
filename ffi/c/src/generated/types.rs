@@ -2252,8 +2252,8 @@ pub struct mln_momentum_snap {
     pub duration_ms: f64,
 }
 /** Values every `spacing` from `offset`, in the part's unit, that report an
- MLN_GESTURE_EVENT_NOTCH as a gesture moves the part to or across one, for
- the host to play as haptic feedback. Bearing notches lie within one turn
+ MLN_GESTURE_EVENT_KIND_NOTCH as a gesture moves the part to or across one,
+ for the host to play as haptic feedback. Bearing notches lie within one turn
  from the offset.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -2559,70 +2559,72 @@ pub const MLN_POINTER_KIND_PEN: mln_pointer_kind = 2;
 /// What kind of device a pointer is.
 pub type mln_pointer_kind = u32;
 /// Pans the map, unless held modes override it.
-pub const MLN_GESTURE_DRAG_PAN: mln_gesture_drag_action = 0;
+pub const MLN_GESTURE_DRAG_ACTION_PAN: mln_gesture_drag_action = 0;
 /** Never starts a single-pointer drag; taps, long presses, and any gestures
  opted into via mln_gesture_pointer_flags (pinch, double-tap drag) still
  run.*/
-pub const MLN_GESTURE_DRAG_NONE: mln_gesture_drag_action = 1;
+pub const MLN_GESTURE_DRAG_ACTION_NONE: mln_gesture_drag_action = 1;
 /// Sideways turns the map and up and down tilts it.
-pub const MLN_GESTURE_DRAG_ROTATE: mln_gesture_drag_action = 2;
+pub const MLN_GESTURE_DRAG_ACTION_ROTATE: mln_gesture_drag_action = 2;
 /// Draws a box that the map zooms to when the pointer lifts.
-pub const MLN_GESTURE_DRAG_BOX_ZOOM: mln_gesture_drag_action = 3;
+pub const MLN_GESTURE_DRAG_ACTION_BOX_ZOOM: mln_gesture_drag_action = 3;
 /** Holds the drag when the pointer crosses its slop and reports
- MLN_GESTURE_EVENT_DRAG_PENDING until the host sends
- MLN_GESTURE_INPUT_DRAG_DECISION (which may also arrive before the pointer
- crosses its slop). MLN_GESTURE_POINTER_ALLOW_TAP_DRAG still takes
- precedence over `drag_action`. Assign each deferred press a fresh pointer
- `id` while an earlier press's decision may still arrive.*/
-pub const MLN_GESTURE_DRAG_DEFER: mln_gesture_drag_action = 4;
+ MLN_GESTURE_EVENT_KIND_DRAG_PENDING until the host sends
+ MLN_GESTURE_INPUT_KIND_DRAG_DECISION (which may also arrive before the
+ pointer crosses its slop). MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG still
+ takes precedence over `drag_action`. Assign each deferred press a fresh
+ pointer `id` while an earlier press's decision may still arrive.*/
+pub const MLN_GESTURE_DRAG_ACTION_DEFER: mln_gesture_drag_action = 4;
 /// What a single-pointer drag does once the pointer crosses its slop.
 pub type mln_gesture_drag_action = u32;
 /// May join a two-pointer pinch, twist, or tilt (independent of drag_action).
-pub const MLN_GESTURE_POINTER_ALLOW_PINCH: mln_gesture_pointer_flag = 1;
+pub const MLN_GESTURE_POINTER_FLAG_ALLOW_PINCH: mln_gesture_pointer_flag = 1;
 /** May start a double-tap drag (quick zoom) when pressed right after a tap
- (takes precedence over drag_action, including MLN_GESTURE_DRAG_NONE).*/
-pub const MLN_GESTURE_POINTER_ALLOW_TAP_DRAG: mln_gesture_pointer_flag = 2;
+ (takes precedence over drag_action, including
+ MLN_GESTURE_DRAG_ACTION_NONE).*/
+pub const MLN_GESTURE_POINTER_FLAG_ALLOW_TAP_DRAG: mln_gesture_pointer_flag = 2;
 /// A double tap by this pointer zooms out instead of in.
-pub const MLN_GESTURE_POINTER_ZOOM_OUT: mln_gesture_pointer_flag = 4;
-/// Per-pointer gesture capabilities on MLN_GESTURE_INPUT_POINTER_DOWN.
+pub const MLN_GESTURE_POINTER_FLAG_ZOOM_OUT: mln_gesture_pointer_flag = 4;
+/// Per-pointer gesture capabilities on MLN_GESTURE_INPUT_KIND_POINTER_DOWN.
 pub type mln_gesture_pointer_flag = u32;
 /// A set of mln_gesture_pointer_flag bits.
 pub type mln_gesture_pointer_flags = u32;
 /// Sideways turns the map and up and down tilts it.
-pub const MLN_GESTURE_MODE_ROTATE: mln_gesture_mode = 1;
+pub const MLN_GESTURE_MODE_FLAG_ROTATE: mln_gesture_mode_flag = 1;
 /// Draws a box that the map zooms to when the pointer lifts.
-pub const MLN_GESTURE_MODE_BOX_ZOOM: mln_gesture_mode = 2;
+pub const MLN_GESTURE_MODE_FLAG_BOX_ZOOM: mln_gesture_mode_flag = 2;
 /// A double tap zooms out instead of in.
-pub const MLN_GESTURE_MODE_ZOOM_OUT: mln_gesture_mode = 4;
-/** What held keys select for MLN_GESTURE_DRAG_PAN drags and double taps
- (MLN_GESTURE_INPUT_MODES). A drag reads the modes when it crosses slop (or
- when MLN_GESTURE_INPUT_DRAG_DECISION resolves a pending drag to
- MLN_GESTURE_DRAG_PAN) and keeps them until it ends, and a double tap when it
- lifts; rotating wins over a box zoom.*/
-pub type mln_gesture_mode = u32;
-/// A set of mln_gesture_mode bits.
-pub type mln_gesture_modes = u32;
-pub const MLN_GESTURE_INPUT_POINTER_DOWN: mln_gesture_input_type = 1;
-pub const MLN_GESTURE_INPUT_POINTER_MOVE: mln_gesture_input_type = 2;
-pub const MLN_GESTURE_INPUT_POINTER_UP: mln_gesture_input_type = 3;
+pub const MLN_GESTURE_MODE_FLAG_ZOOM_OUT: mln_gesture_mode_flag = 4;
+/** What held keys select for MLN_GESTURE_DRAG_ACTION_PAN drags and double taps
+ (MLN_GESTURE_INPUT_KIND_MODES). A drag reads the modes when it crosses slop
+ (or when MLN_GESTURE_INPUT_KIND_DRAG_DECISION resolves a pending drag to
+ MLN_GESTURE_DRAG_ACTION_PAN) and keeps them until it ends, and a double tap
+ when it lifts; rotating wins over a box zoom.*/
+pub type mln_gesture_mode_flag = u32;
+/// A set of mln_gesture_mode_flag bits.
+pub type mln_gesture_mode_flags = u32;
+pub const MLN_GESTURE_INPUT_KIND_POINTER_DOWN: mln_gesture_input_kind = 1;
+pub const MLN_GESTURE_INPUT_KIND_POINTER_MOVE: mln_gesture_input_kind = 2;
+pub const MLN_GESTURE_INPUT_KIND_POINTER_UP: mln_gesture_input_kind = 3;
 /** The platform or the host took the pointer away, as on a system gesture,
  lost capture, or Escape during a box zoom: no tap and no glide.*/
-pub const MLN_GESTURE_INPUT_POINTER_CANCEL: mln_gesture_input_type = 4;
+pub const MLN_GESTURE_INPUT_KIND_POINTER_CANCEL: mln_gesture_input_kind = 4;
 /// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_MODES: mln_gesture_input_type = 5;
+pub const MLN_GESTURE_INPUT_KIND_MODES: mln_gesture_input_kind = 5;
 /// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_DELTA: mln_gesture_input_type = 6;
+pub const MLN_GESTURE_INPUT_KIND_DELTA: mln_gesture_input_kind = 6;
 /// The modes that held keys select, for every pointer.
-pub const MLN_GESTURE_INPUT_DELTA_END: mln_gesture_input_type = 7;
+pub const MLN_GESTURE_INPUT_KIND_DELTA_END: mln_gesture_input_kind = 7;
 /** The platform took the deltas under way away: nothing continues, and the
  camera's animations stop. During a pointer gesture it does nothing.*/
-pub const MLN_GESTURE_INPUT_DELTA_CANCEL: mln_gesture_input_type = 8;
-/** Resolves a pointer's MLN_GESTURE_DRAG_DEFER with a concrete drag action,
- before slop is crossed or in response to MLN_GESTURE_EVENT_DRAG_PENDING.
- Ignored when the pointer is no longer waiting on a decision.*/
-pub const MLN_GESTURE_INPUT_DRAG_DECISION: mln_gesture_input_type = 9;
+pub const MLN_GESTURE_INPUT_KIND_DELTA_CANCEL: mln_gesture_input_kind = 8;
+/** Resolves a pointer's MLN_GESTURE_DRAG_ACTION_DEFER with a concrete drag
+ action, before slop is crossed or in response to
+ MLN_GESTURE_EVENT_KIND_DRAG_PENDING. Ignored when the pointer is no longer
+ waiting on a decision.*/
+pub const MLN_GESTURE_INPUT_KIND_DRAG_DECISION: mln_gesture_input_kind = 9;
 /// The kind of an mln_gesture_input.
-pub type mln_gesture_input_type = u32;
+pub type mln_gesture_input_kind = u32;
 /** A pointer went down. The host sends no pointer whose buttons mean nothing,
  such as a mouse's middle button.*/
 #[repr(C)]
@@ -2639,32 +2641,39 @@ pub struct mln_gesture_pointer_down {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_pointer {
     pub id: u32,
-    /// Unused for MLN_GESTURE_INPUT_POINTER_CANCEL.
+    /// Unused for MLN_GESTURE_INPUT_KIND_POINTER_CANCEL.
     pub position: mln_screen_point,
 }
+/** The screen point that zooms and turns hold in place, or none for the padded
+ camera center.*/
+pub const MLN_GESTURE_DELTA_ANCHOR: mln_gesture_delta_field = 1;
+/// The fields that mln_gesture_delta sets.
+pub type mln_gesture_delta_field = u32;
+/// A set of mln_gesture_delta_field bits.
+pub type mln_gesture_delta_fields = u32;
 /** Camera movement from anything but a pointer, such as a wheel, a trackpad
  scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the
  platform recognized, which the host converts into camera units. Zooms and
- turns hold `anchor` in place when `has_anchor` is true, or the padded camera
- center when false. A platform pinch that scales by `s` and turns its fingers
+ turns hold `anchor` in place, or without one the padded camera center. A
+ platform pinch that scales by `s` and turns its fingers
  `r` degrees clockwise is a zoom of log2(`s`) and a bearing of -`r` around
  its center.
 
  A continuous delta, such as a trackpad scroll or a platform pinch, applies
  at once. A discrete one, such as a wheel detent or a key press, eases, and a
  quick run of them merges into one ease that speeds up. Deltas are one
- gesture until they idle, or until MLN_GESTURE_INPUT_DELTA_END or
- MLN_GESTURE_INPUT_DELTA_CANCEL ends them. During a pointer gesture they join
- it, and a pointer that goes down takes over from them. The recommended
+ gesture until they idle, or until MLN_GESTURE_INPUT_KIND_DELTA_END or
+ MLN_GESTURE_INPUT_KIND_DELTA_CANCEL ends them. During a pointer gesture they
+ join it, and a pointer that goes down takes over from them. The recommended
  amounts are a third of a level per wheel detent, 1/300 of a level per pixel
  of trackpad scrolling, and, for keys, 100 logical pixels of pan, a level of
  zoom, 15 degrees of bearing, and 10 of pitch.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_delta {
-    /** Whether `anchor` holds a screen point; false anchors at the padded camera
- center.*/
-    pub has_anchor: bool,
+    pub fields: mln_gesture_delta_fields,
+    /** The screen point that zooms and turns hold in place, or none for the padded
+ camera center.*/
     pub anchor: mln_screen_point,
     pub discrete: bool,
     /// How far the map's content moves on the screen, in logical pixels.
@@ -2676,15 +2685,22 @@ pub struct mln_gesture_delta {
     /// Degrees to tilt.
     pub pitch: f64,
 }
+/** The screen point that zooms and turns hold in place, or none for the padded
+ camera center.*/
+pub const MLN_GESTURE_FLING_ANCHOR: mln_gesture_fling_field = 1;
+/// The fields that mln_gesture_fling sets.
+pub type mln_gesture_fling_field = u32;
+/// A set of mln_gesture_fling_field bits.
+pub type mln_gesture_fling_fields = u32;
 /** The speeds of a release that the platform measured, per second in
- mln_gesture_delta's units. Zooms and turns hold `anchor` in place when
- `has_anchor` is true, or the padded camera center when false.*/
+ mln_gesture_delta's units. Zooms and turns hold `anchor` in place, or
+ without one the padded camera center.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_fling {
-    /** Whether `anchor` holds a screen point; false anchors at the padded camera
- center.*/
-    pub has_anchor: bool,
+    pub fields: mln_gesture_fling_fields,
+    /** The screen point that zooms and turns hold in place, or none for the padded
+ camera center.*/
     pub anchor: mln_screen_point,
     /// Logical pixels per second that the map's content moves on the screen.
     pub pan: mln_screen_point,
@@ -2695,6 +2711,12 @@ pub struct mln_gesture_fling {
     /// Degrees per second of pitch.
     pub pitch: f64,
 }
+/// The platform's speeds, if it measured them.
+pub const MLN_GESTURE_DELTA_END_FLING: mln_gesture_delta_end_field = 1;
+/// The fields that mln_gesture_delta_end sets.
+pub type mln_gesture_delta_end_field = u32;
+/// A set of mln_gesture_delta_end_field bits.
+pub type mln_gesture_delta_end_fields = u32;
 /** The platform ended the deltas under way, as when the fingers of a pinch or a
  pan it recognized lift. They glide on at `fling`, or without one at the
  speed their continuous deltas had over their last 100 ms, by the options'
@@ -2704,17 +2726,17 @@ pub struct mln_gesture_fling {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_delta_end {
-    /// Whether `fling` holds the platform's speeds.
-    pub has_fling: bool,
+    pub fields: mln_gesture_delta_end_fields,
+    /// The platform's speeds, if it measured them.
     pub fling: mln_gesture_fling,
 }
-/** The host's decision for a pointer pressed with MLN_GESTURE_DRAG_DEFER.
+/** The host's decision for a pointer pressed with MLN_GESTURE_DRAG_ACTION_DEFER.
 
- `drag_action` must not be MLN_GESTURE_DRAG_DEFER. Decisions match by pointer
- `id`, so do not reuse an `id` across deferred presses while an earlier
- decision may still arrive. When it resolves a pending drag to pan or rotate,
- the map catches up from where the pointer went down and keeps the pointer's
- recent velocity for momentum.*/
+ `drag_action` must not be MLN_GESTURE_DRAG_ACTION_DEFER. Decisions match by
+ pointer `id`, so do not reuse an `id` across deferred presses while an
+ earlier decision may still arrive. When it resolves a pending drag to pan or
+ rotate, the map catches up from where the pointer went down and keeps the
+ pointer's recent velocity for momentum.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_drag_decision {
@@ -2729,7 +2751,7 @@ pub union mln_gesture_input_data {
     pub pointer_move: mln_gesture_pointer,
     pub pointer_up: mln_gesture_pointer,
     pub pointer_cancel: mln_gesture_pointer,
-    pub modes: mln_gesture_modes,
+    pub modes: mln_gesture_mode_flags,
     pub delta: mln_gesture_delta,
     pub delta_end: mln_gesture_delta_end,
     pub drag_decision: mln_gesture_drag_decision,
@@ -2742,39 +2764,40 @@ pub union mln_gesture_input_data {
 #[derive(Copy, Clone)]
 pub struct mln_gesture_input {
     pub size: u32,
-    pub type_: mln_gesture_input_type,
+    pub kind: mln_gesture_input_kind,
     pub data: mln_gesture_input_data,
 }
 /** A pointer pressed and lifted without moving the map, before a long press.
  Reported immediately on lift, including for each tap of a double tap.*/
-pub const MLN_GESTURE_EVENT_TAP: mln_gesture_event_type = 1;
+pub const MLN_GESTURE_EVENT_KIND_TAP: mln_gesture_event_kind = 1;
 /// The second tap of a double tap.
-pub const MLN_GESTURE_EVENT_DOUBLE_TAP: mln_gesture_event_type = 2;
+pub const MLN_GESTURE_EVENT_KIND_DOUBLE_TAP: mln_gesture_event_kind = 2;
 /// Two fingers tapped together.
-pub const MLN_GESTURE_EVENT_TWO_FINGER_TAP: mln_gesture_event_type = 3;
+pub const MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP: mln_gesture_event_kind = 3;
 /** A gesture, its glide, or its snap moved a part to or across a notch. A
  gesture that starts at a notch reports it only once it leaves and comes
  back, a part reports at most one notch every 50 ms, and box zooms report
  none.*/
-pub const MLN_GESTURE_EVENT_NOTCH: mln_gesture_event_type = 4;
+pub const MLN_GESTURE_EVENT_KIND_NOTCH: mln_gesture_event_kind = 4;
 /** A pointer stayed pressed and still for the long-press timeout. Its lift
  makes no tap. The recognizer reports it from mln_gesture_recognizer_tick()
  while the pointer is down, or on its lift without a tick in time.*/
-pub const MLN_GESTURE_EVENT_LONG_PRESS: mln_gesture_event_type = 5;
+pub const MLN_GESTURE_EVENT_KIND_LONG_PRESS: mln_gesture_event_kind = 5;
 /** A tap confirmed not to be the first tap of a double tap or double-tap
  drag, once metrics.double_tap_interval_ms elapses (or immediately on lift
  when that interval is zero, or when a later press cannot pair with it).*/
-pub const MLN_GESTURE_EVENT_SINGLE_TAP: mln_gesture_event_type = 6;
-/** A pointer pressed with MLN_GESTURE_DRAG_DEFER crossed its slop and waits
- for MLN_GESTURE_INPUT_DRAG_DECISION, even when panning is disabled.*/
-pub const MLN_GESTURE_EVENT_DRAG_PENDING: mln_gesture_event_type = 7;
+pub const MLN_GESTURE_EVENT_KIND_SINGLE_TAP: mln_gesture_event_kind = 6;
+/** A pointer pressed with MLN_GESTURE_DRAG_ACTION_DEFER crossed its slop and
+ waits for MLN_GESTURE_INPUT_KIND_DRAG_DECISION, even when panning is
+ disabled.*/
+pub const MLN_GESTURE_EVENT_KIND_DRAG_PENDING: mln_gesture_event_kind = 7;
 /// The kind of an mln_gesture_event.
-pub type mln_gesture_event_type = u32;
+pub type mln_gesture_event_kind = u32;
 /// A tap, at `position`, by the pointer `id`.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_tap {
-    /// Unused for MLN_GESTURE_EVENT_TWO_FINGER_TAP.
+    /// Unused for MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP.
     pub id: u32,
     pub position: mln_screen_point,
 }
@@ -2794,7 +2817,7 @@ pub struct mln_gesture_notch_event {
     pub value: f64,
 }
 /** A deferred drag that crossed its slop, waiting for
- MLN_GESTURE_INPUT_DRAG_DECISION.*/
+ MLN_GESTURE_INPUT_KIND_DRAG_DECISION.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_gesture_drag_pending {
@@ -2821,7 +2844,7 @@ pub union mln_gesture_event_data {
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_gesture_event {
-    pub type_: mln_gesture_event_type,
+    pub kind: mln_gesture_event_kind,
     pub data: mln_gesture_event_data,
 }
 /// Not until the next input.
@@ -2834,28 +2857,36 @@ pub const MLN_GESTURE_NEXT_TICK_FRAME: mln_gesture_next_tick = 1;
 pub const MLN_GESTURE_NEXT_TICK_AT: mln_gesture_next_tick = 2;
 /// When a gesture recognizer next needs mln_gesture_recognizer_tick().
 pub type mln_gesture_next_tick = u32;
+/** The box that a box-zoom drag is drawing, which the host shows, in logical
+ pixels corner to corner, or none.*/
+pub const MLN_GESTURE_RESULT_BOX_ZOOM: mln_gesture_result_field = 1;
+/// The fields that mln_gesture_result sets.
+pub type mln_gesture_result_field = u32;
+/// A set of mln_gesture_result_field bits.
+pub type mln_gesture_result_fields = u32;
 /// What an input or a tick did.
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct mln_gesture_result {
     pub size: u32,
+    pub fields: mln_gesture_result_fields,
     /** Whether the recognizer used the input, so the host stops the platform's
  default for it. Ticks report false.*/
     pub handled: bool,
     pub next_tick: mln_gesture_next_tick,
     /// For MLN_GESTURE_NEXT_TICK_AT.
     pub next_tick_ms: f64,
-    /** Whether a box-zoom drag is drawing `box_zoom`, which the host shows, in
- logical pixels corner to corner.*/
-    pub box_zoom_active: bool,
+    /** The box that a box-zoom drag is drawing, which the host shows, in logical
+ pixels corner to corner, or none.*/
     pub box_zoom: mln_screen_box,
-    /// The events that this input or tick reported, in order.
-    pub event_count: usize,
+    /** The events that this input or tick reported, in order. An input or tick
+ that reports more holds the rest for the next one.*/
     pub events: [mln_gesture_event; 4usize],
+    pub event_count: usize,
     /** Whether a pointer gesture has crossed its thresholds and is actively
  driving the camera or a box zoom. False while pointers remain within slop,
- wait on MLN_GESTURE_INPUT_DRAG_DECISION, or have no enabled gesture, so
- hosts can wait until the map claims the gesture before consuming pointer
+ wait on MLN_GESTURE_INPUT_KIND_DRAG_DECISION, or have no enabled gesture,
+ so hosts can wait until the map claims the gesture before consuming pointer
  moves or taking focus.*/
     pub pointer_gesture_active: bool,
 }
