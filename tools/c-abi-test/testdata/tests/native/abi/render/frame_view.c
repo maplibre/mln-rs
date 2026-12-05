@@ -157,24 +157,22 @@ static void apply(mln_map map, const view_row* row) {
   MLN_TEST_AWAIT_OK(
     mln_map_set_projection_mode(map, &mode, &completion.descriptor, NULL)
   );
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_PADDING;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
+                  MLN_CAMERA_OPTION_PADDING;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude + row->latitude_offset,
     .longitude = dot.longitude + row->longitude_offset,
   };
-  update.camera.zoom = row->zoom;
-  update.camera.bearing = row->bearing;
-  update.camera.pitch = row->pitch;
-  update.camera.padding = row->padding;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = row->zoom;
+  update.bearing = row->bearing;
+  update.pitch = row->pitch;
+  update.padding = row->padding;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 // The longitude that `pixels` span at `zoom`.
@@ -349,23 +347,22 @@ static void each_frame_of_a_transition_reports_its_own_view(void) {
   apply(map, &rows[0]);
   mln_test_render_until_idle(runtime, map, &fixture);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude - 0.015, .longitude = dot.longitude - 0.02
   };
   // Far longer than the case, so that every frame below lands mid-pan.
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_EASING;
-  update.animation.duration_ms = 600000;
-  update.animation.easing = (mln_unit_bezier){0.0, 0.0, 1.0, 1.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
+  };
+  update_animation.fields =
+    MLN_ANIMATION_OPTION_DURATION_MS | MLN_ANIMATION_OPTION_EASING;
+  update_animation.duration_ms = 600000;
+  update_animation.easing = (mln_unit_bezier){0.0, 0.0, 1.0, 1.0};
+  MLN_TEST_OK(mln_test_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_EASE, &update, &update_animation
+  ));
   mln_map_view previous = {0};
   size_t distinct_views = 0;
   const mln_test_deadline deadline = mln_test_deadline_default();
@@ -413,20 +410,12 @@ static void a_frame_at_a_commands_render_update_draws_the_command(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   const mln_render_frame_result before = render_frame(&fixture, 1);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = -21.0;
-  update.camera.center.longitude = 43.0;
-  update.camera.zoom = 2.0;
-  mln_test_completion jump = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_update_camera(map, &update, &jump.descriptor, NULL));
-  MLN_TEST_OK(mln_test_completion_finish(&jump));
-  const uint64_t render_update =
-    mln_test_completion_render_update_generation(&jump);
-  mln_test_completion_destroy(&jump);
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center.latitude = -21.0;
+  update.center.longitude = 43.0;
+  update.zoom = 2.0;
+  const uint64_t render_update = mln_test_jump_camera(map, &update);
   TEST_ASSERT_GREATER_THAN_UINT64(before.map_update_generation, render_update);
 
   const mln_render_frame_result frame =

@@ -230,8 +230,8 @@ typedef struct mln_lat_lng { // No size: this type never changes.
 - A struct that is only ever embedded by value in another struct has no `size`.
   Its container's `size` versions it.
 - A struct that is also passed by pointer on its own keeps its `size` when
-  another struct embeds it, as `mln_camera_update` embeds `mln_camera_options`.
-  The library ignores the embedded `size`.
+  another struct embeds it, as `mln_map_snapshot` embeds `mln_map_view`. The
+  library ignores the embedded `size`.
 - A small value type that is not intended to grow, such as a coordinate or an
   ID, does not need `size`.
 

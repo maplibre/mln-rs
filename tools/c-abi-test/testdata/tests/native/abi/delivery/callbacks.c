@@ -44,11 +44,6 @@ static void record_cancel_tile(
   record_tile_call('x', user_data, info->source_id, info->tile_id);
 }
 
-static void record_end(void* user_data, const mln_camera_transition_end* end) {
-  (void)end;
-  mln_test_record_call('e', user_data, MLN_STATUS_OK, 0);
-}
-
 static size_t count_kind(char kind) {
   size_t total = 0;
   for (size_t index = 0;
@@ -56,46 +51,6 @@ static size_t count_kind(char kind) {
     total += mln_test_calls.calls[index].kind == kind;
   }
   return total;
-}
-
-static mln_camera_update queued_ease(mln_delivery_queue queue, void* token) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 6;
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_TRANSITION_ID;
-  update.animation.duration_ms = 60000;
-  update.animation.transition_id = 7;
-  update.animation.end_handler = (mln_camera_transition_handler){
-    .callback = record_end,
-    .user_data = token,
-    .queue = queue,
-  };
-  return update;
-}
-
-static void a_camera_end_handler_needs_a_callback_and_a_live_queue(void) {
-  mln_test_delivery_queue queue;
-  mln_test_delivery_queue_create(&queue);
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  int token = 0;
-
-  mln_camera_update update = queued_ease(queue.handle, &token);
-  update.animation.end_handler.callback = NULL;
-  MLN_TEST_INVALID(mln_map_update_camera(map, &update, NULL, NULL));
-  update.animation.end_handler.callback = record_end;
-
-  mln_test_delivery_queue_release(&queue);
-  MLN_TEST_INVALID_STATE(mln_map_update_camera(map, &update, NULL, NULL));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&queue.wakes));
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
 }
 
 typedef struct queued_source {
@@ -306,7 +261,6 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
 }
 
 MLN_TEST_GROUP {
-  RUN_TEST(a_camera_end_handler_needs_a_callback_and_a_live_queue);
   RUN_TEST(a_plugin_source_runs_its_fetches_and_cancels_then_its_release);
   RUN_TEST(a_request_cancel_handler_runs_its_cancel_then_its_release);
 }

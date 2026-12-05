@@ -272,10 +272,10 @@ typedef struct dump_probe {
 
 // A camera command's transition-end handler identifies its runtime worker.
 static void record_command_thread(
-  void* user_data, const mln_camera_transition_end* end
+  void* user_data, const mln_completion_result* result
 ) {
   dump_probe* probe = user_data;
-  (void)end;
+  (void)result;
   probe->command_thread = &thread_marker;
   mln_test_flag_set(&probe->command_thread_recorded);
 }
@@ -337,19 +337,17 @@ static void dump_debug_logs(dump_probe* probe) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_empty_style_json));
-  // An empty camera command identifies the worker shared by this map's
-  // commands without changing its camera or relying on a completion's thread.
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.animation.end_handler = (mln_camera_transition_handler){
+  // An empty camera jump identifies the worker shared by this map's commands
+  // without changing its camera: the jump completes where the worker ends it.
+  const mln_camera_options camera = {.size = sizeof(mln_camera_options)};
+  const mln_completion jumped = {
+    .size = sizeof(mln_completion),
     .callback = record_command_thread,
     .user_data = probe,
   };
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &camera, NULL, &jumped, NULL
+  ));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe->command_thread_recorded));
   const mln_completion completion = {
     .size = sizeof(mln_completion),

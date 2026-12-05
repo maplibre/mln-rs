@@ -70,17 +70,14 @@ static mln_screen_point projected_pixel(
 static void a_projection_without_a_view_converts_for_the_maps_view(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update pitched = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  pitched.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  pitched.camera.fields = MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_PITCH;
-  pitched.camera.zoom = 4.0;
-  pitched.camera.pitch = 50.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &pitched, &completion.descriptor, NULL)
-  );
+  mln_camera_options pitched = {.size = sizeof(mln_camera_options)};
+  pitched.fields = MLN_CAMERA_OPTION_ZOOM | MLN_CAMERA_OPTION_PITCH;
+  pitched.zoom = 4.0;
+  pitched.pitch = 50.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &pitched, NULL, &completion.descriptor,
+    NULL
+  ));
 
   mln_map_snapshot snapshot = {.size = sizeof(mln_map_snapshot)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
@@ -153,17 +150,14 @@ static void projection_follows_committed_extent_viewport_and_mode(void) {
   MLN_TEST_AWAIT_OK(mln_map_resize(
     map, (mln_logical_extent){512, 256, 1.0}, &completion.descriptor, NULL
   ));
-  mln_camera_update padded = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  padded.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  padded.camera = (mln_camera_options){.size = sizeof(mln_camera_options)};
-  padded.camera.fields = MLN_CAMERA_OPTION_PADDING;
-  padded.camera.padding = (mln_edge_insets){.top = 40.0, .left = 100.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &padded, &completion.descriptor, NULL)
-  );
+  mln_camera_options padded = {.size = sizeof(mln_camera_options)};
+  padded = (mln_camera_options){.size = sizeof(mln_camera_options)};
+  padded.fields = MLN_CAMERA_OPTION_PADDING;
+  padded.padding = (mln_edge_insets){.top = 40.0, .left = 100.0};
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &padded, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_projection_mode_options mode = {
     .size = sizeof(mln_projection_mode_options)
   };
@@ -555,17 +549,15 @@ static void coordinates_for_pixels(
 }
 
 static void jump_to(mln_map map, double longitude, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = 0.0;
-  update.camera.center.longitude = longitude;
-  update.camera.zoom = zoom;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center.latitude = 0.0;
+  update.center.longitude = longitude;
+  update.zoom = zoom;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 static void unwrapped_conversion_preserves_world_copies(void) {
@@ -657,15 +649,13 @@ static double snapshot_meters_per_pixel(mln_map map, double latitude) {
 static void meters_per_pixel_follows_the_projection_camera(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 3.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = 3.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_map_projection projection = mln_test_map_create_projection(map);
 
   const double at_creation = snapshot_meters_per_pixel(map, 45.0);
@@ -676,10 +666,11 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
     at_creation, projection_meters_per_pixel(projection, 0.0)
   );
 
-  update.camera.zoom = 4.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = 4.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   TEST_ASSERT_DOUBLE_WITHIN(
     at_creation * 1e-9, at_creation / 2.0, snapshot_meters_per_pixel(map, 45.0)
   );

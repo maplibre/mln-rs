@@ -27,14 +27,45 @@ static mln_camera_options test_camera(void) {
 }
 
 static void jump(mln_map map, mln_camera_options camera) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &camera, NULL, &completion.descriptor,
+    NULL
+  ));
+}
+
+// The arguments of one mln_map_update_camera() call.
+typedef struct update_arguments {
+  mln_camera_update_mode mode;
+  mln_camera_options camera;
+  mln_animation_options animation;
+} update_arguments;
+
+static update_arguments new_update_arguments(void) {
+  return (update_arguments){
+    .camera = {.size = sizeof(mln_camera_options)},
+    .animation = {.size = sizeof(mln_animation_options)},
   };
-  update.camera = camera;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+}
+
+// The arguments of one mln_map_apply_camera_delta() call. A pointer to them is
+// a pointer to their delta.
+typedef struct delta_arguments {
+  mln_camera_delta delta;
+  mln_animation_options animation;
+} delta_arguments;
+
+// The arguments of a fit command after its area.
+typedef struct fit_arguments {
+  mln_camera_update_mode mode;
+  mln_camera_fit_options fit;
+  mln_animation_options animation;
+} fit_arguments;
+
+static fit_arguments new_fit_arguments(void) {
+  return (fit_arguments){
+    .fit = {.size = sizeof(mln_camera_fit_options)},
+    .animation = {.size = sizeof(mln_animation_options)},
+  };
 }
 
 static mln_camera_query_result query_camera(mln_map map) {
@@ -62,79 +93,80 @@ static mln_status submit_update_row(
   void* context, const void* descriptor, mln_diagnostic* diagnostic
 ) {
   const mln_completion discard = mln_test_discard_completion();
+  const update_arguments* arguments = descriptor;
   return mln_map_update_camera(
-    *(const mln_map*)context, descriptor, &discard, diagnostic
+    *(const mln_map*)context, arguments->mode, &arguments->camera,
+    &arguments->animation, &discard, diagnostic
   );
 }
 
-static void update_undersized(void* descriptor) {
-  ((mln_camera_update*)descriptor)->size -= 1;
+static void camera_undersized(void* descriptor) {
+  ((update_arguments*)descriptor)->camera.size -= 1;
+}
+static void animation_undersized(void* descriptor) {
+  ((update_arguments*)descriptor)->animation.size -= 1;
 }
 static void update_bad_mode(void* descriptor) {
-  ((mln_camera_update*)descriptor)->mode = MLN_CAMERA_UPDATE_MODE_FLY + 1;
-}
-// The update versions its embedded camera, so native ignores the camera's own
-// size.
-static void camera_without_size(void* descriptor) {
-  ((mln_camera_update*)descriptor)->camera.size = 0;
+  ((update_arguments*)descriptor)->mode = MLN_CAMERA_UPDATE_MODE_FLY + 1;
 }
 static void camera_unknown_field(void* descriptor) {
-  ((mln_camera_update*)descriptor)->camera.fields = UINT32_C(1) << 31;
+  ((update_arguments*)descriptor)->camera.fields = UINT32_C(1) << 31;
 }
 static void camera_latitude_past_the_pole(void* descriptor) {
-  mln_camera_options* camera = &((mln_camera_update*)descriptor)->camera;
+  mln_camera_options* camera = &((update_arguments*)descriptor)->camera;
   camera->fields = MLN_CAMERA_OPTION_CENTER;
   camera->center.latitude = 90.5;
 }
 static void camera_nan_zoom(void* descriptor) {
-  mln_camera_options* camera = &((mln_camera_update*)descriptor)->camera;
+  mln_camera_options* camera = &((update_arguments*)descriptor)->camera;
   camera->fields = MLN_CAMERA_OPTION_ZOOM;
   camera->zoom = NAN;
 }
 static void camera_negative_padding(void* descriptor) {
-  mln_camera_options* camera = &((mln_camera_update*)descriptor)->camera;
+  mln_camera_options* camera = &((update_arguments*)descriptor)->camera;
   camera->fields = MLN_CAMERA_OPTION_PADDING;
   camera->padding.right = -1.0;
 }
 static void camera_nan_anchor(void* descriptor) {
-  mln_camera_options* camera = &((mln_camera_update*)descriptor)->camera;
+  mln_camera_options* camera = &((update_arguments*)descriptor)->camera;
   camera->fields = MLN_CAMERA_OPTION_ANCHOR;
   camera->anchor.y = NAN;
 }
 static void animation_unknown_field(void* descriptor) {
-  ((mln_camera_update*)descriptor)->animation.fields = UINT32_C(1) << 31;
+  ((update_arguments*)descriptor)->animation.fields = UINT32_C(1) << 31;
 }
 static void animation_duration_past_the_native_range(void* descriptor) {
   mln_animation_options* animation =
-    &((mln_camera_update*)descriptor)->animation;
-  animation->fields = MLN_ANIMATION_OPTION_DURATION;
+    &((update_arguments*)descriptor)->animation;
+  animation->fields = MLN_ANIMATION_OPTION_DURATION_MS;
   animation->duration_ms = 1e300;
 }
 static void animation_negative_max_duration(void* descriptor) {
   mln_animation_options* animation =
-    &((mln_camera_update*)descriptor)->animation;
-  animation->fields = MLN_ANIMATION_OPTION_MAX_DURATION;
+    &((update_arguments*)descriptor)->animation;
+  animation->fields = MLN_ANIMATION_OPTION_MAX_DURATION_MS;
   animation->max_duration_ms = -1.0;
 }
 static void animation_zero_velocity(void* descriptor) {
   mln_animation_options* animation =
-    &((mln_camera_update*)descriptor)->animation;
+    &((update_arguments*)descriptor)->animation;
   animation->fields = MLN_ANIMATION_OPTION_VELOCITY;
   animation->velocity = 0.0;
 }
 static void animation_easing_outside_the_unit_square(void* descriptor) {
   mln_animation_options* animation =
-    &((mln_camera_update*)descriptor)->animation;
+    &((update_arguments*)descriptor)->animation;
   animation->fields = MLN_ANIMATION_OPTION_EASING;
   animation->easing = (mln_unit_bezier){.x1 = 1.5, .x2 = 0.5};
 }
 
 static const mln_test_validation_case update_cases[] = {
-  {"undersized update", update_undersized, MLN_STATUS_INVALID_ARGUMENT,
+  {"undersized camera", camera_undersized, MLN_STATUS_INVALID_ARGUMENT,
+   "valid size"},
+  {"undersized animation", animation_undersized, MLN_STATUS_INVALID_ARGUMENT,
    "valid size"},
   {"mode out of range", update_bad_mode, MLN_STATUS_INVALID_ARGUMENT,
    "mode is invalid"},
-  {"camera without size", camera_without_size, MLN_STATUS_OK, NULL},
   {"unknown camera field", camera_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"latitude past the pole", camera_latitude_past_the_pole,
@@ -164,58 +196,52 @@ static mln_status submit_fit_update_row(
     .southwest = {.latitude = -10.0, .longitude = -10.0},
     .northeast = {.latitude = 10.0, .longitude = 10.0},
   };
+  const fit_arguments* arguments = descriptor;
   return mln_map_fit_camera_to_lat_lng_bounds(
-    *(const mln_map*)context, bounds, descriptor, &discard, diagnostic
+    *(const mln_map*)context, bounds, arguments->mode, &arguments->fit,
+    &arguments->animation, &discard, diagnostic
   );
 }
 
-static void fit_update_undersized(void* descriptor) {
-  ((mln_camera_fit_update*)descriptor)->size -= 1;
+static void fit_undersized(void* descriptor) {
+  ((fit_arguments*)descriptor)->fit.size -= 1;
 }
 static void fit_update_bad_mode(void* descriptor) {
-  ((mln_camera_fit_update*)descriptor)->mode = MLN_CAMERA_UPDATE_MODE_FLY + 1;
-}
-// The update versions its embedded fit options, so native ignores their own
-// size.
-static void fit_without_size(void* descriptor) {
-  ((mln_camera_fit_update*)descriptor)->fit.size = 0;
+  ((fit_arguments*)descriptor)->mode = MLN_CAMERA_UPDATE_MODE_FLY + 1;
 }
 static void fit_unknown_field(void* descriptor) {
-  ((mln_camera_fit_update*)descriptor)->fit.fields = UINT32_C(1) << 31;
+  ((fit_arguments*)descriptor)->fit.fields = UINT32_C(1) << 31;
 }
 static void fit_negative_padding(void* descriptor) {
-  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  mln_camera_fit_options* fit = &((fit_arguments*)descriptor)->fit;
   fit->fields = MLN_CAMERA_FIT_OPTION_PADDING;
   fit->padding.left = -1.0;
 }
 static void fit_negative_margin(void* descriptor) {
-  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  mln_camera_fit_options* fit = &((fit_arguments*)descriptor)->fit;
   fit->fields = MLN_CAMERA_FIT_OPTION_MARGIN;
   fit->margin.bottom = -1.0;
 }
 static void fit_nan_max_zoom(void* descriptor) {
-  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  mln_camera_fit_options* fit = &((fit_arguments*)descriptor)->fit;
   fit->fields = MLN_CAMERA_FIT_OPTION_MAX_ZOOM;
   fit->max_zoom = NAN;
 }
 static void fit_nan_pitch(void* descriptor) {
-  mln_camera_fit_options* fit = &((mln_camera_fit_update*)descriptor)->fit;
+  mln_camera_fit_options* fit = &((fit_arguments*)descriptor)->fit;
   fit->fields = MLN_CAMERA_FIT_OPTION_PITCH;
   fit->pitch = NAN;
 }
 static void fit_animation_zero_velocity(void* descriptor) {
-  mln_animation_options* animation =
-    &((mln_camera_fit_update*)descriptor)->animation;
+  mln_animation_options* animation = &((fit_arguments*)descriptor)->animation;
   animation->fields = MLN_ANIMATION_OPTION_VELOCITY;
   animation->velocity = 0.0;
 }
 
 static const mln_test_validation_case fit_update_cases[] = {
-  {"undersized update", fit_update_undersized, MLN_STATUS_INVALID_ARGUMENT,
-   "valid size"},
+  {"undersized fit", fit_undersized, MLN_STATUS_INVALID_ARGUMENT, "valid size"},
   {"mode out of range", fit_update_bad_mode, MLN_STATUS_INVALID_ARGUMENT,
    "mode is invalid"},
-  {"fit without size", fit_without_size, MLN_STATUS_OK, NULL},
   {"unknown fit field", fit_unknown_field, MLN_STATUS_INVALID_ARGUMENT,
    "unknown bits"},
   {"negative padding", fit_negative_padding, MLN_STATUS_INVALID_ARGUMENT,
@@ -349,21 +375,21 @@ static void queued_immediate_deltas_compose_exactly(void) {
   mln_camera_delta delta = {.size = sizeof(mln_camera_delta)};
   delta.fields = MLN_CAMERA_DELTA_OFFSET;
   delta.offset = (mln_screen_point){.x = 5.0, .y = -3.0};
-  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, &discard, NULL));
+  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, NULL, &discard, NULL));
   delta.fields = MLN_CAMERA_DELTA_SCALE | MLN_CAMERA_DELTA_ANCHOR;
   delta.scale = 2.0;
   delta.anchor = (mln_screen_point){.x = 25.0, .y = 30.0};
-  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, &discard, NULL));
+  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, NULL, &discard, NULL));
   delta.fields = MLN_CAMERA_DELTA_PITCH;
   delta.pitch = 5.0;
-  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, &discard, NULL));
+  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, NULL, &discard, NULL));
   delta.fields = MLN_CAMERA_DELTA_BEARING;
   delta.bearing = 10.0;
   for (int index = 0; index < 4; index += 1) {
-    MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, &discard, NULL));
+    MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, NULL, &discard, NULL));
   }
   MLN_TEST_AWAIT_OK(
-    mln_map_apply_camera_delta(map, &delta, &completion.descriptor, NULL)
+    mln_map_apply_camera_delta(map, &delta, NULL, &completion.descriptor, NULL)
   );
 
   const mln_camera_query_result result = query_camera(map);
@@ -462,7 +488,9 @@ static void every_camera_delta_field_follows_its_convention(void) {
     delta.anchor = row->anchor;
     mln_test_completion completion = mln_test_completion_default(0);
     MLN_TEST_OK_MESSAGE(
-      mln_map_apply_camera_delta(map, &delta, &completion.descriptor, NULL),
+      mln_map_apply_camera_delta(
+        map, &delta, NULL, &completion.descriptor, NULL
+      ),
       row->label
     );
     MLN_TEST_OK_MESSAGE(mln_test_completion_finish(&completion), row->label);
@@ -557,7 +585,8 @@ static void an_immediate_anchored_pan_keeps_the_dragged_coordinate(void) {
   mln_map_snapshot before = {.size = sizeof(mln_map_snapshot)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &before, NULL));
 
-  mln_test_completion completion = mln_test_completion_default(0);
+  mln_test_completion completion =
+    mln_test_completion_default(sizeof(mln_camera_transition_end));
   snapshot_probe probe = {.inner = completion.descriptor, .map = map};
   const mln_completion probed = {
     .size = sizeof(mln_completion),
@@ -572,10 +601,10 @@ static void an_immediate_anchored_pan_keeps_the_dragged_coordinate(void) {
   delta.scale = 2.0;
   delta.bearing = 20.0;
   delta.anchor = anchor;
-  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, &probed, NULL));
-  MLN_TEST_OK(mln_test_completion_finish(&completion));
-  const uint64_t generation = mln_test_completion_generation(&completion);
-  mln_test_completion_destroy(&completion);
+  MLN_TEST_OK(mln_map_apply_camera_delta(map, &delta, NULL, &probed, NULL));
+  mln_camera_transition_end end = {0};
+  MLN_TEST_OK(mln_test_completion_finish_value(&completion, &end, sizeof(end)));
+  const uint64_t generation = end.generation;
 
   MLN_TEST_OK(probe.read_status);
   TEST_ASSERT_EQUAL_UINT64(generation, probe.snapshot.generation);
@@ -603,8 +632,10 @@ static mln_status submit_delta_row(
   void* context, const void* descriptor, mln_diagnostic* diagnostic
 ) {
   const mln_completion discard = mln_test_discard_completion();
+  const delta_arguments* arguments = descriptor;
   return mln_map_apply_camera_delta(
-    *(const mln_map*)context, descriptor, &discard, diagnostic
+    *(const mln_map*)context, &arguments->delta, &arguments->animation,
+    &discard, diagnostic
   );
 }
 
@@ -646,8 +677,9 @@ static void delta_animated_anchored_pan(void* descriptor) {
                   MLN_CAMERA_DELTA_BEARING | MLN_CAMERA_DELTA_ANCHOR;
   delta->scale = 2.0;
   delta->bearing = 20.0;
-  delta->animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  delta->animation.duration_ms = 300.0;
+  mln_animation_options* animation = &((delta_arguments*)descriptor)->animation;
+  animation->fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  animation->duration_ms = 300.0;
 }
 
 static const mln_test_validation_case delta_cases[] = {
@@ -824,18 +856,20 @@ static mln_status submit_fit_query(
 }
 
 static mln_status submit_fit_command(
-  mln_map map, fit_area area, const mln_camera_fit_update* update,
+  mln_map map, fit_area area, const fit_arguments* update,
   const mln_completion* completion
 ) {
   const mln_lat_lng corners[] = {fit_region.southwest, fit_region.northeast};
   switch (area) {
     case FIT_BOUNDS:
       return mln_map_fit_camera_to_lat_lng_bounds(
-        map, fit_region, update, completion, NULL
+        map, fit_region, update->mode, &update->fit, &update->animation,
+        completion, NULL
       );
     case FIT_COORDINATES:
       return mln_map_fit_camera_to_lat_lngs(
-        map, corners, 2, update, completion, NULL
+        map, corners, 2, update->mode, &update->fit, &update->animation,
+        completion, NULL
       );
     case FIT_GEOMETRY:
       return mln_map_fit_camera_to_geometry(
@@ -843,7 +877,7 @@ static mln_status submit_fit_command(
         MLN_BUFFER_LITERAL(
           "{\"type\":\"LineString\",\"coordinates\":[[-125,35],[-115,39]]}"
         ),
-        update, completion, NULL
+        update->mode, &update->fit, &update->animation, completion, NULL
       );
   }
   return MLN_STATUS_INVALID_ARGUMENT;
@@ -873,8 +907,7 @@ static void assert_camera_matches_fit(
 static void a_fit_command_moves_the_camera_where_the_query_fits(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
-  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
-  update.fit.size = sizeof(mln_camera_fit_options);
+  fit_arguments update = new_fit_arguments();
   update.fit.fields = MLN_CAMERA_FIT_OPTION_PADDING |
                       MLN_CAMERA_FIT_OPTION_BEARING |
                       MLN_CAMERA_FIT_OPTION_PITCH;
@@ -952,8 +985,7 @@ static void a_fit_keeps_the_maps_padding_and_adds_the_margin(void) {
   start.padding = sheet;
   jump(map, start);
 
-  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
-  update.fit.size = sizeof(mln_camera_fit_options);
+  fit_arguments update = new_fit_arguments();
   update.fit.fields = MLN_CAMERA_FIT_OPTION_MARGIN;
   update.fit.margin =
     (mln_edge_insets){.top = 20, .left = 20, .bottom = 20, .right = 20};
@@ -1016,7 +1048,7 @@ static void a_fit_of_one_coordinate_stops_at_the_maximum_zoom(void) {
 static void a_fit_command_fits_the_map_that_earlier_commands_leave(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
-  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
+  fit_arguments update = new_fit_arguments();
   for (size_t index = 0; index < 3; index += 1) {
     const char* label = fit_area_labels[index];
     MLN_TEST_AWAIT_OK(mln_map_resize(
@@ -1077,8 +1109,7 @@ static void fits_reject_padding_that_leaves_no_room(void) {
   const size_t row_count = sizeof(padding_rows) / sizeof(*padding_rows);
   for (size_t row_index = 0; row_index < row_count; row_index += 1) {
     const padding_row* row = &padding_rows[row_index];
-    mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
-    update.fit.size = sizeof(mln_camera_fit_options);
+    fit_arguments update = new_fit_arguments();
     update.fit.fields =
       MLN_CAMERA_FIT_OPTION_PADDING | MLN_CAMERA_FIT_OPTION_MARGIN;
     update.fit.padding = row->padding;
@@ -1197,27 +1228,23 @@ static void camera_calls_reject_what_they_cannot_express(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   {
-    mln_completion rejected = mln_test_discard_completion();
-    MLN_TEST_INVALID(mln_map_update_camera(map, NULL, &rejected, NULL));
     MLN_TEST_INVALID(mln_map_get_camera(map, NULL, NULL));
 
-    const mln_camera_update defaults = {
-      .size = sizeof(mln_camera_update),
-      .camera = {.size = sizeof(mln_camera_options)}
-    };
+    const update_arguments defaults = new_update_arguments();
     mln_test_run_validation_table(
       update_cases, sizeof(update_cases) / sizeof(*update_cases), &defaults,
       sizeof(defaults), submit_update_row, &map
     );
   }
   {
-    const mln_camera_delta defaults = {.size = sizeof(mln_camera_delta)};
+    const delta_arguments defaults = {
+      .delta = {.size = sizeof(mln_camera_delta)},
+      .animation = {.size = sizeof(mln_animation_options)},
+    };
     mln_test_run_validation_table(
       delta_cases, sizeof(delta_cases) / sizeof(*delta_cases), &defaults,
       sizeof(defaults), submit_delta_row, &map
     );
-    mln_completion discard = mln_test_discard_completion();
-    MLN_TEST_INVALID(mln_map_apply_camera_delta(map, NULL, &discard, NULL));
   }
   {
     mln_completion operation = mln_test_discard_completion();
@@ -1266,9 +1293,7 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     );
   }
   {
-    const mln_camera_fit_update defaults = {
-      .size = sizeof(mln_camera_fit_update)
-    };
+    const fit_arguments defaults = new_fit_arguments();
     mln_test_run_validation_table(
       fit_update_cases, sizeof(fit_update_cases) / sizeof(*fit_update_cases),
       &defaults, sizeof(defaults), submit_fit_update_row, &map
@@ -1278,35 +1303,27 @@ static void camera_calls_reject_what_they_cannot_express(void) {
       .southwest = {.latitude = 10.0, .longitude = -10.0},
       .northeast = {.latitude = -10.0, .longitude = 10.0},
     };
+    const mln_camera_update_mode jump_mode = MLN_CAMERA_UPDATE_MODE_JUMP;
     MLN_TEST_INVALID(mln_map_fit_camera_to_lat_lng_bounds(
-      map, bounds, &defaults, &command, MLN_TEST_DIAGNOSTIC
+      map, bounds, jump_mode, NULL, NULL, &command, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "southwest"));
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lng_bounds(map, bounds, NULL, &command, NULL)
-    );
     const mln_lat_lng coordinate = {.latitude = 0.0, .longitude = 0.0};
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lngs(map, NULL, 1, &defaults, &command, NULL)
-    );
     MLN_TEST_INVALID(mln_map_fit_camera_to_lat_lngs(
-      map, &coordinate, 0, &defaults, &command, NULL
+      map, NULL, 1, jump_mode, NULL, NULL, &command, NULL
     ));
-    MLN_TEST_INVALID(
-      mln_map_fit_camera_to_lat_lngs(map, &coordinate, 1, NULL, &command, NULL)
-    );
+    MLN_TEST_INVALID(mln_map_fit_camera_to_lat_lngs(
+      map, &coordinate, 0, jump_mode, NULL, NULL, &command, NULL
+    ));
     MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
-      map, MLN_BUFFER_LITERAL("{\"type\":\"Point\""), &defaults, &command, NULL
+      map, MLN_BUFFER_LITERAL("{\"type\":\"Point\""), jump_mode, NULL, NULL,
+      &command, NULL
     ));
     MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
       map, MLN_BUFFER_LITERAL("{\"type\":\"MultiPoint\",\"coordinates\":[]}"),
-      &defaults, &command, MLN_TEST_DIAGNOSTIC
+      jump_mode, NULL, NULL, &command, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "at least one"));
-    MLN_TEST_INVALID(mln_map_fit_camera_to_geometry(
-      map, MLN_BUFFER_LITERAL("{\"type\":\"Point\",\"coordinates\":[0,0]}"),
-      NULL, &command, NULL
-    ));
   }
   {
     mln_bound_options options = {.size = sizeof(mln_bound_options)};
@@ -1367,15 +1384,15 @@ static void camera_calls_reject_what_they_cannot_express(void) {
 
 // Starts a camera update toward zoom 1 from zoom 0, and reads the zoom once the
 // command has started.
-static double zoom_after(mln_map map, mln_camera_update update) {
+static double zoom_after(mln_map map, update_arguments update) {
   mln_camera_options start = {.size = sizeof(mln_camera_options)};
   start.fields = MLN_CAMERA_OPTION_ZOOM;
   start.zoom = 0.0;
   jump(map, start);
   update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
   update.camera.zoom = 1.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
+  MLN_TEST_OK(
+    mln_test_update_camera(map, update.mode, &update.camera, &update.animation)
   );
   const double zoom = query_camera(map).camera.zoom;
   MLN_TEST_AWAIT_OK(
@@ -1390,10 +1407,7 @@ static double zoom_after(mln_map map, mln_camera_update update) {
 static void flights_too_long_to_run_jump(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = create_square_map(runtime, 512);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  update_arguments update = new_update_arguments();
   update.mode = MLN_CAMERA_UPDATE_MODE_FLY;
 
   update.animation.fields = MLN_ANIMATION_OPTION_VELOCITY;
@@ -1401,12 +1415,12 @@ static void flights_too_long_to_run_jump(void) {
   TEST_ASSERT_EQUAL_DOUBLE(1.0, zoom_after(map, update));
   update.animation.velocity = 1e-9;
   TEST_ASSERT_LESS_THAN_DOUBLE(1.0, zoom_after(map, update));
-  update.animation.fields |= MLN_ANIMATION_OPTION_MAX_DURATION;
+  update.animation.fields |= MLN_ANIMATION_OPTION_MAX_DURATION_MS;
   update.animation.max_duration_ms = 1000.0;
   TEST_ASSERT_EQUAL_DOUBLE(1.0, zoom_after(map, update));
 
   update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_MAX_DURATION;
+    MLN_ANIMATION_OPTION_DURATION_MS | MLN_ANIMATION_OPTION_MAX_DURATION_MS;
   update.animation.duration_ms = 1e9;
   update.animation.max_duration_ms = 1e9 - 1.0;
   TEST_ASSERT_EQUAL_DOUBLE(1.0, zoom_after(map, update));

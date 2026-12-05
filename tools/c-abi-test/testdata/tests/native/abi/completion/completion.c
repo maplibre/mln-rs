@@ -80,15 +80,9 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   const mln_logical_extent extent = {
     .width = 96, .height = 80, .scale_factor = 1.0
   };
-  mln_camera_update camera = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  mln_test_transition_end end;
-  mln_test_transition_end_init(&end);
-  camera.animation.end_handler = mln_test_transition_end_handler(&end);
-  camera.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  camera.camera.zoom = 4;
+  mln_camera_options camera = {.size = sizeof(mln_camera_options)};
+  camera.fields = MLN_CAMERA_OPTION_ZOOM;
+  camera.zoom = 4;
   const mln_map_tile_options tile = {
     .size = sizeof(tile),
     .fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
@@ -97,12 +91,13 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
   MLN_TEST_OK(mln_map_begin_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_resize(map, extent, NULL, NULL));
   MLN_TEST_OK(mln_map_set_tile_options(map, &tile, NULL, NULL));
-  MLN_TEST_OK(mln_map_update_camera(map, &camera, NULL, NULL));
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &camera, NULL, NULL, NULL
+  ));
   MLN_TEST_OK(mln_map_end_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_request_repaint(map, NULL, NULL));
   MLN_TEST_OK(mln_test_map_fence(map));
 
-  TEST_ASSERT_TRUE(mln_test_wait_transition_end(&end));
   mln_map_snapshot after = {.size = sizeof(after)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &after, NULL));
   TEST_ASSERT_GREATER_THAN_UINT64(before.generation, after.generation);

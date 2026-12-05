@@ -573,18 +573,15 @@ static void submit_camera(
   mln_map map, uint32_t mode, double zoom, uint32_t animation_fields,
   double duration_ms
 ) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
   };
-  update.mode = mode;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  update.animation.fields = animation_fields;
-  update.animation.duration_ms = duration_ms;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update_animation.fields = animation_fields;
+  update_animation.duration_ms = duration_ms;
+  MLN_TEST_OK(mln_test_update_camera(map, mode, &update, &update_animation));
 }
 
 // Reports the index of the event of `type` from `source` after `start`, or the
@@ -629,7 +626,7 @@ static void camera_events_carry_their_change_mode(void) {
 
   const size_t ease_start = log->count;
   submit_camera(
-    map, MLN_CAMERA_UPDATE_MODE_EASE, 6.0, MLN_ANIMATION_OPTION_DURATION,
+    map, MLN_CAMERA_UPDATE_MODE_EASE, 6.0, MLN_ANIMATION_OPTION_DURATION_MS,
     60000.0
   );
   log_drain(runtime, log);
@@ -703,7 +700,7 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   render_until_logged(&fixture, runtime, log, MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, map);
 
   submit_camera(
-    map, MLN_CAMERA_UPDATE_MODE_EASE, 4.0, MLN_ANIMATION_OPTION_DURATION,
+    map, MLN_CAMERA_UPDATE_MODE_EASE, 4.0, MLN_ANIMATION_OPTION_DURATION_MS,
     60000.0
   );
   render_until_logged(

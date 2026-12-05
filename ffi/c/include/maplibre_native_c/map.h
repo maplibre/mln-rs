@@ -39,12 +39,12 @@ typedef uint32_t mln_camera_option_fields;
 
 /** The fields that mln_animation_options sets. */
 typedef enum MLN_BINDING("kind=bitmask") mln_animation_option_field : uint32_t {
-  MLN_ANIMATION_OPTION_DURATION = 1U << 0U,
+  MLN_ANIMATION_OPTION_DURATION_MS = 1U << 0U,
   MLN_ANIMATION_OPTION_VELOCITY = 1U << 1U,
   MLN_ANIMATION_OPTION_MIN_ZOOM = 1U << 2U,
   MLN_ANIMATION_OPTION_EASING = 1U << 3U,
   MLN_ANIMATION_OPTION_TRANSITION_ID = 1U << 4U,
-  MLN_ANIMATION_OPTION_MAX_DURATION = 1U << 5U,
+  MLN_ANIMATION_OPTION_MAX_DURATION_MS = 1U << 5U,
 } mln_animation_option_field;
 
 /** A set of mln_animation_option_field bits. */
@@ -424,36 +424,13 @@ typedef struct mln_camera_transition_end {
   uint64_t generation;
 } mln_camera_transition_end;
 
-/**
- * Receives the end of a camera change.
- *
- * Lifetimes:
- * `end` stays valid until the callback returns.
- */
-typedef void (*mln_camera_transition_end_callback)(
-  void* user_data, const mln_camera_transition_end* end
-);
-
-/**
- * A callback for the end of a camera change, for mln_animation_options.
- *
- * The callback runs once for each camera command, after every part of the
- * change that the command started has ended.
- */
-typedef struct mln_camera_transition_handler {
-  mln_camera_transition_end_callback callback MLN_BINDING("nullable=true");
-  void* user_data MLN_BINDING("kind=context");
-  mln_user_data_release release_user_data;
-  mln_delivery_queue queue MLN_BINDING("kind=delivery_queue");
-} mln_camera_transition_handler MLN_BINDING(
-  "kind=callback_registration;release=release_user_data"
-);
-
 /** How a camera change animates. */
 typedef struct mln_animation_options {
+  uint32_t size;
   mln_animation_option_fields fields;
+  /** How long the change takes, in milliseconds. */
   double duration_ms
-    MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_DURATION");
+    MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_DURATION_MS");
   /**
    * The average speed of a fly animation, in screens per second.
    * `duration_ms` overrides it.
@@ -468,7 +445,8 @@ typedef struct mln_animation_options {
    * Other animations ignore it.
    */
   double max_duration_ms
-    MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_MAX_DURATION");
+    MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_MAX_DURATION_MS");
+  /** The timing curve of the change. */
   mln_unit_bezier easing
     MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_EASING");
   /**
@@ -477,7 +455,6 @@ typedef struct mln_animation_options {
    */
   uint64_t transition_id
     MLN_BINDING("mask=fields;bit=MLN_ANIMATION_OPTION_TRANSITION_ID");
-  mln_camera_transition_handler end_handler;
 } mln_animation_options;
 
 /** How a camera command moves the camera. */
@@ -522,21 +499,7 @@ typedef struct mln_camera_delta {
    */
   mln_screen_point anchor
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_DELTA_ANCHOR");
-  mln_animation_options animation;
 } mln_camera_delta;
-
-/**
- * A camera change for mln_map_update_camera().
- *
- * A jump uses only the end handler of `animation`, and the handler runs as
- * soon as the camera moves.
- */
-typedef struct mln_camera_update {
-  uint32_t size;
-  mln_camera_update_mode mode;
-  mln_camera_options camera;
-  mln_animation_options animation;
-} mln_camera_update;
 
 /**
  * Options for finding the camera that fits an area.
@@ -570,22 +533,6 @@ typedef struct mln_camera_fit_options {
    */
   double max_zoom MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_MAX_ZOOM");
 } mln_camera_fit_options;
-
-/**
- * A camera change that fits an area, for mln_map_fit_camera_to_lat_lng_bounds()
- * and the other fit commands.
- *
- * Animations of the padding, bearing, and pitch that `fit` doesn't set keep
- * running, unless the change's center stops them, as
- * MLN_CAMERA_TRANSITION_OUTCOME_REPLACED describes. A jump uses only the end
- * handler of `animation`, as in mln_camera_update.
- */
-typedef struct mln_camera_fit_update {
-  uint32_t size;
-  mln_camera_update_mode mode;
-  mln_camera_fit_options fit;
-  mln_animation_options animation;
-} mln_camera_fit_update;
 
 /** A vector in three dimensions. */
 typedef struct mln_vec3 {

@@ -45,17 +45,21 @@ MLN_API mln_status mln_map_set_tile_options(
 ) MLN_NOEXCEPT;
 
 /**
- * Moves the camera, at once or with an animation.
+ * Moves the camera, at once or with an animation, and completes once the
+ * change ends.
  *
- * Camera fields that `update` doesn't set keep their values, and the update
- * stops any running animation of the fields it sets. The function finishes
- * when the map applies the update, before an animation ends. To learn when an
- * animation ends, set an mln_camera_transition_handler in its animation
- * options.
+ * Camera fields that `options` doesn't set keep their values, and the change
+ * stops any running animation of the fields that it sets. A jump ends as soon
+ * as the camera moves. `animation` may be null for no animation options.
+ *
+ * Completes with an mln_camera_transition_end once the change ends, or with
+ * the error of a change that the map can't apply.
  */
-MLN_BINDING("execution=command;result=mln_map_update")
+MLN_BINDING("execution=command;result=mln_camera_transition_end")
 MLN_API mln_status mln_map_update_camera(
-  mln_map map, const mln_camera_update* update,
+  mln_map map, mln_camera_update_mode mode,
+  const mln_camera_options* options MLN_BINDING("nullable=true"),
+  const mln_animation_options* animation MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -66,23 +70,23 @@ MLN_API mln_status mln_map_update_camera(
  * and add to the bearing and pitch. An anchor keeps one screen point in place
  * while the scale, bearing, or pitch changes. An anchor needs one of those
  * changes, and combines with an offset only when the delta has no animation.
- * The function finishes when the map applies the delta, before an animation
- * ends.
+ * The function completes as mln_map_update_camera() does.
  *
  * A delta that replaces an animated one starts from where that animation left
  * the camera, so the rest of the replaced change never happens. To reach an
  * exact camera, use mln_map_update_camera().
  */
-MLN_BINDING("execution=command;result=mln_map_update")
+MLN_BINDING("execution=command;result=mln_camera_transition_end")
 MLN_API mln_status mln_map_apply_camera_delta(
-  mln_map map, const mln_camera_delta* delta, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
+  mln_map map, const mln_camera_delta* delta MLN_BINDING("nullable=true"),
+  const mln_animation_options* animation MLN_BINDING("nullable=true"),
+  const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
  * Stops every running camera animation where it is.
  *
- * The end handler of each stopped animation reports
+ * The camera command of each stopped animation completes with
  * MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
 MLN_BINDING("execution=command;result=mln_map_update")
@@ -94,8 +98,8 @@ MLN_API mln_status mln_map_cancel_camera_transitions(
  * Stops the running camera animations whose animation options set
  * `transition_id`.
  *
- * Other animations keep running. The end handler of each stopped animation
- * reports MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
+ * Other animations keep running. The camera command of each stopped animation
+ * completes with MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
 MLN_BINDING("execution=command;result=mln_map_update")
 MLN_API mln_status mln_map_cancel_camera_transitions_with_id(
@@ -194,16 +198,20 @@ MLN_API mln_status mln_camera_for_tile(
  * animation.
  *
  * The camera is the one that mln_map_camera_for_lat_lng_bounds() computes
- * after the commands sent before this one apply. The function finishes when the
- * map applies the change, before an animation ends.
+ * after the commands sent before this one apply. Animations of the padding,
+ * bearing, and pitch that `fit_options` doesn't set keep running, unless the
+ * change's center stops them, as MLN_CAMERA_TRANSITION_OUTCOME_REPLACED
+ * describes. The function completes as mln_map_update_camera() does.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command;result=mln_map_update")
+MLN_BINDING("execution=command;result=mln_camera_transition_end")
 MLN_API mln_status mln_map_fit_camera_to_lat_lng_bounds(
-  mln_map map, mln_lat_lng_bounds bounds, const mln_camera_fit_update* update,
+  mln_map map, mln_lat_lng_bounds bounds, mln_camera_update_mode mode,
+  const mln_camera_fit_options* fit_options MLN_BINDING("nullable=true"),
+  const mln_animation_options* animation MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -213,18 +221,19 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lng_bounds(
  *
  * `coordinates` must not be empty. The camera is the one that
  * mln_map_camera_for_lat_lngs() computes after the commands sent before this
- * one apply. The function finishes when the map applies the change, before an
- * animation ends.
+ * one apply. The function completes as mln_map_update_camera() does.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command;result=mln_map_update")
+MLN_BINDING("execution=command;result=mln_camera_transition_end")
 MLN_API mln_status mln_map_fit_camera_to_lat_lngs(
   mln_map map,
   const mln_lat_lng* coordinates MLN_BINDING("length=coordinate_count"),
-  size_t coordinate_count, const mln_camera_fit_update* update,
+  size_t coordinate_count, mln_camera_update_mode mode,
+  const mln_camera_fit_options* fit_options MLN_BINDING("nullable=true"),
+  const mln_animation_options* animation MLN_BINDING("nullable=true"),
   const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -234,18 +243,20 @@ MLN_API mln_status mln_map_fit_camera_to_lat_lngs(
  *
  * `geometry` is a GeoJSON geometry object with at least one coordinate, not a
  * feature. The camera is the one that mln_map_camera_for_geometry() computes
- * after the commands sent before this one apply. The function finishes when the
- * map applies the change, before an animation ends.
+ * after the commands sent before this one apply. The function completes as
+ * mln_map_update_camera() does.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_ARGUMENT when the padding and margin leave no room for
  *   the area. The camera doesn't move.
  */
-MLN_BINDING("execution=command;result=mln_map_update")
+MLN_BINDING("execution=command;result=mln_camera_transition_end")
 MLN_API mln_status mln_map_fit_camera_to_geometry(
   mln_map map, mln_buffer_view geometry MLN_BINDING("encoding=json"),
-  const mln_camera_fit_update* update, const mln_completion* completion,
-  mln_diagnostic* out_diagnostic
+  mln_camera_update_mode mode,
+  const mln_camera_fit_options* fit_options MLN_BINDING("nullable=true"),
+  const mln_animation_options* animation MLN_BINDING("nullable=true"),
+  const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
@@ -282,7 +293,7 @@ MLN_API mln_status mln_map_set_bounds(
  * Places the camera at a position and orientation in space.
  *
  * The map adjusts them to a camera that it can show. It stops running camera
- * animations first, and their end handlers report
+ * animations first, and their camera commands complete with
  * MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED.
  */
 MLN_BINDING("execution=command;result=mln_map_update")

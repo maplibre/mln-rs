@@ -487,15 +487,13 @@ static void expect_waiting(const mln_test_render_fixture* fixture) {
 }
 
 static void move_camera(mln_map map, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 static void a_waiting_demand_renders_the_next_map_update(void) {
@@ -583,27 +581,27 @@ static void a_burst_of_held_commands_renders_in_one_frame(void) {
   detach(runtime, map, &fixture);
 }
 
-static mln_camera_update zoom_update(double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
+static mln_camera_options zoom_update(double zoom) {
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
   return update;
 }
 
 static void update_zoom(
   mln_map map, double zoom, const mln_completion* completion
 ) {
-  const mln_camera_update update = zoom_update(zoom);
-  MLN_TEST_OK(mln_map_update_camera(map, &update, completion, NULL));
+  const mln_camera_options update = zoom_update(zoom);
+  MLN_TEST_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, completion, NULL
+  ));
 }
 
 static mln_status zoom_to_two(void* context, const mln_completion* completion) {
-  const mln_camera_update update = zoom_update(2.0);
+  const mln_camera_options update = zoom_update(2.0);
   return mln_map_update_camera(
-    *(const mln_map*)context, &update, completion, NULL
+    *(const mln_map*)context, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL,
+    completion, NULL
   );
 }
 
@@ -642,12 +640,13 @@ static void a_demand_shows_the_commands_sent_before_it(void) {
 
   mln_test_gate_release(&gate);
   MLN_TEST_OK(mln_test_completion_finish(&moved));
+  mln_map_snapshot moved_snapshot = {.size = sizeof(moved_snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &moved_snapshot, NULL));
   const mln_render_frame_result result = take_one_result(&fixture);
   TEST_ASSERT_EQUAL_UINT64(631, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   TEST_ASSERT_GREATER_OR_EQUAL_UINT64(
-    mln_test_completion_render_update_generation(&moved),
-    result.map_update_generation
+    moved_snapshot.latest_render_update_generation, result.map_update_generation
   );
   TEST_ASSERT_EQUAL_DOUBLE(3.0, result.view.camera.zoom);
   mln_test_completion_destroy(&moved);

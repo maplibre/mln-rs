@@ -82,24 +82,22 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
   ));
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_PADDING;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
+                  MLN_CAMERA_OPTION_ROLL | MLN_CAMERA_OPTION_PADDING;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude + 0.01, .longitude = dot.longitude - 0.015
   };
-  update.camera.zoom = 9.0;
-  update.camera.bearing = 30.0;
-  update.camera.pitch = 40.0;
-  update.camera.roll = 12.0;
-  update.camera.padding = (mln_edge_insets){.top = 14.0, .left = 10.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = 9.0;
+  update.bearing = 30.0;
+  update.pitch = 40.0;
+  update.roll = 12.0;
+  update.padding = (mln_edge_insets){.top = 14.0, .left = 10.0};
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_test_render_demand_forced(&fixture, 1);

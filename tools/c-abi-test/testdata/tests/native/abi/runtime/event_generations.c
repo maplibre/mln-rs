@@ -236,14 +236,12 @@ static mln_status set_malformed_style(
 static mln_status jump_to_zoom_three(
   mln_map map, const mln_completion* completion
 ) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 3.0;
-  return mln_map_update_camera(map, &update, completion, NULL);
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = 3.0;
+  return mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, completion, NULL
+  );
 }
 
 static size_t count_in_range(
@@ -412,18 +410,17 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
     &fixture, idle_recorded, NULL, "the map never went idle"
   ));
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = target_zoom;
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
   };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = target_zoom;
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = 100.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update_animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  update_animation.duration_ms = 100.0;
+  MLN_TEST_OK(mln_test_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_EASE, &update, &update_animation
+  ));
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, animated_change_recorded, NULL,
     "the ease never reported its final camera change"

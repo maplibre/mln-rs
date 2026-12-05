@@ -16,42 +16,57 @@ static mln_camera_options test_camera(void) {
   return camera;
 }
 
-static void update_camera(mln_map map, const mln_camera_update* update) {
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, update, &completion.descriptor, NULL)
-  );
-}
+// The arguments of one mln_map_update_camera() call.
+typedef struct camera_change {
+  mln_camera_update_mode mode;
+  mln_camera_options camera;
+  mln_animation_options animation;
+} camera_change;
 
-// Submits the update and returns the generation that its completion reports.
-static uint64_t update_camera_generation(
-  mln_map map, const mln_camera_update* update
-) {
-  mln_test_completion command = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_update_camera(map, update, &command.descriptor, NULL));
-  MLN_TEST_OK(mln_test_completion_finish(&command));
-  const uint64_t generation = mln_test_completion_generation(&command);
-  mln_test_completion_destroy(&command);
-  return generation;
-}
-
-// An ease toward `zoom` that lasts `duration_ms` and reports its end to
-// `probe`, when one is given.
-static mln_camera_update ease_to_zoom(
-  double zoom, double duration_ms, mln_test_transition_end* probe
-) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+static camera_change new_camera_change(void) {
+  return (camera_change){
+    .camera = {.size = sizeof(mln_camera_options)},
+    .animation = {.size = sizeof(mln_animation_options)},
   };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = duration_ms;
-  if (probe != NULL) {
-    update.animation.end_handler = mln_test_transition_end_handler(probe);
+}
+
+// Sends the change, whose end `probe` records when one is given.
+static void update_camera(
+  mln_map map, const camera_change* change, mln_test_transition_end* probe
+) {
+  if (probe == NULL) {
+    MLN_TEST_OK(mln_map_update_camera(
+      map, change->mode, &change->camera, &change->animation, NULL, NULL
+    ));
+    return;
   }
-  return update;
+  const mln_completion completion = mln_test_transition_end_completion(probe);
+  MLN_TEST_OK(mln_map_update_camera(
+    map, change->mode, &change->camera, &change->animation, &completion, NULL
+  ));
+}
+
+// Sends a change that ends at once, and returns the generation of its end.
+static uint64_t update_camera_generation(
+  mln_map map, const camera_change* change
+) {
+  mln_test_transition_end probe;
+  mln_test_transition_end_init(&probe);
+  update_camera(map, change, &probe);
+  TEST_ASSERT_TRUE(mln_test_wait_transition_end(&probe));
+  TEST_ASSERT_EQUAL_UINT32(MLN_STATUS_OK, atomic_load(&probe.status));
+  return atomic_load(&probe.generation);
+}
+
+// An ease toward `zoom` that lasts `duration_ms`.
+static camera_change ease_to_zoom(double zoom, double duration_ms) {
+  camera_change change = new_camera_change();
+  change.mode = MLN_CAMERA_UPDATE_MODE_EASE;
+  change.camera.fields = MLN_CAMERA_OPTION_ZOOM;
+  change.camera.zoom = zoom;
+  change.animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  change.animation.duration_ms = duration_ms;
+  return change;
 }
 
 static void with_transition_id(
@@ -89,6 +104,9 @@ static void assert_ended(
   TEST_ASSERT_EQUAL_INT_MESSAGE(1, atomic_load(&probe->releases), label);
   TEST_ASSERT_FALSE_MESSAGE(atomic_load(&probe->released_first), label);
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(
+    MLN_STATUS_OK, atomic_load(&probe->status), label
+  );
+  TEST_ASSERT_EQUAL_UINT32_MESSAGE(
     sizeof(mln_camera_transition_end), atomic_load(&probe->end_size), label
   );
   TEST_ASSERT_EQUAL_UINT32_MESSAGE(
@@ -96,7 +114,7 @@ static void assert_ended(
   );
 }
 
-// What the handler of a rendered transition saw from inside its callback.
+// What the completion of a rendered transition saw from inside its callback.
 typedef struct end_observation {
   mln_runtime runtime;
   mln_map map;
@@ -126,6 +144,7 @@ static void find_did_change(const mln_runtime_event* event, void* context) {
 static void observe_end(
   mln_test_transition_end* probe, const mln_camera_transition_end* end
 ) {
+  if (end == NULL) return;
   end_observation* observation = probe->context;
   did_change_search search = {
     .observation = observation, .generation = end->generation
@@ -150,7 +169,7 @@ typedef struct render_wait {
   bool failed;
 } render_wait;
 
-// Keeps one frame demand in flight until the handler releases. Each rendered
+// Keeps one frame demand in flight until the completion releases. Each rendered
 // frame advances the transition on MapLibre's clock.
 static bool transition_ended(void* context) {
   render_wait* wait = context;
@@ -187,7 +206,7 @@ static void render_until_ended(
   render_wait wait = {.fixture = fixture, .probe = probe};
   MLN_TEST_OK(mln_test_render_step_until(
     fixture, transition_ended, &wait, mln_test_deadline_default(),
-    "a camera transition end handler"
+    "a camera transition's completion"
   ));
   TEST_ASSERT_FALSE(wait.failed);
   TEST_ASSERT_FALSE(wait.demand_pending);
@@ -208,7 +227,8 @@ static bool settled_result(void* context) {
   return true;
 }
 
-// A later frame is the fence for checking that the handler runs only once.
+// A later frame is the fence for checking that the completion runs only
+// once.
 static void a_rendered_ease_completes_at_its_target(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
@@ -222,8 +242,9 @@ static void a_rendered_ease_completes_at_its_target(void) {
   end_observation observation = {.runtime = runtime, .map = map};
   probe.hook = observe_end;
   probe.context = &observation;
-  const mln_camera_update ease = ease_to_zoom(5.0, 20.0, &probe);
-  const uint64_t started = update_camera_generation(map, &ease);
+  const camera_change ease = ease_to_zoom(5.0, 20.0);
+  update_camera(map, &ease, &probe);
+  const uint64_t started = read_settled_snapshot(runtime, map).generation;
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.calls));
 
   render_until_ended(&fixture, &probe);
@@ -263,10 +284,10 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
 
-  const mln_camera_update ease = ease_to_zoom(5.0, 20.0, NULL);
-  const uint64_t started = update_camera_generation(map, &ease);
-  mln_map_snapshot initial = {.size = sizeof(initial)};
-  MLN_TEST_OK(mln_map_get_snapshot(map, &initial, NULL));
+  const camera_change ease = ease_to_zoom(5.0, 20.0);
+  update_camera(map, &ease, NULL);
+  const mln_map_snapshot initial = read_settled_snapshot(runtime, map);
+  const uint64_t started = initial.generation;
   TEST_ASSERT_TRUE(initial.transition_in_progress);
 
   mln_render_frame_result result;
@@ -309,11 +330,11 @@ typedef struct immediate_case {
 static const immediate_case immediate_cases[] = {
   {"jump", MLN_CAMERA_UPDATE_MODE_JUMP, 0},
   {"ease with a zero duration", MLN_CAMERA_UPDATE_MODE_EASE,
-   MLN_ANIMATION_OPTION_DURATION},
+   MLN_ANIMATION_OPTION_DURATION_MS},
   {"ease with no duration", MLN_CAMERA_UPDATE_MODE_EASE, 0},
   // A valid easing and minimum zoom leave a zero-duration flight immediate.
   {"fly with a zero duration", MLN_CAMERA_UPDATE_MODE_FLY,
-   MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_MIN_ZOOM |
+   MLN_ANIMATION_OPTION_DURATION_MS | MLN_ANIMATION_OPTION_MIN_ZOOM |
      MLN_ANIMATION_OPTION_EASING},
 };
 
@@ -324,7 +345,7 @@ static bool is_immediate_change(const mln_runtime_event* event, void* context) {
          event->generation == *(const uint64_t*)context;
 }
 
-static void an_immediate_command_completes_before_its_completion(void) {
+static void an_immediate_command_completes_with_the_snapshot_showing_it(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_drain_all(runtime);
@@ -334,23 +355,24 @@ static void an_immediate_command_completes_before_its_completion(void) {
     const immediate_case* row = &immediate_cases[index];
     mln_test_transition_end probe;
     mln_test_transition_end_init(&probe);
-    mln_camera_update update = {
-      .size = sizeof(mln_camera_update),
-      .camera = {.size = sizeof(mln_camera_options)}
-    };
-    update.mode = row->mode;
-    update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-    update.camera.zoom = 3.0 + (double)index;
-    update.animation.fields = row->animation_fields;
-    update.animation.min_zoom = 1.0;
-    update.animation.easing =
+    camera_change change = new_camera_change();
+    change.mode = row->mode;
+    change.camera.fields = MLN_CAMERA_OPTION_ZOOM;
+    change.camera.zoom = 3.0 + (double)index;
+    change.animation.fields = row->animation_fields;
+    change.animation.min_zoom = 1.0;
+    change.animation.easing =
       (mln_unit_bezier){.x1 = 0.25, .y1 = 0.1, .x2 = 0.25, .y2 = 1.0};
-    update.animation.end_handler = mln_test_transition_end_handler(&probe);
-    const uint64_t generation = update_camera_generation(map, &update);
-    TEST_ASSERT_EQUAL_INT_MESSAGE(1, atomic_load(&probe.calls), row->label);
+    update_camera(map, &change, &probe);
     assert_ended(&probe, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, row->label);
+    const uint64_t generation = atomic_load(&probe.generation);
+    mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
+    MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
     TEST_ASSERT_EQUAL_UINT64_MESSAGE(
-      generation, atomic_load(&probe.generation), row->label
+      snapshot.generation, generation, row->label
+    );
+    TEST_ASSERT_DOUBLE_WITHIN_MESSAGE(
+      1e-9, change.camera.zoom, snapshot.view.camera.zoom, row->label
     );
     uint64_t expected = generation;
     TEST_ASSERT_EQUAL_size_t_MESSAGE(
@@ -364,7 +386,7 @@ static void an_immediate_command_completes_before_its_completion(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static void the_handler_runs_whatever_the_event_mask_selects(void) {
+static void a_transition_completes_whatever_the_event_mask_selects(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_options options = mln_test_map_options();
   options.fields |= MLN_MAP_OPTION_EVENT_MASK;
@@ -373,12 +395,9 @@ static void the_handler_runs_whatever_the_event_mask_selects(void) {
 
   mln_test_transition_end probe;
   mln_test_transition_end_init(&probe);
-  const mln_camera_update eased = ease_to_zoom(6.0, 60000.0, &probe);
-  update_camera(map, &eased);
-  mln_camera_update jump = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  const camera_change eased = ease_to_zoom(6.0, 60000.0);
+  update_camera(map, &eased, &probe);
+  camera_change jump = new_camera_change();
   jump.camera.fields = MLN_CAMERA_OPTION_ZOOM;
   jump.camera.zoom = 3.0;
   const uint64_t generation = update_camera_generation(map, &jump);
@@ -395,63 +414,50 @@ static void the_handler_runs_whatever_the_event_mask_selects(void) {
 static void a_later_change_replaces_a_running_one(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change update = new_camera_change();
   update.camera = test_camera();
-  update_camera(map, &update);
+  update_camera(map, &update, NULL);
 
   mln_test_transition_end first;
   mln_test_transition_end_init(&first);
-  const mln_camera_update first_ease = ease_to_zoom(18.0, 60000.0, &first);
-  update_camera(map, &first_ease);
+  const camera_change first_ease = ease_to_zoom(18.0, 60000.0);
+  update_camera(map, &first_ease, &first);
   mln_test_transition_end second;
   mln_test_transition_end_init(&second);
-  const mln_camera_update second_ease = ease_to_zoom(4.0, 60000.0, &second);
-  update_camera(map, &second_ease);
+  const camera_change second_ease = ease_to_zoom(4.0, 60000.0);
+  update_camera(map, &second_ease, &second);
   assert_ended(&first, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, "first ease");
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&second.calls));
 
   mln_test_transition_end flight;
   mln_test_transition_end_init(&flight);
-  mln_camera_update fly = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change fly = new_camera_change();
   fly.mode = MLN_CAMERA_UPDATE_MODE_FLY;
   fly.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
   fly.camera.center = (mln_lat_lng){.latitude = 40.0, .longitude = -74.0};
   fly.camera.zoom = 9.0;
-  fly.animation.fields = MLN_ANIMATION_OPTION_DURATION;
+  fly.animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
   fly.animation.duration_ms = 60000.0;
-  fly.animation.end_handler = mln_test_transition_end_handler(&flight);
-  update_camera(map, &fly);
+  update_camera(map, &fly, &flight);
   assert_ended(&second, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, "second ease");
 
   mln_test_transition_end jumped;
   mln_test_transition_end_init(&jumped);
-  mln_camera_update jump = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change jump = new_camera_change();
   jump.camera.fields = MLN_CAMERA_OPTION_ZOOM;
   jump.camera.zoom = 7.0;
-  jump.animation.end_handler = mln_test_transition_end_handler(&jumped);
-  update_camera(map, &jump);
+  update_camera(map, &jump, &jumped);
   assert_ended(&flight, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, "fly");
   assert_ended(&jumped, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, "jump");
   TEST_ASSERT_FALSE(read_settled_snapshot(runtime, map).transition_in_progress);
 
   mln_test_transition_end partial;
   mln_test_transition_end_init(&partial);
-  mln_camera_update ease = fly;
+  camera_change ease = fly;
   ease.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  ease.animation.end_handler = mln_test_transition_end_handler(&partial);
-  update_camera(map, &ease);
-  jump.animation.end_handler = (mln_camera_transition_handler){0};
-  update_camera(map, &jump);
+  update_camera(map, &ease, &partial);
+  update_camera(map, &jump, NULL);
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&partial.calls));
   TEST_ASSERT_TRUE(read_settled_snapshot(runtime, map).transition_in_progress);
@@ -463,8 +469,8 @@ static void a_later_change_replaces_a_running_one(void) {
   // A zoom limit below the camera's zoom jumps to the limit.
   mln_test_transition_end limited;
   mln_test_transition_end_init(&limited);
-  const mln_camera_update zoom_in = ease_to_zoom(18.0, 60000.0, &limited);
-  update_camera(map, &zoom_in);
+  const camera_change zoom_in = ease_to_zoom(18.0, 60000.0);
+  update_camera(map, &zoom_in, &limited);
   mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
   bounds.fields = MLN_BOUND_OPTION_MAX_ZOOM;
   bounds.max_zoom = 5.0;
@@ -481,17 +487,14 @@ static void a_later_change_replaces_a_running_one(void) {
 static void free_camera_options_and_a_constraining_resize_cancel(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change update = new_camera_change();
   update.camera = test_camera();
-  update_camera(map, &update);
+  update_camera(map, &update, NULL);
 
   mln_test_transition_end placed;
   mln_test_transition_end_init(&placed);
-  const mln_camera_update eased = ease_to_zoom(18.0, 60000.0, &placed);
-  update_camera(map, &eased);
+  const camera_change eased = ease_to_zoom(18.0, 60000.0);
+  update_camera(map, &eased, &placed);
   mln_free_camera_options free_camera = {
     .size = sizeof(mln_free_camera_options)
   };
@@ -515,7 +518,7 @@ static void free_camera_options_and_a_constraining_resize_cancel(void) {
                          MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH;
   update.camera.center = (mln_lat_lng){.latitude = 0.0, .longitude = 9.0};
   update.camera.zoom = 5.0;
-  update_camera(map, &update);
+  update_camera(map, &update, NULL);
   mln_bound_options bounds = {.size = sizeof(mln_bound_options)};
   bounds.fields = MLN_BOUND_OPTION_BOUNDS;
   bounds.bounds = (mln_lat_lng_bounds){{-10.0, -10.0}, {10.0, 10.0}};
@@ -526,17 +529,13 @@ static void free_camera_options_and_a_constraining_resize_cancel(void) {
 
   mln_test_transition_end resized;
   mln_test_transition_end_init(&resized);
-  mln_camera_update pitch = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change pitch = new_camera_change();
   pitch.mode = MLN_CAMERA_UPDATE_MODE_EASE;
   pitch.camera.fields = MLN_CAMERA_OPTION_PITCH;
   pitch.camera.pitch = 20.0;
-  pitch.animation.fields = MLN_ANIMATION_OPTION_DURATION;
+  pitch.animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
   pitch.animation.duration_ms = 60000.0;
-  pitch.animation.end_handler = mln_test_transition_end_handler(&resized);
-  update_camera(map, &pitch);
+  update_camera(map, &pitch, &resized);
   MLN_TEST_AWAIT_OK(mln_map_resize(
     map, (mln_logical_extent){.width = 128, .height = 64, .scale_factor = 1.0},
     &completion.descriptor, NULL
@@ -553,17 +552,14 @@ static void free_camera_options_and_a_constraining_resize_cancel(void) {
 static void cancel_camera_transitions_commits_and_leaves_the_camera(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change update = new_camera_change();
   update.camera = test_camera();
-  update_camera(map, &update);
+  update_camera(map, &update, NULL);
 
   mln_test_transition_end probe;
   mln_test_transition_end_init(&probe);
-  const mln_camera_update eased = ease_to_zoom(18.0, 60000.0, &probe);
-  update_camera(map, &eased);
+  const camera_change eased = ease_to_zoom(18.0, 60000.0);
+  update_camera(map, &eased, &probe);
   mln_test_completion cancel = mln_test_completion_default(0);
   MLN_TEST_OK(mln_map_cancel_camera_transitions(map, &cancel.descriptor, NULL));
   MLN_TEST_OK(mln_test_completion_finish(&cancel));
@@ -602,48 +598,36 @@ static void cancel_camera_transitions_commits_and_leaves_the_camera(void) {
 static void cancel_camera_transitions_with_id_ends_only_its_identity(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change update = new_camera_change();
   update.camera = test_camera();
-  update_camera(map, &update);
+  update_camera(map, &update, NULL);
 
   // Two commands share the zoom's identity, and the bearing has its own.
   mln_test_transition_end zoom;
   mln_test_transition_end_init(&zoom);
-  mln_camera_update zoom_ease = ease_to_zoom(18.0, 60000.0, &zoom);
+  camera_change zoom_ease = ease_to_zoom(18.0, 60000.0);
   with_transition_id(&zoom_ease.animation, UINT64_MAX);
-  update_camera(map, &zoom_ease);
+  update_camera(map, &zoom_ease, &zoom);
   mln_test_transition_end pitch;
   mln_test_transition_end_init(&pitch);
-  mln_camera_update pitch_ease = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change pitch_ease = new_camera_change();
   pitch_ease.mode = MLN_CAMERA_UPDATE_MODE_EASE;
   pitch_ease.camera.fields = MLN_CAMERA_OPTION_PITCH;
   pitch_ease.camera.pitch = 50.0;
-  pitch_ease.animation.fields = MLN_ANIMATION_OPTION_DURATION;
+  pitch_ease.animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
   pitch_ease.animation.duration_ms = 60000.0;
-  pitch_ease.animation.end_handler = mln_test_transition_end_handler(&pitch);
   with_transition_id(&pitch_ease.animation, UINT64_MAX);
-  update_camera(map, &pitch_ease);
+  update_camera(map, &pitch_ease, &pitch);
   mln_test_transition_end bearing;
   mln_test_transition_end_init(&bearing);
-  mln_camera_update bearing_ease = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change bearing_ease = new_camera_change();
   bearing_ease.mode = MLN_CAMERA_UPDATE_MODE_EASE;
   bearing_ease.camera.fields = MLN_CAMERA_OPTION_BEARING;
   bearing_ease.camera.bearing = 90.0;
-  bearing_ease.animation.fields = MLN_ANIMATION_OPTION_DURATION;
+  bearing_ease.animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
   bearing_ease.animation.duration_ms = 60000.0;
-  bearing_ease.animation.end_handler =
-    mln_test_transition_end_handler(&bearing);
   with_transition_id(&bearing_ease.animation, 7);
-  update_camera(map, &bearing_ease);
+  update_camera(map, &bearing_ease, &bearing);
   TEST_ASSERT_TRUE(read_settled_snapshot(runtime, map).transition_in_progress);
 
   MLN_TEST_AWAIT_OK(mln_map_cancel_camera_transitions_with_id(
@@ -669,13 +653,10 @@ static void cancel_camera_transitions_with_id_ends_only_its_identity(void) {
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&bearing.calls));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&zoom.calls));
 
-  mln_camera_update jump = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change jump = new_camera_change();
   jump.camera.fields = MLN_CAMERA_OPTION_BEARING;
   jump.camera.bearing = 45.0;
-  update_camera(map, &jump);
+  update_camera(map, &jump, NULL);
   assert_ended(&bearing, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, "bearing");
   TEST_ASSERT_FALSE(read_settled_snapshot(runtime, map).transition_in_progress);
 
@@ -691,22 +672,28 @@ static void cancel_camera_transitions_with_id_ends_only_its_identity(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static mln_camera_delta animated_delta(
-  uint32_t fields, double duration_ms, mln_test_transition_end* probe
-) {
-  mln_animation_options animation = {};
-  animation.fields = MLN_ANIMATION_OPTION_DURATION;
+static mln_animation_options animation_of(double duration_ms) {
+  mln_animation_options animation = {.size = sizeof(animation)};
+  animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
   animation.duration_ms = duration_ms;
-  animation.end_handler = mln_test_transition_end_handler(probe);
+  return animation;
+}
+
+static mln_camera_delta delta_of(uint32_t fields) {
   mln_camera_delta delta = {.size = sizeof(mln_camera_delta)};
   delta.fields = fields;
-  delta.animation = animation;
   return delta;
 }
 
-static void apply_delta(mln_map map, const mln_camera_delta* delta) {
-  MLN_TEST_AWAIT_OK(
-    mln_map_apply_camera_delta(map, delta, &completion.descriptor, NULL)
+// Applies `delta` over `duration_ms`, and records its end in `probe`.
+static void apply_delta(
+  mln_map map, const mln_camera_delta* delta, double duration_ms,
+  mln_test_transition_end* probe
+) {
+  const mln_animation_options animation = animation_of(duration_ms);
+  const mln_completion completion = mln_test_transition_end_completion(probe);
+  MLN_TEST_OK(
+    mln_map_apply_camera_delta(map, delta, &animation, &completion, NULL)
   );
 }
 
@@ -721,12 +708,11 @@ static void an_animated_delta_reports_its_end_once(void) {
 
   mln_test_transition_end rendered;
   mln_test_transition_end_init(&rendered);
-  mln_camera_delta delta = animated_delta(
-    MLN_CAMERA_DELTA_OFFSET | MLN_CAMERA_DELTA_SCALE, 20.0, &rendered
-  );
+  mln_camera_delta delta =
+    delta_of(MLN_CAMERA_DELTA_OFFSET | MLN_CAMERA_DELTA_SCALE);
   delta.offset = (mln_screen_point){.x = 40.0, .y = 0.0};
   delta.scale = 2.0;
-  apply_delta(map, &delta);
+  apply_delta(map, &delta, 20.0, &rendered);
   render_until_ended(&fixture, &rendered);
   assert_ended(&rendered, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, "rendered");
   const mln_camera camera = query_camera(map);
@@ -737,21 +723,13 @@ static void an_animated_delta_reports_its_end_once(void) {
 
   mln_test_transition_end cancelled;
   mln_test_transition_end_init(&cancelled);
-  delta = animated_delta(
-    MLN_CAMERA_DELTA_OFFSET | MLN_CAMERA_DELTA_SCALE, 60000.0, &cancelled
-  );
-  delta.offset = (mln_screen_point){.x = 40.0, .y = 0.0};
-  delta.scale = 2.0;
-  apply_delta(map, &delta);
+  apply_delta(map, &delta, 60000.0, &cancelled);
   // A jump that replaces the zoom ends one of the two transitions, and the
   // pan keeps the command running.
-  mln_camera_update jump = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
+  camera_change jump = new_camera_change();
   jump.camera.fields = MLN_CAMERA_OPTION_ZOOM;
   jump.camera.zoom = start.zoom;
-  update_camera(map, &jump);
+  update_camera(map, &jump, NULL);
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&cancelled.calls));
   MLN_TEST_AWAIT_OK(
@@ -774,18 +752,14 @@ static void an_animated_delta_replaces_the_running_one(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   mln_test_transition_end replaced;
   mln_test_transition_end_init(&replaced);
-  mln_camera_delta first =
-    animated_delta(MLN_CAMERA_DELTA_SCALE, 60000.0, &replaced);
-  first.scale = 4.0;
+  mln_camera_delta scale = delta_of(MLN_CAMERA_DELTA_SCALE);
+  scale.scale = 4.0;
   mln_test_transition_end replacing;
   mln_test_transition_end_init(&replacing);
-  mln_camera_delta second =
-    animated_delta(MLN_CAMERA_DELTA_SCALE, 20.0, &replacing);
-  second.scale = 4.0;
-  apply_delta(map, &first);
+  apply_delta(map, &scale, 60000.0, &replaced);
   const double replacement_zoom = query_camera(map).zoom;
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&replaced.calls));
-  apply_delta(map, &second);
+  apply_delta(map, &scale, 20.0, &replacing);
   assert_ended(&replaced, MLN_CAMERA_TRANSITION_OUTCOME_REPLACED, "replaced");
 
   render_until_ended(&fixture, &replacing);
@@ -835,8 +809,8 @@ static void a_map_release_or_dispose_ends_running_transitions(void) {
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &map));
   mln_test_transition_end released;
   mln_test_transition_end_init(&released);
-  const mln_camera_update eased = ease_to_zoom(6.0, 60000.0, &released);
-  update_camera(map, &eased);
+  const camera_change eased = ease_to_zoom(6.0, 60000.0);
+  update_camera(map, &eased, &released);
   mln_test_completion release = mln_test_completion_default(0);
   transition_close_order order = {
     .transition = &released,
@@ -861,8 +835,8 @@ static void a_map_release_or_dispose_ends_running_transitions(void) {
   MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &disposed));
   mln_test_transition_end dispose;
   mln_test_transition_end_init(&dispose);
-  const mln_camera_update dispose_ease = ease_to_zoom(6.0, 60000.0, &dispose);
-  update_camera(disposed, &dispose_ease);
+  const camera_change dispose_ease = ease_to_zoom(6.0, 60000.0);
+  update_camera(disposed, &dispose_ease, &dispose);
   MLN_TEST_OK(mln_map_dispose(disposed, NULL));
   assert_ended(&dispose, MLN_CAMERA_TRANSITION_OUTCOME_CLOSED, "dispose");
   TEST_ASSERT_EQUAL_UINT64(0, atomic_load(&dispose.generation));
@@ -880,20 +854,16 @@ static void submit_from_end(
 ) {
   (void)end;
   submitting_end* state = probe->context;
-  mln_camera_update jump = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  jump.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  jump.camera.zoom = 9.0;
-  const mln_completion discard = mln_test_discard_completion();
-  atomic_store(
-    &state->status,
-    (int)mln_map_update_camera(state->map, &jump, &discard, NULL)
+  mln_camera_options jump = {.size = sizeof(mln_camera_options)};
+  jump.fields = MLN_CAMERA_OPTION_ZOOM;
+  jump.zoom = 9.0;
+  const mln_status status = mln_map_update_camera(
+    state->map, MLN_CAMERA_UPDATE_MODE_JUMP, &jump, NULL, NULL, NULL
   );
+  atomic_store(&state->status, (int)status);
 }
 
-static void a_handler_may_submit_a_command(void) {
+static void a_completion_may_submit_a_command(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   submitting_end state = {.map = map};
@@ -902,8 +872,8 @@ static void a_handler_may_submit_a_command(void) {
   mln_test_transition_end_init(&probe);
   probe.hook = submit_from_end;
   probe.context = &state;
-  const mln_camera_update eased = ease_to_zoom(4.0, 0.0, &probe);
-  update_camera(map, &eased);
+  const camera_change eased = ease_to_zoom(4.0, 0.0);
+  update_camera(map, &eased, &probe);
   assert_ended(&probe, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, "submitting");
   TEST_ASSERT_EQUAL_INT(MLN_STATUS_OK, atomic_load(&state.status));
   TEST_ASSERT_EQUAL_DOUBLE(
@@ -914,25 +884,33 @@ static void a_handler_may_submit_a_command(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static void a_rejected_command_runs_no_handler(void) {
+static void a_rejected_command_runs_no_completion(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_transition_end probe;
   mln_test_transition_end_init(&probe);
-  mln_completion rejected = mln_test_discard_completion();
+  const mln_completion rejected = mln_test_transition_end_completion(&probe);
 
-  mln_camera_update update = ease_to_zoom(4.0, 60000.0, &probe);
-  update.mode = MLN_CAMERA_UPDATE_MODE_FLY + 1;
-  MLN_TEST_INVALID(mln_map_update_camera(map, &update, &rejected, NULL));
-  mln_camera_delta delta = animated_delta(MLN_CAMERA_DELTA_SCALE, 10.0, &probe);
+  const camera_change update = ease_to_zoom(4.0, 60000.0);
+  MLN_TEST_INVALID(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_FLY + 1, &update.camera, &update.animation,
+    &rejected, NULL
+  ));
+  mln_camera_delta delta = delta_of(MLN_CAMERA_DELTA_SCALE);
   delta.scale = -1.0;
-  MLN_TEST_INVALID(mln_map_apply_camera_delta(map, &delta, &rejected, NULL));
-  update = ease_to_zoom(4.0, 60000.0, &probe);
+  const mln_animation_options animation = animation_of(10.0);
   MLN_TEST_INVALID(
-    mln_map_update_camera(MLN_HANDLE_NULL, &update, &rejected, NULL)
+    mln_map_apply_camera_delta(map, &delta, &animation, &rejected, NULL)
   );
-  update.animation.end_handler.callback = NULL;
-  MLN_TEST_INVALID(mln_map_update_camera(map, &update, &rejected, NULL));
+  MLN_TEST_INVALID(mln_map_update_camera(
+    MLN_HANDLE_NULL, update.mode, &update.camera, &update.animation, &rejected,
+    NULL
+  ));
+  mln_completion no_callback = rejected;
+  no_callback.callback = NULL;
+  MLN_TEST_INVALID(mln_map_update_camera(
+    map, update.mode, &update.camera, &update.animation, &no_callback, NULL
+  ));
   MLN_TEST_OK(mln_test_map_fence(map));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.calls));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.releases));
@@ -964,13 +942,11 @@ static void a_rendered_fit_ease_ends_where_the_query_fits(void) {
 
   mln_test_transition_end probe;
   mln_test_transition_end_init(&probe);
-  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = 20.0;
-  update.animation.end_handler = mln_test_transition_end_handler(&probe);
-  MLN_TEST_AWAIT_OK(mln_map_fit_camera_to_lat_lng_bounds(
-    map, fit_region, &update, &completion.descriptor, NULL
+  const mln_animation_options animation = animation_of(20.0);
+  const mln_completion completion = mln_test_transition_end_completion(&probe);
+  MLN_TEST_OK(mln_map_fit_camera_to_lat_lng_bounds(
+    map, fit_region, MLN_CAMERA_UPDATE_MODE_EASE, NULL, &animation, &completion,
+    NULL
   ));
 
   render_until_ended(&fixture, &probe);
@@ -987,38 +963,37 @@ static void a_rendered_fit_ease_ends_where_the_query_fits(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// A fit jump ends as soon as the camera moves, and a fit that fails ends as
-// cancelled without moving the camera.
-static void a_fit_command_ends_its_handler_when_it_runs(void) {
+// A fit jump ends as soon as the camera moves, and a fit that fails completes
+// with its error without moving the camera.
+static void a_fit_command_completes_when_it_runs(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
 
   mln_test_transition_end jumped;
   mln_test_transition_end_init(&jumped);
-  mln_camera_fit_update update = {.size = sizeof(mln_camera_fit_update)};
-  update.animation.end_handler = mln_test_transition_end_handler(&jumped);
-  MLN_TEST_AWAIT_OK(mln_map_fit_camera_to_lat_lng_bounds(
-    map, fit_region, &update, &completion.descriptor, NULL
+  const mln_completion jump = mln_test_transition_end_completion(&jumped);
+  MLN_TEST_OK(mln_map_fit_camera_to_lat_lng_bounds(
+    map, fit_region, MLN_CAMERA_UPDATE_MODE_JUMP, NULL, NULL, &jump, NULL
   ));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&jumped.calls));
   assert_ended(&jumped, MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED, "fit jump");
   const mln_camera fitted = query_camera(map);
 
   mln_test_transition_end failed;
   mln_test_transition_end_init(&failed);
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.fit.fields = MLN_CAMERA_FIT_OPTION_PADDING;
-  update.fit.padding = (mln_edge_insets){.top = 64.0};
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = 60000.0;
-  update.animation.end_handler = mln_test_transition_end_handler(&failed);
-  mln_test_completion command = mln_test_completion_default(0);
+  mln_camera_fit_options fit = {.size = sizeof(fit)};
+  fit.fields = MLN_CAMERA_FIT_OPTION_PADDING;
+  fit.padding = (mln_edge_insets){.top = 64.0};
+  const mln_animation_options animation = animation_of(60000.0);
+  const mln_completion failure = mln_test_transition_end_completion(&failed);
   MLN_TEST_OK(mln_map_fit_camera_to_lat_lng_bounds(
-    map, fit_region, &update, &command.descriptor, NULL
+    map, fit_region, MLN_CAMERA_UPDATE_MODE_EASE, &fit, &animation, &failure,
+    NULL
   ));
-  MLN_TEST_INVALID(mln_test_completion_finish(&command));
-  mln_test_completion_destroy(&command);
-  assert_ended(&failed, MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED, "fit failure");
+  TEST_ASSERT_TRUE(mln_test_wait_transition_end(&failed));
+  TEST_ASSERT_EQUAL_INT(1, atomic_load(&failed.calls));
+  TEST_ASSERT_EQUAL_UINT32(
+    MLN_STATUS_INVALID_ARGUMENT, atomic_load(&failed.status)
+  );
   const mln_camera after = query_camera(map);
   TEST_ASSERT_EQUAL_DOUBLE(fitted.zoom, after.zoom);
   TEST_ASSERT_EQUAL_DOUBLE(fitted.center.latitude, after.center.latitude);
@@ -1031,8 +1006,8 @@ static void a_fit_command_ends_its_handler_when_it_runs(void) {
 MLN_TEST_GROUP {
   RUN_TEST(a_rendered_ease_completes_at_its_target);
   RUN_TEST(an_unobserved_animation_publishes_its_final_snapshot);
-  RUN_TEST(an_immediate_command_completes_before_its_completion);
-  RUN_TEST(the_handler_runs_whatever_the_event_mask_selects);
+  RUN_TEST(an_immediate_command_completes_with_the_snapshot_showing_it);
+  RUN_TEST(a_transition_completes_whatever_the_event_mask_selects);
   RUN_TEST(a_later_change_replaces_a_running_one);
   RUN_TEST(free_camera_options_and_a_constraining_resize_cancel);
   RUN_TEST(cancel_camera_transitions_commits_and_leaves_the_camera);
@@ -1040,8 +1015,8 @@ MLN_TEST_GROUP {
   RUN_TEST(an_animated_delta_reports_its_end_once);
   RUN_TEST(an_animated_delta_replaces_the_running_one);
   RUN_TEST(a_map_release_or_dispose_ends_running_transitions);
-  RUN_TEST(a_handler_may_submit_a_command);
-  RUN_TEST(a_rejected_command_runs_no_handler);
+  RUN_TEST(a_completion_may_submit_a_command);
+  RUN_TEST(a_rejected_command_runs_no_completion);
   RUN_TEST(a_rendered_fit_ease_ends_where_the_query_fits);
-  RUN_TEST(a_fit_command_ends_its_handler_when_it_runs);
+  RUN_TEST(a_fit_command_completes_when_it_runs);
 }

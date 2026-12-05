@@ -227,11 +227,7 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   mln_test_load_style_and_wait(
     map, (mln_buffer_view){.data = style_json, .size = strlen(style_json)}
   );
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .mode = MLN_CAMERA_UPDATE_MODE_JUMP,
-    .camera = camera_for(item->tile, item->side),
-  };
+  mln_camera_options update = camera_for(item->tile, item->side);
   // The camera's zoom passes the map's default maximum for the tile at zoom 22.
   const mln_bound_options bounds = {
     .size = sizeof(mln_bound_options),
@@ -241,9 +237,10 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   MLN_TEST_AWAIT_OK(
     mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
   );
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
   TEST_ASSERT_FALSE_MESSAGE(atomic_load(&several_tiles_logged), tile_url);

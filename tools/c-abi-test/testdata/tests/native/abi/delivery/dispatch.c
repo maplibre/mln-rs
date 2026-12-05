@@ -374,50 +374,6 @@ static void a_call_may_dispose_its_owners(void) {
   mln_test_delivery_queue_release(&queue);
 }
 
-static void record_end(void* user_data, const mln_camera_transition_end* end) {
-  record(user_data, 'E', end->generation);
-}
-
-static void a_camera_end_handler_runs_its_end_then_its_release(void) {
-  static call_log log;
-  start_case(&log);
-  mln_test_delivery_queue queue;
-  mln_test_delivery_queue_create(&queue);
-  mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = mln_test_create_map(runtime);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 6;
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_TRANSITION_ID;
-  update.animation.duration_ms = 60000;
-  update.animation.transition_id = 7;
-  update.animation.end_handler = (mln_camera_transition_handler){
-    .callback = record_end,
-    .user_data = &log,
-    .release_user_data = release_registration,
-    .queue = queue.handle,
-  };
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
-  MLN_TEST_AWAIT_OK(mln_map_cancel_camera_transitions_with_id(
-    map, 7, &completion.descriptor, NULL
-  ));
-  dispatch_until(queue.handle, &log, 'r');
-  TEST_ASSERT_EQUAL_STRING("Er", log.kinds);
-  TEST_ASSERT_NOT_EQUAL_UINT64(0, log.generations[0]);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&log.off_thread));
-
-  mln_test_destroy_map(map);
-  mln_test_destroy_runtime(runtime);
-  mln_test_delivery_queue_release(&queue);
-}
-
 MLN_TEST_GROUP {
   RUN_TEST(dispatch_reports_its_status);
   RUN_TEST(events_and_their_completion_run_in_push_order);
@@ -425,5 +381,4 @@ MLN_TEST_GROUP {
   RUN_TEST(a_dispatch_inside_a_call_is_busy);
   RUN_TEST(a_call_that_releases_the_queue_abandons_the_rest);
   RUN_TEST(a_call_may_dispose_its_owners);
-  RUN_TEST(a_camera_end_handler_runs_its_end_then_its_release);
 }

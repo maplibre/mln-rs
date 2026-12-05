@@ -383,6 +383,33 @@ mln_status mln_test_map_fence(mln_map map) {
   return mln_test_completion_settle(&completion);
 }
 
+mln_status mln_test_update_camera(
+  mln_map map, mln_camera_update_mode mode, const mln_camera_options* camera,
+  const mln_animation_options* animation
+) {
+  const mln_status status = mln_map_update_camera(
+    map, mode, camera, animation, NULL, MLN_TEST_DIAGNOSTIC
+  );
+  if (status != MLN_STATUS_OK) return status;
+  return mln_test_map_fence(map);
+}
+
+uint64_t mln_test_jump_camera(mln_map map, const mln_camera_options* camera) {
+  if (
+    mln_test_update_camera(map, MLN_CAMERA_UPDATE_MODE_JUMP, camera, NULL) !=
+    MLN_STATUS_OK
+  ) {
+    return 0;
+  }
+  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
+  if (
+    mln_map_get_snapshot(map, &snapshot, MLN_TEST_DIAGNOSTIC) != MLN_STATUS_OK
+  ) {
+    return 0;
+  }
+  return snapshot.latest_render_update_generation;
+}
+
 static mln_status cancel_camera_transitions(
   void* context, const mln_completion* completion
 ) {

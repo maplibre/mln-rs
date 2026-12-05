@@ -820,20 +820,17 @@ static mln_render_frame_result render_one(
 }
 
 static void set_zoom(mln_map map, uint32_t mode, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = mode;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
   // Far longer than any run, so an ease is still going at every frame below
   // until the jump ends it.
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = 3600000;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
+  };
+  update_animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  update_animation.duration_ms = 3600000;
+  MLN_TEST_OK(mln_test_update_camera(map, mode, &update, &update_animation));
 }
 
 // Renders one forced frame and waits until the map has handled it. The map
