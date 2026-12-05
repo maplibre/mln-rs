@@ -1,0 +1,17 @@
+# golangci-lint's configuration for the Go binding, which `mise run go:test`
+# runs. It lints the handwritten runtime and tests: golangci-lint leaves out
+# generated files, which go vet checks.
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - errorlint
+    - gocritic
+    - misspell
+    - revive
+    - unconvert
+
+formatters:
+  enable:
+    - gofmt
