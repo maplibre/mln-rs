@@ -25,6 +25,7 @@ public sealed class StreamOverflowException : FailedException
 // Signal.cs
 
 public sealed class Signal : IDisposable
+    public Signal();
     public ValueTask<bool> WaitAsync(CancellationToken cancellationToken = default);
     public bool TryTake();
     public void Dispose();

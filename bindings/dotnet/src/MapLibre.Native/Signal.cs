@@ -16,6 +16,11 @@ public sealed class Signal : IDisposable
     private readonly Channel<bool> fires = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
+    /// <summary>Creates a signal that hasn't fired, to give a call that wakes it.</summary>
+    public Signal()
+    {
+    }
+
     /// <summary>
     /// Waits for the signal to fire, and takes the fire: true once it has, false once the signal
     /// is disposed.
