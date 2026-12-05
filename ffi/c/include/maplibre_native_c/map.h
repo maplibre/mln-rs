@@ -72,8 +72,8 @@ typedef enum MLN_BINDING("kind=bitmask") mln_bound_option_field : uint32_t {
   MLN_BOUND_OPTION_MIN_PITCH = 1U << 3U,
   MLN_BOUND_OPTION_MAX_PITCH = 1U << 4U,
   /**
-   * Removes the area that limits the camera's center. It can't be combined
-   * with MLN_BOUND_OPTION_BOUNDS.
+   * Whether to remove the area that limits the camera's center. It can't be
+   * combined with MLN_BOUND_OPTION_BOUNDS.
    */
   MLN_BOUND_OPTION_UNBOUNDED = 1U << 5U,
 } mln_bound_option_field;
@@ -664,6 +664,11 @@ typedef struct mln_bound_options {
   double min_pitch MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MIN_PITCH");
   /** The highest pitch, in degrees. */
   double max_pitch MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_MAX_PITCH");
+  /**
+   * Whether to remove the area that limits the camera's center, which can't
+   * be combined with `bounds`. False changes nothing.
+   */
+  bool unbounded MLN_BINDING("mask=fields;bit=MLN_BOUND_OPTION_UNBOUNDED");
 } mln_bound_options;
 
 /**

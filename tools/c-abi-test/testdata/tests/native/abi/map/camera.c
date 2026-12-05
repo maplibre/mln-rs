@@ -1336,6 +1336,7 @@ static void camera_calls_reject_what_they_cannot_express(void) {
     MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
     options = (mln_bound_options){.size = sizeof(mln_bound_options)};
     options.fields = MLN_BOUND_OPTION_BOUNDS | MLN_BOUND_OPTION_UNBOUNDED;
+    options.unbounded = true;
     MLN_TEST_INVALID(mln_map_set_bounds(map, &options, &command, NULL));
     options = (mln_bound_options){.size = sizeof(mln_bound_options)};
     options.fields = MLN_BOUND_OPTION_MIN_ZOOM | MLN_BOUND_OPTION_MAX_ZOOM;
@@ -1465,6 +1466,7 @@ static void unbounded_and_world_bounds_stay_distinct(void) {
 
   mln_bound_options unbounded = {.size = sizeof(mln_bound_options)};
   unbounded.fields = MLN_BOUND_OPTION_UNBOUNDED;
+  unbounded.unbounded = true;
   MLN_TEST_AWAIT_OK(
     mln_map_set_bounds(map, &unbounded, &completion.descriptor, NULL)
   );

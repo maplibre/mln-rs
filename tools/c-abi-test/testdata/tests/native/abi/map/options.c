@@ -263,6 +263,7 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
     1e-9, 120.0, snapshot.bounds.bounds.northeast.longitude
   );
   bounds.fields = MLN_BOUND_OPTION_UNBOUNDED;
+  bounds.unbounded = true;
   COMMIT(
     "unbounded", mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
   );

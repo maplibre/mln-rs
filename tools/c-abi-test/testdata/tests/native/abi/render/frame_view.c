@@ -130,6 +130,7 @@ static void apply(mln_map map, const view_row* row) {
     (row->world_copy ? MLN_BOUND_OPTION_BOUNDS : MLN_BOUND_OPTION_UNBOUNDED);
   bounds.max_zoom = 25.0;
   bounds.max_pitch = 85.0;
+  bounds.unbounded = !row->world_copy;
   bounds.bounds = (mln_lat_lng_bounds){
     .southwest = {.latitude = -80.0, .longitude = -900.0},
     .northeast = {.latitude = 80.0, .longitude = 900.0},
