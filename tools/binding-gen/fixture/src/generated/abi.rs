@@ -90,7 +90,8 @@ const _: () = assert!(core::mem::offset_of!(mln_watch_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_watch_options {
     const NAME: &'static str = "mln_watch_options";
 }
-pub const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER;
+pub const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER
+    | MLN_CAMERA_OPTION_SURFACE;
 pub const KNOWN_DEBUG_OVERLAY_FLAGS: mln_debug_overlay_flags = MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS
     | MLN_DEBUG_OVERLAY_FLAG_COLLISION | MLN_DEBUG_OVERLAY_FLAG_ALL;
 pub const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;

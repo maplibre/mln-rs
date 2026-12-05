@@ -51,6 +51,8 @@ class CameraOptions:
     center: LatLng | None = None
     """Where the camera looks, or none to keep its center."""
     padding: Edges
+    surface: Surface | None = None
+    """Where the map draws from now on, or none to keep its surface."""
 
 @dataclass(frozen=True, slots=True)
 class SourceState:
@@ -93,10 +95,13 @@ class Map:
         *,
         center: LatLng | None = None,
         padding: Edges | None = None,
+        surface: Surface | None = None,
     ) -> None:
         """Moves the camera.
 
         :param center: Where the camera looks, or none to keep its center.
+        :param surface: Where the map draws from now on, or none to keep its
+            surface.
         """
 
     def set_center(
@@ -128,6 +133,11 @@ class Map:
     def get_camera(self) -> CameraOptions:
         """Reads how the camera was last moved, as :meth:`~mln.values.Map.jump_to`
         takes it.
+        """
+
+    async def read_camera(self) -> CameraOptions:
+        """Reads how the camera was last moved, as :meth:`~mln.values.Map.get_camera`
+        does, once the map has applied its earlier commands.
         """
 
     def get_status(self) -> MapStatus:

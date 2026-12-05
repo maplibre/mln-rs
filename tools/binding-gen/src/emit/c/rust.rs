@@ -960,6 +960,15 @@ impl<'a> Generator<'a> {
                 return Err(#error::invalid_argument(#must));
             }
         });
+        // Without a value, an output the caller sized keeps what it held, and
+        // any other holds the type's none.
+        let write_none = if sized {
+            quote!()
+        } else {
+            let none = self.none(value, word)?;
+            let comment = self.comment(contract);
+            quote!(else { let none = #none; #comment unsafe { #out.write(none) }; })
+        };
         let comment = self.comment(contract);
         Ok((
             checks,
@@ -970,7 +979,7 @@ impl<'a> Generator<'a> {
                     unsafe { #has.write(#result.is_some()) };
                     if let Some(value) = #result {
                         #write_value
-                    }
+                    } #write_none
                 },
             )),
         ))
@@ -1038,14 +1047,15 @@ impl<'a> Generator<'a> {
             .find(|known| known.name == *param)
             .and_then(|param| param.c_count.as_deref())
             .ok_or_else(|| format!("`{}`: `{param}` has no C count", function.id))?;
+        let must = format!("{out_name} must not be null when {count} is nonzero");
         let count = format_ident!("{count}");
-        let must = format!("{out_name} must not be null");
         let encoded = self.encode_field(item, &quote!(value), &function.id)?;
         let mismatch = format!("{} returned {{}} values for {{}} {param}", function.c);
         let comment = self.comment(&format!("SAFETY: the caller's contract: `{out_name}` holds `{count}` items."));
         Ok((
+            // An array of no items may be null, as an input array may.
             vec![quote! {
-                if #out.is_null() {
+                if #out.is_null() && #count != 0 {
                     return Err(#error::invalid_argument(#must));
                 }
             }],
@@ -2228,11 +2238,13 @@ impl<'a> Generator<'a> {
         ])
     }
 
-    /// The C value of a record's field `value` of `ty`. A sized record in a
-    /// field declares its whole size.
+    /// The C value of a record's field `value` of `ty`. A sized record,
+    /// options or union in a field declares its whole size.
     fn encode_field(&mut self, ty: &TypeRef, value: &TokenStream, name: &str) -> Result<TokenStream, String> {
         if let TypeRef::Ref(id) = ty
-            && let TypeKind::Record { sized: true, .. } | TypeKind::Union { sized: true, .. } = self.model.ty(id)?.kind
+            && let TypeKind::Record { sized: true, .. }
+            | TypeKind::Options { sized: true, .. }
+            | TypeKind::Union { sized: true, .. } = self.model.ty(id)?.kind
         {
             let encoded = self.encode(ty, value, name)?;
             let c_type = self.c(&self.model.ty(id)?.c.name);

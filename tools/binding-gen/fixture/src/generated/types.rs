@@ -586,38 +586,6 @@ pub struct mln_edges {
     pub top: f64,
     pub bottom: f64,
 }
-/// Where the camera looks, or none to keep its center.
-pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;
-/// The fields that mln_camera_options sets.
-pub type mln_camera_option_field = u32;
-/// A set of mln_camera_option_field bits.
-pub type mln_camera_option_fields = u32;
-/// How the camera moves.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_camera_options {
-    pub size: u32,
-    pub fields: mln_camera_option_fields,
-    /// Where the camera looks, or none to keep its center.
-    pub center: mln_lat_lng,
-    pub padding: mln_edges,
-}
-/// The zoom that the source has loaded, if any.
-pub const MLN_SOURCE_STATE_ZOOM: mln_source_state_field = 1;
-/// The fields that mln_source_state sets.
-pub type mln_source_state_field = u32;
-/// A set of mln_source_state_field bits.
-pub type mln_source_state_fields = u32;
-/// What a source reports about itself.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_source_state {
-    pub fields: mln_source_state_fields,
-    /// The zoom that the source has loaded, if any.
-    pub zoom: f64,
-    /// Why the source failed, or none.
-    pub error: mln_status,
-}
 /// Nowhere, until it gets a surface.
 pub const MLN_SURFACE_KIND_DETACHED: mln_surface_kind = 0;
 /// Around a point.
@@ -637,6 +605,42 @@ pub struct mln_surface {
     pub size: u32,
     pub kind: mln_surface_kind,
     pub data: mln_surface_data,
+}
+/// Where the camera looks, or none to keep its center.
+pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;
+/// Where the map draws from now on, or none to keep its surface.
+pub const MLN_CAMERA_OPTION_SURFACE: mln_camera_option_field = 2;
+/// The fields that mln_camera_options sets.
+pub type mln_camera_option_field = u32;
+/// A set of mln_camera_option_field bits.
+pub type mln_camera_option_fields = u32;
+/// How the camera moves.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_camera_options {
+    pub size: u32,
+    pub fields: mln_camera_option_fields,
+    /// Where the camera looks, or none to keep its center.
+    pub center: mln_lat_lng,
+    pub padding: mln_edges,
+    /// Where the map draws from now on, or none to keep its surface.
+    pub surface: mln_surface,
+}
+/// The zoom that the source has loaded, if any.
+pub const MLN_SOURCE_STATE_ZOOM: mln_source_state_field = 1;
+/// The fields that mln_source_state sets.
+pub type mln_source_state_field = u32;
+/// A set of mln_source_state_field bits.
+pub type mln_source_state_fields = u32;
+/// What a source reports about itself.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_source_state {
+    pub fields: mln_source_state_fields,
+    /// The zoom that the source has loaded, if any.
+    pub zoom: f64,
+    /// Why the source failed, or none.
+    pub error: mln_status,
 }
 /// What a map shows and follows.
 #[repr(C)]

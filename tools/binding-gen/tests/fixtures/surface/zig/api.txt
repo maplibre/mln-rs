@@ -341,8 +341,9 @@ pub const Edges = struct {
 pub const CameraOptions = struct {
     center: ?LatLng = null,
     padding: Edges = .{},
+    surface: ?Surface = null,
     pub fn toC(self: CameraOptions) c.mln_camera_options;
-    pub fn fromC(raw: c.mln_camera_options) CameraOptions;
+    pub fn fromC(raw: c.mln_camera_options) error{Failed}!CameraOptions;
 };
 pub const SourceState = struct {
     zoom: ?f64 = null,
@@ -377,7 +378,8 @@ pub const Map = struct {
     pub fn getDebug(self: Map) DebugOverlays;
     pub fn getSourceState(self: Map, id: []const u8, diagnostic: ?*Diagnostic) Error!?SourceState;
     pub fn getSurface(self: Map, diagnostic: ?*Diagnostic) Error!Surface;
-    pub fn getCamera(self: Map) CameraOptions;
+    pub fn getCamera(self: Map, diagnostic: ?*Diagnostic) Error!CameraOptions;
+    pub fn readCamera(self: Map, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getStatus(self: Map, diagnostic: ?*Diagnostic) Error!MapStatus;
     pub fn getLeader(self: Map, diagnostic: ?*Diagnostic) Error!?Map;
     pub fn follow(self: Map, leader: ?Map, diagnostic: ?*Diagnostic) Error!void;

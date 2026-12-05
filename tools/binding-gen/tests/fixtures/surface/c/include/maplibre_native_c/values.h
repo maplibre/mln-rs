@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "base.h"
+#include "completion.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,42 +51,6 @@ typedef struct mln_edges {
   double bottom;
 } mln_edges;
 
-/** The fields that mln_camera_options sets. */
-typedef enum mln_camera_option_field : uint32_t {
-  /** Where the camera looks, or none to keep its center. */
-  MLN_CAMERA_OPTION_CENTER = 1U << 0,
-} mln_camera_option_field;
-
-/** A set of mln_camera_option_field bits. */
-typedef uint32_t mln_camera_option_fields;
-
-/** How the camera moves. */
-typedef struct mln_camera_options {
-  uint32_t size;
-  mln_camera_option_fields fields;
-  /** Where the camera looks, or none to keep its center. */
-  mln_lat_lng center;
-  mln_edges padding;
-} mln_camera_options;
-
-/** The fields that mln_source_state sets. */
-typedef enum mln_source_state_field : uint32_t {
-  /** The zoom that the source has loaded, if any. */
-  MLN_SOURCE_STATE_ZOOM = 1U << 0,
-} mln_source_state_field;
-
-/** A set of mln_source_state_field bits. */
-typedef uint32_t mln_source_state_fields;
-
-/** What a source reports about itself. */
-typedef struct mln_source_state {
-  mln_source_state_fields fields;
-  /** The zoom that the source has loaded, if any. */
-  double zoom;
-  /** Why the source failed, or none. */
-  mln_status error;
-} mln_source_state;
-
 /** The kind of a mln_surface. */
 typedef enum mln_surface_kind : uint32_t {
   /** Nowhere, until it gets a surface. */
@@ -105,6 +70,46 @@ typedef struct mln_surface {
   mln_surface_kind kind;
   mln_surface_data data;
 } mln_surface;
+
+/** The fields that mln_camera_options sets. */
+typedef enum mln_camera_option_field : uint32_t {
+  /** Where the camera looks, or none to keep its center. */
+  MLN_CAMERA_OPTION_CENTER = 1U << 0,
+  /** Where the map draws from now on, or none to keep its surface. */
+  MLN_CAMERA_OPTION_SURFACE = 1U << 1,
+} mln_camera_option_field;
+
+/** A set of mln_camera_option_field bits. */
+typedef uint32_t mln_camera_option_fields;
+
+/** How the camera moves. */
+typedef struct mln_camera_options {
+  uint32_t size;
+  mln_camera_option_fields fields;
+  /** Where the camera looks, or none to keep its center. */
+  mln_lat_lng center;
+  mln_edges padding;
+  /** Where the map draws from now on, or none to keep its surface. */
+  mln_surface surface;
+} mln_camera_options;
+
+/** The fields that mln_source_state sets. */
+typedef enum mln_source_state_field : uint32_t {
+  /** The zoom that the source has loaded, if any. */
+  MLN_SOURCE_STATE_ZOOM = 1U << 0,
+} mln_source_state_field;
+
+/** A set of mln_source_state_field bits. */
+typedef uint32_t mln_source_state_fields;
+
+/** What a source reports about itself. */
+typedef struct mln_source_state {
+  mln_source_state_fields fields;
+  /** The zoom that the source has loaded, if any. */
+  double zoom;
+  /** Why the source failed, or none. */
+  mln_status error;
+} mln_source_state;
 
 /** What a map shows and follows. */
 typedef struct mln_map_status {
@@ -173,6 +178,18 @@ MLN_API mln_status mln_map_get_surface(
 /** Reads how the camera was last moved, as mln_map_jump_to() takes it. */
 MLN_API mln_status mln_map_get_camera(
   mln_map map, mln_camera_options* out_options, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Reads how the camera was last moved, as mln_map_get_camera() does, once the
+ * map has applied its earlier commands.
+ *
+ * Lifetimes:
+ * On success, the completion result's `value` points to one
+ * `mln_camera_options`, which stays valid until the callback returns.
+ */
+MLN_API mln_status mln_map_read_camera(
+  mln_map map, const mln_completion* completion, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

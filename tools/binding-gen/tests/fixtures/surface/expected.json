@@ -1277,6 +1277,21 @@
             "ref": "edges"
           },
           "bit": null
+        },
+        {
+          "name": "surface",
+          "type": {
+            "optional": {
+              "ref": "surface"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_CAMERA_OPTION_SURFACE"
+          },
+          "doc": {
+            "summary": "Where the map draws from now on, or none to keep its surface."
+          }
         }
       ]
     },
@@ -2554,6 +2569,26 @@
       "c_result": "options",
       "doc": {
         "summary": "Reads how the camera was last moved, as [[map.jump_to]] takes it."
+      }
+    },
+    {
+      "id": "map.read_camera",
+      "name": "read_camera",
+      "module": "values",
+      "owner": "map",
+      "rust": "values::Map::read_camera",
+      "c": "mln_map_read_camera",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "camera_options"
+        }
+      },
+      "fallible": true,
+      "doc": {
+        "summary": "Reads how the camera was last moved, as [[map.get_camera]] does, once the map has applied its earlier commands."
       }
     },
     {

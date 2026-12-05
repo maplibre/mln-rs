@@ -112,6 +112,7 @@ unsafe extern "C" {
     fn mln_map_get_camera(map: mln_map, out: *mut mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_get_status(map: mln_map, out: *mut mln_map_status, d: *mut mln_diagnostic) -> mln_status;
     fn mln_map_jump_to(map: mln_map, options: *const mln_camera_options, d: *mut mln_diagnostic) -> mln_status;
+    fn mln_map_read_camera(map: mln_map, completion: *const mln_completion, d: *mut mln_diagnostic) -> mln_status;
     fn mln_delivery_queue_create(
         options: *const mln_delivery_queue_options,
         out: *mut mln_delivery_queue,
@@ -530,6 +531,10 @@ fn lists_cross_as_strided_views_completions_and_callers_arrays() {
     // SAFETY: valid arguments.
     let status = unsafe { mln_runtime_measure_regions(handle, ids.as_ptr(), 2, sizes.as_mut_ptr(), null_mut()) };
     assert_eq!((status, sizes), (MLN_STATUS_OK, [30, 40]));
+    // An array of no items may be null, out as well as in.
+    // SAFETY: valid arguments.
+    let status = unsafe { mln_runtime_measure_regions(handle, null(), 0, null_mut(), null_mut()) };
+    assert_eq!(status, MLN_STATUS_OK);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_dispose(handle, null_mut()) }, MLN_STATUS_OK);
 }
@@ -628,10 +633,11 @@ fn optional_values_cross_as_pointers_and_presence() {
     let mut map = 0;
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_map_new(&raw const surface, &raw mut map, null_mut()) }, MLN_STATUS_OK);
-    let (mut zoom, mut has) = (0.0, true);
+    let (mut zoom, mut has) = (7.0, true);
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_map_get_zoom(map, &raw mut zoom, &raw mut has, null_mut()) }, MLN_STATUS_OK);
-    assert!(!has);
+    // An output without a value holds its type's none.
+    assert_eq!((zoom, has), (0.0, false));
     let center = mln_lat_lng { latitude: 10.0, longitude: 20.0 };
     let level = 3.5;
     // SAFETY: valid arguments.
@@ -700,6 +706,9 @@ fn returned_unions_and_options_carry_their_kind_and_the_bits_of_their_values() {
         fields: MLN_CAMERA_OPTION_CENTER,
         center: mln_lat_lng { latitude: 3.0, longitude: 4.0 },
         padding: mln_edges { fields: MLN_EDGE_TOP, top: 5.0, bottom: 9.0 },
+        // SAFETY: zero is a valid value of the header struct, which the unset
+        // bit leaves unread.
+        surface: unsafe { core::mem::zeroed() },
     };
     // SAFETY: valid arguments.
     unsafe {
@@ -715,6 +724,61 @@ fn returned_unions_and_options_carry_their_kind_and_the_bits_of_their_values() {
     assert_eq!((camera.center.latitude, camera.center.longitude), (3.0, 4.0));
     // The bottom edge's bit was unset, so it reads back as none.
     assert_eq!((camera.padding.fields, camera.padding.top), (MLN_EDGE_TOP, 5.0));
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn an_optional_union_in_options_is_read_only_when_its_bit_is_set() {
+    let map = new_map(Some(mln_lat_lng { latitude: 1.0, longitude: 2.0 }));
+    let mut options = mln_camera_options {
+        size: size_of::<mln_camera_options>() as u32,
+        fields: 0,
+        center: mln_lat_lng { latitude: 0.0, longitude: 0.0 },
+        padding: mln_edges { fields: 0, top: 0.0, bottom: 0.0 },
+        // An undersized union, which only its bit makes the export read.
+        surface: mln_surface {
+            size: 0,
+            kind: MLN_SURFACE_KIND_DETACHED,
+            data: mln_surface_data { anchored: mln_lat_lng { latitude: 0.0, longitude: 0.0 } },
+        },
+    };
+    // SAFETY: zero is a valid value of the header struct.
+    let mut surface: mln_surface = unsafe { core::mem::zeroed() };
+    surface.size = size_of::<mln_surface>() as u32;
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_jump_to(map, &raw const options, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_get_surface(map, &raw mut surface, null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(surface.kind, MLN_SURFACE_KIND_ANCHORED);
+    options.fields = MLN_CAMERA_OPTION_SURFACE;
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_jump_to(map, &raw const options, null_mut()) }, MLN_STATUS_INVALID_ARGUMENT);
+    options.surface.size = size_of::<mln_surface>() as u32;
+    // SAFETY: valid arguments.
+    unsafe {
+        assert_eq!(mln_map_jump_to(map, &raw const options, null_mut()), MLN_STATUS_OK);
+        assert_eq!(mln_map_get_surface(map, &raw mut surface, null_mut()), MLN_STATUS_OK);
+    }
+    assert_eq!(surface.kind, MLN_SURFACE_KIND_DETACHED);
+    // SAFETY: the host's handle.
+    unsafe { mln_map_release(map) };
+}
+
+#[test]
+fn options_that_a_completion_returns_declare_their_own_size() {
+    let map = new_map(None);
+    let results = Results::new(|item| {
+        // SAFETY: the completion's value, valid until its callback returns.
+        let camera = unsafe { &*item.cast::<mln_camera_options>() };
+        (camera.size, camera.fields)
+    });
+    let completion = results.completion();
+    // SAFETY: valid arguments.
+    assert_eq!(unsafe { mln_map_read_camera(map, &raw const completion, null_mut()) }, MLN_STATUS_OK);
+    let expected = (size_of::<mln_camera_options>() as u32, MLN_CAMERA_OPTION_CENTER);
+    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![expected])]);
     // SAFETY: the host's handle.
     unsafe { mln_map_release(map) };
 }

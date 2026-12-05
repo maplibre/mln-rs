@@ -123,6 +123,11 @@ pub(crate) fn encode_camera_options(
             runtime::value::encode_optional(py, value.center, encode_lat_lng)?,
         )?;
     fields.set_item("padding", encode_edges(py, value.padding)?)?;
+    fields
+        .set_item(
+            "surface",
+            runtime::value::encode_optional(py, value.surface, encode_surface)?,
+        )?;
     camera_options_class(py)?.call((), Some(&fields))
 }
 
@@ -254,12 +259,14 @@ impl PyMap {
     /// Moves the camera.
     ///
     /// :param center: Where the camera looks, or none to keep its center.
-    #[pyo3(signature = (*, center = None, padding = None))]
+    /// :param surface: Where the map draws from now on, or none to keep its surface.
+    #[pyo3(signature = (*, center = None, padding = None, surface = None))]
     fn jump_to<'py>(
         &self,
         py: Python<'py>,
         center: Option<&Bound<'py, PyAny>>,
         padding: Option<&Bound<'py, PyAny>>,
+        surface: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<()> {
         let center = runtime::value::optional_arg(
             center,
@@ -269,9 +276,14 @@ impl PyMap {
             .map(|value| decode_edges(value, Name::Arg("padding")))
             .transpose()
             .map(Option::unwrap_or_default)?;
+        let surface = runtime::value::optional_arg(
+            surface,
+            |value| decode_surface(value, Name::Arg("surface")),
+        )?;
         let param_options = api::values::CameraOptions {
             center,
             padding,
+            surface,
         };
         let object = self.0.get(py)?;
         runtime::call(py, move || object.jump_to(param_options))
@@ -354,6 +366,21 @@ impl PyMap {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || Ok(object.get_camera()))?;
         encode_camera_options(py, result)
+    }
+
+    /// Reads how the camera was last moved, as :meth:`~mln.values.Map.get_camera` does, once the map
+    /// has applied its earlier commands.
+    #[pyo3(signature = ())]
+    async fn read_camera(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.read_camera())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(encode_camera_options(py, value)?.unbind())
+        })
     }
 
     /// Reads what the map shows and follows.

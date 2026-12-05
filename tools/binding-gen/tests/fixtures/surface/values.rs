@@ -5,7 +5,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::ffi;
-use crate::vocab::{Error, ErrorKind};
+use crate::vocab::{Completion, Error, ErrorKind};
 
 /// A point on the map.
 #[ffi::record(c_receiver = "coordinate")]
@@ -49,6 +49,9 @@ pub struct CameraOptions {
     #[ffi(bit = 0)]
     pub center: Option<LatLng>,
     pub padding: Edges,
+    /// Where the map draws from now on, or none to keep its surface.
+    #[ffi(bit = 1)]
+    pub surface: Option<Surface>,
 }
 
 /// What a source reports about itself.
@@ -116,6 +119,12 @@ impl Map {
             *self.0.center.lock() = center;
         }
         *self.0.padding.lock() = (options.padding.top, options.padding.bottom);
+        if let Some(surface) = options.surface {
+            *self.0.surface.lock() = match surface {
+                Surface::Detached => None,
+                Surface::Anchored(anchor) => Some(anchor),
+            };
+        }
         Ok(())
     }
 
@@ -173,7 +182,14 @@ impl Map {
     /// Reads how the camera was last moved, as [`Self::jump_to`] takes it.
     pub fn get_camera(&self) -> CameraOptions {
         let (top, bottom) = *self.0.padding.lock();
-        CameraOptions { center: Some(*self.0.center.lock()), padding: Edges { top, bottom } }
+        CameraOptions { center: Some(*self.0.center.lock()), padding: Edges { top, bottom }, surface: None }
+    }
+
+    /// Reads how the camera was last moved, as [`Self::get_camera`] does,
+    /// once the map has applied its earlier commands.
+    #[ffi(execution = query)]
+    pub fn read_camera(&self) -> Result<Completion<CameraOptions>, Error> {
+        Ok(Completion::ready(Ok(self.get_camera())))
     }
 
     /// Reads what the map shows and follows.

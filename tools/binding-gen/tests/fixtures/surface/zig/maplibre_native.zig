@@ -1444,6 +1444,8 @@ pub const CameraOptions = struct {
     /// Where the camera looks, or none to keep its center.
     center: ?LatLng = null,
     padding: Edges = .{},
+    /// Where the map draws from now on, or none to keep its surface.
+    surface: ?Surface = null,
 
     /// The C value of `self`.
     pub fn toC(self: CameraOptions) c.mln_camera_options {
@@ -1454,14 +1456,20 @@ pub const CameraOptions = struct {
             raw.center = value.toC();
         }
         raw.padding = self.padding.toC();
+        if (self.surface) |value| {
+            raw.fields |= c.MLN_CAMERA_OPTION_SURFACE;
+            raw.surface = value.toC();
+        }
         return raw;
     }
 
     /// The value of `raw`, whose text, lists and handles stay the library's.
-    pub fn fromC(raw: c.mln_camera_options) CameraOptions {
+    /// A union of a kind that this binding doesn't know is `error.Failed`.
+    pub fn fromC(raw: c.mln_camera_options) error{Failed}!CameraOptions {
         return .{
             .center = if (raw.fields & c.MLN_CAMERA_OPTION_CENTER != 0) LatLng.fromC(raw.center) else null,
             .padding = Edges.fromC(raw.padding),
+            .surface = if (raw.fields & c.MLN_CAMERA_OPTION_SURFACE != 0) try Surface.fromC(raw.surface) else null,
         };
     }
 };
@@ -1660,12 +1668,26 @@ pub const Map = struct {
 
     /// Reads how the camera was last moved, as `Map.jumpTo()` takes it.
     ///
+    /// Errors:
+    /// - `error.Failed` when the result holds a kind of union that this binding
+    ///   doesn't know, of a newer library's.
+    ///
     /// C: `mln_map_get_camera`
-    pub fn getCamera(self: Map) CameraOptions {
+    pub fn getCamera(self: Map, diagnostic: ?*Diagnostic) Error!CameraOptions {
         var out = std.mem.zeroes(c.mln_camera_options);
         out.size = @sizeOf(c.mln_camera_options);
-        support.callInfallible("mln_map_get_camera", c.mln_map_get_camera, .{ self.handle, &out });
-        return CameraOptions.fromC(out);
+        try support.call(c.mln_map_get_camera, .{ self.handle, &out }, diagnostic);
+        return try CameraOptions.fromC(out);
+    }
+
+    /// Reads how the camera was last moved, as `Map.getCamera()` does, once the
+    /// map has applied its earlier commands.
+    ///
+    /// C: `mln_map_read_camera`
+    pub fn readCamera(self: Map, completion: Completion(CameraOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void {
+        const raw_completion = try completion.intoC();
+        errdefer support.releaseUserData(raw_completion.user_data);
+        try support.call(c.mln_map_read_camera, .{ self.handle, &raw_completion }, diagnostic);
     }
 
     /// Reads what the map shows and follows.

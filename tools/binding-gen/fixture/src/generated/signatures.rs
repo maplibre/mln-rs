@@ -262,6 +262,11 @@ const _: unsafe extern "C" fn(
     *mut mln_map,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::values::mln_map_new;
+const _: unsafe extern "C" fn(
+    mln_map,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::values::mln_map_read_camera;
 const _: unsafe extern "C" fn(mln_map) = crate::exports::values::mln_map_release;
 const _: unsafe extern "C" fn(
     mln_map,

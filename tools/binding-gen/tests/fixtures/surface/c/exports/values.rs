@@ -11,20 +11,23 @@ use mln_ffi_runtime::api::values::{
 
 use crate::abi::{self, Fields};
 use crate::buffer;
+use crate::completion::{self, Lending, PendingCompletion};
 use crate::error::{self, Error};
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    MLN_CAMERA_OPTION_CENTER, MLN_EDGE_BOTTOM, MLN_EDGE_TOP, MLN_SOURCE_STATE_ZOOM,
-    MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED, MLN_SURFACE_KIND_DETACHED, mln_buffer_view,
-    mln_camera_option_fields, mln_camera_options, mln_debug_overlay_flags,
-    mln_diagnostic, mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status,
-    mln_source_state, mln_status, mln_surface, mln_surface_data,
+    MLN_CAMERA_OPTION_CENTER, MLN_CAMERA_OPTION_SURFACE, MLN_EDGE_BOTTOM, MLN_EDGE_TOP,
+    MLN_SOURCE_STATE_ZOOM, MLN_STATUS_OK, MLN_SURFACE_KIND_ANCHORED,
+    MLN_SURFACE_KIND_DETACHED, mln_buffer_view, mln_camera_option_fields,
+    mln_camera_options, mln_completion, mln_debug_overlay_flags, mln_diagnostic,
+    mln_edge_fields, mln_edges, mln_lat_lng, mln_map, mln_map_status, mln_source_state,
+    mln_status, mln_surface, mln_surface_data,
 };
 use crate::handles;
 use crate::lend::{self, Memory};
 
 /// The bits of `mln_camera_option_fields` that name a field.
-const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER;
+const KNOWN_CAMERA_OPTION_FIELDS: mln_camera_option_fields = MLN_CAMERA_OPTION_CENTER
+    | MLN_CAMERA_OPTION_SURFACE;
 
 /// The bits of `mln_edge_fields` that name a field.
 const KNOWN_EDGE_FIELDS: mln_edge_fields = MLN_EDGE_TOP | MLN_EDGE_BOTTOM;
@@ -56,9 +59,22 @@ unsafe fn read_camera_options(
     };
     // SAFETY: the caller's contract: the options' members are valid.
     let padding = unsafe { decode_edges(&raw const (*options).padding) }?;
+    // SAFETY: the caller's contract: a member with a bit is initialized when the bit is set.
+    let surface = unsafe {
+        fields.read(MLN_CAMERA_OPTION_SURFACE, &raw const (*options).surface)
+    };
+    let surface = match surface {
+        Some(value) => {
+            // SAFETY: the caller's contract: the kind names the member of the data that is
+            // initialized, with views that are valid.
+            Some(unsafe { read_surface(&raw const value) }?)
+        }
+        None => None,
+    };
     Ok(CameraOptions {
         center: center.map(decode_lat_lng),
         padding,
+        surface,
     })
 }
 
@@ -164,7 +180,8 @@ fn encode_surface(value: Surface) -> mln_surface {
 fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
     mln_camera_options {
         size: 0,
-        fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 },
+        fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 }
+            | if value.surface.is_some() { MLN_CAMERA_OPTION_SURFACE } else { 0 },
         center: if let Some(value) = value.center {
             encode_lat_lng(value)
         } else {
@@ -174,6 +191,18 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
             }
         },
         padding: encode_edges(value.padding),
+        surface: if let Some(value) = value.surface {
+            {
+                let mut encoded = encode_surface(value);
+                encoded.size = size_of::<mln_surface>() as u32;
+                encoded
+            }
+        } else {
+            {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            }
+        },
     }
 }
 
@@ -347,6 +376,10 @@ pub(crate) unsafe extern "C" fn mln_map_get_zoom(
         if let Some(value) = zoom {
             // SAFETY: the caller's contract.
             unsafe { out_zoom.write(value) };
+        } else {
+            let none = 0.0;
+            // SAFETY: the caller's contract.
+            unsafe { out_zoom.write(none) };
         }
         Ok(())
     })
@@ -405,6 +438,13 @@ pub(crate) unsafe extern "C" fn mln_map_get_source_state(
         if let Some(value) = state {
             // SAFETY: the caller's contract.
             unsafe { out_state.write(encode_source_state(value)) };
+        } else {
+            let none = {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            };
+            // SAFETY: the caller's contract.
+            unsafe { out_state.write(none) };
         }
         Ok(())
     })
@@ -450,6 +490,43 @@ pub(crate) unsafe extern "C" fn mln_map_get_camera(
         let options = map.get_camera();
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_options, &encode_camera_options(options)) }?;
+        Ok(())
+    })
+}
+
+/// Reads how the camera was last moved, as `mln_map_get_camera()` does, once the map has applied
+/// its earlier commands.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_read_camera(
+    map: mln_map,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let map = handles::resolve::<Map>(map)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = map.read_camera()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| {
+                result
+                    .map_err(Error::from)
+                    .map(|value| Lending::one(
+                        value,
+                        |value, _| {
+                            let mut encoded = encode_camera_options(value);
+                            encoded.size = size_of::<mln_camera_options>() as u32;
+                            encoded
+                        },
+                    ))
+            },
+        );
         Ok(())
     })
 }

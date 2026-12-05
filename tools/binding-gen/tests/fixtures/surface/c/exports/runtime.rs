@@ -1704,8 +1704,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_measure_regions(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        if out_sizes.is_null() {
-            return Err(Error::invalid_argument("out_sizes must not be null"));
+        if out_sizes.is_null() && id_count != 0 {
+            return Err(
+                Error::invalid_argument(
+                    "out_sizes must not be null when id_count is nonzero",
+                ),
+            );
         }
         let runtime = handles::resolve::<Runtime>(runtime)?;
         // SAFETY: the caller's array.

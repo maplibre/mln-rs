@@ -60,6 +60,8 @@ class CameraOptions:
     center: LatLng | None = None
     """Where the camera looks, or none to keep its center."""
     padding: Edges
+    surface: Surface | None = None
+    """Where the map draws from now on, or none to keep its surface."""
 
 
 @dataclass(frozen=True, slots=True)
