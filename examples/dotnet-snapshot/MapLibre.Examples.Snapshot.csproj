@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The .NET snapshot example (README.md): a console app over the .NET
+       binding, which builds the binding and this checkout's C library with
+       it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>maplibre-snapshot</AssemblyName>
+    <RootNamespace>MapLibre.Examples.Snapshot</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../bindings/dotnet/src/MapLibre.Native/MapLibre.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The style catalog that mln-rs's examples share. -->
+    <Content Include="../styles.json" Link="styles.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
