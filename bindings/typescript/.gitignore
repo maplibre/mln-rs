@@ -1,0 +1,5 @@
+# What `mise run typescript:build` writes: the native module, and the
+# generated TypeScript, which tools/binding-gen writes from api.json.
+/build/
+/node_modules/
+/src/generated/*.ts

@@ -1,0 +1,21 @@
+{
+  // The package's lints, which `mise run typescript:test` and the hk check
+  // deny as errors: oxlint's correct and suspicious categories.
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "import", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    // A `using` declaration that only scopes its object names it `_`.
+    "no-underscore-dangle": "off"
+  },
+  "overrides": [
+    {
+      // The runner imports each suite for its tests' registrations.
+      "files": ["test/run.ts"],
+      "rules": { "import/no-unassigned-import": "off" }
+    }
+  ]
+}

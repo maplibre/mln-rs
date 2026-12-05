@@ -1,0 +1,57 @@
+// The native module, which each host's entry binds: its functions of the
+// binding surface (generated/native.ts) and the runtime's own.
+
+import type { MapLibreError } from "../generated/errors.ts";
+import type { Native } from "../generated/native.ts";
+import type { Signal } from "./signal.ts";
+import type { Stream } from "./stream.ts";
+
+/** The runtime's own functions of the native table. */
+export interface RuntimeNative {
+  /**
+   * Hands the module the package's hooks: what makes an instance of a class
+   * by its id, without its constructor, and the class of its errors.
+   */
+  init(create: (id: string) => object, error: typeof MapLibreError): void;
+  /** Whether a wrapped object still holds its object, stream or signal. */
+  objectIsLive(object: object): boolean;
+  /** Ends a wrapped object now, as a scope's `close` does. */
+  objectClose(object: object): void;
+  streamNext<T>(
+    stream: Stream<T> | Signal,
+  ): IteratorResult<T, undefined> | Promise<IteratorResult<T, undefined>>;
+  streamReturn<T>(stream: Stream<T> | Signal): IteratorResult<T, undefined>;
+  streamDropped(stream: Stream<unknown>): number;
+  signalCreate(signal: Signal): void;
+  testingStream(
+    capacity: number,
+    overflow: "drop-oldest" | "drop-newest" | "fail",
+    items: readonly string[],
+  ): Stream<string>;
+  testingRegistered(items: readonly string[], failure?: string): Stream<string>;
+  testingWake(signal: Signal, count: number): void;
+  testingReady(value: string): Promise<string>;
+  testingFailed(message: string): Promise<void>;
+}
+
+/** Every function of the native table. */
+export type Module = Native & RuntimeNative;
+
+/** The native module, once a host's entry bound it. */
+export let native: Module = new Proxy({} as Module, {
+  get(): never {
+    throw new Error(
+      "the native module isn't loaded: import the package's entry",
+    );
+  },
+});
+
+/** Makes `module` the native module, with the package's hooks. */
+export function bind(
+  module: Module,
+  create: (id: string) => object,
+  error: typeof MapLibreError,
+): void {
+  module.init(create, error);
+  native = module;
+}

@@ -28,9 +28,15 @@ pub const API_DIR: &str = "ffi/runtime/src/api";
 /// The committed model, relative to the repository.
 pub const API_JSON: &str = "ffi/runtime/api.json";
 
-/// The directories whose every file the generator writes, relative to the
-/// repository.
-const OWNED_DIRS: &[&str] = &[emit::c::EXPORTS_DIR, emit::python::ADAPTER_DIR];
+/// The directories whose files the generator writes, relative to the
+/// repository, each with the extension of the files that it owns there, or
+/// `None` for every file. The TypeScript binding's generated directory also
+/// holds the modules that its build writes.
+const OWNED_DIRS: &[(&str, Option<&str>)] = &[
+    (emit::c::EXPORTS_DIR, None),
+    (emit::python::ADAPTER_DIR, None),
+    (emit::typescript::ADAPTER_DIR, Some("rs")),
+];
 
 /// A file that the generator writes.
 #[derive(Debug)]
@@ -59,15 +65,17 @@ pub fn api_json(api: &Api) -> String {
 }
 
 /// Every file that the generator writes for the repository at `repo`, its
-/// Rust formatted as [`rustfmt::format`] does.
+/// Rust formatted as [`rustfmt::format`] does, and its TypeScript as
+/// [`cppfmt::format_typescript`] does.
 ///
 /// # Errors
 ///
 /// The sources' errors, each with its file and line, an emitter's, or
-/// rustfmt's, such as that the pinned rustfmt isn't installed.
+/// rustfmt's or dprint's, such as that the pinned rustfmt isn't installed.
 pub fn generate(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     let mut outputs = emit_all(repo)?;
     rustfmt::format(repo, &mut outputs).map_err(|error| extract::Errors(vec![error.to_string()]))?;
+    cppfmt::format_typescript(repo, &mut outputs).map_err(|error| extract::Errors(vec![error.to_string()]))?;
     Ok(outputs)
 }
 
@@ -98,6 +106,8 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
         outputs.push(emit::swift::api_dump(&api, &emit::swift::runtime_sources(repo)?)?);
         outputs.push(emit::dotnet::api_dump(&api, &dotnet)?);
         outputs.push(emit::dart::api_dump(&api, &dart_runtime)?);
+        outputs.extend(emit::typescript::adapter(&api)?);
+        outputs.push(emit::typescript::api_dump(&api)?);
         Ok(outputs)
     };
     outputs.extend(emitted().map_err(|error| extract::Errors(vec![error]))?);
@@ -133,12 +143,13 @@ pub fn go_runtime(repo: &Path) -> Result<Vec<(String, String)>, String> {
 /// handwritten ones, that `outputs` leave out.
 #[must_use]
 pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
-    let files = |dir: &'static str| {
+    let files = |&(dir, extension): &(&'static str, Option<&'static str>)| {
         std::fs::read_dir(repo.join(dir))
             .into_iter()
             .flatten()
             .flatten()
             .map(move |entry| Path::new(dir).join(entry.file_name()))
+            .filter(move |path| extension.is_none_or(|extension| path.extension().is_some_and(|own| own == extension)))
     };
     let headers = Path::new(emit::c::INCLUDE_DIR).join("maplibre_native_c");
     let generated_headers = std::fs::read_dir(repo.join(&headers))
@@ -149,7 +160,7 @@ pub fn orphans(repo: &Path, outputs: &[Output]) -> Vec<PathBuf> {
         .filter(|path| std::fs::read_to_string(repo.join(path)).is_ok_and(|text| text.starts_with(emit::c::MARKER)));
     OWNED_DIRS
         .iter()
-        .flat_map(|dir| files(dir))
+        .flat_map(files)
         .chain(generated_headers)
         .filter(|path| !outputs.iter().any(|output| &output.path == path))
         .collect()
@@ -173,15 +184,24 @@ pub fn stale(repo: &Path) -> Result<Vec<PathBuf>, extract::Errors> {
         Err(rustfmt::Error::Missing(_)) => false,
         Err(error @ rustfmt::Error::Failed(_)) => return Err(extract::Errors(vec![error.to_string()])),
     };
+    let exact_ts = match cppfmt::format_typescript(repo, &mut outputs) {
+        Ok(()) => true,
+        Err(cppfmt::Error::Missing(_)) => false,
+        Err(error @ cppfmt::Error::Failed(_)) => return Err(extract::Errors(vec![error.to_string()])),
+    };
     let orphans = orphans(repo, &outputs);
     Ok(outputs
         .into_iter()
         .filter(|output| {
             let committed = std::fs::read_to_string(repo.join(&output.path)).ok();
             let rust = output.path.extension().is_some_and(|extension| extension == "rs");
+            let typescript = output.path.extension().is_some_and(|extension| extension == "ts");
             match committed {
                 Some(committed) if rust && !exact => rustfmt::normalized(&committed)
                     .is_none_or(|committed| Some(committed) != rustfmt::normalized(&output.contents)),
+                Some(committed) if typescript && !exact_ts => {
+                    cppfmt::normalized(&committed) != cppfmt::normalized(&output.contents)
+                }
                 committed => committed.as_deref() != Some(&output.contents),
             }
         })

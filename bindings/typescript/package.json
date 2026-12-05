@@ -1,0 +1,19 @@
+{
+  "name": "@maplibre/native",
+  "private": true,
+  "license": "BSD-2-Clause",
+  "description": "mln-rs's TypeScript binding: MapLibre maps in Node, over mln-rs's native module",
+  "type": "module",
+  "exports": {
+    ".": "./src/node.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@12.18.0"
+}
