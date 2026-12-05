@@ -35,5 +35,8 @@ later.
 `mise run typescript:react-native-build <platform>` builds `mln_js`'s static
 library into the package: for `android`, `android/libs/<abi>` for arm64-v8a and
 x86_64 (with `mise -E target-android`), and for `ios`, `ios/MlnJs.xcframework`
-for devices and the simulator (with `mise -E target-apple`). The app's own build
-compiles the TurboModule and the shim and links them with it.
+for arm64 devices and simulators (with `mise -E target-apple`). The app's own
+build compiles the TurboModule and the shim and links them with it. The
+XCFramework has no x86_64 simulator slice, so a simulator build links only for
+arm64, as a debug build for an Apple silicon Mac's simulator does; a build for
+every simulator architecture sets `ARCHS=arm64`.

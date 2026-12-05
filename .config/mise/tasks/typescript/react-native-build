@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build mln_js's static library into the TypeScript binding's React Native package (mise -E target-android or -E target-apple)"
-#USAGE arg "<platform>" help="android (arm64-v8a and x86_64) or ios (the device and the simulator)"
+#USAGE arg "<platform>" help="android (arm64-v8a and x86_64) or ios (arm64 devices and simulators)"
 #USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile"
 # Builds the TurboModule's native module, mln_js, as a static library: for
 # Android into bindings/typescript/react-native/android/libs/<abi>, with what
