@@ -153,12 +153,8 @@ one. `MLN_HANDLE_NULL` is the null handle. The library never reuses a released
 handle.
 
 ```c
-typedef uint64_t mln_style_expression MLN_BINDING(
-  "kind=handle;release=mln_style_expression_release"
-);
-typedef uint64_t mln_map MLN_BINDING(
-  "kind=handle;release=mln_map_release;dispose=mln_map_dispose"
-);
+typedef uint64_t mln_style_expression;
+typedef uint64_t mln_map;
 
 // A create function writes the handle to an output that must hold the null
 // handle on entry.

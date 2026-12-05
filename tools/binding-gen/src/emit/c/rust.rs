@@ -61,9 +61,13 @@
 //! A two-phase object's release retires the handle once the object's release
 //! succeeds, and its table entry lives until the completion runs. Its
 //! dispose retires the handle first, so the handle is gone even when the
-//! object's dispose fails, and succeeds on a handle retired already. The exports name the
-//! header's types as `super::types` declares them, and each item of the
-//! surface by its path, so rustc checks both.
+//! object's dispose fails, and succeeds on a handle retired already. An
+//! object with methods that take it after a release instead marks its handle
+//! as releasing (`handles::begin_release`) on a release or dispose, and
+//! retires it once the teardown ends, so those methods work until then.
+//!
+//! The exports name the header's types as `super::types` declares them, and
+//! each item of the surface by its path, so rustc checks both.
 //!
 //! The code is printed with prettyplease, which neither keeps comments nor
 //! formats a macro's arguments: until [`finish`] restores them, a comment is

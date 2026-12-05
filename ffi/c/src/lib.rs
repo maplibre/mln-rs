@@ -5,26 +5,33 @@
 //! that they declare, tools/binding-gen generates from the binding surface
 //! (ffi/runtime/src/api, `mise run generate:bindings`), in `exports`: each
 //! export decodes its C arguments, calls the surface and encodes its results,
-//! over this crate's primitives, and `exports::types` declares the headers'
-//! types in Rust. The rest of the API is handwritten: the plugin headers and
-//! C's own primitives. `src/generated` comes from those
-//! (`mise run generate:c-abi`): their types, and a stub for each of their
-//! functions that this crate doesn't define, which fails with
-//! `MLN_STATUS_UNSUPPORTED`, and a check that each function this crate
-//! defines, exports included, has its header's signature. To implement one,
-//! define it outside `generated/` and `exports/` as
-//! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's signature
-//! and regenerate. Each handwritten function lives in the module of its header's
-//! name, which reads the caller's structs, checks their fields and views,
-//! and owns the handles. The modules the headers share hold the C-only rules:
-//! `export!` bodies, `handles`, whose reservations and leases an export takes
-//! before the call so that storing a new handle or a result's lent memory
-//! can't fail after the call has acted, struct versioning (`abi`),
-//! `buffer`s, the memory that a returned value points to (`lend`),
-//! `callback` registrations, `delivery` queues and `completion`s, the event
-//! masks and render modes of the handwritten exports (`events`), and the
-//! headers' geometry values (`geo`). Tests of the API go in this crate, and maplibre-native-ffi's ABI
-//! suite also runs against the library (`mise run test:c-abi`).
+//! over this crate's primitives; `exports::types` declares the headers'
+//! types in Rust, `exports::signatures` checks that each export has its
+//! header's signature, and `exports::trampolines` holds the browser build's
+//! trampolines of the headers' callbacks.
+//!
+//! The rest of the API is handwritten: the native-only plugin headers, C's
+//! own primitives and the inline helpers for C callers. `src/generated` comes
+//! from those (`mise run generate:c-abi`): their types, a stub for each of
+//! their functions that this crate doesn't define, which fails with
+//! `MLN_STATUS_UNSUPPORTED`, a check that each function this crate defines
+//! has its header's signature, and their callbacks' trampolines. To implement
+//! one, define it outside `generated/` and `exports/` as
+//! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's
+//! signature and regenerate. Each handwritten function lives in the module of
+//! its header's name, which reads the caller's structs, checks their fields
+//! and views, and owns the handles.
+//!
+//! The modules the headers share hold the C-only rules: `export!` bodies,
+//! `handles`, whose reservations and leases an export takes before the call
+//! so that storing a new handle or a result's lent memory can't fail after
+//! the call has acted, and whose pending releases keep a handle for the
+//! methods that take it after a release until its teardown ends, struct
+//! versioning (`abi`), `buffer`s, the memory that a returned value points to
+//! (`lend`), `callback` registrations, `delivery` queues and `completion`s,
+//! and the headers' geometry values (`geo`). Tests of the API go in this
+//! crate, and maplibre-native-ffi's ABI suite also runs against the library
+//! (`mise run test:c-abi`).
 //!
 //! The rules that every language binding shares live in `mln_ffi_runtime`
 //! (ffi/runtime): resource routes' and transforms' URL rules, the log bridge,
@@ -36,9 +43,9 @@
 //! In the browser, the library is a wasm-bindgen package per backend (`mise
 //! run c-web:build webgpu` or `gl`): its instance's exports are the raw
 //! functions and its memory, and `web` holds what a JavaScript host needs
-//! beside them, such as the object handles of `web.h` and the callback
-//! trampolines that tools/c-abi-gen generates. Everything runs on the thread that loaded the
-//! module, and nothing waits.
+//! beside them, such as the object handles of `web.h` and the lookup of the
+//! callback trampolines that the generators write. Everything runs on the
+//! thread that loaded the module, and nothing waits.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
