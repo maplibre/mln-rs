@@ -13,6 +13,7 @@
 pub const EPOCH: u32 = 0;
 
 pub mod camera;
+pub mod gesture;
 pub mod gpu_device;
 pub mod logging;
 pub mod map;

@@ -191,6 +191,288 @@ pub const CameraQueryResult = struct {
 pub const camera = struct {
     pub fn forTile(tile: CanonicalTileId, logical_size: LogicalSize, diagnostic: ?*Diagnostic) Error!CameraOptions;
 };
+pub const gesture_result_event_capacity: u32 = 4;
+pub const MomentumDecayModel = enum(u32) {
+    friction = 0,
+    curve = 1,
+    _,
+};
+pub const MomentumDecay = struct {
+    model: ?MomentumDecayModel = null,
+    half_life_ms: ?f64 = null,
+    stop_speed: ?f64 = null,
+    reference_speed: ?f64 = null,
+    duration_ms: ?f64 = null,
+    duration_exponent: ?f64 = null,
+    easing: ?UnitBezier = null,
+    min_speed: ?f64 = null,
+    max_speed: ?f64 = null,
+    max_distance: ?f64 = null,
+    pub fn toC(self: MomentumDecay) c.mln_momentum_decay;
+};
+pub const MomentumSnap = struct {
+    spacing: ?f64 = null,
+    offset: ?f64 = null,
+    tolerance: ?f64 = null,
+    duration_ms: ?f64 = null,
+    pub fn toC(self: MomentumSnap) c.mln_momentum_snap;
+};
+pub const GestureNotch = struct {
+    spacing: f64,
+    offset: f64,
+    kind: u32,
+    pub fn toC(self: GestureNotch) c.mln_gesture_notch;
+};
+pub const GestureAnchor = enum(u32) {
+    focal_point = 0,
+    camera_center = 1,
+    _,
+};
+pub const GesturePanOptions = struct {
+    enabled: ?bool = null,
+    glides: ?bool = null,
+    momentum: ?MomentumDecay = null,
+    pub fn toC(self: GesturePanOptions) c.mln_gesture_pan_options;
+};
+pub const GestureAxisOptions = struct {
+    enabled: ?bool = null,
+    glides: ?bool = null,
+    momentum: ?MomentumDecay = null,
+    snaps: ?bool = null,
+    snap: ?MomentumSnap = null,
+    notches: ?[]const GestureNotch = null,
+    pub fn toC(self: GestureAxisOptions, arena: Allocator) Allocator.Error!c.mln_gesture_axis_options;
+};
+pub const GestureAxes = struct {
+    pan: GesturePanOptions = .{},
+    zoom: GestureAxisOptions = .{},
+    bearing: GestureAxisOptions = .{},
+    pitch: GestureAxisOptions = .{},
+    pub fn toC(self: GestureAxes, arena: Allocator) Allocator.Error!c.mln_gesture_axes;
+};
+pub const GestureDragOptions = struct {
+    pan: ?bool = null,
+    rotate_bearing_per_px: ?f64 = null,
+    rotate_pitch_per_px: ?f64 = null,
+    rotate_anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureDragOptions) c.mln_gesture_drag_options;
+};
+pub const GesturePinchOptions = struct {
+    pan: ?bool = null,
+    zoom: ?bool = null,
+    rotate: ?bool = null,
+    pitch: ?bool = null,
+    rotate_during_zoom: ?bool = null,
+    zoom_anchor: ?GestureAnchor = null,
+    rotate_anchor: ?GestureAnchor = null,
+    pitch_per_px: ?f64 = null,
+    pub fn toC(self: GesturePinchOptions) c.mln_gesture_pinch_options;
+};
+pub const GestureTapDragOptions = struct {
+    enabled: ?bool = null,
+    zoom_per_px: ?f64 = null,
+    anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureTapDragOptions) c.mln_gesture_tap_drag_options;
+};
+pub const GestureTapZoomOptions = struct {
+    enabled: ?bool = null,
+    zoom_levels: ?f64 = null,
+    anchor: ?GestureAnchor = null,
+    pub fn toC(self: GestureTapZoomOptions) c.mln_gesture_tap_zoom_options;
+};
+pub const GestureBoxZoomOptions = struct {
+    enabled: ?bool = null,
+    duration_ms: ?f64 = null,
+    pub fn toC(self: GestureBoxZoomOptions) c.mln_gesture_box_zoom_options;
+};
+pub const GestureDeltaOptions = struct {
+    step_duration_ms: ?f64 = null,
+    max_step_zoom: ?f64 = null,
+    idle_ms: ?f64 = null,
+    pub fn toC(self: GestureDeltaOptions) c.mln_gesture_delta_options;
+};
+pub const GestureBehaviorOptions = struct {
+    drag: GestureDragOptions = .{},
+    pinch: GesturePinchOptions = .{},
+    tap_drag: GestureTapDragOptions = .{},
+    double_tap: GestureTapZoomOptions = .{},
+    two_finger_tap: GestureTapZoomOptions = .{},
+    box_zoom: GestureBoxZoomOptions = .{},
+    deltas: GestureDeltaOptions = .{},
+    pub fn toC(self: GestureBehaviorOptions) c.mln_gesture_behavior_options;
+};
+pub const GestureMetrics = struct {
+    touch_slop: ?f64 = null,
+    pointer_slop: ?f64 = null,
+    double_tap_slop: ?f64 = null,
+    double_tap_interval_ms: ?f64 = null,
+    long_press_ms: ?f64 = null,
+    pinch_zoom_threshold: ?f64 = null,
+    pinch_rotate_threshold: ?f64 = null,
+    pinch_pitch_slop: ?f64 = null,
+    pub fn toC(self: GestureMetrics) c.mln_gesture_metrics;
+};
+pub const GestureOptions = struct {
+    axes: GestureAxes = .{},
+    gestures: GestureBehaviorOptions = .{},
+    metrics: GestureMetrics = .{},
+    pub fn toC(self: GestureOptions, arena: Allocator) Allocator.Error!c.mln_gesture_options;
+};
+pub const PointerKind = enum(u32) {
+    mouse = 0,
+    touch = 1,
+    pen = 2,
+    _,
+};
+pub const GestureDragAction = enum(u32) {
+    pan = 0,
+    none = 1,
+    rotate = 2,
+    box_zoom = 3,
+    @"defer" = 4,
+    _,
+};
+pub const GesturePointerFlags = packed struct(u32) {
+    allow_pinch: bool = false, // bit 0
+    allow_tap_drag: bool = false, // bit 1
+    zoom_out: bool = false, // bit 2
+};
+pub const GestureModes = packed struct(u32) {
+    rotate: bool = false, // bit 0
+    box_zoom: bool = false, // bit 1
+    zoom_out: bool = false, // bit 2
+};
+pub const GesturePointerDown = struct {
+    id: u32,
+    kind: PointerKind,
+    position: ScreenPoint,
+    drag_action: GestureDragAction,
+    flags: GesturePointerFlags,
+    pub fn toC(self: GesturePointerDown) c.mln_gesture_pointer_down;
+};
+pub const GesturePointer = struct {
+    id: u32,
+    position: ScreenPoint,
+    pub fn toC(self: GesturePointer) c.mln_gesture_pointer;
+};
+pub const GestureDelta = struct {
+    anchor: ?ScreenPoint = null,
+    discrete: bool,
+    pan: ScreenPoint,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    pub fn toC(self: GestureDelta) c.mln_gesture_delta;
+};
+pub const GestureFling = struct {
+    anchor: ?ScreenPoint = null,
+    pan: ScreenPoint,
+    zoom: f64,
+    bearing: f64,
+    pitch: f64,
+    pub fn toC(self: GestureFling) c.mln_gesture_fling;
+};
+pub const GestureDeltaEnd = struct {
+    fling: ?GestureFling = null,
+    pub fn toC(self: GestureDeltaEnd) c.mln_gesture_delta_end;
+};
+pub const GestureDragDecision = struct {
+    id: u32,
+    drag_action: GestureDragAction,
+    pub fn toC(self: GestureDragDecision) c.mln_gesture_drag_decision;
+};
+pub const GestureInput = union(GestureInput.Kind) {
+    pointer_down: GesturePointerDown,
+    pointer_move: GesturePointer,
+    pointer_up: GesturePointer,
+    pointer_cancel: GesturePointer,
+    modes: GestureModes,
+    delta: GestureDelta,
+    delta_end: GestureDeltaEnd,
+    delta_cancel: void,
+    drag_decision: GestureDragDecision,
+    pub const Kind = enum(u32) {
+        pointer_down = 1,
+        pointer_move = 2,
+        pointer_up = 3,
+        pointer_cancel = 4,
+        modes = 5,
+        delta = 6,
+        delta_end = 7,
+        delta_cancel = 8,
+        drag_decision = 9,
+    };
+    pub fn toC(self: GestureInput) c.mln_gesture_input;
+};
+pub const GestureTap = struct {
+    id: u32,
+    position: ScreenPoint,
+    pub fn toC(self: GestureTap) c.mln_gesture_tap;
+    pub fn fromC(raw: c.mln_gesture_tap) GestureTap;
+};
+pub const GestureAxis = enum(u32) {
+    zoom = 0,
+    bearing = 1,
+    pitch = 2,
+    _,
+};
+pub const GestureNotchEvent = struct {
+    axis: GestureAxis,
+    kind: u32,
+    value: f64,
+    pub fn toC(self: GestureNotchEvent) c.mln_gesture_notch_event;
+    pub fn fromC(raw: c.mln_gesture_notch_event) GestureNotchEvent;
+};
+pub const GestureDragPending = struct {
+    id: u32,
+    origin: ScreenPoint,
+    position: ScreenPoint,
+    pub fn toC(self: GestureDragPending) c.mln_gesture_drag_pending;
+    pub fn fromC(raw: c.mln_gesture_drag_pending) GestureDragPending;
+};
+pub const GestureEvent = union(GestureEvent.Kind) {
+    tap: GestureTap,
+    double_tap: GestureTap,
+    two_finger_tap: GestureTap,
+    notch: GestureNotchEvent,
+    long_press: GestureTap,
+    single_tap: GestureTap,
+    drag_pending: GestureDragPending,
+    pub const Kind = enum(u32) {
+        tap = 1,
+        double_tap = 2,
+        two_finger_tap = 3,
+        notch = 4,
+        long_press = 5,
+        single_tap = 6,
+        drag_pending = 7,
+    };
+    pub fn toC(self: GestureEvent) c.mln_gesture_event;
+    pub fn fromC(raw: c.mln_gesture_event) error{Failed}!GestureEvent;
+};
+pub const GestureNextTick = enum(u32) {
+    none = 0,
+    frame = 1,
+    at = 2,
+    _,
+};
+pub const GestureResult = struct {
+    handled: bool,
+    next_tick: GestureNextTick,
+    next_tick_ms: f64,
+    box_zoom: ?ScreenBox = null,
+    events: support.Fixed(GestureEvent, c.MLN_GESTURE_RESULT_EVENT_CAPACITY),
+    pointer_gesture_active: bool,
+    pub fn toC(self: GestureResult) c.mln_gesture_result;
+    pub fn fromC(raw: c.mln_gesture_result) error{Failed}!GestureResult;
+};
+pub const GestureRecognizer = struct {
+    handle: c.mln_gesture_recognizer,
+    pub fn setOptions(self: GestureRecognizer, allocator: Allocator, options: GestureOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn handleInput(self: GestureRecognizer, gesture_input: GestureInput, time_ms: f64, diagnostic: ?*Diagnostic) Error!GestureResult;
+    pub fn tick(self: GestureRecognizer, time_ms: f64, diagnostic: ?*Diagnostic) Error!GestureResult;
+    pub fn deinit(self: GestureRecognizer) void;
+};
 pub const GpuDevice = struct {
     handle: c.mln_gpu_device,
     pub fn deinit(self: GpuDevice) void;
@@ -315,6 +597,7 @@ pub const ScreenBox = struct {
     min: ScreenPoint,
     max: ScreenPoint,
     pub fn toC(self: ScreenBox) c.mln_screen_box;
+    pub fn fromC(raw: c.mln_screen_box) ScreenBox;
 };
 pub const EdgeInsets = struct {
     top: f64,
@@ -511,6 +794,7 @@ pub const Map = struct {
     pub fn setBounds(self: Map, options: BoundOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setFreeCameraOptions(self: Map, options: FreeCameraOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setProjectionMode(self: Map, options: ProjectionModeOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn createGestureRecognizer(self: Map, allocator: Allocator, options: GestureOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GestureRecognizer;
     pub fn invalidateSourceTile(self: Map, source_id: []const u8, tile_id: CanonicalTileId, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn invalidateSourceRegion(self: Map, source_id: []const u8, bounds: LatLngBounds, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn clearSourceTiles(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

@@ -117,26 +117,26 @@ const _: unsafe extern "C" fn(
     *const mln_gesture_options,
     *mut mln_gesture_recognizer,
     *mut mln_diagnostic,
-) -> mln_status = crate::gesture::mln_gesture_recognizer_create;
+) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_create;
 const _: unsafe extern "C" fn(
     mln_gesture_recognizer,
     *const mln_gesture_input,
     f64,
     *mut mln_gesture_result,
     *mut mln_diagnostic,
-) -> mln_status = crate::gesture::mln_gesture_recognizer_handle;
-const _: unsafe extern "C" fn(mln_gesture_recognizer) = crate::gesture::mln_gesture_recognizer_release;
+) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_handle;
+const _: unsafe extern "C" fn(mln_gesture_recognizer) = crate::exports::gesture::mln_gesture_recognizer_release;
 const _: unsafe extern "C" fn(
     mln_gesture_recognizer,
     *const mln_gesture_options,
     *mut mln_diagnostic,
-) -> mln_status = crate::gesture::mln_gesture_recognizer_set_options;
+) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_set_options;
 const _: unsafe extern "C" fn(
     mln_gesture_recognizer,
     f64,
     *mut mln_gesture_result,
     *mut mln_diagnostic,
-) -> mln_status = crate::gesture::mln_gesture_recognizer_tick;
+) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_tick;
 const _: unsafe extern "C" fn(
     *const mln_gpu_device_options,
     *mut mln_gpu_device,

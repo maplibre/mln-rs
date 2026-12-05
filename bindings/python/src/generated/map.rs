@@ -381,6 +381,18 @@ pub(crate) fn decode_screen_box(
     })
 }
 
+/// `value` as an instance of `ScreenBox`.
+pub(crate) fn encode_screen_box(
+    py: Python<'_>,
+    value: api::map::ScreenBox,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_screen_point(py, value.min)?,
+        encode_screen_point(py, value.max)?,
+    ];
+    screen_box_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.maps.EdgeInsets`.
 pub(crate) fn edge_insets_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -2859,6 +2871,51 @@ impl PyMap {
             move || object.set_projection_mode(param_options),
         )?;
         runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Creates a gesture recognizer that moves the map's camera.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
+    #[pyo3(signature = (*, axes = None, gestures = None, metrics = None))]
+    fn create_gesture_recognizer<'py>(
+        &self,
+        py: Python<'py>,
+        axes: Option<&Bound<'py, PyAny>>,
+        gestures: Option<&Bound<'py, PyAny>>,
+        metrics: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let axes = axes
+            .map(|value| crate::generated::gesture::decode_gesture_axes(
+                value,
+                Name::Arg("axes"),
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let gestures = gestures
+            .map(|value| crate::generated::gesture::decode_gesture_behavior_options(
+                value,
+                Name::Arg("gestures"),
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let metrics = metrics
+            .map(|value| crate::generated::gesture::decode_gesture_metrics(
+                value,
+                Name::Arg("metrics"),
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let param_options = api::gesture::GestureOptions {
+            axes,
+            gestures,
+            metrics,
+        };
+        let object = self.0.get(py)?;
+        let result = runtime::call(
+            py,
+            move || object.create_gesture_recognizer(param_options),
+        )?;
+        crate::generated::gesture::encode_gesture_recognizer(py, result)
     }
 
     /// Makes a plugin source ask for a tile again when the map needs it.

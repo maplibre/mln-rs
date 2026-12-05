@@ -4,6 +4,7 @@
 
 pub(crate) mod errors;
 pub(crate) mod camera;
+pub(crate) mod gesture;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;
 pub(crate) mod map;
@@ -22,6 +23,7 @@ use pyo3::prelude::*;
 /// a submodule of its own.
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     camera::register(module)?;
+    gesture::register(module)?;
     gpu_device::register(module)?;
     logging::register(module)?;
     map::register(module)?;

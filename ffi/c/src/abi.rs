@@ -292,16 +292,6 @@ pub(crate) fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Err
     }
 }
 
-/// As [`duration_ms`], rejecting zero as well.
-pub(crate) fn positive_duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds > 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be positive and fit the native duration range")))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,7 +404,5 @@ mod tests {
         for bad in [-1.0, f64::NAN, f64::INFINITY, 1e300, u64::MAX as f64 / 1e6] {
             assert!(duration_ms(bad, "d").is_err(), "{bad}");
         }
-        assert!(positive_duration_ms(0.0, "d").is_err());
-        assert_eq!(positive_duration_ms(2.5, "d").unwrap(), Duration::from_micros(2_500));
     }
 }

@@ -15,6 +15,7 @@ from typing import Self, final
 from mln import (
     camera,
     errors,
+    gesture,
     gpu_device,
     log,
     maps,
@@ -102,6 +103,7 @@ __all__ = [
     "Stream",
     "camera",
     "errors",
+    "gesture",
     "gpu_device",
     "log",
     "maps",
@@ -293,6 +295,793 @@ __all__ = [
     "ErrorKind",
 ]
 
+# ---- mln.gesture ----
+
+"""Recognize gestures from a host's input, and move a map's camera with them.
+
+The host translates each platform event on its own, with no memory: which buttons
+and held keys map to a pointer's drag action, flags, and modes, and how far a
+wheel, a dial, or a key moves the camera. The recognizer interprets the inputs
+over time: drags, pinches, twists, tilts, taps, releases that glide, and snaps.
+
+Each recognizer belongs to one map and moves its camera directly, so the host
+never relays camera changes.
+"""
+
+import enum
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final, final
+
+from mln.maps import ScreenBox, ScreenPoint, UnitBezier
+
+__all__ = [
+    "DeltaCancelGestureInput",
+    "DoubleTapGestureEvent",
+    "GESTURE_RESULT_EVENT_CAPACITY",
+    "GestureAnchor",
+    "GestureAxes",
+    "GestureAxis",
+    "GestureAxisOptions",
+    "GestureBehaviorOptions",
+    "GestureBoxZoomOptions",
+    "GestureDelta",
+    "GestureDeltaEnd",
+    "GestureDeltaOptions",
+    "GestureDragAction",
+    "GestureDragDecision",
+    "GestureDragOptions",
+    "GestureDragPending",
+    "GestureEvent",
+    "GestureFling",
+    "GestureInput",
+    "GestureMetrics",
+    "GestureModes",
+    "GestureNextTick",
+    "GestureNotch",
+    "GestureNotchEvent",
+    "GesturePanOptions",
+    "GesturePinchOptions",
+    "GesturePointer",
+    "GesturePointerDown",
+    "GesturePointerFlags",
+    "GestureRecognizer",
+    "GestureResult",
+    "GestureTap",
+    "GestureTapDragOptions",
+    "GestureTapZoomOptions",
+    "LongPressGestureEvent",
+    "ModesGestureInput",
+    "MomentumDecay",
+    "MomentumDecayModel",
+    "MomentumSnap",
+    "PointerCancelGestureInput",
+    "PointerKind",
+    "PointerMoveGestureInput",
+    "PointerUpGestureInput",
+    "SingleTapGestureEvent",
+    "TapGestureEvent",
+    "TwoFingerTapGestureEvent",
+]
+
+class MomentumDecayModel(enum.IntEnum):
+    """How a part's glide unfolds from its release speed."""
+
+    FRICTION = 0
+    """The speed halves every ``half-life``, until it drops to the ``stop speed``.
+    ``UIScrollView``'s normal deceleration is a half-life of 346 ms, and its fast
+    deceleration 69 ms.
+    """
+    CURVE = 1
+    """The glide lasts the ``duration`` × (speed / ``reference speed``) to the power
+    of the ``exponent``, and follows the ``easing``, starting at the release
+    speed. Its defaults are Android's ``OverScroller`` fling, in its
+    density-independent pixels: a reference speed of 1000, 555.182 ms, an exponent
+    of 0.7362676, the curve (0.175, 0.5, 0.35, 1), a minimum speed of 50 and a
+    maximum of 8000.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MomentumDecay:
+    """How one part of a gesture glides after release.
+
+    Speeds and distances are in the part's unit: logical pixels for pan, zoom
+    levels for zoom, and degrees for bearing and pitch, with speeds per second. A
+    setting that isn't given keeps its current value. A new ``model`` starts from
+    its defaults: friction from the part's, which the keyword arguments lists, and
+    a curve from Android's fling. Settings of the other model are an error. The
+    minimum speed is finite and not negative, the duration exponent finite and
+    above -1, and every other number positive; the maximums may be infinite.
+    """
+
+    model: MomentumDecayModel | None = None
+    half_life_ms: float | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.FRICTION`, in milliseconds."""
+    stop_speed: float | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.FRICTION`, the speed at which it
+    ends.
+    """
+    reference_speed: float | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.CURVE`, the speed that lasts the
+    duration.
+    """
+    duration_ms: float | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.CURVE`, in milliseconds."""
+    duration_exponent: float | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.CURVE`, how the duration grows with
+    the speed.
+    """
+    easing: UnitBezier | None = None
+    """For :attr:`~mln.gesture.MomentumDecayModel.CURVE`, the share of the glide
+    covered over the share of its duration. Its control points are between 0 and
+    1, and ``x1`` and ``y1`` above 0, so the glide starts moving and never passes
+    its end.
+    """
+    min_speed: float | None = None
+    """A slower release doesn't glide."""
+    max_speed: float | None = None
+    """A faster release counts as this."""
+    max_distance: float | None = None
+    """The farthest the part glides. A release that would glide farther counts as the
+    speed that glides this far.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MomentumSnap:
+    """Where a part settles after a gesture that changed it.
+
+    The targets are every ``spacing`` from the ``offset``, in the part's unit.
+    Bearing targets lie within one turn from the offset, and the bearing takes the
+    shorter way around to the nearest. Once the part's glide ends, or right away
+    when it has none, the part eases to the nearest target if it is within the
+    ``tolerance`` of it, and otherwise stays where it is. A setting that isn't
+    given keeps its current value.
+    """
+
+    spacing: float | None = None
+    """Positive."""
+    offset: float | None = None
+    """Finite."""
+    tolerance: float | None = None
+    """Not negative."""
+    duration_ms: float | None = None
+    """In milliseconds. Zero settles without easing."""
+
+@dataclass(frozen=True, slots=True)
+class GestureNotch:
+    """Values every :attr:`spacing <mln.gesture.GestureNotch.spacing>` from the
+    :attr:`offset <mln.gesture.GestureNotch.offset>`, in the part's unit, that
+    report a :class:`notch <mln.gesture.GestureNotchEvent>` as a gesture moves the
+    part to or across one, for the host to play as haptic feedback. Bearing
+    notches lie within one turn from the offset.
+    """
+
+    spacing: float
+    """Positive."""
+    offset: float
+    """Finite."""
+    kind: int
+    """The host's name for the feedback, which the notch's events carry."""
+
+class GestureAnchor(enum.IntEnum):
+    """The point that a gesture's zoom or rotation holds in place."""
+
+    FOCAL_POINT = 0
+    """The gesture's focal point: pointer position, pinch midpoint, or press."""
+    CAMERA_CENTER = 1
+    """The camera's center, which the viewport's padding offsets."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GesturePanOptions:
+    """How gestures move the map's content."""
+
+    enabled: bool | None = None
+    """Whether gestures pan: drags, two fingers moving together, and deltas."""
+    glides: bool | None = None
+    """Whether a release glides on."""
+    momentum: MomentumDecay | None = None
+    """How a release glides, which turns gliding on."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureAxisOptions:
+    """How gestures move the zoom, the bearing, or the pitch."""
+
+    enabled: bool | None = None
+    """Whether gestures move the part."""
+    glides: bool | None = None
+    """Whether a release glides on."""
+    momentum: MomentumDecay | None = None
+    """How a release glides, which turns gliding on."""
+    snaps: bool | None = None
+    """Whether the part settles once its glide ends."""
+    snap: MomentumSnap | None = None
+    """Where the part settles, which turns settling on unless the option of whether
+    it snaps turns it off.
+    """
+    notches: Sequence[GestureNotch] | None = None
+    """Where the part reports notches while gestures, their glides, and their snaps
+    move it, replacing the ones it had. Several notches at one value report one
+    event, with the kind of the first in the list.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureAxes:
+    """Camera-level rules for each part of the camera."""
+
+    pan: GesturePanOptions | None = None
+    zoom: GestureAxisOptions | None = None
+    bearing: GestureAxisOptions | None = None
+    pitch: GestureAxisOptions | None = None
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureDragOptions:
+    """How single-pointer drags move the camera."""
+
+    pan: bool | None = None
+    """Whether single-pointer pan drags pan the map."""
+    rotate_bearing_per_px: float | None = None
+    """Degrees of bearing per logical pixel of rightward rotate drag. Finite."""
+    rotate_pitch_per_px: float | None = None
+    """Degrees of pitch per logical pixel of downward rotate drag; negative tilts up
+    as the pointer drags up. Finite.
+    """
+    rotate_anchor: GestureAnchor | None = None
+    """The point held fixed while a rotate drag turns or tilts the map."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GesturePinchOptions:
+    """How two-pointer pinch, twist, and tilt gestures move the camera."""
+
+    pan: bool | None = None
+    """Whether two fingers moving together pan the map."""
+    zoom: bool | None = None
+    """Whether spreading or closing two fingers zooms the map."""
+    rotate: bool | None = None
+    """Whether twisting two fingers rotates the map."""
+    pitch: bool | None = None
+    """Whether dragging two fingers vertically tilts the map."""
+    rotate_during_zoom: bool | None = None
+    """Whether a pinch still rotates once it starts zooming."""
+    zoom_anchor: GestureAnchor | None = None
+    """The point held fixed while a pinch zooms."""
+    rotate_anchor: GestureAnchor | None = None
+    """The point held fixed while a pinch rotates."""
+    pitch_per_px: float | None = None
+    """Degrees of pitch per logical pixel of downward two-finger drag; negative tilts
+    up as fingers move up. Finite.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureTapDragOptions:
+    """How a double-tap drag (quick zoom) zooms the camera."""
+
+    enabled: bool | None = None
+    """Whether a held second press after a tap zooms instead of panning."""
+    zoom_per_px: float | None = None
+    """Zoom levels per logical pixel downward; negative zooms in as the pointer moves
+    up. Finite.
+    """
+    anchor: GestureAnchor | None = None
+    """The point held fixed while zooming."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureTapZoomOptions:
+    """How a double tap or two-finger tap zooms the camera."""
+
+    enabled: bool | None = None
+    """Whether the tap zooms the camera. A tap that doesn't still reports its event
+    for the host to handle.
+    """
+    zoom_levels: float | None = None
+    """Zoom levels added on tap; negative zooms out. Finite."""
+    anchor: GestureAnchor | None = None
+    """The point held fixed while zooming."""
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureBoxZoomOptions:
+    """How a box-zoom drag zooms the camera."""
+
+    enabled: bool | None = None
+    """Whether box-zoom drags draw a box and zoom to it on release."""
+    duration_ms: float | None = None
+    """How long the zoom eases, in milliseconds; zero jumps immediately. Not
+    negative.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureDeltaOptions:
+    """How discrete and continuous deltas ease and idle."""
+
+    step_duration_ms: float | None = None
+    """How long a discrete delta eases, in milliseconds; zero applies the full delta
+    immediately within the zoom range without stepping across frames.
+    """
+    max_step_zoom: float | None = None
+    """The most zoom levels applied in one step for continuous deltas and eased
+    discrete steps; not applied to immediate discrete deltas, when the step
+    duration is zero. Finite and at least 1e-6.
+    """
+    idle_ms: float | None = None
+    """Milliseconds after the last delta input and ease before the delta gesture
+    ends. Not negative.
+    """
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureBehaviorOptions:
+    """Per-gesture recognition and mapping rules."""
+
+    drag: GestureDragOptions | None = None
+    pinch: GesturePinchOptions | None = None
+    tap_drag: GestureTapDragOptions | None = None
+    double_tap: GestureTapZoomOptions | None = None
+    two_finger_tap: GestureTapZoomOptions | None = None
+    box_zoom: GestureBoxZoomOptions | None = None
+    deltas: GestureDeltaOptions | None = None
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureMetrics:
+    """Platform and accessibility metrics: slops, timeouts, and multi-touch
+    recognition thresholds. Distances are in logical pixels and times in
+    milliseconds.
+    """
+
+    touch_slop: float | None = None
+    """How far a touch or pen gesture may move before a drag, tap-drag, or two-finger
+    transform starts. Not negative.
+    """
+    pointer_slop: float | None = None
+    """How far a mouse press may move before a drag starts. Not negative."""
+    double_tap_slop: float | None = None
+    """The farthest apart the taps of a double tap are, or the farthest the fingers
+    of a two-finger tap travel.
+    """
+    double_tap_interval_ms: float | None = None
+    """The longest time between the two taps of a double tap, or the fingers of a
+    two-finger tap.
+    """
+    long_press_ms: float | None = None
+    """How long a press stays still to become a long press. Positive."""
+    pinch_zoom_threshold: float | None = None
+    """Zoom levels a pinch spreads or closes before zooming starts. Not negative."""
+    pinch_rotate_threshold: float | None = None
+    """Arc pixels a twist travels before rotating starts. Not negative."""
+    pinch_pitch_slop: float | None = None
+    """Pixels both fingers move before a two-finger pitch is told from a pinch. Not
+    negative.
+    """
+
+class PointerKind(enum.IntEnum):
+    """What kind of device a pointer is."""
+
+    MOUSE = 0
+    TOUCH = 1
+    """Touches use the touch slop, and may track several pointers at once."""
+    PEN = 2
+
+class GestureDragAction(enum.IntEnum):
+    """What a single-pointer drag does once the pointer crosses its slop."""
+
+    PAN = 0
+    """Pans the map, unless held modes override it."""
+    NONE = 1
+    """Never starts a single-pointer drag; taps, long presses, and any gestures that
+    the pointer's flags opt into (pinch, double-tap drag) still run.
+    """
+    ROTATE = 2
+    """Sideways turns the map and up and down tilts it."""
+    BOX_ZOOM = 3
+    """Draws a box that the map zooms to when the pointer lifts."""
+    DEFER = 4
+    """Holds the drag when the pointer crosses its slop and reports
+    :class:`~mln.gesture.GestureDragPending` until the host sends a
+    :class:`~mln.gesture.GestureDragDecision`, which may also arrive before the
+    pointer crosses its slop. A pointer's flag that allows a double-tap drag still
+    takes precedence over the drag action. Give each deferred press a fresh
+    pointer ID while an earlier press's decision may still arrive.
+    """
+
+class GesturePointerFlags(enum.IntFlag):
+    """What a pointer can do, from the moment it goes down."""
+
+    ALLOW_PINCH = 1
+    """May join a two-pointer pinch, twist, or tilt, whatever its drag action."""
+    ALLOW_TAP_DRAG = 2
+    """May start a double-tap drag (quick zoom) when pressed right after a tap, which
+    takes precedence over its drag action, even one that starts no drag.
+    """
+    ZOOM_OUT = 4
+    """A double tap by this pointer zooms out instead of in."""
+
+class GestureModes(enum.IntFlag):
+    """What held keys select for panning drags and double taps. A drag reads the
+    modes when it crosses its slop, or when a
+    :class:`drag decision <mln.gesture.GestureDragDecision>` resolves a pending
+    drag to a pan, and keeps them until it ends, and a double tap when it lifts;
+    rotating wins over a box zoom.
+    """
+
+    ROTATE = 1
+    """Sideways turns the map and up and down tilts it."""
+    BOX_ZOOM = 2
+    """Draws a box that the map zooms to when the pointer lifts."""
+    ZOOM_OUT = 4
+    """A double tap zooms out instead of in."""
+
+@dataclass(frozen=True, slots=True)
+class GesturePointerDown:
+    """A pointer went down. The host sends no pointer whose buttons mean nothing,
+    such as a mouse's middle button.
+    """
+
+    id: int
+    kind: PointerKind
+    position: ScreenPoint
+    drag_action: GestureDragAction
+    flags: GesturePointerFlags
+
+@dataclass(frozen=True, slots=True)
+class GesturePointer:
+    """A pointer moved, went up, or was taken away."""
+
+    id: int
+    position: ScreenPoint
+    """Unused for :class:`~mln.gesture.PointerCancelGestureInput`."""
+
+@dataclass(frozen=True, slots=True)
+class GestureDelta:
+    """Camera movement from anything but a pointer, such as a wheel, a trackpad
+    scroll, a dial, a crown, keys, buttons, or a pinch or a pan that the platform
+    recognized, which the host converts into camera units. Zooms and turns hold
+    the :attr:`anchor <mln.gesture.GestureDelta.anchor>` in place, or without one
+    the padded camera center. A platform pinch that scales by ``s`` and turns its
+    fingers ``r`` degrees clockwise is a zoom of log2(``s``) and a bearing of
+    -``r`` around its center.
+
+    A continuous delta, such as a trackpad scroll or a platform pinch, applies at
+    once. A discrete one, such as a wheel detent or a key press, eases, and a
+    quick run of them merges into one ease that speeds up. Deltas are one gesture
+    until they idle, or until a :class:`delta end <mln.gesture.GestureDeltaEnd>`
+    or a :class:`delta cancel <mln.gesture.DeltaCancelGestureInput>` ends them.
+    During a pointer gesture they join it, and a pointer that goes down takes over
+    from them. The recommended amounts are a third of a level per wheel detent,
+    1/300 of a level per pixel of trackpad scrolling, and, for keys, 100 logical
+    pixels of pan, a level of zoom, 15 degrees of bearing, and 10 of pitch.
+    """
+
+    anchor: ScreenPoint | None
+    """The screen point that zooms and turns hold in place, or none for the padded
+    camera center.
+    """
+    discrete: bool
+    pan: ScreenPoint
+    """How far the map's content moves on the screen, in logical pixels."""
+    zoom: float
+    """Zoom levels to add."""
+    bearing: float
+    """Degrees to turn clockwise."""
+    pitch: float
+    """Degrees to tilt."""
+
+@dataclass(frozen=True, slots=True)
+class GestureFling:
+    """The speeds of a release that the platform measured, per second in a
+    :class:`delta <mln.gesture.GestureDelta>`'s units. Zooms and turns hold the
+    :attr:`anchor <mln.gesture.GestureFling.anchor>` in place, or without one the
+    padded camera center.
+    """
+
+    anchor: ScreenPoint | None
+    """The screen point that zooms and turns hold in place, or none for the padded
+    camera center.
+    """
+    pan: ScreenPoint
+    """Logical pixels per second that the map's content moves on the screen."""
+    zoom: float
+    """Zoom levels per second."""
+    bearing: float
+    """Degrees per second of bearing, clockwise."""
+    pitch: float
+    """Degrees per second of pitch."""
+
+@dataclass(frozen=True, slots=True)
+class GestureDeltaEnd:
+    """The platform ended the deltas under way, as when the fingers of a pinch or a
+    pan it recognized lift. They glide on at the
+    :attr:`fling <mln.gesture.GestureDeltaEnd.fling>`, or without one at the speed
+    their continuous deltas had over their last 100 ms, by the options' momentum.
+    With no deltas under way, a fling starts and releases a gesture of its own,
+    such as an Android Auto fling. Discrete deltas still easing finish their ease.
+    During a pointer gesture it does nothing.
+    """
+
+    fling: GestureFling | None
+    """The platform's speeds, if it measured them."""
+
+@dataclass(frozen=True, slots=True)
+class GestureDragDecision:
+    """The host's decision for a pointer pressed with
+    :attr:`~mln.gesture.GestureDragAction.DEFER`.
+
+    The drag action isn't :attr:`~mln.gesture.GestureDragAction.DEFER`. Decisions
+    match by pointer ID, so don't reuse an ID across deferred presses while an
+    earlier decision may still arrive. When it resolves a pending drag to pan or
+    rotate, the map catches up from where the pointer went down and keeps the
+    pointer's recent velocity for momentum.
+    """
+
+    id: int
+    drag_action: GestureDragAction
+
+@dataclass(frozen=True, slots=True)
+class PointerMoveGestureInput:
+    """A pointer that is down moved."""
+
+    value: GesturePointer
+
+@dataclass(frozen=True, slots=True)
+class PointerUpGestureInput:
+    """A pointer went up."""
+
+    value: GesturePointer
+
+@dataclass(frozen=True, slots=True)
+class PointerCancelGestureInput:
+    """The platform or the host took the pointer away, as on a system gesture, lost
+    capture, or Escape during a box zoom: no tap and no glide.
+    """
+
+    value: GesturePointer
+
+@dataclass(frozen=True, slots=True)
+class ModesGestureInput:
+    """The modes that held keys select, for every pointer."""
+
+    value: GestureModes
+
+@dataclass(frozen=True, slots=True)
+class DeltaCancelGestureInput:
+    """The platform took the deltas under way away: nothing continues, and the
+    camera's animations stop. During a pointer gesture it does nothing.
+    """
+
+type GestureInput = (
+    GesturePointerDown
+    | PointerMoveGestureInput
+    | PointerUpGestureInput
+    | PointerCancelGestureInput
+    | ModesGestureInput
+    | GestureDelta
+    | GestureDeltaEnd
+    | DeltaCancelGestureInput
+    | GestureDragDecision
+)
+"""One input, in logical pixels from the map's top-left corner.
+
+When the view loses focus, the host cancels the pointers it sent and sends empty
+modes.
+
+- :class:`GesturePointerDown`: A pointer went down.
+- :class:`PointerMoveGestureInput`: A pointer that is down moved.
+- :class:`PointerUpGestureInput`: A pointer went up.
+- :class:`PointerCancelGestureInput`: The platform or the host took the pointer
+  away, as on a system gesture, lost capture, or Escape during a box zoom: no tap
+  and no glide.
+- :class:`ModesGestureInput`: The modes that held keys select, for every pointer.
+- :class:`GestureDelta`: A delta that moves the camera without a pointer.
+- :class:`GestureDeltaEnd`: The platform ended the deltas under way.
+- :class:`DeltaCancelGestureInput`: The platform took the deltas under way away:
+  nothing continues, and the camera's animations stop. During a pointer gesture it
+  does nothing.
+- :class:`GestureDragDecision`: Resolves a pointer's
+  :attr:`~mln.gesture.GestureDragAction.DEFER` with a concrete drag action, before
+  its slop is crossed or in response to a
+  :class:`~mln.gesture.GestureDragPending`. Ignored when the pointer is no longer
+  waiting on a decision.
+"""
+
+@dataclass(frozen=True, slots=True)
+class GestureTap:
+    """A tap, at a position, by a pointer."""
+
+    id: int
+    """Unused for :class:`~mln.gesture.TwoFingerTapGestureEvent`."""
+    position: ScreenPoint
+
+class GestureAxis(enum.IntEnum):
+    """The part of the camera that a notch is on."""
+
+    ZOOM = 0
+    BEARING = 1
+    PITCH = 2
+
+@dataclass(frozen=True, slots=True)
+class GestureNotchEvent:
+    """A notch that a part reached."""
+
+    axis: GestureAxis
+    kind: int
+    """The notch's kind, from the options."""
+    value: float
+    """In the part's unit; a bearing from 0 up to 360 degrees."""
+
+@dataclass(frozen=True, slots=True)
+class GestureDragPending:
+    """A deferred drag that crossed its slop, waiting for a
+    :class:`drag decision <mln.gesture.GestureDragDecision>`.
+    """
+
+    id: int
+    origin: ScreenPoint
+    """Where the pointer went down."""
+    position: ScreenPoint
+    """Where the pointer was when it crossed its slop."""
+
+@dataclass(frozen=True, slots=True)
+class TapGestureEvent:
+    """A pointer pressed and lifted without moving the map, before a long press.
+    Reported immediately on lift, including for each tap of a double tap.
+    """
+
+    value: GestureTap
+
+@dataclass(frozen=True, slots=True)
+class DoubleTapGestureEvent:
+    """The second tap of a double tap."""
+
+    value: GestureTap
+
+@dataclass(frozen=True, slots=True)
+class TwoFingerTapGestureEvent:
+    """Two fingers tapped together."""
+
+    value: GestureTap
+
+@dataclass(frozen=True, slots=True)
+class LongPressGestureEvent:
+    """A pointer stayed pressed and still for the long-press timeout. Its lift makes
+    no tap. The recognizer reports it from a
+    :meth:`tick <mln.gesture.GestureRecognizer.tick>` while the pointer is down,
+    or on its lift without a tick in time.
+    """
+
+    value: GestureTap
+
+@dataclass(frozen=True, slots=True)
+class SingleTapGestureEvent:
+    """A tap confirmed not to be the first tap of a double tap or double-tap drag,
+    once the double-tap interval elapses, or immediately on lift when that
+    interval is zero, or when a later press can't pair with it.
+    """
+
+    value: GestureTap
+
+type GestureEvent = (
+    TapGestureEvent
+    | DoubleTapGestureEvent
+    | TwoFingerTapGestureEvent
+    | GestureNotchEvent
+    | LongPressGestureEvent
+    | SingleTapGestureEvent
+    | GestureDragPending
+)
+"""What a gesture means beyond moving the camera. Double taps and two-finger taps
+also zoom, as the options say.
+
+- :class:`TapGestureEvent`: A pointer pressed and lifted without moving the map,
+  before a long press. Reported immediately on lift, including for each tap of a
+  double tap.
+- :class:`DoubleTapGestureEvent`: The second tap of a double tap.
+- :class:`TwoFingerTapGestureEvent`: Two fingers tapped together.
+- :class:`GestureNotchEvent`: A gesture, its glide, or its snap moved a part to or
+  across a notch. A gesture that starts at a notch reports it only once it leaves
+  and comes back, a part reports at most one notch every 50 ms, and box zooms
+  report none.
+- :class:`LongPressGestureEvent`: A pointer stayed pressed and still for the
+  long-press timeout. Its lift makes no tap. The recognizer reports it from a
+  :meth:`tick <mln.gesture.GestureRecognizer.tick>` while the pointer is down, or
+  on its lift without a tick in time.
+- :class:`SingleTapGestureEvent`: A tap confirmed not to be the first tap of a
+  double tap or double-tap drag, once the double-tap interval elapses, or
+  immediately on lift when that interval is zero, or when a later press can't pair
+  with it.
+- :class:`GestureDragPending`: A pointer pressed with
+  :attr:`~mln.gesture.GestureDragAction.DEFER` crossed its slop and waits for a
+  :class:`drag decision <mln.gesture.GestureDragDecision>`, even when panning is
+  off.
+"""
+
+class GestureNextTick(enum.IntEnum):
+    """When a gesture recognizer next needs a
+    :meth:`tick <mln.gesture.GestureRecognizer.tick>`.
+    """
+
+    NONE = 0
+    """Not until the next input."""
+    FRAME = 1
+    """Every display frame, while a delta eases or a gesture, its glide, or its snap
+    may reach a notch.
+    """
+    AT = 2
+    """At the :attr:`time <mln.gesture.GestureResult.next_tick_ms>`, on the inputs'
+    clock: when a press becomes a long press, or idle deltas end.
+    """
+
+@dataclass(frozen=True, slots=True)
+class GestureResult:
+    """What an input or a tick did."""
+
+    handled: bool
+    """Whether the recognizer used the input, so the host stops the platform's
+    default for it. Ticks report false.
+    """
+    next_tick: GestureNextTick
+    next_tick_ms: float
+    """For :attr:`~mln.gesture.GestureNextTick.AT`."""
+    box_zoom: ScreenBox | None
+    """The box that a box-zoom drag is drawing, which the host shows, in logical
+    pixels corner to corner, or none.
+    """
+    events: Sequence[GestureEvent]
+    """The events that this input or tick reported, in order. An input or tick that
+    reports more holds the rest for the next one.
+    """
+    pointer_gesture_active: bool
+    """Whether a pointer gesture has crossed its thresholds and is actively driving
+    the camera or a box zoom. False while pointers remain within their slop, wait
+    on a :class:`drag decision <mln.gesture.GestureDragDecision>`, or have no
+    enabled gesture, so hosts can wait until the map claims the gesture before
+    consuming pointer moves or taking focus.
+    """
+
+@final
+class GestureRecognizer:
+    """A recognizer of gestures that moves a map's camera.
+
+    Its moves go to the map as camera commands, which apply asynchronously, and
+    the map's snapshot and camera events report them as gestures. After the map is
+    released, its moves do nothing. Calls run on the caller's thread. Releasing
+    the recognizer leaves a glide that it started going.
+    """
+
+    def set_options(
+        self,
+        *,
+        axes: GestureAxes | None = None,
+        gestures: GestureBehaviorOptions | None = None,
+        metrics: GestureMetrics | None = None,
+    ) -> None:
+        """Changes the settings that the options give, from the next input on.
+
+        :raises ~mln.errors.InvalidArgumentError: when an option is out of range,
+            which leaves every setting as it was.
+        """
+
+    def handle_input(
+        self,
+        gesture_input: GestureInput,
+        time_ms: float,
+    ) -> GestureResult:
+        """Handles one input at ``time_ms``, in milliseconds on any clock that only
+        goes forward, the same for every input and frame.
+
+        :raises ~mln.errors.InvalidArgumentError: when the input or the time isn't
+            finite, or a drag decision defers.
+        """
+
+    def tick(self, time_ms: float) -> GestureResult:
+        """Times long presses, steps the eases of discrete deltas, ends deltas once
+        they idle, and samples the camera for notches, at ``time_ms`` on the
+        inputs' clock. Call it when the last result's
+        :attr:`next tick <mln.gesture.GestureResult.next_tick>` says: on the next
+        display frame, or at its time with a frame or a timer. A tick at any other
+        time does no harm.
+
+        :raises ~mln.errors.InvalidArgumentError: when the time isn't finite.
+        """
+
+GESTURE_RESULT_EVENT_CAPACITY: Final = 4
+"""The most events that one input or tick reports."""
+
 # ---- mln.gpu_device ----
 
 """The GPU devices that render sessions render on."""
@@ -426,6 +1215,12 @@ from typing import Self, final
 
 from mln import Json
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
+from mln.gesture import (
+    GestureAxes,
+    GestureBehaviorOptions,
+    GestureMetrics,
+    GestureRecognizer,
+)
 from mln.runtime import OfflineRegionId, RuntimeEvents
 from mln.style import (
     CanonicalTileId,
@@ -1754,6 +2549,18 @@ class Map:
         :param axonometric: Whether the map draws without perspective.
         :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
         :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def create_gesture_recognizer(
+        self,
+        *,
+        axes: GestureAxes | None = None,
+        gestures: GestureBehaviorOptions | None = None,
+        metrics: GestureMetrics | None = None,
+    ) -> GestureRecognizer:
+        """Creates a gesture recognizer that moves the map's camera.
+
+        :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
         """
 
     def invalidate_source_tile(

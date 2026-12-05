@@ -65,6 +65,37 @@ test "an options field sets its bit only when it holds a value" {
     expression.deinit();
 }
 
+test "an options list sets its bit only when it holds a list" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    try testing.expectEqual(@as(u32, 0), (try (mln.GestureAxisOptions{}).toC(arena)).fields);
+    const notches = [_]mln.GestureNotch{.{ .spacing = 90, .offset = 0, .kind = 3 }};
+    const raw = try (mln.GestureAxisOptions{ .notches = &notches }).toC(arena);
+    try testing.expectEqual(@as(u32, c.MLN_GESTURE_AXIS_OPTION_NOTCHES), raw.fields);
+    try testing.expectEqual(@as(usize, 1), raw.notch_count);
+    try testing.expectEqual(@as(u32, 3), raw.notches[0].kind);
+}
+
+test "a fixed list of unions converts each item, and fails on a kind it doesn't know" {
+    var raw = std.mem.zeroes(c.mln_gesture_result);
+    raw.event_count = 2;
+    raw.events[0].kind = c.MLN_GESTURE_EVENT_KIND_TAP;
+    raw.events[0].data.tap = .{ .id = 3, .position = .{ .x = 1, .y = 2 } };
+    raw.events[1].kind = c.MLN_GESTURE_EVENT_KIND_NOTCH;
+    raw.events[1].data.notch = .{ .axis = c.MLN_GESTURE_AXIS_BEARING, .kind = 7, .value = 90 };
+    const result = try mln.GestureResult.fromC(raw);
+    const events = result.events.slice();
+    try testing.expectEqual(@as(usize, 2), events.len);
+    try testing.expectEqual(@as(u32, 3), events[0].tap.id);
+    try testing.expectEqual(mln.GestureAxis.bearing, events[1].notch.axis);
+    const back = result.toC();
+    try testing.expectEqual(raw.event_count, back.event_count);
+    try testing.expectEqual(raw.events[1].kind, back.events[1].kind);
+    raw.events[1].kind = 99;
+    try testing.expectError(error.Failed, mln.GestureResult.fromC(raw));
+}
+
 test "inputs pass their text, JSON and lists" {
     const image = try mln.StyleExpression.create("[\"image\", \"marker\"]", .{}, null);
     defer image.deinit();

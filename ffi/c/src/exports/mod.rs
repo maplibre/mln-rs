@@ -3,6 +3,7 @@
 //! The exports of the binding surface's functions (ffi/runtime/src/api), a module for each header.
 
 pub(crate) mod camera;
+pub(crate) mod gesture;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;
 pub(crate) mod map;
