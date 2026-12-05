@@ -476,8 +476,18 @@ impl Emitter<'_, '_> {
             let mut args = Vec::new();
             for param in params {
                 let local = format!("go{}", names::pascal(&param.name));
-                decode.line(format!("var {local} {}", self.go_type(&param.ty)?));
-                self.callback_param(&mut decode, param, &local, fail)?;
+                let mut read = Body::new(1);
+                self.callback_param(&mut read, param, &local, fail)?;
+                // A value that one assignment reads is declared by it.
+                let text = read.text();
+                let assignment = format!("\t{local} = ");
+                match text.strip_prefix(&assignment) {
+                    Some(value) if text.lines().count() == 1 => decode.line(format!("{local} := {}", value.trim_end())),
+                    _ => {
+                        decode.line(format!("var {local} {}", self.go_type(&param.ty)?));
+                        decode.extend(read);
+                    }
+                }
                 args.push(local);
             }
             if decode.text().contains("err = ") {

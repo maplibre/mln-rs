@@ -1027,8 +1027,7 @@ func mlnGoRequestFilter(userData unsafe.Pointer, url C.mln_buffer_view, outResul
 	status = C.MLN_STATUS_NATIVE_ERROR
 	defer recoverCallback("mln_request_filter")
 	callback := userDataValue(userData).(RequestFilter)
-	var goURL string
-	goURL = goString(url)
+	goURL := goString(url)
 	result := callback(goURL)
 	*outResult = C.bool(result)
 	return C.MLN_STATUS_OK
@@ -1075,8 +1074,7 @@ func mlnGoPriorityPicker(userData unsafe.Pointer, url C.mln_buffer_view, outResu
 	status = C.MLN_STATUS_NATIVE_ERROR
 	defer recoverCallback("mln_priority_picker")
 	callback := userDataValue(userData).(PriorityPicker)
-	var goURL string
-	goURL = goString(url)
+	goURL := goString(url)
 	result := callback(goURL)
 	*outResult = C.uint32_t(result)
 	return C.MLN_STATUS_OK
@@ -1165,8 +1163,7 @@ func mlnGoHeaderSource(userData unsafe.Pointer, url C.mln_buffer_view, outRespon
 	status = C.MLN_STATUS_NATIVE_ERROR
 	defer recoverCallback("mln_header_source")
 	callback := userDataValue(userData).(HeaderSource)
-	var goURL string
-	goURL = goString(url)
+	goURL := goString(url)
 	a := new(arena)
 	defer a.free()
 	for _, item := range callback(goURL) {
@@ -1233,8 +1230,7 @@ func mlnGoURLRewriter(userData unsafe.Pointer, url C.mln_buffer_view, outRespons
 	status = C.MLN_STATUS_NATIVE_ERROR
 	defer recoverCallback("mln_url_rewriter")
 	callback := userDataValue(userData).(URLRewriter)
-	var goURL string
-	goURL = goString(url)
+	goURL := goString(url)
 	a := new(arena)
 	defer a.free()
 	result := callback(goURL)

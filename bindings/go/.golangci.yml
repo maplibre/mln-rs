@@ -1,6 +1,6 @@
 # golangci-lint's configuration for the Go binding, which `mise run go:test`
-# runs. It lints the handwritten runtime and tests: golangci-lint leaves out
-# generated files, which go vet checks.
+# runs. It lints the generated files as it does the handwritten runtime and
+# tests.
 version: "2"
 
 linters:
@@ -11,6 +11,15 @@ linters:
     - misspell
     - revive
     - unconvert
+  exclusions:
+    generated: disable
+    rules:
+      # cgo rewrites a call of C that passes Go pointers into code that checks
+      # each pointer, which gocritic reads as comparing an argument with
+      # itself.
+      - linters: [gocritic]
+        text: dupSubExpr
+        source: C\.mln_
 
 formatters:
   enable:
