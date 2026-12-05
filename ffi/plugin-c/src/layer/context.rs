@@ -22,18 +22,18 @@ use mln_plugin::{
     TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View, ViewInfo,
 };
 use mln_plugin_abi::wire::{
-    AddVerticesReq, BinderInterpReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue,
-    CreateTargetReq, CreateTextureReq, CreateVerticesReq, DrawsPushReq, DrawsSetBlockReq, DrawsSetCompositeReq,
-    EvalCompiledExprReq, EvaluatedPaintQuery, EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req,
-    GroundHeightsApplyReq, HandleReq, LayoutValueKind, LoadedResourceMeta, MeshBindVerticesReq, MeshInfoReply,
-    MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq, NameReq, OptionalMemberValueReply, PrepareCxInfoReply,
-    ProjectTilePointReq, PropertyValueReply, RasterTileMeta, StringReply, StyleImageReq, TargetSetSizeReq,
-    TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq, TileBuildResourceReq, TileDrawAt,
-    TileGeometryInfoReply, TileInfoReply, TilePaintAttributesReq, TilePointF64Req, TileProjectionReq,
-    TileUnitTranslationReq, U32Reply, U32Req, UpdateCxInfoReply, WireCollisionShape, WireFrameInfo,
+    AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
+    CreateTextureReq, CreateVerticesReq, DrawsSetCompositeReq, EvalCompiledExprReq, EvaluatedPaintQuery,
+    EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req, GroundHeightsApplyReq, HandleReq, LayoutValueKind,
+    LoadedResourceMeta, MeshBindVerticesReq, MeshInfoReply, MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq,
+    NameReq, OptionalMemberValueReply, PrepareCxInfoReply, ProjectTilePointReq, PropertyValueReply, RasterTileMeta,
+    StringReply, StyleImageReq, TargetSetSizeReq, TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq,
+    TileBuildResourceReq, TileDrawAt, TileGeometryInfoReply, TileInfoReply, TilePaintAttributesReq, TilePointF64Req,
+    TileProjectionReq, TileUnitTranslationReq, U32Reply, U32Req, UpdateCxInfoReply, WireCollisionShape, WireFrameInfo,
     WireLoadedFeatureInfo, WireMeshDesc, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
     WireSharedTargetInfo, WireStyleImageInfo, WireTileId, WireVec2, WireVertexAttribute, WireVertexBinding,
-    WireViewInfo, WriteTextureReq,
+    WireViewInfo, WriteTextureReq, encode_binder_interp_req_into, encode_draws_push_req_into,
+    encode_draws_set_block_req_into,
 };
 use mln_plugin_abi::{HostOp, pod};
 
@@ -54,7 +54,7 @@ use crate::layer::handles::{
     downcast_paint_attributes, downcast_program, downcast_target, downcast_texture, downcast_vertex_buffer,
 };
 use crate::program::create_program;
-use crate::transport::HostClient;
+use crate::transport::{HostClient, ScratchBuf};
 
 // ---------------------------------------------------------------------------
 // Append-only single-threaded borrow caches (shared-provenance `Arc` backing)
@@ -592,10 +592,15 @@ impl TileGeometryBackend for AbiTileGeometry {
     }
 
     fn binder_interpolation_factor(&self, layer_id: &str, paint_slot: u32, zoom: f32) -> f32 {
-        let req = BinderInterpReq { layer_id: layer_id.to_owned(), paint_slot, zoom };
+        let mut req_buf = ScratchBuf::take();
+        if encode_binder_interp_req_into(req_buf.vec_mut(), layer_id, paint_slot, zoom).is_err() {
+            return 0.0;
+        }
         self.host
-            .call_wire::<_, f32>(HostOp::TileGeometryBinderInterpolationFactor, self.handle, &req, &[])
-            .map_or(0.0, |(v, _)| v)
+            .call_with(HostOp::TileGeometryBinderInterpolationFactor, self.handle, &req_buf, &[], |reply, _| {
+                mln_plugin_abi::decode_wire::<f32>(reply).map_err(abi_err)
+            })
+            .unwrap_or(0.0)
     }
 
     fn binder_statistics_max_f32(&self, layer_id: &str, paint_slot: u32) -> Option<f32> {
@@ -716,19 +721,37 @@ impl TileBackend for AbiTile {
 // UpdateCx, PaintResources & PrepareCx
 // ---------------------------------------------------------------------------
 
-pub(crate) struct AbiUpdateCxRead {
-    evaluated: AbiEvaluatedLayer,
+struct UpdateCxCached {
     source_max_zoom: Option<u8>,
     tiles: Vec<AbiTile>,
 }
 
+pub(crate) struct AbiUpdateCxRead {
+    host: HostClient,
+    handle: u64,
+    evaluated: AbiEvaluatedLayer,
+    info: OnceCell<UpdateCxCached>,
+}
+
 impl AbiUpdateCxRead {
-    pub(crate) fn new(host: HostClient, update_cx_handle: u64, evaluated_handle: u64) -> Self {
-        let info = host
-            .call_wire_no_req::<UpdateCxInfoReply>(HostOp::UpdateCxInfo, update_cx_handle)
-            .map_or(UpdateCxInfoReply { source_max_zoom: None, tile_handles: Vec::new() }, |(i, _)| i);
-        let tiles = info.tile_handles.into_iter().map(|h| AbiTile::new(host, h)).collect();
-        Self { evaluated: AbiEvaluatedLayer::new(host, evaluated_handle), source_max_zoom: info.source_max_zoom, tiles }
+    pub(crate) const fn new(host: HostClient, update_cx_handle: u64, evaluated_handle: u64) -> Self {
+        Self {
+            host,
+            handle: update_cx_handle,
+            evaluated: AbiEvaluatedLayer::new(host, evaluated_handle),
+            info: OnceCell::new(),
+        }
+    }
+
+    fn info(&self) -> &UpdateCxCached {
+        self.info.get_or_init(|| {
+            let info = self
+                .host
+                .call_wire_no_req::<UpdateCxInfoReply>(HostOp::UpdateCxInfo, self.handle)
+                .map_or(UpdateCxInfoReply { source_max_zoom: None, tile_handles: Vec::new() }, |(i, _)| i);
+            let tiles = info.tile_handles.into_iter().map(|h| AbiTile::new(self.host, h)).collect();
+            UpdateCxCached { source_max_zoom: info.source_max_zoom, tiles }
+        })
     }
 }
 
@@ -738,15 +761,15 @@ impl UpdateCxReadBackend for AbiUpdateCxRead {
     }
 
     fn source_max_zoom(&self) -> Option<u8> {
-        self.source_max_zoom
+        self.info().source_max_zoom
     }
 
     fn tile_count(&self) -> usize {
-        self.tiles.len()
+        self.info().tiles.len()
     }
 
     fn tile(&self, index: usize) -> Option<Tile<'_>> {
-        self.tiles.get(index).map(|t| Tile::from_backend(t))
+        self.info().tiles.get(index).map(|t| Tile::from_backend(t))
     }
 }
 
@@ -1155,13 +1178,28 @@ impl TileBuildCxBackend for AbiTileBuildCx {
 
     fn feature_ring(&self, ring_index: usize) -> Option<Cow<'_, [PointI16]>> {
         let idx = u32::try_from(ring_index).ok()?;
-        let (present, payload): (BoolReply, _) =
-            self.host.call_wire(HostOp::TileBuildCxFeatureRing, self.handle, &U32Req { value: idx }, &[]).ok()?;
-        if !present.value {
-            return None;
-        }
-        let pairs = pod::decode_i16_pairs(&payload).ok()?;
-        Some(Cow::Owned(pairs.into_iter().map(|[x, y]| PointI16::new(x, y)).collect()))
+        let mut req_buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(&U32Req { value: idx }, req_buf.vec_mut()).ok()?;
+        self.host
+            .call_with(HostOp::TileBuildCxFeatureRing, self.handle, &req_buf, &[], |reply, payload| {
+                let present: BoolReply = mln_plugin_abi::decode_wire(reply).map_err(abi_err)?;
+                if !present.value {
+                    return Ok(None);
+                }
+                let (chunks, rem) = payload.as_chunks::<4>();
+                if !rem.is_empty() {
+                    return Err(Error::invalid_argument("invalid feature ring payload stride"));
+                }
+                let mut points = Vec::with_capacity(chunks.len());
+                for c in chunks {
+                    let x = i16::from_le_bytes([c[0], c[1]]);
+                    let y = i16::from_le_bytes([c[2], c[3]]);
+                    points.push(PointI16::new(x, y));
+                }
+                Ok(Some(Cow::Owned(points)))
+            })
+            .ok()
+            .flatten()
     }
 
     fn populate_binders(&mut self, vertex_count: usize) -> Result<()> {
@@ -1446,8 +1484,17 @@ impl ResourcesBackend for AbiResources {
             tile_id: tile_id_to_wire(tile_id),
             attribute_name: attribute_name.to_owned(),
         };
-        let pairs: Vec<[i16; 2]> = centers.iter().map(|pt| [pt.x, pt.y]).collect();
-        let payload = pod::encode_i16_pairs(&pairs);
+        if !frame.info().has_ground {
+            let _ = self.host.call_wire_no_reply(HostOp::GroundHeightsApply, gh_handle, &req, &[])?;
+            return Ok(());
+        }
+        let mut payload = ScratchBuf::take();
+        let buf = payload.vec_mut();
+        buf.reserve(centers.len() * 4);
+        for pt in centers {
+            buf.extend_from_slice(&pt.x.to_le_bytes());
+            buf.extend_from_slice(&pt.y.to_le_bytes());
+        }
         let _ = self.host.call_wire_no_reply(HostOp::GroundHeightsApply, gh_handle, &req, &payload)?;
         Ok(())
     }
@@ -1476,23 +1523,34 @@ impl AbiDrawGroup {
         blocks: &[&[u8]],
     ) -> Result<()> {
         let mesh_handle = downcast_mesh(mesh)?;
-        let total_len: usize = blocks.iter().map(|b| b.len()).sum();
-        let mut payload = Vec::with_capacity(total_len);
-        let mut block_lengths = Vec::with_capacity(blocks.len());
-        for block in blocks {
-            let len = u32::try_from(block.len())
-                .map_err(|_| Error::invalid_argument("uniform block length exceeds u32::MAX"))?;
-            block_lengths.push(len);
-            payload.extend_from_slice(block);
-        }
-        let req = DrawsPushReq {
-            target_handle: self.target_handle,
+        let mut req_buf = ScratchBuf::take();
+        encode_draws_push_req_into(
+            req_buf.vec_mut(),
+            self.target_handle,
             mesh_handle,
             tile,
-            options: draw_options_to_wire(options),
-            block_lengths,
-        };
-        let _ = self.host.call_wire_no_reply(HostOp::DrawsPush, self.draws_handle, &req, &payload)?;
+            draw_options_to_wire(options),
+            blocks,
+        )
+        .map_err(abi_err)?;
+        match blocks {
+            [] => {
+                self.host.call_with(HostOp::DrawsPush, self.draws_handle, &req_buf, &[], |_, _| Ok(()))?;
+            }
+            [single] => {
+                self.host.call_with(HostOp::DrawsPush, self.draws_handle, &req_buf, single, |_, _| Ok(()))?;
+            }
+            many => {
+                let total_len: usize = many.iter().map(|b| b.len()).sum();
+                let mut payload = ScratchBuf::take();
+                let buf = payload.vec_mut();
+                buf.reserve(total_len);
+                for block in many {
+                    buf.extend_from_slice(block);
+                }
+                self.host.call_with(HostOp::DrawsPush, self.draws_handle, &req_buf, &payload, |_, _| Ok(()))?;
+            }
+        }
         Ok(())
     }
 }
@@ -1516,9 +1574,10 @@ impl DrawGroupBackend for AbiDrawGroup {
 
     fn set_block(&mut self, program: &Program, buffer_name: &str, bytes: &[u8]) -> Result<()> {
         let program_handle = downcast_program(program)?;
-        let req =
-            DrawsSetBlockReq { target_handle: self.target_handle, program_handle, buffer_name: buffer_name.to_owned() };
-        let _ = self.host.call_wire_no_reply(HostOp::DrawsSetBlock, self.draws_handle, &req, bytes)?;
+        let mut req_buf = ScratchBuf::take();
+        encode_draws_set_block_req_into(req_buf.vec_mut(), self.target_handle, program_handle, buffer_name)
+            .map_err(abi_err)?;
+        self.host.call_with(HostOp::DrawsSetBlock, self.draws_handle, &req_buf, bytes, |_, _| Ok(()))?;
         Ok(())
     }
 

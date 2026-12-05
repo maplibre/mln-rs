@@ -18,8 +18,11 @@ pub(crate) mod query;
 pub(crate) mod resources;
 pub(crate) mod web;
 
+use core::cell::Cell;
 use core::ffi::{CStr, c_void};
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use core::ops::Deref;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
@@ -74,44 +77,173 @@ pub(crate) fn next_handle() -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// Host/Guest RPC reply buffers & status mapping
+// Thread-local scratch buffer pool & zero-alloc RPC reply buffers
 // ---------------------------------------------------------------------------
+
+const MAX_RETAINED_SCRATCH: usize = 64 * 1024;
+
+thread_local! {
+    static SCRATCH_A: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    static SCRATCH_B: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+/// Reusable thread-local byte buffer returned to TLS on drop.
+///
+/// Re-entrant safe: nested borrows take from the secondary slot or allocate a
+/// fresh `Vec<u8>`, never panicking on aliasing.
+pub(crate) struct ScratchBuf(Vec<u8>);
+
+impl ScratchBuf {
+    pub(crate) fn take() -> Self {
+        let mut buf = SCRATCH_A.with(Cell::take);
+        if buf.capacity() == 0 {
+            let alt = SCRATCH_B.with(Cell::take);
+            if alt.capacity() > 0 {
+                buf = alt;
+            }
+        }
+        buf.clear();
+        Self(buf)
+    }
+
+    pub(crate) fn vec_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
+}
+
+impl Deref for ScratchBuf {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for ScratchBuf {
+    fn drop(&mut self) {
+        let mut buf = core::mem::take(&mut self.0);
+        if buf.capacity() == 0 || buf.capacity() > MAX_RETAINED_SCRATCH {
+            return;
+        }
+        buf.clear();
+        let displaced = SCRATCH_A.with(|slot| {
+            let prev = slot.take();
+            if buf.capacity() >= prev.capacity() {
+                slot.set(buf);
+                prev
+            } else {
+                slot.set(prev);
+                buf
+            }
+        });
+        if displaced.capacity() > 0 {
+            SCRATCH_B.with(|slot| {
+                let prev = slot.take();
+                if displaced.capacity() >= prev.capacity() {
+                    slot.set(displaced);
+                } else {
+                    slot.set(prev);
+                }
+            });
+        }
+    }
+}
+
+/// Reply byte buffer avoiding heap allocations on hot RPC paths.
+#[derive(Default)]
+pub(crate) enum ReplyBytes {
+    #[default]
+    Empty,
+    Inline {
+        buf: [u8; 96],
+        len: u8,
+    },
+    Scratch(ScratchBuf),
+    Owned(Vec<u8>),
+}
+
+impl ReplyBytes {
+    pub(crate) fn from_slice_inline(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
+            Self::Empty
+        } else if bytes.len() <= 96 {
+            let mut buf = [0u8; 96];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline { buf, len: bytes.len() as u8 }
+        } else {
+            let mut scratch = ScratchBuf::take();
+            scratch.vec_mut().extend_from_slice(bytes);
+            Self::Scratch(scratch)
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Empty => &[],
+            Self::Inline { buf, len } => &buf[..usize::from(*len)],
+            Self::Scratch(buf) => buf,
+            Self::Owned(vec) => vec,
+        }
+    }
+}
+
+impl Deref for ReplyBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct HostReply {
-    pub(crate) reply: Vec<u8>,
-    pub(crate) payload: Vec<u8>,
+    pub(crate) reply: ReplyBytes,
+    pub(crate) payload: ReplyBytes,
 }
 
 impl HostReply {
     pub(crate) const fn empty() -> Self {
-        Self { reply: Vec::new(), payload: Vec::new() }
+        Self { reply: ReplyBytes::Empty, payload: ReplyBytes::Empty }
+    }
+
+    pub(crate) fn inline(bytes: &[u8]) -> Self {
+        Self { reply: ReplyBytes::from_slice_inline(bytes), payload: ReplyBytes::Empty }
     }
 
     pub(crate) fn reply(bytes: Vec<u8>) -> Self {
-        Self { reply: bytes, payload: Vec::new() }
+        Self { reply: ReplyBytes::Owned(bytes), payload: ReplyBytes::Empty }
     }
 
     pub(crate) fn payload(bytes: Vec<u8>) -> Self {
-        Self { reply: Vec::new(), payload: bytes }
-    }
-
-    pub(crate) fn both(reply: Vec<u8>, payload: Vec<u8>) -> Self {
-        Self { reply, payload }
+        Self { reply: ReplyBytes::Empty, payload: ReplyBytes::Owned(bytes) }
     }
 
     pub(crate) fn wire<T: mln_wire::Wire>(value: &T) -> Result<Self, Error> {
-        Ok(Self::reply(mln_plugin_abi::encode_wire(value).map_err(abi_error)?))
+        let mut buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(value, buf.vec_mut()).map_err(abi_error)?;
+        Ok(Self { reply: ReplyBytes::Scratch(buf), payload: ReplyBytes::Empty })
     }
 
     pub(crate) fn wire_with_payload<T: mln_wire::Wire>(value: &T, payload: Vec<u8>) -> Result<Self, Error> {
-        Ok(Self::both(mln_plugin_abi::encode_wire(value).map_err(abi_error)?, payload))
+        let mut buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(value, buf.vec_mut()).map_err(abi_error)?;
+        Ok(Self { reply: ReplyBytes::Scratch(buf), payload: ReplyBytes::Owned(payload) })
+    }
+
+    pub(crate) fn wire_with_payload_scratch<T: mln_wire::Wire>(value: &T, payload: ScratchBuf) -> Result<Self, Error> {
+        let mut buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(value, buf.vec_mut()).map_err(abi_error)?;
+        Ok(Self { reply: ReplyBytes::Scratch(buf), payload: ReplyBytes::Scratch(payload) })
     }
 }
 
 #[derive(Default)]
 pub(crate) struct GuestReply {
     pub(crate) reply: Vec<u8>,
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(dead_code, reason = "read on wasm32; native hot paths decode directly via invoke_with")
+    )]
     pub(crate) payload: Vec<u8>,
 }
 
@@ -185,19 +317,88 @@ impl GuestTarget {
         let _ = self;
     }
 
-    pub(crate) fn invoke(&self, op: GuestOp, handle: u64, req: &[u8], payload: &[u8]) -> Result<GuestReply, Error> {
+    /// Invokes the guest and runs `decode(reply, payload)` directly on the
+    /// borrowed buffers provided to the reply writer (avoiding reply `Vec<u8>`
+    /// copies on native).
+    pub(crate) fn invoke_with<R, F>(
+        &self,
+        op: GuestOp,
+        handle: u64,
+        req: &[u8],
+        payload: &[u8],
+        decode: F,
+    ) -> Result<R, Error>
+    where
+        F: FnOnce(&[u8], &[u8]) -> Result<R, Error>,
+    {
         if process_exit::exiting() {
             return Err(Error::invalid_state("process is exiting"));
         }
         match self {
             Self::Native { invoke, user_data, .. } => {
-                let mut capture = GuestReply::default();
-                let writer = raw::ReplyWriter {
-                    context: core::ptr::from_mut(&mut capture).cast(),
-                    write: Some(capture_guest_reply),
-                };
-                let mut diag = raw::Diagnostic::new();
-                // SAFETY: `req`, `payload`, `writer`, and `diag` stay alive across the synchronous call.
+                struct Slot<F, R> {
+                    decode: Option<F>,
+                    outcome: Option<Result<R, Error>>,
+                }
+
+                unsafe extern "C" fn capture<F, R>(
+                    context: *mut c_void,
+                    reply: raw::BufferView,
+                    payload: raw::BufferView,
+                ) -> raw::Status
+                where
+                    F: FnOnce(&[u8], &[u8]) -> Result<R, Error>,
+                {
+                    let outcome = mln_engine::exec::panic::catch(|| -> Result<(), Error> {
+                        if context.is_null() {
+                            return Err(Error::invalid_argument("reply writer context must not be null"));
+                        }
+                        // SAFETY: `context` points to the stack-allocated `Slot` in `invoke_with`.
+                        let slot = unsafe { &mut *context.cast::<Slot<F, R>>() };
+                        let reply_bytes = if reply.size > 0 {
+                            if reply.data.is_null() {
+                                return Err(Error::invalid_argument("reply data is null with nonzero size"));
+                            }
+                            // SAFETY: non-null with `reply.size` readable bytes.
+                            unsafe { core::slice::from_raw_parts(reply.data.cast::<u8>(), reply.size) }
+                        } else {
+                            &[]
+                        };
+                        let payload_bytes = if payload.size > 0 {
+                            if payload.data.is_null() {
+                                return Err(Error::invalid_argument("payload data is null with nonzero size"));
+                            }
+                            // SAFETY: non-null with `payload.size` readable bytes.
+                            unsafe { core::slice::from_raw_parts(payload.data.cast::<u8>(), payload.size) }
+                        } else {
+                            &[]
+                        };
+                        if let Some(decode) = slot.decode.take() {
+                            slot.outcome = Some(decode(reply_bytes, payload_bytes));
+                        }
+                        Ok(())
+                    });
+                    match outcome {
+                        Ok(Ok(())) => raw::STATUS_OK,
+                        Ok(Err(err)) => err.status(),
+                        Err(_) => raw::STATUS_NATIVE_ERROR,
+                    }
+                }
+
+                let mut slot = Slot { decode: Some(decode), outcome: None };
+                let writer =
+                    raw::ReplyWriter { context: core::ptr::from_mut(&mut slot).cast(), write: Some(capture::<F, R>) };
+                // Avoid zeroing the 4 KiB diagnostic buffer on every call: set
+                // `size` and NUL-terminate `message[0]` so `CStr::from_ptr` is
+                // valid even if a failing callee leaves `message` untouched.
+                let mut diag = MaybeUninit::<raw::Diagnostic>::uninit();
+                let diag_ptr = diag.as_mut_ptr();
+                // SAFETY: `diag_ptr` points to writable `MaybeUninit<raw::Diagnostic>`.
+                unsafe {
+                    (&raw mut (*diag_ptr).size).write(size_of::<raw::Diagnostic>() as u32);
+                    (&raw mut (*diag_ptr).message).cast::<core::ffi::c_char>().write(0);
+                }
+                // SAFETY: `req`, `payload`, `writer`, and `diag_ptr` stay alive across the synchronous call.
                 let status = unsafe {
                     invoke(
                         user_data.get(),
@@ -206,14 +407,20 @@ impl GuestTarget {
                         raw::BufferView::from_slice(req),
                         raw::BufferView::from_slice(payload),
                         &raw const writer,
-                        &raw mut diag,
+                        diag_ptr,
                     )
                 };
                 if status == raw::STATUS_OK {
-                    Ok(capture)
+                    if let Some(outcome) = slot.outcome {
+                        outcome
+                    } else if let Some(decode) = slot.decode.take() {
+                        decode(&[], &[])
+                    } else {
+                        Err(Error::failed("plugin callback produced no reply"))
+                    }
                 } else {
-                    // SAFETY: `diag.message` is zero-initialized and NUL-terminated.
-                    let msg = unsafe { CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy();
+                    // SAFETY: `message[0]` was initialized to 0 and any callee diagnostic write is NUL-terminated.
+                    let msg = unsafe { CStr::from_ptr((&raw const (*diag_ptr).message).cast()) }.to_string_lossy();
                     let msg = if msg.is_empty() {
                         format!("plugin callback {op:?} failed with status {status}")
                     } else {
@@ -225,9 +432,16 @@ impl GuestTarget {
             #[cfg(target_family = "wasm")]
             Self::Wasm { instance_id, guard, .. } => {
                 let _guard = ActiveWasmGuard::push(Arc::clone(guard));
-                web::invoke(*instance_id, op, handle, req, payload)
+                let reply = web::invoke(*instance_id, op, handle, req, payload)?;
+                decode(&reply.reply, &reply.payload)
             }
         }
+    }
+
+    pub(crate) fn invoke(&self, op: GuestOp, handle: u64, req: &[u8], payload: &[u8]) -> Result<GuestReply, Error> {
+        self.invoke_with(op, handle, req, payload, |reply, payload| {
+            Ok(GuestReply { reply: reply.to_vec(), payload: payload.to_vec() })
+        })
     }
 }
 
@@ -256,46 +470,6 @@ impl Drop for GuestTarget {
                 }
             }
         }
-    }
-}
-
-unsafe extern "C" fn capture_guest_reply(
-    context: *mut c_void,
-    reply: raw::BufferView,
-    payload: raw::BufferView,
-) -> raw::Status {
-    let outcome = mln_engine::exec::panic::catch(|| -> Result<(), Error> {
-        if context.is_null() {
-            return Err(Error::invalid_argument("reply writer context must not be null"));
-        }
-        // SAFETY: `context` points to the stack-allocated `GuestReply` in `GuestTarget::invoke`.
-        let capture = unsafe { &mut *context.cast::<GuestReply>() };
-        if reply.size > 0 {
-            if reply.data.is_null() {
-                return Err(Error::invalid_argument("reply data is null with nonzero size"));
-            }
-            // SAFETY: non-null with `reply.size` readable bytes.
-            let bytes = unsafe { core::slice::from_raw_parts(reply.data.cast::<u8>(), reply.size) };
-            capture.reply = bytes.to_vec();
-        } else {
-            capture.reply.clear();
-        }
-        if payload.size > 0 {
-            if payload.data.is_null() {
-                return Err(Error::invalid_argument("payload data is null with nonzero size"));
-            }
-            // SAFETY: non-null with `payload.size` readable bytes.
-            let bytes = unsafe { core::slice::from_raw_parts(payload.data.cast::<u8>(), payload.size) };
-            capture.payload = bytes.to_vec();
-        } else {
-            capture.payload.clear();
-        }
-        Ok(())
-    });
-    match outcome {
-        Ok(Ok(())) => raw::STATUS_OK,
-        Ok(Err(err)) => err.status(),
-        Err(_) => raw::STATUS_NATIVE_ERROR,
     }
 }
 
@@ -337,7 +511,7 @@ pub(crate) fn parse_registration_target(
             payload.len()
         )));
     }
-    let mut cb = core::mem::MaybeUninit::<raw::RegistrationCallbacks>::uninit();
+    let mut cb = MaybeUninit::<raw::RegistrationCallbacks>::uninit();
     // SAFETY: `payload.len() >= size_of::<RegistrationCallbacks>()`; unaligned byte copy.
     let cb = unsafe {
         core::ptr::copy_nonoverlapping(payload.as_ptr(), cb.as_mut_ptr().cast::<u8>(), expected_size);
@@ -396,13 +570,20 @@ pub(crate) enum BorrowedEntry {
     AfterGpu(*const AfterGpu),
 }
 
-struct CallFrame {
-    registration: Option<RegistrationScope>,
-    borrowed: Vec<(u64, BorrowedEntry)>,
+struct CallStack {
+    entries: Vec<(u64, BorrowedEntry)>,
+    frame_bases: Vec<usize>,
+    registrations: Vec<(usize, RegistrationScope)>,
+}
+
+impl CallStack {
+    const fn new() -> Self {
+        Self { entries: Vec::new(), frame_bases: Vec::new(), registrations: Vec::new() }
+    }
 }
 
 thread_local! {
-    static CALL_STACK: Mutex<Vec<CallFrame>> = const { Mutex::new(Vec::new()) };
+    static CALL_STACK: Mutex<CallStack> = const { Mutex::new(CallStack::new()) };
     #[cfg(target_family = "wasm")]
     static ACTIVE_WASM: Mutex<Vec<Arc<web::WasmInstanceGuard>>> = const { Mutex::new(Vec::new()) };
 }
@@ -434,19 +615,22 @@ pub(crate) fn active_wasm_instance() -> Option<Arc<web::WasmInstanceGuard>> {
     ACTIVE_WASM.with(|stack| stack.lock().last().cloned())
 }
 
-/// RAII scope pushing a [`CallFrame`] onto the current thread's stack and
-/// popping it unconditionally on drop so borrowed handles can never outlive
+/// RAII scope pushing a call frame onto the current thread's flat stack and
+/// truncating it unconditionally on drop so borrowed handles can never outlive
 /// their synchronous callback.
 pub(crate) struct CallScope {
+    has_registration: bool,
     _not_send: PhantomData<*const ()>,
 }
 
 impl CallScope {
     pub(crate) fn enter() -> Self {
         CALL_STACK.with(|stack| {
-            stack.lock().push(CallFrame { registration: None, borrowed: Vec::new() });
+            let mut stack = stack.lock();
+            let base = stack.entries.len();
+            stack.frame_bases.push(base);
         });
-        Self { _not_send: PhantomData }
+        Self { has_registration: false, _not_send: PhantomData }
     }
 
     pub(crate) fn enter_registration(
@@ -454,24 +638,26 @@ impl CallScope {
         keep_alive: &mut Vec<Arc<dyn Any + Send + Sync>>,
     ) -> Self {
         CALL_STACK.with(|stack| {
-            stack.lock().push(CallFrame {
-                registration: Some(RegistrationScope {
+            let mut stack = stack.lock();
+            let base = stack.entries.len();
+            let depth = stack.frame_bases.len();
+            stack.frame_bases.push(base);
+            stack.registrations.push((
+                depth,
+                RegistrationScope {
                     builder: core::ptr::from_mut(builder),
                     keep_alive: core::ptr::from_mut(keep_alive),
-                }),
-                borrowed: Vec::new(),
-            });
+                },
+            ));
         });
-        Self { _not_send: PhantomData }
+        Self { has_registration: true, _not_send: PhantomData }
     }
 
     #[expect(clippy::unused_self, reason = "witnesses an active CallScope on the stack")]
     pub(crate) fn register(&self, entry: BorrowedEntry) -> u64 {
         let id = next_handle();
         CALL_STACK.with(|stack| {
-            if let Some(frame) = stack.lock().last_mut() {
-                frame.borrowed.push((id, entry));
-            }
+            stack.lock().entries.push((id, entry));
         });
         id
     }
@@ -480,22 +666,28 @@ impl CallScope {
 impl Drop for CallScope {
     fn drop(&mut self) {
         CALL_STACK.with(|stack| {
-            let _ = stack.lock().pop();
+            let mut stack = stack.lock();
+            if let Some(base) = stack.frame_bases.pop() {
+                stack.entries.truncate(base);
+            }
+            if self.has_registration {
+                let _ = stack.registrations.pop();
+            }
         });
     }
 }
 
-/// Inserts an additional borrowed handle into the currently active [`CallFrame`]
+/// Inserts an additional borrowed handle into the currently active call frame
 /// (for example when `HOST_OP_FRAME_INFO` returns a `view_handle`, or
 /// `HOST_OP_PREPARE_CX_INFO` returns `tile_handles` / `resources_handle`).
 pub(crate) fn push_borrowed(entry: BorrowedEntry) -> Result<u64, Error> {
     let id = next_handle();
     let pushed = CALL_STACK.with(|stack| {
         let mut stack = stack.lock();
-        let Some(frame) = stack.last_mut() else {
+        if stack.frame_bases.is_empty() {
             return false;
-        };
-        frame.borrowed.push((id, entry));
+        }
+        stack.entries.push((id, entry));
         true
     });
     if pushed { Ok(id) } else { Err(Error::invalid_state("no active plugin call scope")) }
@@ -507,12 +699,7 @@ pub(crate) fn lookup_borrowed(handle: u64) -> Option<BorrowedEntry> {
     }
     CALL_STACK.with(|stack| {
         let stack = stack.lock();
-        for frame in stack.iter().rev() {
-            if let Some((_, entry)) = frame.borrowed.iter().find(|&&(id, _)| id == handle) {
-                return Some(*entry);
-            }
-        }
-        None
+        stack.entries.iter().rev().find(|&&(id, _)| id == handle).map(|&(_, entry)| entry)
     })
 }
 
@@ -521,7 +708,7 @@ pub(crate) fn with_registration<R>(
 ) -> Result<R, Error> {
     let scope = CALL_STACK.with(|stack| {
         let stack = stack.lock();
-        stack.iter().rev().find_map(|frame| frame.registration.as_ref().map(|r| (r.builder, r.keep_alive)))
+        stack.registrations.last().map(|(_, r)| (r.builder, r.keep_alive))
     });
     let Some((builder_ptr, keep_alive_ptr)) = scope else {
         return Err(Error::invalid_state("registration opcodes are only valid inside mln_plugin_entry"));

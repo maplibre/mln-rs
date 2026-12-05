@@ -167,12 +167,13 @@ impl DynamicLayerHandler for PluginLayerHandler {
         let build_cx = scope.register(BorrowedEntry::TileBuildCx(core::ptr::from_mut(&mut host_cx).cast()));
         let geometry_builder = scope.register(BorrowedEntry::TileGeometryBuilder(core::ptr::from_mut(&mut bucket)));
         let req = LayerBuildTileGeometryReqPod { build_cx, geometry_builder }.to_bytes();
-        let outcome = self.target.invoke(GuestOp::LayerBuildTileGeometry, self.registration_id, &req, &[]);
+        let outcome =
+            self.target.invoke_with(GuestOp::LayerBuildTileGeometry, self.registration_id, &req, &[], |_, _| Ok(()));
         drop(scope);
         bucket.draw_resources = host_cx.take_draw_resources();
         drop(host_cx);
         match outcome {
-            Ok(_) => {}
+            Ok(()) => {}
             Err(err) if err.status() == MLN_STATUS_UNSUPPORTED => return Ok(None),
             Err(err) => {
                 return Err(StyleError::failed(format!(
@@ -217,11 +218,15 @@ impl DynamicLayerHandler for PluginLayerHandler {
         let geometry = scope.register(BorrowedEntry::TileGeometry(core::ptr::from_ref(bucket)));
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(layer)));
         let req = LayerQueryRadiusReqPod { geometry, evaluated }.to_bytes();
-        let Ok(reply) = self.target.invoke(GuestOp::LayerQueryRadius, self.registration_id, &req, &[]) else {
+        let Ok(radius) =
+            self.target.invoke_with(GuestOp::LayerQueryRadius, self.registration_id, &req, &[], |reply, _| {
+                Ok(if reply.is_empty() { 0.0 } else { pod::decode_f32(reply).unwrap_or(0.0) })
+            })
+        else {
             return 0.0;
         };
         drop(scope);
-        if reply.reply.is_empty() { 0.0 } else { pod::decode_f32(&reply.reply).unwrap_or(0.0) }
+        radius
     }
 }
 
@@ -234,13 +239,12 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(cx.evaluated)));
         let req =
             LayerEvaluateReqPod { evaluate_cx, evaluated, time_point_ns: time_point.map(instant_to_ns) }.to_bytes();
-        let Ok(reply) = self.target.invoke(GuestOp::LayerEvaluate, self.instance_handle, &req, &[]) else {
+        let Ok(out) = self.target.invoke_with(GuestOp::LayerEvaluate, self.instance_handle, &req, &[], |reply, _| {
+            EvaluationResultPod::from_bytes(reply).map_err(abi_error)
+        }) else {
             return Evaluation::NONE;
         };
         drop(scope);
-        let Ok(out) = EvaluationResultPod::from_bytes(&reply.reply) else {
-            return Evaluation::NONE;
-        };
         let opaque = out.passes & RENDER_PASS_OPAQUE != 0;
         let draws = opaque || (out.passes & RENDER_PASS_TRANSLUCENT != 0);
         let solid = out.solid_color.map(|[r, g, b, a]| Color::rgba(r, g, b, a));
@@ -284,7 +288,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let evaluated = scope.register(BorrowedEntry::EvaluatedLayer(core::ptr::from_ref(host_cx.evaluated)));
         let update_cx = scope.register(BorrowedEntry::UpdateCx(core::ptr::from_mut(&mut host_cx).cast()));
         let req = LayerUpdateReqPod { update_cx, evaluated }.to_bytes();
-        let _ = self.target.invoke(GuestOp::LayerUpdate, self.instance_handle, &req, &[]);
+        let _ = self.target.invoke_with(GuestOp::LayerUpdate, self.instance_handle, &req, &[], |_, _| Ok(()));
         drop(scope);
     }
 
@@ -315,11 +319,14 @@ impl DynamicLayerInstance for PluginLayerInstance {
             projection_variant,
         }
         .to_bytes();
-        let Ok(reply) = self.target.invoke(GuestOp::LayerCreateTileResources, self.instance_handle, &req, &[]) else {
+        let Ok(out_handle) =
+            self.target.invoke_with(GuestOp::LayerCreateTileResources, self.instance_handle, &req, &[], |reply, _| {
+                Ok(if reply.is_empty() { 0 } else { pod::decode_u64(reply).unwrap_or(0) })
+            })
+        else {
             return None;
         };
         drop(scope);
-        let out_handle = if reply.reply.is_empty() { 0 } else { pod::decode_u64(&reply.reply).unwrap_or(0) };
         if out_handle == 0 {
             return None;
         }
@@ -340,7 +347,7 @@ impl DynamicLayerInstance for PluginLayerInstance {
         let prepare_cx = scope.register(BorrowedEntry::PrepareCx(core::ptr::from_mut(&mut host_cx).cast()));
         let draws = scope.register(BorrowedEntry::Draws(core::ptr::from_mut(&mut host_draws).cast()));
         let req = LayerPrepareReqPod { prepare_cx, evaluated, frame, draws, projection_variant }.to_bytes();
-        let _ = self.target.invoke(GuestOp::LayerPrepare, self.instance_handle, &req, &[]);
+        let _ = self.target.invoke_with(GuestOp::LayerPrepare, self.instance_handle, &req, &[], |_, _| Ok(()));
         drop(scope);
     }
 

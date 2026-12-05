@@ -24,12 +24,12 @@ use mln_gfx::types::{
 use mln_gfx::{Rgba, Size};
 use mln_plugin_abi::pod::{GpuEndPod, LendAtPod};
 use mln_plugin_abi::wire::{
-    BoolReply, CreateTargetReq, CreateTextureReq, CreateVerticesReq, DrawsPushReq, DrawsSetBlockReq,
-    DrawsSetCompositeReq, GroundHeightsApplyReq, HandleReq, MeshBindVerticesReq, MeshInfoReply, MeshSetPaintReq,
-    MeshSetSamplerReq, MeshSetTextureReq, TargetSetSizeReq, TextureInfoReply, WireColorMode, WireCullFaceMode,
-    WireCullFaceSide, WireCullFaceWinding, WireDepthMode, WireDrawMode, WireDrawOptions, WireLayerBlend, WireMeshDesc,
-    WireSamplerState, WireTextureChannelType, WireTextureFilter, WireTextureFormat, WireTextureWrap, WireVertexBinding,
-    WriteTextureReq,
+    BoolReply, CreateTargetReq, CreateTextureReq, CreateVerticesReq, DrawsSetCompositeReq, GroundHeightsApplyReq,
+    HandleReq, MeshBindVerticesReq, MeshInfoReply, MeshSetPaintReq, MeshSetSamplerReq, MeshSetTextureReq,
+    TargetSetSizeReq, TextureInfoReply, WireColorMode, WireCullFaceMode, WireCullFaceSide, WireCullFaceWinding,
+    WireDepthMode, WireDrawMode, WireDrawOptions, WireLayerBlend, WireMeshDesc, WireSamplerState,
+    WireTextureChannelType, WireTextureFilter, WireTextureFormat, WireTextureWrap, WireVertexBinding, WriteTextureReq,
+    decode_draws_push_borrowed, decode_draws_set_block_req_borrowed,
 };
 use mln_plugin_abi::{GuestOp, decode_wire, pod};
 use mln_style::types::LayerBlendType;
@@ -664,7 +664,6 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
         decode_wire(req).map_err(abi_error)?;
     let res = borrow_resources(resources_handle)?;
     let frame = borrow_frame(frame_handle)?;
-    let centers = pod::decode_i16_pairs(payload).map_err(abi_error)?;
     let tile = unwrapped_tile_id(tile_id)?;
     let program = with_render_handles(|tables| {
         tables
@@ -686,9 +685,19 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
         if already {
             return Ok(());
         }
+        let (chunks, rem) = payload.as_chunks::<4>();
+        if !rem.is_empty() {
+            return Err(Error::invalid_argument("invalid ground_heights centers payload stride"));
+        }
         let tile_ground = ground.tile(tile);
-        let sampled: Vec<f32> =
-            centers.iter().map(|&[x, y]| tile_ground.height(Vec2::new(f32::from(x), f32::from(y)))).collect();
+        let sampled: Vec<f32> = chunks
+            .iter()
+            .map(|c| {
+                let x = i16::from_le_bytes([c[0], c[1]]);
+                let y = i16::from_le_bytes([c[2], c[3]]);
+                tile_ground.height(Vec2::new(f32::from(x), f32::from(y)))
+            })
+            .collect();
         let vb = {
             let heights = tables
                 .ground_heights
@@ -718,60 +727,43 @@ pub(crate) fn ground_heights_apply(handle: u64, req: &[u8], payload: &[u8]) -> R
 
 pub(crate) fn draws_push(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
-    let DrawsPushReq { target_handle, mesh_handle, tile, options, block_lengths } =
-        decode_wire(req).map_err(abi_error)?;
-    let draw = to_draw_options(options);
-
-    let mut slices: Vec<&[u8]> = Vec::with_capacity(block_lengths.len());
-    let mut offset = 0usize;
-    for len in block_lengths {
-        let end = offset
-            .checked_add(len as usize)
-            .ok_or_else(|| Error::invalid_argument("draws_push block_lengths overflow"))?;
-        if end > payload.len() {
-            return Err(Error::invalid_argument("draws_push block_lengths exceed payload size"));
-        }
-        slices.push(&payload[offset..end]);
-        offset = end;
-    }
-    if offset != payload.len() {
-        return Err(Error::invalid_argument("draws_push payload size does not match sum of block_lengths"));
-    }
-
-    let target = match target_handle {
-        Some(th) => Some(
-            with_render_handles(|tables| tables.targets.get(&th).cloned())
-                .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {th}")))?,
-        ),
-        None => None,
-    };
-
-    with_render_handles(|tables| -> Result<(), Error> {
-        let mesh = tables
-            .meshes
-            .get(&mesh_handle)
-            .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
-        let group = match target.as_ref() {
-            Some(t) => draws.target(t),
-            None => draws.main(),
+    decode_draws_push_borrowed(req, payload, |target_handle, mesh_handle, tile, options, slices| {
+        let draw = to_draw_options(options);
+        let target = match target_handle {
+            Some(th) => Some(
+                with_render_handles(|tables| tables.targets.get(&th).cloned())
+                    .ok_or_else(|| Error::invalid_argument(format!("unknown target handle {th}")))?,
+            ),
+            None => None,
         };
-        if let Some(tile_at) = tile {
-            let tile_id = overscaled_tile_id(tile_at.tile_id)?;
-            let ubo = projection_ubo_from_wire(tile_at.projection);
-            group.push_at_raw(mesh, tile_id, &ubo, draw, &slices)?;
-        } else {
-            group.push_raw(mesh, draw, &slices)?;
-        }
-        Ok(())
-    })?;
+        with_render_handles(|tables| -> Result<(), Error> {
+            let mesh = tables
+                .meshes
+                .get(&mesh_handle)
+                .ok_or_else(|| Error::invalid_argument(format!("unknown mesh handle {mesh_handle}")))?;
+            let group = match target.as_ref() {
+                Some(t) => draws.target(t),
+                None => draws.main(),
+            };
+            if let Some(tile_at) = tile {
+                let tile_id = overscaled_tile_id(tile_at.tile_id)?;
+                let ubo = projection_ubo_from_wire(tile_at.projection);
+                group.push_at_raw(mesh, tile_id, &ubo, draw, slices)?;
+            } else {
+                group.push_raw(mesh, draw, slices)?;
+            }
+            Ok(())
+        })
+    })
+    .map_err(abi_error)??;
     Ok(HostReply::empty())
 }
 
 pub(crate) fn draws_set_block(handle: u64, req: &[u8], payload: &[u8]) -> Result<HostReply, Error> {
     let draws = borrow_draws(handle)?;
-    let DrawsSetBlockReq { target_handle, program_handle, buffer_name } = decode_wire(req).map_err(abi_error)?;
+    let (target_handle, program_handle, buffer_name) = decode_draws_set_block_req_borrowed(req).map_err(abi_error)?;
     let program = resolve_program(program_handle)?;
-    let block = resolve_uniform_block(program, &buffer_name)?;
+    let block = resolve_uniform_block(program, buffer_name)?;
     let target = match target_handle {
         Some(th) => Some(
             with_render_handles(|tables| tables.targets.get(&th).cloned())

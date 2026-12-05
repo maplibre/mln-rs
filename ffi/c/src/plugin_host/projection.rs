@@ -12,7 +12,7 @@ use mln_style::expression::functions::RegisterError;
 
 use crate::error::Error;
 use crate::plugin_host::{
-    GuestTarget, HostReply, abi_error, next_handle, parse_registration_target, with_registration,
+    GuestTarget, HostReply, ScratchBuf, abi_error, next_handle, parse_registration_target, with_registration,
 };
 use crate::process_exit;
 
@@ -31,21 +31,38 @@ impl CrsConverter for PluginProjectionConverter {
             out[..len].fill(CrsPoint::INVALID);
             return;
         }
-        let pairs: Vec<[f64; 2]> = coords[..len].iter().map(|c| [c.latitude, c.longitude]).collect();
-        let payload = pod::encode_f64_pairs(&pairs);
-        let Ok(reply) = self.target.invoke(GuestOp::ProjectionForward, self.registration_id, &[], &payload) else {
+        let mut payload = ScratchBuf::take();
+        let buf = payload.vec_mut();
+        buf.reserve(len * 16);
+        for c in &coords[..len] {
+            buf.extend_from_slice(&c.latitude.to_le_bytes());
+            buf.extend_from_slice(&c.longitude.to_le_bytes());
+        }
+        let outcome = self.target.invoke_with(
+            GuestOp::ProjectionForward,
+            self.registration_id,
+            &[],
+            &payload,
+            |_, reply_payload| {
+                let (chunks, rem) = reply_payload.as_chunks::<16>();
+                if !rem.is_empty() {
+                    return Err(Error::invalid_argument("invalid projection forward payload stride"));
+                }
+                for (i, dst) in out[..len].iter_mut().enumerate() {
+                    *dst = match chunks.get(i) {
+                        Some(c) => {
+                            let x = f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                            let y = f64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
+                            CrsPoint::new(x, y)
+                        }
+                        None => CrsPoint::INVALID,
+                    };
+                }
+                Ok(())
+            },
+        );
+        if outcome.is_err() {
             out[..len].fill(CrsPoint::INVALID);
-            return;
-        };
-        let Ok(decoded) = pod::decode_f64_pairs(&reply.payload) else {
-            out[..len].fill(CrsPoint::INVALID);
-            return;
-        };
-        for (i, dst) in out[..len].iter_mut().enumerate() {
-            *dst = match decoded.get(i) {
-                Some(&[x, y]) => CrsPoint::new(x, y),
-                None => CrsPoint::INVALID,
-            };
         }
     }
 
@@ -58,21 +75,38 @@ impl CrsConverter for PluginProjectionConverter {
             out[..len].fill(CrsLatLng::INVALID);
             return;
         }
-        let pairs: Vec<[f64; 2]> = points[..len].iter().map(|p| [p.x, p.y]).collect();
-        let payload = pod::encode_f64_pairs(&pairs);
-        let Ok(reply) = self.target.invoke(GuestOp::ProjectionInverse, self.registration_id, &[], &payload) else {
+        let mut payload = ScratchBuf::take();
+        let buf = payload.vec_mut();
+        buf.reserve(len * 16);
+        for p in &points[..len] {
+            buf.extend_from_slice(&p.x.to_le_bytes());
+            buf.extend_from_slice(&p.y.to_le_bytes());
+        }
+        let outcome = self.target.invoke_with(
+            GuestOp::ProjectionInverse,
+            self.registration_id,
+            &[],
+            &payload,
+            |_, reply_payload| {
+                let (chunks, rem) = reply_payload.as_chunks::<16>();
+                if !rem.is_empty() {
+                    return Err(Error::invalid_argument("invalid projection inverse payload stride"));
+                }
+                for (i, dst) in out[..len].iter_mut().enumerate() {
+                    *dst = match chunks.get(i) {
+                        Some(c) => {
+                            let lat = f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+                            let lng = f64::from_le_bytes([c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]]);
+                            CrsLatLng::new(lat, lng)
+                        }
+                        None => CrsLatLng::INVALID,
+                    };
+                }
+                Ok(())
+            },
+        );
+        if outcome.is_err() {
             out[..len].fill(CrsLatLng::INVALID);
-            return;
-        };
-        let Ok(decoded) = pod::decode_f64_pairs(&reply.payload) else {
-            out[..len].fill(CrsLatLng::INVALID);
-            return;
-        };
-        for (i, dst) in out[..len].iter_mut().enumerate() {
-            *dst = match decoded.get(i) {
-                Some(&[lat, lng]) => CrsLatLng::new(lat, lng),
-                None => CrsLatLng::INVALID,
-            };
         }
     }
 }

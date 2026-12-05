@@ -7,7 +7,7 @@ use mln_plugin::{
     CanonicalTileId, Error, ExprArg, ExprCamera, ExprEvalCx, ExprValue, ExpressionPlugin, LatLng, Result,
 };
 use mln_plugin_abi::json::{ExprFunctionDescJson, ExprOverloadDescJson};
-use mln_plugin_abi::wire::{ExprEvalReply, ExprEvalReq, WireExprArg, WireExprValue};
+use mln_plugin_abi::wire::{ExprEvalReply, WireExprArgRef, WireExprValue, decode_expr_eval_req_borrowed};
 use mln_plugin_abi::{GuestOp, HostOp};
 
 use crate::convert::{
@@ -17,6 +17,18 @@ use crate::transport::{GuestRegistration, GuestReply, HostClient};
 
 struct ExprReg<P: ExpressionPlugin> {
     plugin: P,
+}
+
+fn wire_arg_ref_to_sdk(arg: WireExprArgRef<'_>) -> ExprArg<'_> {
+    match arg {
+        WireExprArgRef::Null => ExprArg::Null,
+        WireExprArgRef::Bool(b) => ExprArg::Bool(b),
+        WireExprArgRef::Number(n) => ExprArg::Number(n),
+        WireExprArgRef::String(s) => ExprArg::String(s),
+        WireExprArgRef::Color(c) => ExprArg::Color(color_from_wire(c)),
+        WireExprArgRef::ArrayJson(s) => ExprArg::ArrayJson(s),
+        WireExprArgRef::ObjectJson(s) => ExprArg::ObjectJson(s),
+    }
 }
 
 impl<P: ExpressionPlugin> GuestRegistration for ExprReg<P> {
@@ -31,51 +43,51 @@ impl<P: ExpressionPlugin> GuestRegistration for ExprReg<P> {
         if op != GuestOp::ExprEval {
             return Err(Error::unsupported("unsupported guest opcode for ExpressionPlugin"));
         }
-        let req: ExprEvalReq = mln_plugin_abi::decode_wire(request).map_err(abi_err)?;
-        let args: Vec<ExprArg<'_>> = req
-            .args
-            .iter()
-            .map(|arg| match arg {
-                WireExprArg::Null => ExprArg::Null,
-                WireExprArg::Bool(b) => ExprArg::Bool(*b),
-                WireExprArg::Number(n) => ExprArg::Number(*n),
-                WireExprArg::String(s) => ExprArg::String(s.as_str()),
-                WireExprArg::Color(c) => ExprArg::Color(color_from_wire(*c)),
-                WireExprArg::ArrayJson(s) => ExprArg::ArrayJson(s.as_str()),
-                WireExprArg::ObjectJson(s) => ExprArg::ObjectJson(s.as_str()),
-            })
-            .collect();
-        let camera = req.camera.map(|c| ExprCamera {
-            zoom: c.zoom,
-            bearing: c.bearing,
-            pitch: c.pitch,
-            roll: c.roll,
-            field_of_view: c.field_of_view,
-            center: LatLng::new(c.center.latitude, c.center.longitude),
-            center_altitude: c.center_altitude,
-            viewport_width: c.viewport_width,
-            viewport_height: c.viewport_height,
-            meters_per_pixel: c.meters_per_pixel,
-            is_globe: c.is_globe,
-        });
-        let tile = req.tile.map(|t| CanonicalTileId::new(t.z, t.x, t.y));
-        let cx = ExprEvalCx { camera: camera.as_ref(), tile };
+        decode_expr_eval_req_borrowed(request, |meta, wire_args| {
+            const STACK_ARGS: usize = 8;
+            let camera = meta.camera.map(|c| ExprCamera {
+                zoom: c.zoom,
+                bearing: c.bearing,
+                pitch: c.pitch,
+                roll: c.roll,
+                field_of_view: c.field_of_view,
+                center: LatLng::new(c.center.latitude, c.center.longitude),
+                center_altitude: c.center_altitude,
+                viewport_width: c.viewport_width,
+                viewport_height: c.viewport_height,
+                meters_per_pixel: c.meters_per_pixel,
+                is_globe: c.is_globe,
+            });
+            let tile = meta.tile.map(|t| CanonicalTileId::new(t.z, t.x, t.y));
+            let cx = ExprEvalCx { camera: camera.as_ref(), tile };
 
-        let outcome = catch_unwind(AssertUnwindSafe(|| self.plugin.evaluate(req.overload_index as usize, &args, &cx)));
-        let reply = match outcome {
-            Ok(Ok(val)) => ExprEvalReply::Ok(match val {
-                ExprValue::Null => WireExprValue::Null,
-                ExprValue::Bool(b) => WireExprValue::Bool(b),
-                ExprValue::Number(n) => WireExprValue::Number(n),
-                ExprValue::String(s) => WireExprValue::String(s),
-                ExprValue::Color(c) => WireExprValue::Color(color_to_wire(c)),
-                ExprValue::Json(j) => WireExprValue::Json(j),
-            }),
-            Ok(Err(msg)) => ExprEvalReply::Err(msg),
-            Err(_) => ExprEvalReply::Err("expression plugin panicked".to_owned()),
-        };
-        let bytes = mln_plugin_abi::encode_wire(&reply).map_err(abi_err)?;
-        Ok(GuestReply::reply(bytes))
+            let outcome = if wire_args.len() <= STACK_ARGS {
+                let mut stack_args = [ExprArg::Null; STACK_ARGS];
+                for (dst, &src) in stack_args.iter_mut().zip(wire_args.iter()) {
+                    *dst = wire_arg_ref_to_sdk(src);
+                }
+                let slice = &stack_args[..wire_args.len()];
+                catch_unwind(AssertUnwindSafe(|| self.plugin.evaluate(meta.overload_index as usize, slice, &cx)))
+            } else {
+                let args: Vec<ExprArg<'_>> = wire_args.iter().copied().map(wire_arg_ref_to_sdk).collect();
+                catch_unwind(AssertUnwindSafe(|| self.plugin.evaluate(meta.overload_index as usize, &args, &cx)))
+            };
+
+            let reply = match outcome {
+                Ok(Ok(val)) => ExprEvalReply::Ok(match val {
+                    ExprValue::Null => WireExprValue::Null,
+                    ExprValue::Bool(b) => WireExprValue::Bool(b),
+                    ExprValue::Number(n) => WireExprValue::Number(n),
+                    ExprValue::String(s) => WireExprValue::String(s),
+                    ExprValue::Color(c) => WireExprValue::Color(color_to_wire(c)),
+                    ExprValue::Json(j) => WireExprValue::Json(j),
+                }),
+                Ok(Err(msg)) => ExprEvalReply::Err(msg),
+                Err(_) => ExprEvalReply::Err("expression plugin panicked".to_owned()),
+            };
+            GuestReply::wire(&reply)
+        })
+        .map_err(abi_err)?
     }
 }
 

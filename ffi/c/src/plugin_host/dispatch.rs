@@ -18,7 +18,7 @@ pub(crate) fn handle_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[
         HostOp::RegisterProjection => projection::register_projection(req, payload),
         HostOp::RegisterMember => extension::register_member(req, payload),
         HostOp::RegisterRouter => extension::register_router(req, payload),
-        HostOp::ClockNowNs => Ok(HostReply::reply(pod::encode_i64(mln_style::time::clock_now_ns()).to_vec())),
+        HostOp::ClockNowNs => Ok(HostReply::inline(&pod::encode_i64(mln_style::time::clock_now_ns()))),
 
         // 0x0100: Shader programs & ground-height caches
         HostOp::ProgramCreate => program::create_program(req),

@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use mln_plugin_abi::json::{ExprCapabilityJson, ExprFunctionDescJson, ExprParamsJson, ExprTypeJson};
 use mln_plugin_abi::wire::{
-    ExprEvalReply, ExprEvalReq, WireCanonicalTileId, WireExprArg, WireExprCamera, WireExprValue, WireLatLng,
+    ExprEvalReply, WireCanonicalTileId, WireExprArgRef, WireExprCamera, WireExprValue, WireLatLng,
+    encode_expr_eval_req_into,
 };
-use mln_plugin_abi::{GuestOp, decode_json, decode_wire, encode_wire, pod};
+use mln_plugin_abi::{GuestOp, decode_json, decode_wire, pod};
 use mln_style::color::Color;
 use mln_style::error::ErrorKind;
 use mln_style::expression::functions::{DynamicEvaluator, DynamicOverload, Params, RegisterError};
@@ -17,7 +18,8 @@ use mln_style::expression::{
 
 use crate::error::Error;
 use crate::plugin_host::{
-    GuestTarget, HostReply, abi_error, from_color, next_handle, parse_registration_target, with_registration,
+    GuestTarget, HostReply, ScratchBuf, abi_error, from_color, next_handle, parse_registration_target,
+    with_registration,
 };
 use crate::process_exit;
 
@@ -92,38 +94,53 @@ fn serialize_arg_json(val: &Value) -> String {
     serde_json::to_string(&mln_style::conversion::value_to_json(&value::to_feature_value(val))).unwrap_or_default()
 }
 
-fn value_to_wire_arg(val: Value) -> WireExprArg {
+fn write_value_as_wire_arg(val: &Value, w: &mut mln_wire::Writer<'_>) {
     match val {
-        Value::Null | Value::Collator(_) => WireExprArg::Null,
-        Value::Bool(b) => WireExprArg::Bool(b),
-        Value::Number(n) => WireExprArg::Number(n),
-        Value::String(s) => WireExprArg::String(s),
-        Value::Color(c) => WireExprArg::Color(from_color(c)),
+        Value::Null | Value::Collator(_) => WireExprArgRef::Null.write(w),
+        Value::Bool(b) => WireExprArgRef::Bool(*b).write(w),
+        Value::Number(n) => WireExprArgRef::Number(*n).write(w),
+        Value::String(s) => WireExprArgRef::String(s.as_str()).write(w),
+        Value::Color(c) => WireExprArgRef::Color(from_color(*c)).write(w),
         Value::Array(_) | Value::NumberArray(_) | Value::ColorArray(_) => {
-            WireExprArg::ArrayJson(serialize_arg_json(&val))
+            let json = serialize_arg_json(val);
+            WireExprArgRef::ArrayJson(json.as_str()).write(w);
         }
-        Value::Object(_) => WireExprArg::ObjectJson(serialize_arg_json(&val)),
+        Value::Object(_) => {
+            let json = serialize_arg_json(val);
+            WireExprArgRef::ObjectJson(json.as_str()).write(w);
+        }
         other => {
-            let json = serialize_arg_json(&other);
+            let json = serialize_arg_json(other);
             if json.starts_with('[') {
-                WireExprArg::ArrayJson(json)
+                WireExprArgRef::ArrayJson(json.as_str()).write(w);
             } else if json.starts_with('{') {
-                WireExprArg::ObjectJson(json)
+                WireExprArgRef::ObjectJson(json.as_str()).write(w);
             } else {
-                WireExprArg::Null
+                WireExprArgRef::Null.write(w);
             }
         }
     }
 }
 
-fn eval_arg(expr: &Expr, cx: &EvaluationContext<'_>) -> Result<WireExprArg, EvaluationError> {
+fn eval_and_write_arg(
+    expr: &Expr,
+    cx: &EvaluationContext<'_>,
+    w: &mut mln_wire::Writer<'_>,
+) -> Result<(), EvaluationError> {
     match expr.ty() {
-        Type::Number => Ok(WireExprArg::Number(expr.eval_num(cx)?)),
-        Type::Boolean => Ok(WireExprArg::Bool(expr.eval_bool(cx)?)),
-        Type::String => Ok(WireExprArg::String(expr.eval_str(cx)?.into_owned())),
-        Type::Color => Ok(WireExprArg::Color(from_color(expr.eval_color(cx)?))),
-        _ => Ok(value_to_wire_arg(expr.evaluate(cx)?)),
+        Type::Number => WireExprArgRef::Number(expr.eval_num(cx)?).write(w),
+        Type::Boolean => WireExprArgRef::Bool(expr.eval_bool(cx)?).write(w),
+        Type::String => {
+            let s = expr.eval_str(cx)?;
+            WireExprArgRef::String(s.as_ref()).write(w);
+        }
+        Type::Color => WireExprArgRef::Color(from_color(expr.eval_color(cx)?)).write(w),
+        _ => {
+            let val = expr.evaluate(cx)?;
+            write_value_as_wire_arg(&val, w);
+        }
     }
+    Ok(())
 }
 
 fn from_camera(camera: CameraContext) -> WireExprCamera {
@@ -208,10 +225,6 @@ impl DynamicEvaluator for PluginEvaluator {
         if process_exit::exiting() {
             return Err(EvaluationError::new("process is exiting"));
         }
-        let mut wire_args = Vec::with_capacity(args.len());
-        for expr in args {
-            wire_args.push(eval_arg(expr, cx)?);
-        }
         let camera = self.dependencies.intersects(Dependency::CAMERA).then_some(cx.camera).flatten().map(from_camera);
         let tile = self
             .dependencies
@@ -219,37 +232,55 @@ impl DynamicEvaluator for PluginEvaluator {
             .then_some(cx.canonical)
             .flatten()
             .map(|id| WireCanonicalTileId { z: u32::from(id.z), x: id.x, y: id.y });
-        let req = ExprEvalReq { overload_index: self.overload_index, args: wire_args, camera, tile };
-        let req_bytes = encode_wire(&req).map_err(|err| EvaluationError::new(err.to_string()))?;
-        let guest_reply = self
-            .target
-            .invoke(GuestOp::ExprEval, self.registration_id, &req_bytes, &[])
-            .map_err(|err| EvaluationError::new(err.message().to_owned()))?;
-        if guest_reply.reply.is_empty() {
-            return Ok(Value::Null);
-        }
-        let decoded: ExprEvalReply =
-            decode_wire(&guest_reply.reply).map_err(|err| EvaluationError::new(err.to_string()))?;
-        match decoded {
-            ExprEvalReply::Err(message) => Err(EvaluationError::new(message)),
-            ExprEvalReply::Ok(val) => match val {
-                WireExprValue::Null => Ok(Value::Null),
-                WireExprValue::Bool(b) => Ok(Value::Bool(b)),
-                WireExprValue::Number(n) => Ok(Value::Number(n)),
-                WireExprValue::String(s) => Ok(Value::String(s)),
-                WireExprValue::Color(c) => {
-                    if !c.r.is_finite() || !c.g.is_finite() || !c.b.is_finite() || !c.a.is_finite() {
-                        return Err(EvaluationError::new("color components must be finite"));
-                    }
-                    Ok(Value::Color(Color::rgba(c.r, c.g, c.b, c.a.clamp(0.0, 1.0))))
+        let mut req_buf = ScratchBuf::take();
+        encode_expr_eval_req_into(
+            req_buf.vec_mut(),
+            self.overload_index,
+            args.len(),
+            |w| {
+                for expr in args {
+                    eval_and_write_arg(expr, cx, w)?;
                 }
-                WireExprValue::Json(text) => {
-                    let parsed: serde_json::Value = serde_json::from_str(&text)
-                        .map_err(|err| EvaluationError::new(format!("invalid JSON expression result: {err}")))?;
-                    json_to_value_for_type(&parsed, &self.result_type)
-                }
+                Ok(())
             },
-        }
+            camera,
+            tile,
+        )
+        .map_err(|err| EvaluationError::new(err.to_string()))??;
+        let eval_outcome: EvaluationResult = self
+            .target
+            .invoke_with(GuestOp::ExprEval, self.registration_id, &req_buf, &[], |reply, _| {
+                if reply.is_empty() {
+                    return Ok(Ok(Value::Null));
+                }
+                let decoded: ExprEvalReply = match decode_wire(reply) {
+                    Ok(v) => v,
+                    Err(err) => return Ok(Err(EvaluationError::new(err.to_string()))),
+                };
+                let outcome = match decoded {
+                    ExprEvalReply::Err(message) => Err(EvaluationError::new(message)),
+                    ExprEvalReply::Ok(val) => match val {
+                        WireExprValue::Null => Ok(Value::Null),
+                        WireExprValue::Bool(b) => Ok(Value::Bool(b)),
+                        WireExprValue::Number(n) => Ok(Value::Number(n)),
+                        WireExprValue::String(s) => Ok(Value::String(s)),
+                        WireExprValue::Color(c) => {
+                            if !c.r.is_finite() || !c.g.is_finite() || !c.b.is_finite() || !c.a.is_finite() {
+                                Err(EvaluationError::new("color components must be finite"))
+                            } else {
+                                Ok(Value::Color(Color::rgba(c.r, c.g, c.b, c.a.clamp(0.0, 1.0))))
+                            }
+                        }
+                        WireExprValue::Json(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                            Ok(parsed) => json_to_value_for_type(&parsed, &self.result_type),
+                            Err(err) => Err(EvaluationError::new(format!("invalid JSON expression result: {err}"))),
+                        },
+                    },
+                };
+                Ok(outcome)
+            })
+            .map_err(|err| EvaluationError::new(err.message().to_owned()))?;
+        eval_outcome
     }
 }
 

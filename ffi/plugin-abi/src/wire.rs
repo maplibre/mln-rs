@@ -1079,3 +1079,336 @@ pub enum ExprEvalReply {
     Ok(WireExprValue),
     Err(String),
 }
+
+// ---------------------------------------------------------------------------
+// Zero-allocation borrowed wire codecs for hot-path messages
+//
+// Each encoder/decoder below uses the exact same `mln_wire` byte layout as the
+// owned struct above, allowing callers to reuse scratch buffers and borrow
+// strings directly from the request slice.
+// ---------------------------------------------------------------------------
+
+/// Borrowed view of [`WireExprArg`] with identical `mln_wire` encoding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WireExprArgRef<'a> {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(&'a str),
+    Color(WireColor),
+    ArrayJson(&'a str),
+    ObjectJson(&'a str),
+}
+
+impl<'a> WireExprArgRef<'a> {
+    /// Writes this argument in the exact wire format of [`WireExprArg`].
+    pub fn write(&self, w: &mut mln_wire::Writer<'_>) {
+        match *self {
+            Self::Null => mln_wire::write_tag(w, 0),
+            Self::Bool(b) => {
+                mln_wire::write_tag(w, 1);
+                b.write(w);
+            }
+            Self::Number(n) => {
+                mln_wire::write_tag(w, 2);
+                n.write(w);
+            }
+            Self::String(s) => {
+                mln_wire::write_tag(w, 3);
+                mln_wire::write_str(w, s);
+            }
+            Self::Color(c) => {
+                mln_wire::write_tag(w, 4);
+                c.write(w);
+            }
+            Self::ArrayJson(s) => {
+                mln_wire::write_tag(w, 5);
+                mln_wire::write_str(w, s);
+            }
+            Self::ObjectJson(s) => {
+                mln_wire::write_tag(w, 6);
+                mln_wire::write_str(w, s);
+            }
+        }
+    }
+
+    /// Reads an argument borrowing strings directly from `r`.
+    pub fn read(r: &mut mln_wire::Reader<'a>) -> Option<Self> {
+        match r.tag()? {
+            0 => Some(Self::Null),
+            1 => Some(Self::Bool(bool::read(r)?)),
+            2 => Some(Self::Number(f64::read(r)?)),
+            3 => Some(Self::String(mln_wire::read_str(r)?)),
+            4 => Some(Self::Color(WireColor::read(r)?)),
+            5 => Some(Self::ArrayJson(mln_wire::read_str(r)?)),
+            6 => Some(Self::ObjectJson(mln_wire::read_str(r)?)),
+            _ => r.fail_tag(),
+        }
+    }
+}
+
+/// Decoded header of [`ExprEvalReq`] with arguments delivered to a callback.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExprEvalMeta {
+    pub overload_index: u32,
+    pub camera: Option<WireExprCamera>,
+    pub tile: Option<WireCanonicalTileId>,
+}
+
+/// Encodes [`ExprEvalReq`] into `out` by streaming arguments from `write_args`
+/// without allocating intermediate `Vec<WireExprArg>` or `String` values.
+pub fn encode_expr_eval_req_into<E>(
+    out: &mut Vec<u8>,
+    overload_index: u32,
+    arg_count: usize,
+    write_args: impl FnOnce(&mut mln_wire::Writer<'_>) -> Result<(), E>,
+    camera: Option<WireExprCamera>,
+    tile: Option<WireCanonicalTileId>,
+) -> Result<Result<(), E>, crate::AbiError> {
+    out.clear();
+    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    overload_index.write(&mut writer);
+    mln_wire::write_varint(&mut writer, arg_count as u64);
+    if let Err(err) = write_args(&mut writer) {
+        if let Ok(bytes) = writer.finish() {
+            *out = bytes;
+        }
+        return Ok(Err(err));
+    }
+    camera.write(&mut writer);
+    tile.write(&mut writer);
+    match writer.finish() {
+        Ok(bytes) => {
+            *out = bytes;
+            Ok(Ok(()))
+        }
+        Err(err) => Err(crate::AbiError::WireEncode(err)),
+    }
+}
+
+/// Decodes [`ExprEvalReq`] borrowing string arguments directly from `bytes`.
+///
+/// Up to 8 arguments are stored on the stack; calls with more than 8 arguments
+/// fall back to a heap `Vec`.
+pub fn decode_expr_eval_req_borrowed<'a, R>(
+    bytes: &'a [u8],
+    f: impl FnOnce(ExprEvalMeta, &[WireExprArgRef<'a>]) -> R,
+) -> Result<R, crate::AbiError> {
+    const STACK_ARGS: usize = 8;
+    let mut r = mln_wire::Reader::new(bytes);
+    let Some(overload_index) = u32::read(&mut r) else {
+        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+    };
+    let Some(arg_len) = r.length() else {
+        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+    };
+    if arg_len <= STACK_ARGS {
+        let mut stack_args = [WireExprArgRef::Null; STACK_ARGS];
+        for slot in &mut stack_args[..arg_len] {
+            let Some(arg) = WireExprArgRef::read(&mut r) else {
+                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+            };
+            *slot = arg;
+        }
+        let Some(camera) = Option::<WireExprCamera>::read(&mut r) else {
+            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        };
+        let Some(tile) = Option::<WireCanonicalTileId>::read(&mut r) else {
+            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        };
+        if !r.rest().is_empty() {
+            return Err(crate::AbiError::WireDecode("bytes after the end"));
+        }
+        Ok(f(ExprEvalMeta { overload_index, camera, tile }, &stack_args[..arg_len]))
+    } else {
+        let mut heap_args = Vec::with_capacity(arg_len.min(r.rest().len()));
+        for _ in 0..arg_len {
+            let Some(arg) = WireExprArgRef::read(&mut r) else {
+                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+            };
+            heap_args.push(arg);
+        }
+        let Some(camera) = Option::<WireExprCamera>::read(&mut r) else {
+            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        };
+        let Some(tile) = Option::<WireCanonicalTileId>::read(&mut r) else {
+            return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+        };
+        if !r.rest().is_empty() {
+            return Err(crate::AbiError::WireDecode("bytes after the end"));
+        }
+        Ok(f(ExprEvalMeta { overload_index, camera, tile }, &heap_args))
+    }
+}
+
+/// Encodes [`BinderInterpReq`] into `out` without cloning `layer_id`.
+pub fn encode_binder_interp_req_into(
+    out: &mut Vec<u8>,
+    layer_id: &str,
+    paint_slot: u32,
+    zoom: f32,
+) -> Result<(), crate::AbiError> {
+    out.clear();
+    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    mln_wire::write_str(&mut writer, layer_id);
+    paint_slot.write(&mut writer);
+    zoom.write(&mut writer);
+    match writer.finish() {
+        Ok(bytes) => {
+            *out = bytes;
+            Ok(())
+        }
+        Err(err) => Err(crate::AbiError::WireEncode(err)),
+    }
+}
+
+/// Decodes [`BinderInterpReq`] borrowing `layer_id` from `bytes`.
+pub fn decode_binder_interp_req_borrowed(bytes: &[u8]) -> Result<(&str, u32, f32), crate::AbiError> {
+    let mut r = mln_wire::Reader::new(bytes);
+    let result = (|| {
+        let layer_id = mln_wire::read_str(&mut r)?;
+        let paint_slot = u32::read(&mut r)?;
+        let zoom = f32::read(&mut r)?;
+        Some((layer_id, paint_slot, zoom))
+    })();
+    match result {
+        Some(_) if !r.rest().is_empty() => Err(crate::AbiError::WireDecode("bytes after the end")),
+        Some(v) => Ok(v),
+        None => Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error()))),
+    }
+}
+
+/// Encodes [`DrawsSetBlockReq`] into `out` without cloning `buffer_name`.
+pub fn encode_draws_set_block_req_into(
+    out: &mut Vec<u8>,
+    target_handle: Option<u64>,
+    program_handle: u64,
+    buffer_name: &str,
+) -> Result<(), crate::AbiError> {
+    out.clear();
+    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    target_handle.write(&mut writer);
+    program_handle.write(&mut writer);
+    mln_wire::write_str(&mut writer, buffer_name);
+    match writer.finish() {
+        Ok(bytes) => {
+            *out = bytes;
+            Ok(())
+        }
+        Err(err) => Err(crate::AbiError::WireEncode(err)),
+    }
+}
+
+/// Decodes [`DrawsSetBlockReq`] borrowing `buffer_name` from `bytes`.
+pub fn decode_draws_set_block_req_borrowed(bytes: &[u8]) -> Result<(Option<u64>, u64, &str), crate::AbiError> {
+    let mut r = mln_wire::Reader::new(bytes);
+    let result = (|| {
+        let target_handle = Option::<u64>::read(&mut r)?;
+        let program_handle = u64::read(&mut r)?;
+        let buffer_name = mln_wire::read_str(&mut r)?;
+        Some((target_handle, program_handle, buffer_name))
+    })();
+    match result {
+        Some(_) if !r.rest().is_empty() => Err(crate::AbiError::WireDecode("bytes after the end")),
+        Some(v) => Ok(v),
+        None => Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error()))),
+    }
+}
+
+/// Encodes [`DrawsPushReq`] into `out` without allocating `block_lengths: Vec<u32>`.
+pub fn encode_draws_push_req_into(
+    out: &mut Vec<u8>,
+    target_handle: Option<u64>,
+    mesh_handle: u64,
+    tile: Option<TileDrawAt>,
+    options: WireDrawOptions,
+    blocks: &[&[u8]],
+) -> Result<(), crate::AbiError> {
+    out.clear();
+    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    target_handle.write(&mut writer);
+    mesh_handle.write(&mut writer);
+    tile.write(&mut writer);
+    options.write(&mut writer);
+    mln_wire::write_varint(&mut writer, blocks.len() as u64);
+    for block in blocks {
+        let len = u32::try_from(block.len()).map_err(|_| crate::AbiError::InvalidValue("block exceeds u32::MAX"))?;
+        len.write(&mut writer);
+    }
+    match writer.finish() {
+        Ok(bytes) => {
+            *out = bytes;
+            Ok(())
+        }
+        Err(err) => Err(crate::AbiError::WireEncode(err)),
+    }
+}
+
+/// Decoded fields of [`DrawsPushReq`] with block slices carved directly out of
+/// `payload` without heap allocation for up to 8 uniform blocks.
+pub fn decode_draws_push_borrowed<'p, R>(
+    req: &[u8],
+    payload: &'p [u8],
+    f: impl FnOnce(Option<u64>, u64, Option<TileDrawAt>, WireDrawOptions, &[&'p [u8]]) -> R,
+) -> Result<R, crate::AbiError> {
+    const STACK_BLOCKS: usize = 8;
+    let mut r = mln_wire::Reader::new(req);
+    let header = (|| {
+        let target_handle = Option::<u64>::read(&mut r)?;
+        let mesh_handle = u64::read(&mut r)?;
+        let tile = Option::<TileDrawAt>::read(&mut r)?;
+        let options = WireDrawOptions::read(&mut r)?;
+        let block_count = r.length()?;
+        Some((target_handle, mesh_handle, tile, options, block_count))
+    })();
+    let Some((target_handle, mesh_handle, tile, options, block_count)) = header else {
+        return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+    };
+
+    let mut offset = 0usize;
+    if block_count <= STACK_BLOCKS {
+        let mut stack_slices: [&'p [u8]; STACK_BLOCKS] = [&[]; STACK_BLOCKS];
+        for slot in &mut stack_slices[..block_count] {
+            let Some(len) = u32::read(&mut r) else {
+                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+            };
+            let end = offset
+                .checked_add(len as usize)
+                .ok_or(crate::AbiError::InvalidValue("draws_push block_lengths overflow"))?;
+            if end > payload.len() {
+                return Err(crate::AbiError::InvalidValue("draws_push block_lengths exceed payload size"));
+            }
+            *slot = &payload[offset..end];
+            offset = end;
+        }
+        if !r.rest().is_empty() {
+            return Err(crate::AbiError::WireDecode("bytes after the end"));
+        }
+        if offset != payload.len() {
+            return Err(crate::AbiError::InvalidValue("draws_push payload size does not match sum of block_lengths"));
+        }
+        Ok(f(target_handle, mesh_handle, tile, options, &stack_slices[..block_count]))
+    } else {
+        let mut slices = Vec::with_capacity(block_count.min(r.rest().len()));
+        for _ in 0..block_count {
+            let Some(len) = u32::read(&mut r) else {
+                return Err(crate::AbiError::WireDecode(crate::wire_error_str(r.error())));
+            };
+            let end = offset
+                .checked_add(len as usize)
+                .ok_or(crate::AbiError::InvalidValue("draws_push block_lengths overflow"))?;
+            if end > payload.len() {
+                return Err(crate::AbiError::InvalidValue("draws_push block_lengths exceed payload size"));
+            }
+            slices.push(&payload[offset..end]);
+            offset = end;
+        }
+        if !r.rest().is_empty() {
+            return Err(crate::AbiError::WireDecode("bytes after the end"));
+        }
+        if offset != payload.len() {
+            return Err(crate::AbiError::InvalidValue("draws_push payload size does not match sum of block_lengths"));
+        }
+        Ok(f(target_handle, mesh_handle, tile, options, &slices))
+    }
+}

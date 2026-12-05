@@ -26,15 +26,15 @@ use mln_engine::tile_store::TileLodMode;
 use mln_engine::tile_store::tile_cover::{TileCoverParameters, tile_cover};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_plugin_abi::wire::{
-    AddVerticesReq, BinderInterpReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, DecodedImageMeta,
-    EvaluatedPaintQuery, EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req, LayoutValueKind, LoadedResourceMeta,
-    NameReq, PrepareCxInfoReply, ProjectTilePointReq, PropertyValueReply, RasterTileMeta, StringReply, StyleImageReq,
+    AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, DecodedImageMeta, EvaluatedPaintQuery,
+    EvaluatedPaintReq, FrameMetaReply, GroundHeightF32Req, LayoutValueKind, LoadedResourceMeta, NameReq,
+    PrepareCxInfoReply, ProjectTilePointReq, PropertyValueReply, RasterTileMeta, StringReply, StyleImageReq,
     TextureInfoReply, TileBuildCxInfoReply, TileBuildEvalLayoutReq, TileBuildResourceReq, TileGeometryInfoReply,
     TileInfoReply, TilePaintAttributesReq, TilePointF64Req, TileProjectionReq, TileUnitTranslationReq, U32Reply,
     U32Req, UpdateCxInfoReply, VertexStreamInfo, WireCollisionItem, WireCollisionShape, WireCollisionShapeKind,
     WireDrawRange, WireFeatureId, WireFeatureType, WireFrameInfo, WireImageAlpha, WireLatLng, WireLightAnchor,
     WireLightInfo, WireLoadedFeatureInfo, WirePlacementItemState, WireProjectedPoint, WireProjectionUbo,
-    WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo,
+    WireStyleImageInfo, WireTileId, WireVec2, WireViewInfo, decode_binder_interp_req_borrowed,
 };
 use mln_plugin_abi::{decode_wire, pod};
 use mln_style::PropertyEvaluationParameters;
@@ -57,9 +57,9 @@ use crate::error::Error;
 use crate::plugin_host::layer::PluginTileState;
 use crate::plugin_host::resources::{HostResources, from_channel_type};
 use crate::plugin_host::{
-    BorrowedEntry, GLOBAL_HANDLES, HostReply, abi_error, from_color, from_map_mode, from_overscaled_tile_id,
-    instant_to_ns, lookup_borrowed, next_handle, overscaled_tile_id, push_borrowed, render_pass_to_flags, to_color,
-    to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
+    BorrowedEntry, GLOBAL_HANDLES, HostReply, ScratchBuf, abi_error, from_color, from_map_mode,
+    from_overscaled_tile_id, instant_to_ns, lookup_borrowed, next_handle, overscaled_tile_id, push_borrowed,
+    render_pass_to_flags, to_color, to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
 };
 
 // ---------------------------------------------------------------------------
@@ -158,7 +158,6 @@ struct LoadedFeature<'a> {
     feature_index: usize,
     feature: mln_engine::tile::Feature<'a>,
     geometry: GeometryCollection,
-    rings: Vec<Vec<[i16; 2]>>,
 }
 
 fn wire_feature_id(id: Identifier) -> Option<WireFeatureId> {
@@ -850,10 +849,10 @@ pub(crate) fn tile_geometry_info(handle: u64) -> Result<HostReply, Error> {
 
 pub(crate) fn tile_geometry_binder_interpolation_factor(handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let bucket = borrow_bucket(handle)?;
-    let BinderInterpReq { layer_id, paint_slot, zoom } = decode_wire(req).map_err(abi_error)?;
+    let (layer_id, paint_slot, zoom) = decode_binder_interp_req_borrowed(req).map_err(abi_error)?;
     let factor = u16::try_from(paint_slot)
         .ok()
-        .and_then(|slot| bucket.binders.get(&layer_id).map(|b| b.interpolation_factor(slot, zoom)))
+        .and_then(|slot| bucket.binders.get(layer_id).map(|b| b.interpolation_factor(slot, zoom)))
         .unwrap_or(0.0);
     HostReply::wire(&factor)
 }
@@ -1276,10 +1275,9 @@ pub(crate) fn tile_build_cx_load_feature(handle: u64, req: &[u8]) -> Result<Host
         .geometry()
         .map_err(|e| Error::failed(format!("failed to decode feature {feature_index} geometry: {e}")))?
         .into_owned();
-    let rings: Vec<Vec<[i16; 2]>> = geometry.iter().map(|ring| ring.iter().map(|p| [p.x, p.y]).collect()).collect();
-    let ring_count = rings.len() as u32;
+    let ring_count = geometry.len() as u32;
     // SAFETY: `build_tile_geometry` is synchronous on one tile worker thread.
-    unsafe { *cx.current.get() = Some(LoadedFeature { feature_index, feature, geometry, rings }) };
+    unsafe { *cx.current.get() = Some(LoadedFeature { feature_index, feature, geometry }) };
     HostReply::wire(&WireLoadedFeatureInfo { feature_index: feature_index as u32, feature_type, ring_count, id })
 }
 
@@ -1290,10 +1288,17 @@ pub(crate) fn tile_build_cx_feature_ring(handle: u64, req: &[u8]) -> Result<Host
     let loaded = unsafe { &*cx.current.get() }
         .as_ref()
         .ok_or_else(|| Error::invalid_state("no feature loaded; call TileBuildCxLoadFeature first"))?;
-    let Some(ring) = loaded.rings.get(ring_index as usize) else {
+    let Some(ring) = loaded.geometry.get(ring_index as usize) else {
         return HostReply::wire(&BoolReply { value: false });
     };
-    HostReply::wire_with_payload(&BoolReply { value: true }, pod::encode_i16_pairs(ring))
+    let mut payload = ScratchBuf::take();
+    let buf = payload.vec_mut();
+    buf.reserve(ring.len() * 4);
+    for p in ring {
+        buf.extend_from_slice(&p.x.to_le_bytes());
+        buf.extend_from_slice(&p.y.to_le_bytes());
+    }
+    HostReply::wire_with_payload_scratch(&BoolReply { value: true }, payload)
 }
 
 pub(crate) fn tile_build_cx_populate_binders(handle: u64, req: &[u8]) -> Result<HostReply, Error> {

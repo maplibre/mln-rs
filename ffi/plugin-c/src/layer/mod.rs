@@ -101,7 +101,7 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
                     .write()
                     .map_err(|_| Error::invalid_state("layer instance table poisoned"))?
                     .insert(instance_handle, slot);
-                Ok(GuestReply::reply(pod::encode_u64(instance_handle).to_vec()))
+                Ok(GuestReply::inline(&pod::encode_u64(instance_handle)))
             }
 
             GuestOp::LayerDestroyInstance => {
@@ -125,14 +125,14 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
                 let eval_cx = EvaluateCx::from_backend(&eval_cx_backend);
                 let eval = guard.0.instance.evaluate(eval_cx);
                 let bytes = evaluation_to_pod(eval).to_bytes();
-                Ok(GuestReply::reply(bytes.to_vec()))
+                Ok(GuestReply::inline(&bytes))
             }
 
             GuestOp::LayerTileFadeNs => {
                 let evaluated_handle = pod::decode_u64(request).map_err(abi_err)?;
                 let evaluated_backend = AbiEvaluatedLayer::new(host, evaluated_handle);
                 let ns = self.plugin.tile_fade_ns(EvaluatedLayer::from_backend(&evaluated_backend));
-                Ok(GuestReply::reply(pod::encode_u64(ns).to_vec()))
+                Ok(GuestReply::inline(&pod::encode_u64(ns)))
             }
 
             GuestOp::LayerUpdate => {
@@ -180,7 +180,7 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
                 } else {
                     0
                 };
-                Ok(GuestReply::reply(pod::encode_u64(out_handle).to_vec()))
+                Ok(GuestReply::inline(&pod::encode_u64(out_handle)))
             }
 
             GuestOp::LayerDestroyTileResources => {
@@ -248,7 +248,7 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
                     TileGeometry::from_backend(&geom_backend),
                     EvaluatedLayer::from_backend(&eval_backend),
                 );
-                Ok(GuestReply::reply(pod::encode_f32(radius).to_vec()))
+                Ok(GuestReply::inline(&pod::encode_f32(radius)))
             }
 
             GuestOp::LayerHit => {
@@ -262,8 +262,7 @@ impl<P: LayerPlugin> GuestRegistration for LayerReg<P> {
                     Hit::InPlace => LayerHitReply::InPlace,
                     Hit::AtDistance(d) => LayerHitReply::AtDistance(d),
                 };
-                let bytes = mln_plugin_abi::encode_wire(&wire_hit).map_err(abi_err)?;
-                Ok(GuestReply::reply(bytes))
+                GuestReply::wire(&wire_hit)
             }
 
             GuestOp::LayerHitFrame => {

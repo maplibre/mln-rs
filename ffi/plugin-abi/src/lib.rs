@@ -70,12 +70,27 @@ pub fn encode_wire<T: Wire>(value: &T) -> Result<Vec<u8>, AbiError> {
     mln_wire::to_vec(value).map_err(AbiError::WireEncode)
 }
 
+/// Encodes a `Wire` message into `out`, clearing any previous contents while
+/// retaining its heap capacity for reuse across calls.
+pub fn encode_wire_into<T: Wire>(value: &T, out: &mut Vec<u8>) -> Result<(), AbiError> {
+    out.clear();
+    let mut writer = mln_wire::Writer::from_vec(core::mem::take(out));
+    value.write(&mut writer);
+    match writer.finish() {
+        Ok(bytes) => {
+            *out = bytes;
+            Ok(())
+        }
+        Err(err) => Err(AbiError::WireEncode(err)),
+    }
+}
+
 /// Decodes a `Wire` message from bytes.
 pub fn decode_wire<T: Wire>(bytes: &[u8]) -> Result<T, AbiError> {
     mln_wire::from_slice(bytes).map_err(|err| AbiError::WireDecode(wire_error_str(err)))
 }
 
-fn wire_error_str(err: mln_wire::Error) -> &'static str {
+pub(crate) fn wire_error_str(err: mln_wire::Error) -> &'static str {
     // `mln_wire::Error` wraps a `&'static str`, exposed through Display.
     match err.to_string().as_str() {
         "unexpected end of input" => "unexpected end of input",
@@ -572,5 +587,92 @@ mod tests {
 
         let expr_reply = ExprEvalReply::Ok(WireExprValue::Json("[1,2,3]".to_owned()));
         assert_eq!(decode_wire::<ExprEvalReply>(&encode_wire(&expr_reply).unwrap()).unwrap(), expr_reply);
+    }
+
+    #[test]
+    fn borrowed_wire_codecs_match_owned_wire_encoding() {
+        let owned = ExprEvalReq {
+            overload_index: 2,
+            args: vec![
+                WireExprArg::Null,
+                WireExprArg::Bool(true),
+                WireExprArg::Number(42.5),
+                WireExprArg::String("Market St".to_owned()),
+                WireExprArg::Color(WireColor { r: 0.2, g: 0.4, b: 0.6, a: 0.8 }),
+                WireExprArg::ArrayJson("[1,2]".to_owned()),
+                WireExprArg::ObjectJson(r#"{"k":1}"#.to_owned()),
+            ],
+            camera: Some(WireExprCamera { zoom: 14.0, is_globe: false, ..WireExprCamera::default() }),
+            tile: Some(WireCanonicalTileId { z: 14, x: 2621, y: 6332 }),
+        };
+        let expected = encode_wire(&owned).unwrap();
+        let mut streamed = Vec::new();
+        encode_expr_eval_req_into(
+            &mut streamed,
+            owned.overload_index,
+            owned.args.len(),
+            |w| -> Result<(), ()> {
+                WireExprArgRef::Null.write(w);
+                WireExprArgRef::Bool(true).write(w);
+                WireExprArgRef::Number(42.5).write(w);
+                WireExprArgRef::String("Market St").write(w);
+                WireExprArgRef::Color(WireColor { r: 0.2, g: 0.4, b: 0.6, a: 0.8 }).write(w);
+                WireExprArgRef::ArrayJson("[1,2]").write(w);
+                WireExprArgRef::ObjectJson(r#"{"k":1}"#).write(w);
+                Ok(())
+            },
+            owned.camera,
+            owned.tile,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(streamed, expected);
+
+        decode_expr_eval_req_borrowed(&streamed, |meta, args| {
+            assert_eq!(meta.overload_index, 2);
+            assert_eq!(meta.camera, owned.camera);
+            assert_eq!(meta.tile, owned.tile);
+            assert_eq!(args.len(), 7);
+            assert_eq!(args[3], WireExprArgRef::String("Market St"));
+            assert_eq!(args[5], WireExprArgRef::ArrayJson("[1,2]"));
+            assert_eq!(args[6], WireExprArgRef::ObjectJson(r#"{"k":1}"#));
+        })
+        .unwrap();
+
+        let binder = BinderInterpReq { layer_id: "poi-ngon".to_owned(), paint_slot: 3, zoom: 14.5 };
+        let mut binder_buf = Vec::new();
+        encode_binder_interp_req_into(&mut binder_buf, "poi-ngon", 3, 14.5).unwrap();
+        assert_eq!(binder_buf, encode_wire(&binder).unwrap());
+        assert_eq!(decode_binder_interp_req_borrowed(&binder_buf).unwrap(), ("poi-ngon", 3, 14.5));
+
+        let set_block = DrawsSetBlockReq { target_handle: Some(7), program_handle: 9, buffer_name: "props".to_owned() };
+        let mut block_buf = Vec::new();
+        encode_draws_set_block_req_into(&mut block_buf, Some(7), 9, "props").unwrap();
+        assert_eq!(block_buf, encode_wire(&set_block).unwrap());
+        assert_eq!(decode_draws_set_block_req_borrowed(&block_buf).unwrap(), (Some(7), 9, "props"));
+
+        let push = DrawsPushReq {
+            target_handle: None,
+            mesh_handle: 11,
+            tile: None,
+            options: WireDrawOptions {
+                order: 2,
+                opaque: false,
+                depth: WireDepthMode::Layer { sub_layer: 1, write: true },
+                clip: true,
+            },
+            block_lengths: vec![4, 2],
+        };
+        let mut push_buf = Vec::new();
+        encode_draws_push_req_into(&mut push_buf, None, 11, None, push.options, &[b"abcd", b"ef"]).unwrap();
+        assert_eq!(push_buf, encode_wire(&push).unwrap());
+        decode_draws_push_borrowed(&push_buf, b"abcdef", |target, mesh, tile, opts, slices| {
+            assert_eq!(target, None);
+            assert_eq!(mesh, 11);
+            assert_eq!(tile, None);
+            assert_eq!(opts, push.options);
+            assert_eq!(slices, &[&b"abcd"[..], &b"ef"[..]]);
+        })
+        .unwrap();
     }
 }

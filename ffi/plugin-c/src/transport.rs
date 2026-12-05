@@ -4,8 +4,10 @@
 //! This module contains ZERO link-time `extern "C"` imports from
 //! `libmaplibre_native_c`.
 
+use core::cell::Cell;
 #[cfg(not(target_family = "wasm"))]
 use core::ffi::c_void;
+use core::ops::Deref;
 #[cfg(not(target_family = "wasm"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,34 +34,165 @@ pub(crate) fn next_guest_handle() -> u64 {
     NEXT_GUEST_HANDLE.fetch_add(1, Ordering::Relaxed)
 }
 
+// ---------------------------------------------------------------------------
+// Thread-local scratch buffer pool & zero-alloc guest reply buffers
+// ---------------------------------------------------------------------------
+
+const MAX_RETAINED_SCRATCH: usize = 64 * 1024;
+
+thread_local! {
+    static SCRATCH_A: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    static SCRATCH_B: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+/// Reusable thread-local byte buffer returned to TLS on drop.
+pub(crate) struct ScratchBuf(Vec<u8>);
+
+impl ScratchBuf {
+    pub(crate) fn take() -> Self {
+        let mut buf = SCRATCH_A.with(Cell::take);
+        if buf.capacity() == 0 {
+            let alt = SCRATCH_B.with(Cell::take);
+            if alt.capacity() > 0 {
+                buf = alt;
+            }
+        }
+        buf.clear();
+        Self(buf)
+    }
+
+    pub(crate) fn vec_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
+}
+
+impl Deref for ScratchBuf {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl Drop for ScratchBuf {
+    fn drop(&mut self) {
+        let mut buf = core::mem::take(&mut self.0);
+        if buf.capacity() == 0 || buf.capacity() > MAX_RETAINED_SCRATCH {
+            return;
+        }
+        buf.clear();
+        let displaced = SCRATCH_A.with(|slot| {
+            let prev = slot.take();
+            if buf.capacity() >= prev.capacity() {
+                slot.set(buf);
+                prev
+            } else {
+                slot.set(prev);
+                buf
+            }
+        });
+        if displaced.capacity() > 0 {
+            SCRATCH_B.with(|slot| {
+                let prev = slot.take();
+                if displaced.capacity() >= prev.capacity() {
+                    slot.set(displaced);
+                } else {
+                    slot.set(prev);
+                }
+            });
+        }
+    }
+}
+
+/// Reply byte buffer avoiding heap allocations on hot guest callback paths.
+#[derive(Default)]
+pub(crate) enum ReplyBytes {
+    #[default]
+    Empty,
+    Inline {
+        buf: [u8; 96],
+        len: u8,
+    },
+    Scratch(ScratchBuf),
+    Owned(Vec<u8>),
+}
+
+impl ReplyBytes {
+    pub(crate) fn from_slice_inline(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
+            Self::Empty
+        } else if bytes.len() <= 96 {
+            let mut buf = [0u8; 96];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline { buf, len: bytes.len() as u8 }
+        } else {
+            let mut scratch = ScratchBuf::take();
+            scratch.vec_mut().extend_from_slice(bytes);
+            Self::Scratch(scratch)
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Empty => &[],
+            Self::Inline { buf, len } => &buf[..usize::from(*len)],
+            Self::Scratch(buf) => buf,
+            Self::Owned(vec) => vec,
+        }
+    }
+}
+
+impl Deref for ReplyBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
 /// Reply `(reply, payload)` returned by a host RPC call.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct HostReply {
     pub(crate) reply: Vec<u8>,
+    #[cfg_attr(
+        not(target_family = "wasm"),
+        expect(dead_code, reason = "read on wasm32; native hot paths decode directly via call_with")
+    )]
     pub(crate) payload: Vec<u8>,
 }
 
 /// Reply `(reply, payload)` returned by a guest callback handler.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub(crate) struct GuestReply {
-    pub(crate) reply: Vec<u8>,
-    pub(crate) payload: Vec<u8>,
+    pub(crate) reply: ReplyBytes,
+    pub(crate) payload: ReplyBytes,
 }
 
 impl GuestReply {
     #[must_use]
     pub(crate) const fn empty() -> Self {
-        Self { reply: Vec::new(), payload: Vec::new() }
+        Self { reply: ReplyBytes::Empty, payload: ReplyBytes::Empty }
+    }
+
+    #[must_use]
+    pub(crate) fn inline(bytes: &[u8]) -> Self {
+        Self { reply: ReplyBytes::from_slice_inline(bytes), payload: ReplyBytes::Empty }
     }
 
     #[must_use]
     pub(crate) const fn reply(reply: Vec<u8>) -> Self {
-        Self { reply, payload: Vec::new() }
+        Self { reply: ReplyBytes::Owned(reply), payload: ReplyBytes::Empty }
     }
 
     #[must_use]
-    pub(crate) const fn payload(payload: Vec<u8>) -> Self {
-        Self { reply: Vec::new(), payload }
+    pub(crate) const fn payload_scratch(payload: ScratchBuf) -> Self {
+        Self { reply: ReplyBytes::Empty, payload: ReplyBytes::Scratch(payload) }
+    }
+
+    pub(crate) fn wire<T: Wire>(value: &T) -> Result<Self> {
+        let mut buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(value, buf.vec_mut()).map_err(abi_err)?;
+        Ok(Self { reply: ReplyBytes::Scratch(buf), payload: ReplyBytes::Empty })
     }
 }
 
@@ -171,13 +304,54 @@ mod imp {
             ACTIVE_HOST.with(Cell::get)
         }
 
-        pub(crate) fn call_raw(self, op: HostOp, handle: u64, request: &[u8], payload: &[u8]) -> Result<HostReply> {
-            let mut collected = HostReply::default();
-            let writer =
-                ReplyWriter { context: (&raw mut collected).cast::<c_void>(), write: Some(collect_reply_trampoline) };
-            let mut diag = Diagnostic::new();
+        /// Invokes a host opcode and runs `decode(reply, payload)` directly on
+        /// the borrowed slices provided by the host reply writer without
+        /// allocating intermediate `Vec<u8>` copies.
+        pub(crate) fn call_with<R, F>(
+            self,
+            op: HostOp,
+            handle: u64,
+            request: &[u8],
+            payload: &[u8],
+            decode: F,
+        ) -> Result<R>
+        where
+            F: FnOnce(&[u8], &[u8]) -> Result<R>,
+        {
+            struct Slot<F, R> {
+                decode: Option<F>,
+                outcome: Option<Result<R>>,
+            }
+
+            unsafe extern "C" fn collect<F, R>(context: *mut c_void, reply: BufferView, payload: BufferView) -> Status
+            where
+                F: FnOnce(&[u8], &[u8]) -> Result<R>,
+            {
+                if context.is_null() {
+                    return STATUS_INVALID_ARGUMENT;
+                }
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    // SAFETY: `context` points to the stack-allocated `Slot` in `call_with`.
+                    let slot = unsafe { &mut *context.cast::<Slot<F, R>>() };
+                    if let Some(decode) = slot.decode.take() {
+                        slot.outcome = Some(decode(buffer_view_to_slice(reply), buffer_view_to_slice(payload)));
+                    }
+                }));
+                if outcome.is_ok() { STATUS_OK } else { STATUS_NATIVE_ERROR }
+            }
+
+            let mut slot = Slot { decode: Some(decode), outcome: None };
+            let writer = ReplyWriter { context: (&raw mut slot).cast::<c_void>(), write: Some(collect::<F, R>) };
+            // Avoid zeroing the 4 KiB diagnostic buffer on every host RPC call.
+            let mut diag = core::mem::MaybeUninit::<Diagnostic>::uninit();
+            let diag_ptr = diag.as_mut_ptr();
+            // SAFETY: `diag_ptr` points to writable `MaybeUninit<Diagnostic>`.
+            unsafe {
+                (&raw mut (*diag_ptr).size).write(size_of::<Diagnostic>() as u32);
+                (&raw mut (*diag_ptr).message).cast::<core::ffi::c_char>().write(0);
+            }
             // SAFETY: `self.context` and `self.call` are valid per `mln_plugin_host`
-            // contract; `request`, `payload`, `writer`, and `diag` live through the call.
+            // contract; `request`, `payload`, `writer`, and `diag_ptr` live through the call.
             let status = unsafe {
                 (self.call)(
                     self.context,
@@ -186,11 +360,32 @@ mod imp {
                     BufferView::from_slice(request),
                     BufferView::from_slice(payload),
                     &raw const writer,
-                    &raw mut diag,
+                    diag_ptr,
                 )
             };
-            check_diagnostic(status, &diag)?;
-            Ok(collected)
+            if status != STATUS_OK {
+                // SAFETY: `message[0]` was initialized to 0 and any host diagnostic write is NUL-terminated.
+                let msg = unsafe { core::ffi::CStr::from_ptr((&raw const (*diag_ptr).message).cast()) }
+                    .to_string_lossy()
+                    .into_owned();
+                return Err(Error::new(status_from_raw(status), msg));
+            }
+            if let Some(outcome) = slot.outcome {
+                outcome
+            } else if let Some(decode) = slot.decode.take() {
+                decode(&[], &[])
+            } else {
+                Err(Error::native("host call produced no reply"))
+            }
+        }
+
+        pub(crate) fn call_raw(self, op: HostOp, handle: u64, request: &[u8], payload: &[u8]) -> Result<HostReply> {
+            self.call_with(op, handle, request, payload, |reply, payload| {
+                Ok(HostReply {
+                    reply: if reply.is_empty() { Vec::new() } else { reply.to_vec() },
+                    payload: if payload.is_empty() { Vec::new() } else { payload.to_vec() },
+                })
+            })
         }
 
         pub(crate) fn register(self, op: HostOp, desc_json: &[u8], handler: Arc<dyn GuestRegistration>) -> Result<u64> {
@@ -253,23 +448,6 @@ mod imp {
         host: HostClient,
         #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids parking_lot dependency")]
         callback: Mutex<Option<AfterGpuCallback>>,
-    }
-
-    unsafe extern "C" fn collect_reply_trampoline(
-        context: *mut c_void,
-        reply: BufferView,
-        payload: BufferView,
-    ) -> Status {
-        if context.is_null() {
-            return STATUS_INVALID_ARGUMENT;
-        }
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `context` points to the stack `HostReply` in `call_raw`.
-            let dst = unsafe { &mut *context.cast::<HostReply>() };
-            dst.reply = buffer_view_to_slice(reply).to_vec();
-            dst.payload = buffer_view_to_slice(payload).to_vec();
-        }));
-        if outcome.is_ok() { STATUS_OK } else { STATUS_NATIVE_ERROR }
     }
 
     unsafe extern "C" fn native_invoke_trampoline(
@@ -427,29 +605,27 @@ mod imp {
         }
     }
 
-    fn check_diagnostic(status: Status, diag: &Diagnostic) -> Result<()> {
-        if status == STATUS_OK {
-            return Ok(());
-        }
-        // SAFETY: `diag.message` is NUL-terminated by `Diagnostic::new()` and host writes.
-        let msg = unsafe { core::ffi::CStr::from_ptr(diag.message.as_ptr()) }.to_string_lossy().into_owned();
-        Err(Error::new(status_from_raw(status), msg))
-    }
-
     fn write_diagnostic(out: *mut Diagnostic, message: &str) {
         if out.is_null() {
             return;
         }
-        // SAFETY: Host provides a writable `Diagnostic` when non-null.
-        let diag = unsafe { &mut *out };
-        let cap = diag.message.len().saturating_sub(1);
-        let bytes = message.as_bytes();
-        let len = bytes.len().min(cap);
-        // SAFETY: `len < diag.message.len()`.
-        unsafe {
-            core::ptr::copy_nonoverlapping(bytes.as_ptr(), diag.message.as_mut_ptr().cast::<u8>(), len);
+        let offset = core::mem::offset_of!(Diagnostic, message);
+        // SAFETY: Host provides a writable `Diagnostic` with an initialized `size` field.
+        let size = unsafe { (*out).size } as usize;
+        if size <= offset {
+            return;
         }
-        diag.message[len] = 0;
+        let cap = (size - offset).min(mln_plugin_abi::raw::DIAGNOSTIC_MESSAGE_CAPACITY);
+        let mut len = message.len().min(cap - 1);
+        while !message.is_char_boundary(len) {
+            len -= 1;
+        }
+        // SAFETY: `len + 1 <= cap` bytes past `message`'s offset.
+        unsafe {
+            let dst = (&raw mut (*out).message).cast::<u8>();
+            core::ptr::copy_nonoverlapping(message.as_ptr(), dst, len);
+            *dst.add(len) = 0;
+        }
     }
 }
 
@@ -511,6 +687,21 @@ mod imp {
         #[expect(clippy::unnecessary_wraps, reason = "matches native HostClient::current signature")]
         pub(crate) const fn current() -> Option<Self> {
             Some(Self)
+        }
+
+        pub(crate) fn call_with<R, F>(
+            self,
+            op: HostOp,
+            handle: u64,
+            request: &[u8],
+            payload: &[u8],
+            decode: F,
+        ) -> Result<R>
+        where
+            F: FnOnce(&[u8], &[u8]) -> Result<R>,
+        {
+            let res = self.call_raw(op, handle, request, payload)?;
+            decode(&res.reply, &res.payload)
         }
 
         #[expect(clippy::unused_self, reason = "matches native HostClient::call_raw signature")]
@@ -859,16 +1050,21 @@ impl HostClient {
         req: &Req,
         payload: &[u8],
     ) -> Result<(Rep, Vec<u8>)> {
-        let req_bytes = mln_plugin_abi::encode_wire(req).map_err(abi_err)?;
-        let res = self.call_raw(op, handle, &req_bytes, payload)?;
-        let decoded = mln_plugin_abi::decode_wire(&res.reply).map_err(abi_err)?;
-        Ok((decoded, res.payload))
+        let mut req_buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(req, req_buf.vec_mut()).map_err(abi_err)?;
+        self.call_with(op, handle, &req_buf, payload, |reply, reply_payload| {
+            let decoded = mln_plugin_abi::decode_wire(reply).map_err(abi_err)?;
+            let owned_payload = if reply_payload.is_empty() { Vec::new() } else { reply_payload.to_vec() };
+            Ok((decoded, owned_payload))
+        })
     }
 
     pub(crate) fn call_wire_no_req<Rep: Wire>(self, op: HostOp, handle: u64) -> Result<(Rep, Vec<u8>)> {
-        let res = self.call_raw(op, handle, &[], &[])?;
-        let decoded = mln_plugin_abi::decode_wire(&res.reply).map_err(abi_err)?;
-        Ok((decoded, res.payload))
+        self.call_with(op, handle, &[], &[], |reply, reply_payload| {
+            let decoded = mln_plugin_abi::decode_wire(reply).map_err(abi_err)?;
+            let owned_payload = if reply_payload.is_empty() { Vec::new() } else { reply_payload.to_vec() };
+            Ok((decoded, owned_payload))
+        })
     }
 
     pub(crate) fn call_wire_no_reply<Req: Wire>(
@@ -878,30 +1074,31 @@ impl HostClient {
         req: &Req,
         payload: &[u8],
     ) -> Result<Vec<u8>> {
-        let req_bytes = mln_plugin_abi::encode_wire(req).map_err(abi_err)?;
-        let res = self.call_raw(op, handle, &req_bytes, payload)?;
-        Ok(res.payload)
+        let mut req_buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(req, req_buf.vec_mut()).map_err(abi_err)?;
+        self.call_with(op, handle, &req_buf, payload, |_, reply_payload| {
+            Ok(if reply_payload.is_empty() { Vec::new() } else { reply_payload.to_vec() })
+        })
     }
 
     pub(crate) fn call_u64(self, op: HostOp, handle: u64, request: &[u8], payload: &[u8]) -> Result<u64> {
-        let res = self.call_raw(op, handle, request, payload)?;
-        pod::decode_u64(&res.reply).map_err(abi_err)
+        self.call_with(op, handle, request, payload, |reply, _| pod::decode_u64(reply).map_err(abi_err))
     }
 
     pub(crate) fn call_wire_u64<Req: Wire>(self, op: HostOp, handle: u64, req: &Req, payload: &[u8]) -> Result<u64> {
-        let req_bytes = mln_plugin_abi::encode_wire(req).map_err(abi_err)?;
-        self.call_u64(op, handle, &req_bytes, payload)
+        let mut req_buf = ScratchBuf::take();
+        mln_plugin_abi::encode_wire_into(req, req_buf.vec_mut()).map_err(abi_err)?;
+        self.call_u64(op, handle, &req_buf, payload)
     }
 
     pub(crate) fn release_handle(self, op: HostOp, handle: u64) {
         if handle != 0 {
-            let _ = self.call_raw(op, handle, &[], &[]);
+            let _ = self.call_with(op, handle, &[], &[], |_, _| Ok(()));
         }
     }
 
     pub(crate) fn clock_now_ns(self) -> Result<i64> {
-        let res = self.call_raw(HostOp::ClockNowNs, 0, &[], &[])?;
-        pod::decode_i64(&res.reply).map_err(abi_err)
+        self.call_with(HostOp::ClockNowNs, 0, &[], &[], |reply, _| pod::decode_i64(reply).map_err(abi_err))
     }
 }
 
