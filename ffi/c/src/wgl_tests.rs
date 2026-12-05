@@ -26,6 +26,7 @@ use crate::exports::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
 };
 use crate::exports::map::mln_map_set_style_json;
+use crate::exports::render_session::mln_render_session_get_capabilities;
 use crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
@@ -44,7 +45,6 @@ use crate::generated::types::{
     mln_win32_window_target,
 };
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::exports::render_session::mln_render_session_get_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };

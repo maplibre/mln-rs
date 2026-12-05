@@ -995,6 +995,7 @@ mod tests {
 
         use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::exports::map::mln_map_set_style_json;
+        use crate::exports::render_session::mln_render_session_get_capabilities;
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
@@ -1002,7 +1003,6 @@ mod tests {
             mln_gpu_device_options, mln_render_session_capabilities,
         };
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::exports::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 
@@ -1275,14 +1275,13 @@ mod tests {
 
         use crate::exports::gpu_device::mln_gpu_device_create;
         use crate::exports::map::mln_map_set_style_json;
-        use crate::exports::render_session::mln_render_session_resize;
+        use crate::exports::render_session::{mln_render_session_get_capabilities, mln_render_session_resize};
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
             mln_render_session_capabilities,
         };
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::exports::render_session::mln_render_session_get_capabilities;
         use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 

@@ -14,9 +14,9 @@ use mln_style::size::Size;
 use crate::api::map::LogicalExtent;
 use crate::api::render_target::{
     D3d12BorrowedTexturesTarget, ExportedRingTarget, GpuExportKind, GpuExportKinds, GpuSyncKinds,
-    MetalBorrowedTexturesTarget,
-    OpenGlBorrowedTexturesTarget, PhysicalSize, RenderTarget, TEXTURE_RING_MAX_DEPTH, VulkanBorrowedTexture,
-    VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget, WebGpuBorrowedTexturesTarget,
+    MetalBorrowedTexturesTarget, OpenGlBorrowedTexturesTarget, PhysicalSize, RenderTarget, TEXTURE_RING_MAX_DEPTH,
+    VulkanBorrowedTexture, VulkanBorrowedTexturesTarget, WebCanvasTarget, WebGlBorrowedTexturesTarget,
+    WebGpuBorrowedTexturesTarget,
 };
 
 /// `GL_TEXTURE_2D`, the only target of a ring's OpenGL textures.

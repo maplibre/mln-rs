@@ -845,6 +845,7 @@ mod windows_tests {
     use super::*;
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::exports::map::mln_map_set_style_json;
+    use crate::exports::render_session::mln_render_session_get_capabilities;
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
         MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD,
@@ -854,7 +855,6 @@ mod windows_tests {
         mln_render_target, mln_render_target_data,
     };
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::exports::render_session::mln_render_session_get_capabilities;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};
