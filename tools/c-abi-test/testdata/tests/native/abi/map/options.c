@@ -268,13 +268,13 @@ static void every_option_command_round_trips_through_the_snapshot(void) {
   );
   TEST_ASSERT_TRUE(snapshot.bounds.unbounded);
 
-  const uint64_t camera_events = MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE |
+  const mln_runtime_event_flags camera_events = MLN_RUNTIME_EVENT_FLAG_MAP_CAMERA_DID_CHANGE |
                                  MLN_RUNTIME_EVENT_FLAG_MAP_STYLE_LOADED;
   COMMIT(
     "event mask",
     mln_map_set_event_mask(map, camera_events, &completion.descriptor, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT64(camera_events, snapshot.event_mask);
+  TEST_ASSERT_EQUAL_UINT32(camera_events, snapshot.event_mask);
 
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

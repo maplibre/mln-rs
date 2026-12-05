@@ -19,7 +19,7 @@ static void call_event_api_from_a_foreign_thread(void* argument) {
 // Map creation rejects a mask the setter rejects, so one value is not accepted
 // at creation and then refused on the way back through a read-modify-write.
 static void options_reject_unknown_event_mask_bits(void) {
-  const uint64_t unknown = UINT64_C(1) << 40U;
+  const mln_runtime_event_flags unknown = UINT32_C(1) << 31U;
 
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_options map_options = mln_test_map_options();
@@ -42,17 +42,17 @@ static void options_reject_unknown_event_mask_bits(void) {
 static void options_without_an_event_mask_select_every_event(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map_options map_options = mln_test_map_options();
-  map_options.event_mask = UINT64_C(1) << 40U;
+  map_options.event_mask = UINT32_C(1) << 30U;
   mln_map every = mln_test_create_map_with_options(runtime, &map_options);
-  uint64_t mask = 0;
+  mln_runtime_event_flags mask = 0;
   MLN_TEST_OK(mln_test_map_get_event_mask(every, &mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_ALL, mask);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RUNTIME_EVENT_FLAG_ALL, mask);
 
   map_options.fields = MLN_MAP_OPTION_EVENT_MASK;
   map_options.event_mask = MLN_RUNTIME_EVENT_FLAG_NONE;
   mln_map none = mln_test_create_map_with_options(runtime, &map_options);
   MLN_TEST_OK(mln_test_map_get_event_mask(none, &mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_NONE, mask);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RUNTIME_EVENT_FLAG_NONE, mask);
 
   mln_test_destroy_map(none);
   mln_test_destroy_map(every);
@@ -148,9 +148,9 @@ static void the_event_queue_and_map_mask_accept_any_thread(void) {
   MLN_TEST_OK(probe.drain_status);
   MLN_TEST_OK(probe.map_mask_status);
 
-  uint64_t map_mask = 0;
+  mln_runtime_event_flags map_mask = 0;
   MLN_TEST_OK(mln_test_map_get_event_mask(map, &map_mask));
-  TEST_ASSERT_EQUAL_UINT64(MLN_RUNTIME_EVENT_FLAG_ALL, map_mask);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RUNTIME_EVENT_FLAG_ALL, map_mask);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

@@ -464,7 +464,7 @@ mod tests {
             assert_eq!(event_mask(flags), Some(mask), "{flags:#x}");
             assert_eq!(event_flags(mask), flags, "{mask:?}");
         }
-        for unknown in [1, 1 << 25, MLN_RUNTIME_EVENT_FLAG_ALL | 1 << 63] {
+        for unknown in [1, 1 << 25, MLN_RUNTIME_EVENT_FLAG_ALL | 1 << 31] {
             assert_eq!(event_mask(unknown), None, "{unknown:#x}");
         }
     }

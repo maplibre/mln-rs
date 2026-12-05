@@ -1085,7 +1085,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
     &discard, NULL
   ));
   MLN_TEST_INVALID(mln_runtime_set_offline_region_observed(
-    runtime, second->region, UINT64_C(1) << 63U, &discard, NULL
+    runtime, second->region, UINT32_C(1) << 31U, &discard, NULL
   ));
   run_downloads(&downloads);
   TEST_ASSERT_EQUAL_size_t(0, first->status_changes);

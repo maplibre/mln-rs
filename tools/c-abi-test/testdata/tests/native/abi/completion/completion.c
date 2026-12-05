@@ -132,7 +132,7 @@ static void a_later_command_completion_fences_discarded_commands(void) {
   MLN_TEST_AWAIT_OK(mln_map_request_repaint(map, &completion.descriptor, NULL));
   mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
-  TEST_ASSERT_EQUAL_UINT64(0, snapshot.event_mask);
+  TEST_ASSERT_EQUAL_UINT32(0, snapshot.event_mask);
   TEST_ASSERT_EQUAL_UINT32(2, snapshot.tile.prefetch_zoom_delta);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -142,7 +142,7 @@ static void discarded_commands_keep_synchronous_validation(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
-  MLN_TEST_INVALID(mln_map_set_event_mask(map, UINT64_MAX, NULL, &diagnostic));
+  MLN_TEST_INVALID(mln_map_set_event_mask(map, UINT32_MAX, NULL, &diagnostic));
   TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "mask"));
   MLN_TEST_INVALID(mln_map_resize(map, (mln_logical_extent){0}, NULL, NULL));
   mln_completion undersized = {.size = sizeof(mln_completion) - 1};

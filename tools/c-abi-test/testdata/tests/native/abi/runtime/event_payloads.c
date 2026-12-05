@@ -548,8 +548,8 @@ static void check_scenario_rows(
 
 static void every_event_type_has_one_payload_row(void) {
   size_t types = 0;
-  for (uint32_t type = 0; type < 64; type += 1) {
-    if ((MLN_RUNTIME_EVENT_FLAG_ALL & (UINT64_C(1) << type)) == 0) {
+  for (uint32_t type = 0; type < 32; type += 1) {
+    if ((MLN_RUNTIME_EVENT_FLAG_ALL & (UINT32_C(1) << type)) == 0) {
       continue;
     }
     types += 1;
@@ -737,7 +737,9 @@ static void rendering_a_style_to_idle_reports_its_lifecycle(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static mln_map create_static_map(mln_runtime runtime, uint64_t event_mask) {
+static mln_map create_static_map(
+  mln_runtime runtime, mln_runtime_event_flags event_mask
+) {
   mln_map_options options = mln_test_map_options();
   options.map_mode = MLN_MAP_MODE_STATIC;
   options.initial_extent.width = 64;

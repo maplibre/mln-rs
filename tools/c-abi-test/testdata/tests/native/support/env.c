@@ -256,7 +256,9 @@ mln_status mln_test_map_release(mln_map map) {
   return completed ? teardown_status : MLN_STATUS_NATIVE_ERROR;
 }
 
-mln_status mln_test_map_get_event_mask(mln_map map, uint64_t* out_mask) {
+mln_status mln_test_map_get_event_mask(
+  mln_map map, mln_runtime_event_flags* out_mask
+) {
   if (out_mask == NULL) {
     return MLN_STATUS_INVALID_ARGUMENT;
   }
@@ -304,7 +306,9 @@ mln_status mln_test_map_request_repaint(mln_map map) {
   return mln_map_request_repaint(map, &completion, MLN_TEST_DIAGNOSTIC);
 }
 
-mln_status mln_test_map_set_event_mask(mln_map map, uint64_t mask) {
+mln_status mln_test_map_set_event_mask(
+  mln_map map, mln_runtime_event_flags mask
+) {
   const mln_completion completion = mln_test_discard_completion();
   return mln_map_set_event_mask(map, mask, &completion, MLN_TEST_DIAGNOSTIC);
 }
