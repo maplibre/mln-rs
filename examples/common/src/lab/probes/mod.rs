@@ -73,8 +73,8 @@ mod tests {
 
         let mut night = night_lines::NightLinesProbe::default();
         Style::from_json(style_reg, &night.build_style_json()).expect("night-lines neon style parses");
-        night.look = "shorelines".to_owned();
-        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines shorelines style parses");
+        night.look = "watercolor".to_owned();
+        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines watercolor style parses");
 
         let plan = floor_plan::FloorPlanProbe::default();
         Style::from_json(style_reg, &plan.build_style_json()).expect("floor-plan style parses");
