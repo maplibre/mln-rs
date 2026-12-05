@@ -11,7 +11,6 @@
 //!   names: the exports' errors and panics, the main contexts that results
 //!   reach, completions as `GTask`s, streams and wakes as signals, objects
 //!   and their identity, and the conversions of the binding vocabulary.
-
 //!
 //! Both build only with the `system-glib` feature, which links the system's
 //! `GLib`: without it the library is empty.
