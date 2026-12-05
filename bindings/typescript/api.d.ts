@@ -8076,6 +8076,15 @@ export interface InitOptions {
 export declare function init(options?: InitOptions): Promise<void>;
 
 /**
+ * The native module's functions, once {@link init} has loaded them: the table
+ * that the package's classes call, which a binding of another language over
+ * the package calls in their place, as Kotlin's does in a browser.
+ * tools/binding-gen generates the table and its callers from one model, so
+ * such a binding comes from the same checkout as the package.
+ */
+export declare function nativeModule(): object;
+
+/**
  * Serves the tile workers of the map at the other end of `port`, in a Web
  * Worker of your own that lays out the map's tiles with `registry`, which
  * the same calls as the map's registry built. Without one, the tiles lay out

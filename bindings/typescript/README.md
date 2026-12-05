@@ -108,7 +108,10 @@ can transfer from the page's canvas, or into your WebGL2 textures. Where you
 register layer, source or expression types of your own, run your own tile
 workers' script that builds the same registry and serves each port with
 `serveTileWorker(port, registry)`. A browser has no files: a runtime takes no
-cache path, and has no offline regions.
+cache path, and has no offline regions. A binding of another language that runs
+over the package, as Kotlin/JS and Kotlin/Wasm do (bindings/kotlin), calls the
+native module's functions in place of the package's classes, through
+`nativeModule()`.
 
 ## Threads
 
