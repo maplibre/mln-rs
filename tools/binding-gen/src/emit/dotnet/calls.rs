@@ -566,10 +566,25 @@ impl Emitter<'_, '_> {
             line(&format!("    {buffer} = new byte[checked((int){length} + 1)];\n}}"));
             return Ok(out);
         }
-        let lock = lent && function.owner.is_some();
-        let inner_pad = if lock { "    " } else { "" };
-        if lock {
-            line("lock (Handle)\n{");
+        // A revocable stream's registration goes through Registrations' lock,
+        // which notes it as the latest of its revocation's key.
+        let revocation = match shape {
+            Shape::Stream { registration, .. } => self.revoke(function, registration)?,
+            _ => None,
+        };
+        let lock = match &revocation {
+            Some(revocation) => {
+                if revocation.receiver {
+                    line("ulong handle = Handle.Value;");
+                }
+                Some("Registrations.Gate")
+            }
+            None if lent && function.owner.is_some() => Some("Handle"),
+            None => None,
+        };
+        let inner_pad = if lock.is_some() { "    " } else { "" };
+        if let Some(lock) = lock {
+            line(&format!("lock ({lock})\n{{"));
         }
         line(&wrap(&format!("{inner_pad}int {status} = NativeMethods.{}(", function.c), &call_args, ");", indent));
         line(&format!("{inner_pad}Diagnostics.Check({status}, &{diagnostic});"));
@@ -589,15 +604,26 @@ impl Emitter<'_, '_> {
                     "return new Started<{class}>(Objects.Own({result}, static handle => new {class}(handle)), {call}.Task);"
                 ));
             }
-            Shape::Stream { registration, .. } => {
+            Shape::Stream { .. } => {
+                match &revocation {
+                    Some(revocation) => {
+                        let receiver = if revocation.receiver { ", handle" } else { "" };
+                        let args = [
+                            format!("Registrations.Note(\"{}\"{receiver})", revocation.function),
+                            revocation.action.clone(),
+                        ];
+                        line(&wrap(&format!("    {stream}.Start("), &args, ");", indent));
+                        line("}");
+                    }
+                    None => line(&format!("{stream}.Start(default, null);")),
+                }
                 if args_had_completion(signature) {
                     line(&format!("{stream}.Watch({call}.Task);"));
                 }
-                line(&format!("{stream}.Start({});", self.revoke(function, registration)?));
                 line(&format!("return {stream};"));
             }
         }
-        if lock {
+        if lock.is_some() && revocation.is_none() {
             line("}");
         }
         Ok(without_unused_scope(out))
@@ -681,15 +707,15 @@ impl Emitter<'_, '_> {
         })
     }
 
-    /// The action that revokes stream function `function`'s registration
-    /// of `registration`, ignoring a failure, as the object may be gone, or
-    /// `null` for a registration that lasts as long as its object.
-    fn revoke(&self, function: &Function, registration: &str) -> Result<String, String> {
+    /// How stream function `function`'s registration of `registration` is
+    /// revoked, ignoring a failure, as the object may be gone, or none for a
+    /// registration that lasts as long as its object.
+    fn revoke(&self, function: &Function, registration: &str) -> Result<Option<Revocation>, String> {
         let TypeKind::Registration { revoke, .. } = &self.model.ty(registration)?.kind else {
             return Err(format!("`{registration}` is no registration"));
         };
         // A registration without a revoke lasts as long as its object.
-        let Some(revoke) = revoke.as_deref() else { return Ok("null".to_owned()) };
+        let Some(revoke) = revoke.as_deref() else { return Ok(None) };
         let revoke = self
             .api()
             .functions
@@ -698,6 +724,7 @@ impl Emitter<'_, '_> {
             .ok_or_else(|| format!("`{registration}`'s revoke `{revoke}` is no function"))?;
         let signature = c_abi::signature(self.model, revoke)?;
         let mut args = Vec::new();
+        let mut receiver = false;
         for member in &signature.params {
             if member.name == "completion" || member.name == "out_diagnostic" {
                 args.push("null".to_owned());
@@ -710,7 +737,10 @@ impl Emitter<'_, '_> {
                         .ok()
                         .and_then(|def| def.c.receiver.as_deref())
             {
-                args.push("Handle.Value".to_owned());
+                // The handle's value, not the object, so that the
+                // registration doesn't keep the object reachable.
+                receiver = true;
+                args.push("handle".to_owned());
             } else {
                 return Err(format!("`{}` takes `{}`, which a revoke can't give", revoke.id, member.name));
             }
@@ -721,8 +751,23 @@ impl Emitter<'_, '_> {
         if revoke.execution != Execution::Command && signature.params.iter().any(|member| member.name == "completion") {
             return Err(format!("`{}` needs a completion, which a revoke can't wait for", revoke.id));
         }
-        Ok(format!("() => _ = NativeMethods.{}({})", revoke.c, args.join(", ")))
+        Ok(Some(Revocation {
+            function: revoke.c.clone(),
+            receiver,
+            action: format!("() => _ = NativeMethods.{}({})", revoke.c, args.join(", ")),
+        }))
     }
+}
+
+/// How a stream's registration is revoked.
+struct Revocation {
+    /// The C function that revokes it.
+    function: String,
+    /// Whether that function takes the object's handle, which the call
+    /// holds in `handle`.
+    receiver: bool,
+    /// The action that calls it.
+    action: String,
 }
 
 /// `head`, `args` and `tail` as one line at `indent`, or with an argument on

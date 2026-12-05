@@ -16,8 +16,9 @@
 //! - A stream callback is a struct that copies each call into an item and
 //!   sends it through a `runtime::stream::Sender`; a synchronous callback's
 //!   rules take its place. The call that registers a stream callback runs
-//!   within `runtime::stream::register`, and its stream holds the
-//!   registration's revocation.
+//!   within `runtime::stream::register`, or `register_revocable`, which
+//!   notes the registration under its revocation's key, and its stream holds
+//!   the registration's revocation.
 //! - A release or dispose that succeeds retires the object's handle, so
 //!   that leaving a two-phase object's `async with` block after one does
 //!   nothing, and so does a method that retires its object once it
@@ -1129,7 +1130,7 @@ impl Generator<'_, '_> {
                 )
             }
             Returns::Stream { revoke, command, .. } => {
-                let (hold, revoked) = match revoke {
+                let (hold, revoked, key) = match revoke {
                     Some(revoke) => {
                         let infallible = !revoke.fallible && revoke.result.is_none();
                         let revoking = if revoke.owner.is_some() {
@@ -1141,19 +1142,38 @@ impl Generator<'_, '_> {
                             let call = Self::call_of(revoke, &[], &quote!())?;
                             quote!(|| drop(#call))
                         };
-                        let hold =
-                            if revoke.owner.is_some() { quote!(let revoked = object.clone();) } else { quote!() };
-                        (hold, quote!(let stream = stream.revoked_by(#revoking);))
+                        let id = &revoke.id;
+                        let (hold, key) = if revoke.owner.is_some() {
+                            (
+                                quote!(let revoked = object.clone();),
+                                quote!(let key = runtime::stream::Key::on(#id, &object);),
+                            )
+                        } else {
+                            (quote!(), quote!(let key = runtime::stream::Key::of(#id);))
+                        };
+                        (hold, quote!(let stream = stream.revoked_by(registration, #revoking);), Some(key))
                     }
-                    None => (quote!(), quote!()),
+                    None => (quote!(), quote!(), None),
                 };
-                let register = if command {
-                    quote! {
+                // A revocable registration notes its key, so that a stream
+                // that the library replaced never revokes its replacement.
+                let register = match (key, command) {
+                    (Some(key), true) => quote! {
+                        #key
+                        let (sent, registration) =
+                            runtime::call(py, move || runtime::stream::register_revocable(key, || #call))?;
+                        let stream = stream.registered_by(sent);
+                    },
+                    (Some(key), false) => quote! {
+                        #key
+                        let ((), registration) =
+                            runtime::call(py, move || runtime::stream::register_revocable(key, || #call))?;
+                    },
+                    (None, true) => quote! {
                         let sent = runtime::call(py, move || runtime::stream::register(|| #call))?;
                         let stream = stream.registered_by(sent);
-                    }
-                } else {
-                    quote!(runtime::call(py, move || runtime::stream::register(|| #call))?;)
+                    },
+                    (None, false) => quote!(runtime::call(py, move || runtime::stream::register(|| #call))?;),
                 };
                 (
                     quote!(PyResult<Bound<#lifetime, PyAny>>),

@@ -24,6 +24,7 @@ public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDis
     private readonly bool failOnOverflow;
     private readonly Action<T>? discard;
     private Action? revoke;
+    private Registrations.Registration registration;
     private long dropped;
     private int released;
     private int disposed;
@@ -67,9 +68,17 @@ public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDis
             return;
         }
 
-        if (Volatile.Read(ref released) == 0)
+        if (Interlocked.Exchange(ref revoke, null) is { } action)
         {
-            Interlocked.Exchange(ref revoke, null)?.Invoke();
+            Registrations.Revoke(registration, () =>
+            {
+                // The library dropped the callback already, as when it released the callback's
+                // object.
+                if (Volatile.Read(ref released) == 0)
+                {
+                    action();
+                }
+            });
         }
 
         channel.Writer.TryComplete();
@@ -87,11 +96,12 @@ public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDis
     }
 
     /// <summary>
-    /// Starts the stream, whose registration <paramref name="revocation"/> revokes, or that lasts as
-    /// long as its object without one.
+    /// Starts the stream, whose <paramref name="registered"/> callback <paramref name="revocation"/>
+    /// revokes, or that lasts as long as its object without one.
     /// </summary>
-    internal void Start(Action? revocation)
+    internal void Start(Registrations.Registration registered, Action? revocation)
     {
+        registration = registered;
         Volatile.Write(ref revoke, revocation);
         if (Volatile.Read(ref disposed) != 0 || Volatile.Read(ref released) != 0)
         {
@@ -146,6 +156,54 @@ public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDis
         /// <inheritdoc/>
         public void Released() => stream.Released();
     }
+}
+
+/// <summary>
+/// The registrations of the streams' callbacks, which the calls that register them and the
+/// revocations go through one at a time.
+/// </summary>
+/// <remarks>
+/// The library applies a runtime's commands in the order they are sent, and drops a replaced
+/// callback later, on its own thread. A stream that its consumer disposes revokes its
+/// registration only while it is still the latest of its revocation's key, so that it never
+/// revokes the registration that replaced it.
+/// </remarks>
+internal static class Registrations
+{
+    /// <summary>The lock of the calls that register a revocable stream's callback.</summary>
+    internal static readonly Lock Gate = new();
+
+    private static readonly Dictionary<(string Revoke, ulong Receiver), long> Latest = [];
+    private static long serial;
+
+    /// <summary>
+    /// Notes the callback that a call holding <see cref="Gate"/> registered as the latest of
+    /// the revocation <paramref name="revoke"/> of <paramref name="receiver"/>, or of no object.
+    /// </summary>
+    internal static Registration Note(string revoke, ulong receiver = 0)
+    {
+        var key = (revoke, receiver);
+        Latest[key] = ++serial;
+        return new Registration(key, serial);
+    }
+
+    /// <summary>Runs <paramref name="revoke"/> when <paramref name="registration"/> is still the latest of its key.</summary>
+    internal static void Revoke(Registration registration, Action revoke)
+    {
+        lock (Gate)
+        {
+            if (!Latest.TryGetValue(registration.Key, out long latest) || latest != registration.Serial)
+            {
+                return;
+            }
+
+            Latest.Remove(registration.Key);
+            revoke();
+        }
+    }
+
+    /// <summary>One stream's registration under its revocation's key.</summary>
+    internal readonly record struct Registration((string Revoke, ulong Receiver) Key, long Serial);
 }
 
 /// <summary>What a stream does with an item that comes while it's full.</summary>

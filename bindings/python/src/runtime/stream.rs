@@ -20,10 +20,14 @@
 //! The consumer ends a stream with `aclose`, or by dropping it: the queue
 //! empties, later calls are dropped uncopied, and the registration's
 //! revocation runs, unless the library dropped the callback already.
-//! [`register`] and the revocation exclude each other, so a revocation
-//! never removes a registration that replaced its own.
+//! [`register`] and the revocation exclude each other, and a revocation
+//! runs only while its registration is the latest of its [`Key`], so a
+//! revocation never removes a registration that replaced its own, whose
+//! command the library applies before the revocation's.
 
-use std::collections::VecDeque;
+use core::hash::{Hash, Hasher};
+use std::collections::{BTreeMap, VecDeque};
+use std::hash::DefaultHasher;
 use std::sync::Arc;
 
 use mln_runtime::Completion;
@@ -105,15 +109,60 @@ struct Shared {
 type Revoke = Box<dyn FnOnce() + Send>;
 
 /// Held by each call that registers a stream's callback and by each
-/// revocation, so that a revocation that finds its callback registered
-/// removes it before another registration can replace it.
-static REGISTRATIONS: Mutex<()> = Mutex::new(());
+/// revocation: the latest registration of each revocation's key.
+static REGISTRATIONS: Mutex<Registrations> = Mutex::new(Registrations { serial: 0, latest: BTreeMap::new() });
+
+struct Registrations {
+    serial: u64,
+    latest: BTreeMap<Key, u64>,
+}
+
+/// What a revocation ends: its function, and the object that it takes, if
+/// any, by identity.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Key {
+    revoke: &'static str,
+    receiver: u64,
+}
+
+impl Key {
+    /// The key of `revoke`, a function of no object.
+    pub(crate) const fn of(revoke: &'static str) -> Self {
+        Self { revoke, receiver: 0 }
+    }
+
+    /// The key of `revoke` on `receiver`, an object of the surface, which
+    /// hashes by its identity.
+    pub(crate) fn on(revoke: &'static str, receiver: &impl Hash) -> Self {
+        let mut hasher = DefaultHasher::new();
+        receiver.hash(&mut hasher);
+        Self { revoke, receiver: hasher.finish() }
+    }
+}
+
+/// One stream's registration under its revocation's key.
+pub(crate) struct Registration {
+    key: Key,
+    serial: u64,
+}
 
 /// Runs `call`, which hands a stream's callback to the library, with no
 /// revocation running.
 pub(crate) fn register<T>(call: impl FnOnce() -> T) -> T {
     let _registering = REGISTRATIONS.lock();
     call()
+}
+
+/// Runs `call`, which hands a stream's callback to the library, with no
+/// revocation running, and notes the callback as the latest registration of
+/// `key` once `call` succeeds.
+pub(crate) fn register_revocable<T, E>(key: Key, call: impl FnOnce() -> Result<T, E>) -> Result<(T, Registration), E> {
+    let mut registrations = REGISTRATIONS.lock();
+    let value = call()?;
+    registrations.serial += 1;
+    let serial = registrations.serial;
+    registrations.latest.insert(key, serial);
+    Ok((value, Registration { key, serial }))
 }
 
 /// The sending side of a stream, which the generated callback holds.
@@ -281,14 +330,14 @@ fn is_done(future: &Bound<'_, PyAny>) -> bool {
 #[pyclass(frozen, module = "mln")]
 pub(crate) struct Stream {
     shared: Arc<Shared>,
-    revoke: Mutex<Option<Revoke>>,
+    revoke: Mutex<Option<(Registration, Revoke)>>,
 }
 
 impl Stream {
-    /// The stream, with `revoke` as what ends its registration when the
-    /// consumer ends the stream.
-    pub(crate) fn revoked_by(self, revoke: impl FnOnce() + Send + 'static) -> Self {
-        *self.revoke.lock() = Some(Box::new(revoke));
+    /// The stream, with `revoke` as what ends `registration`, its callback's,
+    /// when the consumer ends the stream.
+    pub(crate) fn revoked_by(self, registration: Registration, revoke: impl FnOnce() + Send + 'static) -> Self {
+        *self.revoke.lock() = Some((registration, Box::new(revoke)));
         self
     }
 
@@ -329,10 +378,16 @@ impl Stream {
         // takes it.
         drop(items);
         let revoke = self.revoke.lock().take();
-        if let Some(revoke) = revoke {
-            let _revoking = REGISTRATIONS.lock();
-            // A sender that dropped was replaced or released: revoking now
-            // could remove the registration that took its place.
+        if let Some((registration, revoke)) = revoke {
+            let mut registrations = REGISTRATIONS.lock();
+            // A later registration replaced this one, which the library
+            // drops on its own.
+            if registrations.latest.get(&registration.key) != Some(&registration.serial) {
+                return waiter;
+            }
+            registrations.latest.remove(&registration.key);
+            // The library dropped the callback already, as when it released
+            // the callback's object.
             let registered = !self.shared.queue.lock().closed;
             if registered {
                 // The revocation is the module's own call; one that panics

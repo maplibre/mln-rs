@@ -106,13 +106,13 @@ public enum Logging {
     registration.user_data = arena.adopt(StreamSink(stream))
     registration.release_user_data = releaseUserData
     registration.platform_severities = platformSeverities.rawValue
-    try Registrations.register {
+    let registered = try Registrations.register(revocable: .init("mln_logging_reset")) {
       try call {
         mln_log_set_callback(UnsafePointer(arena.pointer(registration)), $0)
       }
     }
     arena.commit()
-    return stream.revoked {
+    return stream.revoked(as: registered) {
       callIgnoringFailure { mln_logging_reset($0) }
     }
   }

@@ -91,10 +91,15 @@ public static partial class Logging
         raw.user_data = scope.UserData(stream.Input);
         raw.release_user_data = &UserData.Release;
         raw.platform_severities = platformSeverities;
-        int status = NativeMethods.mln_log_set_callback(&raw, &diagnostic);
-        Diagnostics.Check(status, &diagnostic);
-        scope.Commit();
-        stream.Start(() => _ = NativeMethods.mln_logging_reset(null));
+        lock (Registrations.Gate)
+        {
+            int status = NativeMethods.mln_log_set_callback(&raw, &diagnostic);
+            Diagnostics.Check(status, &diagnostic);
+            scope.Commit();
+            stream.Start(
+                Registrations.Note("mln_logging_reset"),
+                () => _ = NativeMethods.mln_logging_reset(null));
+        }
         return stream;
     }
 

@@ -2005,7 +2005,7 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 result = format!("{result}.registered(by: pending)");
             }
             if !revoke.is_empty() {
-                result = format!("{result}.revoked {revoke}");
+                result = format!("{result}.revoked(as: registered) {revoke}");
             }
             ending.push(format!("return {result}"));
             notes.push(stream_note(stream.stream, command && function.result.is_some(), stream.revoke.is_some()));
@@ -2325,8 +2325,20 @@ impl<'m, 'a> Emitter<'m, 'a> {
             lines.push(if optional { "return text.isEmpty ? nil : text".to_owned() } else { "return text".to_owned() });
             lines.join("\n")
         } else if throws {
-            if shape.stream.is_some() {
-                format!("try Registrations.register {{\n  try call {{\n{}\n  }}\n}}", indent_lines(&c_call, 4))
+            if let Some(stream) = shape.stream {
+                // A revocable registration notes its key, so that a stream
+                // that the library replaced never revokes its replacement.
+                let register = match stream.revoke {
+                    Some(revoke) => {
+                        let receiver = if revoke.owner.is_some() { ", handle.raw" } else { "" };
+                        format!(
+                            "let registered = try Registrations.register(revocable: .init(\"{}\"{receiver}))",
+                            revoke.c
+                        )
+                    }
+                    None => "try Registrations.register".to_owned(),
+                };
+                format!("{register} {{\n  try call {{\n{}\n  }}\n}}", indent_lines(&c_call, 4))
             } else {
                 format!("try call {{\n{}\n}}", indent_lines(&c_call, 2))
             }

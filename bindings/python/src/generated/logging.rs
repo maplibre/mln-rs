@@ -87,13 +87,14 @@ fn messages<'py>(py: Python<'py>, platform_severities: &Bound<'py, PyAny>) -> Py
     let platform_severities = decode_log_severities(platform_severities, Name::Arg("platform_severities"))?;
     let (sender, stream) = runtime::stream::channel(1024, runtime::stream::Overflow::DropOldest);
     let param_handler = api::logging::LogHandler { callback: Box::new(LogCallbackStream(sender)), platform_severities };
-    runtime::call(py, move || {
-        runtime::stream::register(|| {
+    let key = runtime::stream::Key::of("logging::clear_callback");
+    let ((), registration) = runtime::call(py, move || {
+        runtime::stream::register_revocable(key, || {
             api::logging::set_callback(param_handler);
             Ok(())
         })
     })?;
-    let stream = stream.revoked_by(api::logging::clear_callback);
+    let stream = stream.revoked_by(registration, api::logging::clear_callback);
     Ok(Bound::new(py, stream)?.into_any())
 }
 

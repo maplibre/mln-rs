@@ -824,9 +824,12 @@ impl PyRuntime {
             api::runtime::RuntimeEventHandler { callback: Box::new(RuntimeEventCallbackStream(sender)) };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        let sent = runtime::call(py, move || runtime::stream::register(|| object.set_event_handler(param_handler)))?;
+        let key = runtime::stream::Key::on("runtime.clear_event_handler", &object);
+        let (sent, registration) = runtime::call(py, move || {
+            runtime::stream::register_revocable(key, || object.set_event_handler(param_handler))
+        })?;
         let stream = stream.registered_by(sent);
-        let stream = stream.revoked_by(move || drop(revoked.clear_event_handler()));
+        let stream = stream.revoked_by(registration, move || drop(revoked.clear_event_handler()));
         Ok(Bound::new(py, stream)?.into_any())
     }
 
@@ -867,10 +870,12 @@ impl PyRuntime {
             api::runtime::ResourceProvider { callback: Box::new(ResourceProviderCallbackStream(sender)), routes };
         let object = self.0.get(py)?;
         let revoked = object.clone();
-        let sent =
-            runtime::call(py, move || runtime::stream::register(|| object.set_resource_provider(param_provider)))?;
+        let key = runtime::stream::Key::on("runtime.clear_resource_provider", &object);
+        let (sent, registration) = runtime::call(py, move || {
+            runtime::stream::register_revocable(key, || object.set_resource_provider(param_provider))
+        })?;
         let stream = stream.registered_by(sent);
-        let stream = stream.revoked_by(move || drop(revoked.clear_resource_provider()));
+        let stream = stream.revoked_by(registration, move || drop(revoked.clear_resource_provider()));
         Ok(Bound::new(py, stream)?.into_any())
     }
 

@@ -49,6 +49,31 @@ extension MapLibreNativeTests {
       try await runtime.release()
     }
 
+    @Test func finishingAReplacedProviderKeepsItsReplacement() async throws {
+      let runtime = try Runtime()
+      let routes = [ResourceRoute(kinds: [], flags: .glob, url: "test://**")]
+      let first = try runtime.resourceRequests(routes: routes)
+      let second = try runtime.resourceRequests(routes: routes)
+      first.finish()
+      let map = try await runtime.createMap(
+        options: MapOptions(
+          initialExtent: LogicalExtent(width: 8, height: 8, scaleFactor: 1),
+          mapMode: .continuous
+        )
+      ).value
+      let styled = try map.setStyleUrl(url: "test://style.json")
+
+      var iterator = second.makeAsyncIterator()
+      let requested = try #require(try await iterator.next())
+      #expect(requested.info.requestedUrl == "test://style.json")
+      try requested.request.complete(response: Self.ok(Self.emptyStyle))
+      _ = try await styled.value
+
+      second.finish()
+      try await map.release()
+      try await runtime.release()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aReplacedOrClearedTransformReleasesItsClosure() async throws {
       let runtime = try Runtime()

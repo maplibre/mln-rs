@@ -542,7 +542,7 @@ public final class Runtime: Hashable, Sendable {
     registration.user_data = arena.adopt(StreamSink(stream))
     registration.release_user_data = releaseUserData
     let pending = Pending<Void>()
-    try Registrations.register {
+    let registered = try Registrations.register(revocable: .init("mln_runtime_clear_event_handler", handle.raw)) {
       try call {
         mln_runtime_set_event_handler(
           handle.raw,
@@ -553,7 +553,7 @@ public final class Runtime: Hashable, Sendable {
       }
     }
     arena.commit()
-    return stream.registered(by: pending).revoked { [handle] in
+    return stream.registered(by: pending).revoked(as: registered) { [handle] in
       callIgnoringFailure { mln_runtime_clear_event_handler(handle.raw, nil, $0) }
     }
   }

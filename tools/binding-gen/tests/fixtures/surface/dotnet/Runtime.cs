@@ -449,7 +449,7 @@ public sealed partial class Runtime : IDisposable, IAsyncDisposable
             &diagnostic);
         Diagnostics.Check(status, &diagnostic);
         scope.Commit();
-        stream.Start(null);
+        stream.Start(default, null);
         return stream;
     }
 
@@ -469,15 +469,21 @@ public sealed partial class Runtime : IDisposable, IAsyncDisposable
         raw.user_data = scope.UserData(stream.Input);
         raw.release_user_data = &UserData.Release;
         var call = new PendingCall<object?>(static result => null, CancellationToken.None);
-        int status = NativeMethods.mln_runtime_set_event_handler(
-            scope.Object(Handle),
-            &raw,
-            scope.Completion(call),
-            &diagnostic);
-        Diagnostics.Check(status, &diagnostic);
-        scope.Commit();
+        ulong handle = Handle.Value;
+        lock (Registrations.Gate)
+        {
+            int status = NativeMethods.mln_runtime_set_event_handler(
+                scope.Object(Handle),
+                &raw,
+                scope.Completion(call),
+                &diagnostic);
+            Diagnostics.Check(status, &diagnostic);
+            scope.Commit();
+            stream.Start(
+                Registrations.Note("mln_runtime_clear_event_handler", handle),
+                () => _ = NativeMethods.mln_runtime_clear_event_handler(handle, null, null));
+        }
         stream.Watch(call.Task);
-        stream.Start(() => _ = NativeMethods.mln_runtime_clear_event_handler(Handle.Value, null, null));
         return stream;
     }
 

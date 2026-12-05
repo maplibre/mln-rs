@@ -13,16 +13,9 @@ public sealed class RuntimeServiceTests
         using var directory = new TemporaryDirectory();
         await using var runtime = new Runtime(new RuntimeOptions { CachePath = Path.Combine(directory.Path, "cache.db") });
         await using EventStream<RuntimeEvent> events = runtime.Events();
-        await using EventStream<ResourceRequested> requests = runtime.ResourceRequests(
-            [new ResourceRoute(ResourceKinds.None, UrlMatchFlags.Glob, "test://**")]);
-        var world = new LatLngBounds(new LatLng(-10, -10), new LatLng(10, 10));
-        OfflineRegionInfo region = await runtime.CreateOfflineRegionAsync(
-            new OfflineRegionDefinition.TilePyramid(new OfflineTilePyramidRegionDefinition(StyleUrl, world, 0, 0, 1, false)),
-            "metadata"u8.ToArray(),
-            Token).Within();
+        await using EventStream<ResourceRequested> requests = runtime.ResourceRequests(Routes);
+        OfflineRegionInfo region = await StartDownloadAsync(runtime);
         Assert.Equal("metadata"u8.ToArray(), region.Metadata.ToArray());
-        await runtime.SetOfflineRegionObservedAsync(region.Id, RuntimeEvents.OfflineRegionStatusChanged, Token).Within();
-        await runtime.SetOfflineRegionDownloadStateAsync(region.Id, OfflineRegionDownloadState.Active, Token).Within();
 
         ResourceRequested requested = await requests.Reader.ReadAsync(Token).Within();
         Assert.Equal(StyleUrl, requested.Info.RequestedUrl);
@@ -46,5 +39,39 @@ public sealed class RuntimeServiceTests
         Assert.Equal(RuntimeEventType.OfflineRegionStatusChanged, complete.EventType);
         Assert.Null(complete.Source);
         Assert.Equal(0UL, complete.Generation);
+    }
+
+    [Fact]
+    public async Task Disposing_a_replaced_provider_keeps_its_replacement()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var runtime = new Runtime(new RuntimeOptions { CachePath = Path.Combine(directory.Path, "cache.db") });
+        EventStream<ResourceRequested> first = runtime.ResourceRequests(Routes);
+        await using EventStream<ResourceRequested> second = runtime.ResourceRequests(Routes);
+        await first.DisposeAsync();
+        await StartDownloadAsync(runtime);
+        ResourceRequested requested = await second.Reader.ReadAsync(Token);
+        using (requested.Request)
+        {
+            Assert.Equal(StyleUrl, requested.Info.RequestedUrl);
+        }
+    }
+
+    private static IReadOnlyList<ResourceRoute> Routes => [new ResourceRoute(ResourceKinds.None, UrlMatchFlags.Glob, "test://**")];
+
+    /// <summary>
+    /// Starts the download of an offline region of the style, which requests the style first,
+    /// and observes its status.
+    /// </summary>
+    private static async Task<OfflineRegionInfo> StartDownloadAsync(Runtime runtime)
+    {
+        var world = new LatLngBounds(new LatLng(-10, -10), new LatLng(10, 10));
+        OfflineRegionInfo region = await runtime.CreateOfflineRegionAsync(
+            new OfflineRegionDefinition.TilePyramid(new OfflineTilePyramidRegionDefinition(StyleUrl, world, 0, 0, 1, false)),
+            "metadata"u8.ToArray(),
+            Token);
+        await runtime.SetOfflineRegionObservedAsync(region.Id, RuntimeEvents.OfflineRegionStatusChanged, Token);
+        await runtime.SetOfflineRegionDownloadStateAsync(region.Id, OfflineRegionDownloadState.Active, Token);
+        return region;
     }
 }

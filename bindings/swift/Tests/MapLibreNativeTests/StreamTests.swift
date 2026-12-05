@@ -118,19 +118,30 @@ extension MapLibreNativeTests {
       #expect(try await waiting.value == 9)
     }
 
-    @Test func finishingAStreamRevokesItOnce() async throws {
+    @Test func finishingAStreamRevokesItOnceUnlessItsCallbackWasDroppedOrReplaced() throws {
       let revocations = Counter()
-      let stream = EventStream<Int>(capacity: 4, overflow: .fail)
-        .revoked(by: { revocations.add() })
-      stream.finish()
-      stream.finish()
+      func stream(_ key: Registrations.Key) throws -> EventStream<Int> {
+        let registered = try Registrations.register(revocable: key) {}
+        return EventStream<Int>(capacity: 4, overflow: .fail)
+          .revoked(as: registered) { revocations.add() }
+      }
+      let key = Registrations.Key("test.revoke", UInt64.random(in: 1...UInt64.max))
+      let revoked = try stream(key)
+      revoked.finish()
+      revoked.finish()
       #expect(revocations.value == 1)
       // A stream that the library ended has nothing to revoke.
-      let ended = EventStream<Int>(capacity: 4, overflow: .fail)
-        .revoked(by: { revocations.add() })
+      let ended = try stream(key)
       ended.queue.close()
       ended.finish()
       #expect(revocations.value == 1)
+      // A later registration of the key replaced the first.
+      let replaced = try stream(key)
+      let replacement = try stream(key)
+      replaced.finish()
+      #expect(revocations.value == 1)
+      replacement.finish()
+      #expect(revocations.value == 2)
     }
 
     @Test func registrationFieldsAreCheckedBeforeTheCallbackIsSet() {

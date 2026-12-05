@@ -18,7 +18,12 @@ public final class EventStream<Element: Sendable>: AsyncSequence, Sendable {
   public typealias Failure = MapLibreError
 
   let queue: StreamQueue<Element>
-  private let revoke = Mutex<(@Sendable () -> Void)?>(nil)
+  private let revocation = Mutex<Revocation?>(nil)
+
+  private struct Revocation {
+    let registration: Registrations.Registration
+    let revoke: @Sendable () -> Void
+  }
 
   init(capacity: Int, overflow: StreamOverflow) {
     queue = StreamQueue(capacity: capacity, overflow: overflow)
@@ -33,12 +38,12 @@ public final class EventStream<Element: Sendable>: AsyncSequence, Sendable {
   /// it. A wait for the next item ends.
   public func finish() {
     queue.end()
-    guard let revoke = revoke.withLock({ $0.take() }) else { return }
-    Registrations.lock.withLock { _ in
-      // A sender that the library dropped was replaced or released: revoking
-      // now could remove the registration that took its place.
+    guard let revocation = revocation.withLock({ $0.take() }) else { return }
+    Registrations.revoke(revocation.registration) {
+      // The library dropped the callback already, as when it released the
+      // callback's object.
       if !queue.state.withLock({ $0.closed }) {
-        revoke()
+        revocation.revoke()
       }
     }
   }
@@ -91,10 +96,13 @@ public final class EventStream<Element: Sendable>: AsyncSequence, Sendable {
     }
   }
 
-  /// The stream with `revoke` as what ends its registration when the
-  /// consumer ends it first.
-  func revoked(by revoke: @escaping @Sendable () -> Void) -> Self {
-    self.revoke.withLock { $0 = revoke }
+  /// The stream with `revoke` as what ends `registration`, its callback's,
+  /// when the consumer ends it first.
+  func revoked(
+    as registration: Registrations.Registration,
+    by revoke: @escaping @Sendable () -> Void
+  ) -> Self {
+    revocation.withLock { $0 = Revocation(registration: registration, revoke: revoke) }
     return self
   }
 
@@ -324,11 +332,39 @@ final class StreamSink<Element: Sendable>: UserData, @unchecked Sendable {
   }
 }
 
-/// The lock that each call that registers a stream's callback, and each
-/// revocation, holds, so that a revocation that finds its callback
-/// registered removes it before another registration can replace it.
+/// The registrations of the streams' callbacks, which the calls that
+/// register them and the revocations go through one at a time.
+///
+/// The library applies a runtime's commands in the order they are sent, and
+/// drops a replaced callback later, on its own thread. A stream that the
+/// consumer ends revokes its registration only while it is still the latest
+/// of its revocation's key, so that it never revokes the registration that
+/// replaced it.
 enum Registrations {
-  static let lock = Mutex(())
+  /// What a revocation ends: its C function, and the handle that it takes,
+  /// or 0 for a function of no object.
+  struct Key: Hashable, Sendable {
+    let revoke: String
+    let receiver: UInt64
+
+    init(_ revoke: String, _ receiver: UInt64 = 0) {
+      self.revoke = revoke
+      self.receiver = receiver
+    }
+  }
+
+  /// One stream's registration under a key.
+  struct Registration: Sendable {
+    let key: Key
+    let serial: UInt64
+  }
+
+  private struct State {
+    var serial: UInt64 = 0
+    var latest: [Key: UInt64] = [:]
+  }
+
+  private static let state = Mutex(State())
 
   /// Runs `body`, which hands a stream's callback to the library, with no
   /// revocation running.
@@ -336,10 +372,38 @@ enum Registrations {
     _ body: () throws -> Result
   ) throws(MapLibreError) -> Result {
     var result: Swift.Result<Result, MapLibreError>?
-    lock.withLock { _ in
+    state.withLock { _ in
       result = Swift.Result { () throws(MapLibreError) in try converting(body) }
     }
     guard let result else { preconditionFailure("the lock ran no body") }
     return try result.get()
+  }
+
+  /// Runs `body`, which hands a stream's callback to the library, and notes
+  /// the callback as the latest registration of `key` once `body` succeeds.
+  static func register(
+    revocable key: Key,
+    _ body: () throws -> Void
+  ) throws(MapLibreError) -> Registration {
+    var result: Swift.Result<Registration, MapLibreError>?
+    state.withLock { state in
+      result = Swift.Result { () throws(MapLibreError) in
+        try converting(body)
+        state.serial += 1
+        state.latest[key] = state.serial
+        return Registration(key: key, serial: state.serial)
+      }
+    }
+    guard let result else { preconditionFailure("the lock ran no body") }
+    return try result.get()
+  }
+
+  /// Runs `revoke` when `registration` is still the latest of its key.
+  static func revoke(_ registration: Registration, _ revoke: () -> Void) {
+    state.withLock { state in
+      guard state.latest[registration.key] == registration.serial else { return }
+      state.latest[registration.key] = nil
+      revoke()
+    }
   }
 }
