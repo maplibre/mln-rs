@@ -308,6 +308,8 @@ pub struct QueryParameter {
 #[ffi::record(sized)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RewriteRule {
+    /// The start of the URLs to rewrite, as `https://example.com/` covers
+    /// `https://example.com/*`.
     pub prefix: String,
     /// The parameters, in order.
     pub parameters: Vec<QueryParameter>,

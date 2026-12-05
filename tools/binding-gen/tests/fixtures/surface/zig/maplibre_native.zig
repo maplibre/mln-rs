@@ -1048,6 +1048,8 @@ pub const QueryParameter = struct {
 ///
 /// C: `mln_rewrite_rule`
 pub const RewriteRule = struct {
+    /// The start of the URLs to rewrite, as `https://example.com/` covers
+    /// `https://example.com/*`.
     prefix: []const u8,
     /// The parameters, in order.
     parameters: []const QueryParameter,

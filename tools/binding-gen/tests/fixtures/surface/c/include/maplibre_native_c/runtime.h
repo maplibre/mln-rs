@@ -286,6 +286,8 @@ typedef struct mln_query_parameter {
 /** Query parameters to add to the URLs that start with a prefix. */
 typedef struct mln_rewrite_rule {
   uint32_t size;
+  /// The start of the URLs to rewrite, as `https://example.com/` covers
+  /// `https://example.com/*`.
   mln_buffer_view prefix;
   /** The parameters, in order. */
   const mln_query_parameter* parameters;

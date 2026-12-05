@@ -657,7 +657,60 @@ impl Header<'_> {
         lifetimes: &[String],
         indent: &str,
     ) {
-        let width = WIDTH - indent.len() - 3;
+        let paragraphs = self.doc_paragraphs(doc, errors, completion_errors, lifetimes, WIDTH - indent.len() - 3);
+        // Text that opens or closes a block comment, as a URL glob does, goes
+        // in line comments instead, which a `/*` or `*/` can't end or nest in.
+        if paragraphs.iter().flatten().any(|line| line.contains("/*") || line.contains("*/")) {
+            let paragraphs = self.doc_paragraphs(doc, errors, completion_errors, lifetimes, WIDTH - indent.len() - 4);
+            for (index, paragraph) in paragraphs.iter().enumerate() {
+                if index > 0 {
+                    let _ = writeln!(self.body, "{indent}///");
+                }
+                for line in paragraph {
+                    if line.is_empty() {
+                        let _ = writeln!(self.body, "{indent}///");
+                    } else {
+                        let _ = writeln!(self.body, "{indent}/// {line}");
+                    }
+                }
+            }
+            return;
+        }
+        match paragraphs.as_slice() {
+            [] => {}
+            [paragraph] if paragraph.len() == 1 && indent.len() + paragraph[0].len() + 7 <= WIDTH => {
+                let _ = writeln!(self.body, "{indent}/** {} */", paragraph[0]);
+            }
+            paragraphs => {
+                let _ = writeln!(self.body, "{indent}/**");
+                for (index, paragraph) in paragraphs.iter().enumerate() {
+                    if index > 0 {
+                        let _ = writeln!(self.body, "{indent} *");
+                    }
+                    for line in paragraph {
+                        if line.is_empty() {
+                            let _ = writeln!(self.body, "{indent} *");
+                        } else {
+                            let _ = writeln!(self.body, "{indent} * {line}");
+                        }
+                    }
+                }
+                let _ = writeln!(self.body, "{indent} */");
+            }
+        }
+    }
+
+    /// A doc comment's paragraphs, each a list of lines at most `width` wide:
+    /// the summary, the body, and the sections in their order, with the
+    /// paragraphs `lifetimes` last.
+    fn doc_paragraphs(
+        &self,
+        doc: &Doc,
+        errors: &[ErrorDoc],
+        completion_errors: &[ErrorDoc],
+        lifetimes: &[String],
+        width: usize,
+    ) -> Vec<Vec<String>> {
         let mut paragraphs = Vec::new();
         for part in [&doc.summary, &doc.body] {
             paragraphs.extend(reflow(&text(self.model, part), width));
@@ -694,28 +747,7 @@ impl Header<'_> {
         if !lifetimes.is_empty() {
             section("Lifetimes", &lifetimes.join("\n\n"));
         }
-        match paragraphs.as_slice() {
-            [] => {}
-            [paragraph] if paragraph.len() == 1 && indent.len() + paragraph[0].len() + 7 <= WIDTH => {
-                let _ = writeln!(self.body, "{indent}/** {} */", paragraph[0]);
-            }
-            paragraphs => {
-                let _ = writeln!(self.body, "{indent}/**");
-                for (index, paragraph) in paragraphs.iter().enumerate() {
-                    if index > 0 {
-                        let _ = writeln!(self.body, "{indent} *");
-                    }
-                    for line in paragraph {
-                        if line.is_empty() {
-                            let _ = writeln!(self.body, "{indent} *");
-                        } else {
-                            let _ = writeln!(self.body, "{indent} * {line}");
-                        }
-                    }
-                }
-                let _ = writeln!(self.body, "{indent} */");
-            }
-        }
+        paragraphs
     }
 
     /// The header: its file comment, guard, includes and declarations.

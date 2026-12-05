@@ -854,7 +854,10 @@
       "fields": [
         {
           "name": "prefix",
-          "type": "string"
+          "type": "string",
+          "doc": {
+            "summary": "The start of the URLs to rewrite, as `https://example.com/` covers `https://example.com/*`."
+          }
         },
         {
           "name": "parameters",

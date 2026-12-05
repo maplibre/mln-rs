@@ -129,6 +129,9 @@ class RewriteRule:
     """Query parameters to add to the URLs that start with a prefix."""
 
     prefix: str
+    """The start of the URLs to rewrite, as ``https://example.com/`` covers
+    ``https://example.com/*``.
+    """
     parameters: Sequence[QueryParameter]
     """The parameters, in order."""
 
