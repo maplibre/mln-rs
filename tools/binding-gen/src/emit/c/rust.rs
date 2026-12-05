@@ -1689,14 +1689,41 @@ impl<'a> Generator<'a> {
             TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Options { sized: false, .. }) => {
                 self.request(Helper::NestedOptions(id.clone()));
                 let decode = format_ident!("decode_{id}");
-                let member = format_ident!("{member}");
                 let pointer = match source {
-                    Source::Pointer(pointer) => quote!(&raw const (*#pointer).#member),
-                    Source::Value(value) => quote!(&raw const #value.#member),
-                    Source::Params | Source::Expr(_) => return Err(format!("`{name}`: options outside a struct")),
+                    Source::Pointer(pointer) => {
+                        let member = format_ident!("{member}");
+                        quote!(&raw const (*#pointer).#member)
+                    }
+                    Source::Value(value) => {
+                        let member = format_ident!("{member}");
+                        quote!(&raw const #value.#member)
+                    }
+                    // A union's payload, which its reader copied out.
+                    Source::Expr(expr) => quote!(&raw const #expr),
+                    Source::Params => return Err(format!("`{name}`: options outside a struct")),
                 };
                 let comment = self.comment("SAFETY: the caller's contract: the options' members are valid.");
                 Ok(Binding::bound(vec![quote! { #comment let #var = unsafe { #decode(#pointer) }?; }]))
+            }
+            TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Union { .. }) => {
+                self.request(Helper::Union(id.clone()));
+                let read = format_ident!("read_{id}");
+                let pointer = match source {
+                    Source::Pointer(pointer) => {
+                        let member = format_ident!("{member}");
+                        quote!(&raw const (*#pointer).#member)
+                    }
+                    Source::Value(value) => {
+                        let member = format_ident!("{member}");
+                        quote!(&raw const #value.#member)
+                    }
+                    Source::Expr(expr) => quote!(&raw const #expr),
+                    Source::Params => return Err(format!("`{name}`: a union outside a struct")),
+                };
+                let comment = self.comment(
+                    "SAFETY: the caller's contract: the kind names the member of the data that is initialized, with views that are valid.",
+                );
+                Ok(Binding::bound(vec![quote! { #comment let #var = unsafe { #read(#pointer) }?; }]))
             }
             ty => match self.decode(ty, name)? {
                 Decode::Text { json } => {
