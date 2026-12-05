@@ -64,6 +64,9 @@ all_compile = false
 # on Linux. On macOS, Xcode's toolchain builds it, with the SDKs that Swift's
 # Apple platforms need.
 "core:swift" = { version = "6.3.1", os = ["linux"] }
+# The Dart binding (bindings/dart): the Dart SDK that builds, formats, lints
+# and tests it.
+dart = "3.14.2"
 # The formatters and linters (.config/hk.pkl): hk runs them, dprint formats
 # (.config/dprint.jsonc), jactionlint lints the workflows and audits their
 # security, and shellcheck lints the tasks.
@@ -279,6 +282,19 @@ run = [
   "uv run --no-sync ruff check python/mln tests",
   "uv run --no-sync mypy",
   "uv run --no-sync pytest",
+]
+
+# The Dart binding's checks and tests (bindings/dart/README.md), which CI's dart
+# job runs. The generated libraries must read as handwritten ones would: dart
+# format and dart analyze check them as they do the runtime and the tests.
+[tasks."dart:test"]
+description = "Check the Dart binding's format and lints, and test it (bindings/dart/test)"
+depends = ["dart:build"]
+dir = "{{ config_root }}/bindings/dart"
+run = [
+  "dart format --output=none --set-exit-if-changed .",
+  "dart analyze --fatal-infos",
+  "dart test",
 ]
 
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its

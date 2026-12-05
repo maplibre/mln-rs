@@ -36,6 +36,14 @@ local fileSteps = new Mapping<String, Step> {
     check = "if command -v swift >/dev/null; then swift format lint --strict --configuration bindings/swift/.swift-format {{files}}; fi"
     fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
   }
+  // The Dart binding's handwritten Dart, which `mise run dart:test` also
+  // analyzes once binding-gen has generated the rest.
+  ["dart-format"] {
+    glob = List("bindings/dart/**/*.dart")
+    exclude = List("bindings/dart/lib/src/generated/**", "bindings/dart/test/fixture/**")
+    check = "dart format --output=none --set-exit-if-changed {{files}}"
+    fix = "dart format {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
