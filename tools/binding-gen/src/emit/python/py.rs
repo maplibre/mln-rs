@@ -378,7 +378,10 @@ impl Writer<'_, '_> {
                         text.push_str(&docs::platforms(platforms));
                     }
                     list.push(format!("- :class:`{}`: {text}", class.name));
-                    if class.record.is_none() {
+                    if let Some(record) = class.record {
+                        // Imports the record when another module declares it.
+                        self.py_type(&TypeRef::Ref(record.id.clone()));
+                    } else {
                         let doc = docs::lines(self.plan, &variant.doc, &[], &[], doc_width(1));
                         let none = Doc::default();
                         match &variant.payload {

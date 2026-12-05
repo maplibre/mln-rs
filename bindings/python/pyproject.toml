@@ -46,6 +46,10 @@ select = ["A", "B", "E", "F", "I", "PYI", "UP", "W"]
 # Python source.
 ignore = ["PYI021"]
 
+[tool.ruff.lint.flake8-builtins]
+# A query's `filter` keyword takes a style filter, the name that callers know.
+ignorelist = ["filter"]
+
 [tool.mypy]
 strict = true
 files = ["python/mln", "tests"]
