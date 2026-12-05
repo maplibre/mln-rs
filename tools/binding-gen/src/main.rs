@@ -4,10 +4,11 @@
 //! `binding-gen emit python --out <dir>` writes the Python package's modules
 //! and stubs under `<dir>/mln`, and removes the ones it no longer writes;
 //! `binding-gen emit zig --out <dir>` writes the Zig binding's generated
-//! source and API dump to `<dir>`; and `binding-gen emit cpp --out <dir>`
+//! source and API dump to `<dir>`; `binding-gen emit cpp --out <dir>`
 //! writes the C++ binding's generated headers and API dump to `<dir>`,
-//! formatted with dprint where it runs. Both read api.json, or the model
-//! that `--model <path>` names.
+//! formatted with dprint where it runs; and `binding-gen emit go --out <dir>`
+//! writes the Go binding's generated sources, removing the ones it no longer
+//! writes. Each reads api.json, or the model that `--model <path>` names.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp) --out <dir> \
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | go) --out <dir> \
                      [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
@@ -46,6 +47,10 @@ fn main() -> ExitCode {
         ["emit", "zig", "--out", dir, "--model", model] => (emit_zig(&repo, Path::new(model)), PathBuf::from(dir)),
         ["emit", "cpp", "--out", dir] => (emit_cpp(&repo, &repo.join(API_JSON)), PathBuf::from(dir)),
         ["emit", "cpp", "--out", dir, "--model", model] => (emit_cpp(&repo, Path::new(model)), PathBuf::from(dir)),
+        ["emit", "go", "--out", dir] => (emit_go(&repo, &repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
+        ["emit", "go", "--out", dir, "--model", model] => {
+            (emit_go(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
             if let Ok(outputs) = &outputs
@@ -102,6 +107,28 @@ fn emit_cpp(repo: &Path, model: &Path) -> Result<Vec<Output>, String> {
         Ok(()) => {}
         Err(binding_gen::cppfmt::Error::Missing(error)) => eprintln!("leaving the headers unformatted: {error}"),
         Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
+    }
+    Ok(outputs)
+}
+
+/// The Go binding's generated sources of the model at `model`, without its
+/// API dump, which `generate` writes, once the generated files of `dir` that
+/// they leave out are deleted.
+fn emit_go(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
+    let runtime = binding_gen::go_runtime(repo)?;
+    let api = read_api(model)?;
+    let outputs: Vec<Output> = binding_gen::emit::go::emit(&api, &runtime)?
+        .into_iter()
+        .filter(|output| output.path.extension().is_some_and(|extension| extension == "go"))
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let generated = path.file_name().is_some_and(|name| name.to_string_lossy().ends_with("_gen.go"));
+            if generated && !outputs.iter().any(|output| dir.join(&output.path) == path) {
+                std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            }
+        }
     }
     Ok(outputs)
 }
