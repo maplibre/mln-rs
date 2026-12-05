@@ -37,7 +37,7 @@ static void serve_tile(
   }
   const mln_resource_response response = {
     .size = sizeof(mln_resource_response),
-    .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+    .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
     .status = revalidation ? MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED
                            : MLN_RESOURCE_RESPONSE_STATUS_OK,
     .bytes = server->bytes,

@@ -112,7 +112,7 @@ static void apply_change(mln_runtime runtime, const cache_case* row) {
 static const mln_test_provided_resource fresh_style[] = {
   {.url = cached_style_url,
    .response = {
-     .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+     .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
      .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
      .bytes = (const uint8_t*)cached_style_json,
      .byte_count = sizeof(cached_style_json) - 1,
@@ -173,7 +173,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
     {.url = cached_style_url,
      .response =
        {.fields =
-          MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES,
+          MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
         .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
         .bytes = (const uint8_t*)cached_style_json,
         .byte_count = sizeof(cached_style_json) - 1,
@@ -185,7 +185,7 @@ static void revalidation_keeps_omitted_cache_validators(void) {
         .etag = MLN_BUFFER_LITERAL("\"validator\"")},
      .has_later_response = true,
      .later_response = {
-       .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+       .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
        .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
        .expires_unix_ms = 4102444800000,
      }},

@@ -26,13 +26,13 @@ use crate::generated::types::{
     MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RESOURCE_LOADING_METHOD_ALL, MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
     MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY, MLN_RESOURCE_PRIORITY_LOW, MLN_RESOURCE_PRIORITY_REGULAR,
     MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS,
-    MLN_RESOURCE_REQUEST_INFO_RANGE, MLN_RESOURCE_RESPONSE_EXPIRES, MLN_RESOURCE_RESPONSE_MODIFIED,
-    MLN_RESOURCE_RESPONSE_RETRY_AFTER, MLN_RESOURCE_RESPONSE_STATUS_ERROR, MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
-    MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED, MLN_RESOURCE_RESPONSE_STATUS_OK, MLN_RESOURCE_STORAGE_POLICY_PERMANENT,
-    MLN_RESOURCE_STORAGE_POLICY_VOLATILE, MLN_RESOURCE_USAGE_OFFLINE, MLN_RESOURCE_USAGE_ONLINE, MLN_STATUS_OK,
-    mln_completion, mln_diagnostic, mln_resource_error_reason, mln_resource_provider, mln_resource_range,
-    mln_resource_request, mln_resource_request_cancel_handler, mln_resource_request_info, mln_resource_response,
-    mln_runtime, mln_status,
+    MLN_RESOURCE_REQUEST_INFO_RANGE, MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, MLN_RESOURCE_RESPONSE_STATUS_ERROR,
+    MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT, MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
+    MLN_RESOURCE_RESPONSE_STATUS_OK, MLN_RESOURCE_STORAGE_POLICY_PERMANENT, MLN_RESOURCE_STORAGE_POLICY_VOLATILE,
+    MLN_RESOURCE_USAGE_OFFLINE, MLN_RESOURCE_USAGE_ONLINE, MLN_STATUS_OK, mln_completion, mln_diagnostic,
+    mln_resource_error_reason, mln_resource_provider, mln_resource_range, mln_resource_request,
+    mln_resource_request_cancel_handler, mln_resource_request_info, mln_resource_response, mln_runtime, mln_status,
 };
 use crate::handles::{HandleKind, HandleTable};
 use crate::url_rules::{self, abi_kind};
@@ -353,15 +353,15 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
     let mut native = Response {
         no_content: status == MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
         not_modified: status == MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
-        modified: set(MLN_RESOURCE_RESPONSE_MODIFIED, modified),
+        modified: set(MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS, modified),
         etag: (!etag.is_empty()).then(|| etag.to_owned()),
-        caching: Caching { expires: set(MLN_RESOURCE_RESPONSE_EXPIRES, expires), must_revalidate },
+        caching: Caching { expires: set(MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, expires), must_revalidate },
         no_store,
         ..Response::default()
     };
     if status == MLN_RESOURCE_RESPONSE_STATUS_ERROR {
         let message = if error_message.is_empty() { "resource provider failed" } else { error_message };
-        let retry_after = set(MLN_RESOURCE_RESPONSE_RETRY_AFTER, retry_after);
+        let retry_after = set(MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, retry_after);
         native.error = Some(Box::new(resource_error(reason, message.to_owned(), retry_after)));
     } else if status == MLN_RESOURCE_RESPONSE_STATUS_OK {
         let bytes = if byte_count == 0 {
@@ -543,7 +543,7 @@ mod tests {
     fn a_response_carries_what_its_fields_set() {
         let body = b"tile";
         let answer = mln_resource_response {
-            fields: MLN_RESOURCE_RESPONSE_MODIFIED,
+            fields: MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
             bytes: body.as_ptr(),
             byte_count: body.len(),
             modified_unix_ms: 1_700_000_000_999,
@@ -560,7 +560,7 @@ mod tests {
         let error = mln_resource_response {
             status: MLN_RESOURCE_RESPONSE_STATUS_ERROR,
             error_reason: MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
-            fields: MLN_RESOURCE_RESPONSE_RETRY_AFTER,
+            fields: MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS,
             retry_after_unix_ms: 2000,
             ..response()
         };
@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn a_response_carries_its_caching_rules() {
         let answer = mln_resource_response {
-            fields: MLN_RESOURCE_RESPONSE_EXPIRES,
+            fields: MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
             expires_unix_ms: 1_000,
             must_revalidate: true,
             no_store: true,

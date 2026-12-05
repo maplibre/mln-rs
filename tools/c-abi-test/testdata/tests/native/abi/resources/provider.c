@@ -859,7 +859,7 @@ static const int64_t style_expired_unix_ms = 1700000060000;
 static mln_resource_response cacheable_style(bool must_revalidate) {
   return (mln_resource_response){
     .size = sizeof(mln_resource_response),
-    .fields = MLN_RESOURCE_RESPONSE_MODIFIED | MLN_RESOURCE_RESPONSE_EXPIRES,
+    .fields = MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
     .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
     .bytes = (const uint8_t*)inline_style_json,
     .byte_count = sizeof(inline_style_json) - 1,

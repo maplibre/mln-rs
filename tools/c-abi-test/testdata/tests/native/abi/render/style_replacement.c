@@ -134,7 +134,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
          .status = MLN_RESOURCE_RESPONSE_STATUS_OK,
          .bytes = tile,
          .byte_count = sizeof(tile),
-         .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+         .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
          .expires_unix_ms = 1,
          .etag = MLN_BUFFER_LITERAL("replacement-tile"),
          .must_revalidate = true,
@@ -142,7 +142,7 @@ static void waiting_demands_settle_replaced_styles_with_revalidated_tiles(
      .has_later_response = true,
      .later_response = {
        .status = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
-       .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+       .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
        .expires_unix_ms = 1,
        .etag = MLN_BUFFER_LITERAL("replacement-tile"),
        .must_revalidate = true,

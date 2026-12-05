@@ -899,9 +899,9 @@ typedef struct mln_resource_request_info {
 typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_resource_response_field : uint32_t {
-  MLN_RESOURCE_RESPONSE_MODIFIED = 1U << 0U,
-  MLN_RESOURCE_RESPONSE_EXPIRES = 1U << 1U,
-  MLN_RESOURCE_RESPONSE_RETRY_AFTER = 1U << 2U,
+  MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS = 1U << 0U,
+  MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS = 1U << 1U,
+  MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS = 1U << 2U,
 } mln_resource_response_field;
 
 /** A set of mln_resource_response_field bits. */
@@ -926,15 +926,15 @@ typedef struct mln_resource_response {
    */
   bool must_revalidate;
   int64_t modified_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_MODIFIED");
+    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS");
   /** When this copy stops being fresh. Without it, the copy never expires. */
   int64_t expires_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_EXPIRES");
+    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS");
   /** Empty when the resource has no ETag. */
   mln_buffer_view etag;
   /** When to retry, for MLN_RESOURCE_RESPONSE_STATUS_ERROR. */
   int64_t retry_after_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_RETRY_AFTER");
+    MLN_BINDING("mask=fields;bit=MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS");
   /**
    * Whether the library must not store this copy, as
    * `Cache-Control: no-store` says.

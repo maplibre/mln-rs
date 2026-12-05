@@ -753,8 +753,8 @@ typedef struct mln_offline_region_info {
 typedef enum MLN_BINDING(
   "kind=bitmask"
 ) mln_offline_region_expiry_field : uint32_t {
-  MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER = 1U << 0U,
-  MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL = 1U << 1U,
+  MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS = 1U << 0U,
+  MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS = 1U << 1U,
 } mln_offline_region_expiry_field;
 
 /** A set of mln_offline_region_expiry_field bits. */
@@ -769,8 +769,9 @@ typedef struct mln_offline_region_expiry {
    * unless it must be checked first, and the region's download refreshes it.
    * Without it, no resource ever goes stale.
    */
-  int64_t stale_after_unix_ms
-    MLN_BINDING("mask=fields;bit=MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER");
+  int64_t stale_after_unix_ms MLN_BINDING(
+    "mask=fields;bit=MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS"
+  );
   /**
    * When the first of the region's resources that the server requires
    * checking once stale stops being usable without the server, which may have
@@ -778,7 +779,7 @@ typedef struct mln_offline_region_expiry {
    * Without it, every resource stays usable offline.
    */
   int64_t usable_offline_until_unix_ms MLN_BINDING(
-    "mask=fields;bit=MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL"
+    "mask=fields;bit=MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS"
   );
   /** The resources that are stale now, tiles included. */
   uint64_t stale_resource_count;

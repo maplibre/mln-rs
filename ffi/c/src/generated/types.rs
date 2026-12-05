@@ -826,9 +826,9 @@ pub struct mln_resource_request_info {
     pub prior_data: *const u8,
     pub prior_data_size: usize,
 }
-pub const MLN_RESOURCE_RESPONSE_MODIFIED: mln_resource_response_field = 1;
-pub const MLN_RESOURCE_RESPONSE_EXPIRES: mln_resource_response_field = 2;
-pub const MLN_RESOURCE_RESPONSE_RETRY_AFTER: mln_resource_response_field = 4;
+pub const MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS: mln_resource_response_field = 1;
+pub const MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS: mln_resource_response_field = 2;
+pub const MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS: mln_resource_response_field = 4;
 /// The fields that mln_resource_response sets.
 pub type mln_resource_response_field = u32;
 /// A set of mln_resource_response_field bits.
@@ -1486,8 +1486,8 @@ pub struct mln_offline_region_info {
     pub metadata: *const u8,
     pub metadata_size: usize,
 }
-pub const MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER: mln_offline_region_expiry_field = 1;
-pub const MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL: mln_offline_region_expiry_field = 2;
+pub const MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS: mln_offline_region_expiry_field = 1;
+pub const MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS: mln_offline_region_expiry_field = 2;
 /// The fields that mln_offline_region_expiry sets.
 pub type mln_offline_region_expiry_field = u32;
 /// A set of mln_offline_region_expiry_field bits.

@@ -16,8 +16,8 @@ use crate::events::offline_status;
 use crate::generated::types::{
     MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
     MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
-    MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL, mln_buffer_view,
-    mln_completion, mln_diagnostic, mln_lat_lng_bounds, mln_offline_geometry_region_definition,
+    MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS,
+    mln_buffer_view, mln_completion, mln_diagnostic, mln_lat_lng_bounds, mln_offline_geometry_region_definition,
     mln_offline_region_definition, mln_offline_region_definition_data, mln_offline_region_download_state,
     mln_offline_region_expiry, mln_offline_region_id, mln_offline_region_info, mln_offline_region_status,
     mln_offline_tile_pyramid_region_definition, mln_runtime, mln_runtime_event_flags, mln_status,
@@ -114,10 +114,10 @@ fn expiry(expiry: &OfflineRegionExpiry) -> mln_offline_region_expiry {
     let unix_ms = |time: Timestamp| time.secs_since_epoch().saturating_mul(1000);
     let mut fields = 0;
     if expiry.stale_after.is_some() {
-        fields |= MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER;
+        fields |= MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS;
     }
     if expiry.usable_offline_until.is_some() {
-        fields |= MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL;
+        fields |= MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS;
     }
     mln_offline_region_expiry {
         fields,
@@ -540,7 +540,7 @@ mod tests {
             unusable_resource_count: 1,
             ..OfflineRegionExpiry::default()
         });
-        assert_eq!(stale.fields, MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER);
+        assert_eq!(stale.fields, MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS);
         assert_eq!(
             (stale.stale_after_unix_ms, stale.stale_resource_count, stale.unusable_resource_count),
             (10_000, 3, 1)
@@ -549,7 +549,7 @@ mod tests {
             usable_offline_until: Some(Timestamp::from_secs(20)),
             ..OfflineRegionExpiry::default()
         });
-        assert_eq!(offline.fields, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL);
+        assert_eq!(offline.fields, MLN_OFFLINE_REGION_EXPIRY_USABLE_OFFLINE_UNTIL_UNIX_MS);
         assert_eq!(offline.usable_offline_until_unix_ms, 20_000);
     }
 
