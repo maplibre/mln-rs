@@ -3,3 +3,7 @@
 /build/
 /node_modules/
 /src/generated/*.ts
+# What `mise run typescript:react-native-build` writes: mln_js's static
+# libraries for the React Native package.
+/react-native/android/libs/
+/react-native/ios/MlnJs.xcframework/
