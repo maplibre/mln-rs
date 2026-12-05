@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 rootProject.name = "maplibre-native"
 
 // binding-gen's fixture binding, compiled against the fixture's headers.
+include(":fixture")

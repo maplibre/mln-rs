@@ -67,7 +67,12 @@ Runtime().use { runtime ->
 
 `mise run kotlin:test` builds the C library with Cargo's dev profile, generates
 and builds the binding with the JDK that the task pins, lints the handwritten
-and the generated Kotlin with ktlint, and runs the tests (`src/commonTest`) on
-the JVM. The tests load the library that the `maplibre.mln.library` system
-property names; a JVM that loads the binding needs
+and the generated Kotlin with ktlint, and runs the tests on the JVM: the common
+ones (`src/commonTest`), and the JVM's own (`src/jvmTest`), such as the JVM's
+exit with the library live. The tests load the library that the
+`maplibre.mln.library` system property names; a JVM that loads the binding needs
 `--enable-native-access=ALL-UNNAMED`.
+
+`mise run kotlin:fixture` compiles binding-gen's fixture binding, the emitter's
+snapshot of the shapes that the C API lacks, with the runtime, against
+jextract's bindings of the fixture's headers (`fixture`).

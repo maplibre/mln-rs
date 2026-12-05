@@ -9,4 +9,4 @@
 set -euo pipefail
 eval "set -- ${usage_args:-}"
 cargo build -q --locked -p mln-rs-c
-gradle --project-dir bindings/kotlin assemble jvmTestClasses "$@"
+gradle --project-dir bindings/kotlin :assemble :jvmTestClasses "$@"

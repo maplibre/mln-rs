@@ -8,7 +8,7 @@
 set -euo pipefail
 eval "set -- ${usage_args:-}"
 cd bindings/kotlin
-ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt' 'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts'
+ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt' 'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts' 'fixture/*.kts'
 # A test waits on the library's events, never on a clock of its own, and
 # Gradle ends a run that hangs.
-gradle jvmTest "$@"
+gradle :jvmTest "$@"
