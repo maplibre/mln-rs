@@ -36,7 +36,21 @@ final class Source {
   /// How many times the stream revoked the registration.
   int revoked = 0;
 
-  void call(String item) => rt.deliver(_delivery.userData, () => item);
+  /// The items that reached no consumer, as the stream discarded them.
+  final discarded = <String>[];
+
+  void call(String item) => rt.deliver(
+    _delivery.userData,
+    () => item,
+    discard: () => discarded.add(item),
+  );
+
+  /// A call whose item can't be read.
+  void fail(String item) => rt.deliver<String>(
+    _delivery.userData,
+    () => throw const FormatException('unreadable'),
+    discard: () => discarded.add(item),
+  );
 
   void release() => _delivery.release
       .asFunction<void Function(Pointer<Void>)>()(_delivery.userData);
@@ -106,18 +120,21 @@ void main() {
   });
 
   test('a full stream drops or fails as its overflow says', () async {
-    final cases = <Overflow, (List<String>, Matcher)>{
-      Overflow.dropOldest: (['c', 'd'], isNull),
-      Overflow.dropNewest: (['a', 'b'], isNull),
-      Overflow.fail: (['a', 'b'], isA<StreamOverflowException>()),
+    final cases = <Overflow, (List<String>, List<String>, Matcher)>{
+      Overflow.dropOldest: (['c', 'd'], ['a', 'b'], isNull),
+      Overflow.dropNewest: (['a', 'b'], ['c', 'd'], isNull),
+      // The item that overflows is dropped, and those after the end are
+      // discarded without counting.
+      Overflow.fail: (['a', 'b'], ['c', 'd'], isA<StreamOverflowException>()),
     };
-    for (final MapEntry(key: overflow, value: (items, error))
+    for (final MapEntry(key: overflow, value: (items, discarded, error))
         in cases.entries) {
       final source = Source(capacity: 2, overflow: overflow);
       ['a', 'b', 'c', 'd'].forEach(source.call);
       source.release();
       final (received, failure) = await drain(source.stream);
       expect(received, items, reason: '$overflow');
+      expect(source.discarded, discarded, reason: '$overflow');
       expect(failure, error, reason: '$overflow');
       expect(
         source.stream.dropped,
@@ -125,6 +142,24 @@ void main() {
         reason: '$overflow',
       );
     }
+  });
+
+  test('an item that reaches no consumer is discarded at once', () async {
+    final cancelled = Source(capacity: 4, overflow: Overflow.dropNewest);
+    final subscription = cancelled.stream.listen(null)..pause();
+    cancelled('waiting');
+    await subscription.cancel();
+    cancelled('after the end');
+    expect(cancelled.discarded, ['waiting', 'after the end']);
+
+    final unreadable = Source(capacity: 4, overflow: Overflow.dropNewest);
+    unreadable.fail('unreadable');
+    expect(unreadable.discarded, ['unreadable']);
+
+    final released = Source(capacity: 4, overflow: Overflow.dropNewest);
+    await released.stream.listen(null).cancel();
+    released('unregistered');
+    expect(released.discarded, ['unregistered']);
   });
 
   test('a stream that its consumer ends revokes its registration', () async {

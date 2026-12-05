@@ -341,16 +341,31 @@ BoundedStream<T> openCommandStream<T>(
 }
 
 /// Delivers the item that `decode` reads from a callback's arguments to the
-/// stream of the registration whose user data is `userData`. The item is
-/// read whether or not the stream takes it, so that an object that the
-/// call gives the isolate is the isolate's to dispose of.
-void deliver<T>(Pointer<Void> userData, T Function() decode) {
+/// stream of the registration whose user data is `userData`.
+///
+/// `discard` releases the objects that the call gives the isolate when they
+/// reach no consumer: when `decode` fails, when no stream takes the item, or
+/// when the stream drops it or its consumer cancels before it arrives. Their
+/// library then has its default answer at once, rather than once the
+/// objects are collected.
+void deliver<T>(
+  Pointer<Void> userData,
+  T Function() decode, {
+  void Function()? discard,
+}) {
   final registration = _queue._deliveries[userData.address];
+  final T item;
   try {
-    final item = decode();
-    if (registration is _Registration<T>) registration.push(item);
+    item = decode();
   } on Object catch (error, stack) {
+    discard?.call();
     if (registration is _Registration<T>) registration.pushError(error, stack);
+    return;
+  }
+  if (registration is _Registration<T>) {
+    registration.push(item, discard);
+  } else {
+    discard?.call();
   }
 }
 
@@ -426,16 +441,23 @@ final class _Registration<T> extends _Delivery {
 
   bool get accepting => !_ending && !_cancelled;
 
-  void push(T item) {
-    if (!accepting) return;
+  /// Queues `item`, or drops it as the stream's overflow says. `discard`
+  /// releases what the item holds once it reaches no consumer.
+  void push(T item, [void Function()? discard]) {
+    if (!accepting) {
+      discard?.call();
+      return;
+    }
     if (_items.length >= capacity) {
       dropped++;
       switch (overflow) {
         case Overflow.dropNewest:
+          discard?.call();
           return;
         case Overflow.dropOldest:
-          _items.removeFirst();
+          _items.removeFirst().discard?.call();
         case Overflow.fail:
+          discard?.call();
           _end(
             StreamOverflowException(
               'the stream held $capacity items, and its consumer fell behind',
@@ -446,7 +468,7 @@ final class _Registration<T> extends _Delivery {
           return;
       }
     }
-    _items.add(_Item(item));
+    _items.add(_Item(item, discard));
     _schedule();
   }
 
@@ -567,6 +589,9 @@ final class _Registration<T> extends _Delivery {
   void _cancel() {
     if (_cancelled) return;
     _cancelled = true;
+    for (final item in _items) {
+      item.discard?.call();
+    }
     _items.clear();
     _revokeNow();
     _finish();
@@ -590,10 +615,13 @@ final class _Registration<T> extends _Delivery {
 }
 
 final class _Item<T> {
-  _Item(T this.value) : error = null, stack = null;
-  _Item.error(Object this.error, this.stack) : value = null;
+  _Item(T this.value, this.discard) : error = null, stack = null;
+  _Item.error(Object this.error, this.stack) : value = null, discard = null;
 
   final T? value;
   final Object? error;
   final StackTrace? stack;
+
+  /// Releases what the item holds, once it reaches no consumer.
+  final void Function()? discard;
 }

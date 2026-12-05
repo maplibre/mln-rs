@@ -1811,8 +1811,10 @@ final ffi.NativeCallable<c.mln_request_callbackFunction> _requestCallbackCallabl
       _onRequestCallback,
     )..keepIsolateAlive = false;
 
-void _onRequestCallback(ffi.Pointer<ffi.Void> $userData, ffi.Pointer<c.mln_request_info> $info, int $question, int $source) =>
-    rt.deliver<RequestAsked>($userData, () => RequestAsked(info: _decodeRequestInfo($info.ref), question: RequestQuestion._($question), source: rt.NativeHandle.lent<Runtime>($source)));
+void _onRequestCallback(ffi.Pointer<ffi.Void> $userData, ffi.Pointer<c.mln_request_info> $info, int $question, int $source) {
+  final question = RequestQuestion._($question);
+  rt.deliver<RequestAsked>($userData, () => RequestAsked(info: _decodeRequestInfo($info.ref), question: question, source: rt.NativeHandle.lent<Runtime>($source)), discard: question.release);
+}
 
 final ffi.NativeCallable<c.mln_runtime_event_callbackFunction> _runtimeEventCallbackCallable =
     ffi.NativeCallable<c.mln_runtime_event_callbackFunction>.isolateLocal(

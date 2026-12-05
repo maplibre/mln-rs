@@ -846,9 +846,27 @@ impl Emitter<'_, '_> {
         }
         // Each parameter's Dart value, by name.
         let mut values = Vec::new();
+        // The objects that the call gives, which the trampoline owns before
+        // it reads anything else, and the calls that release them when the
+        // item reaches no consumer, so that their library gets its default
+        // answer.
+        let mut owned = Vec::new();
+        let mut discards = Vec::new();
         for param in params {
             let raw = format!("${}", names::member(&param.name));
             let objects = if param.pass == Pass::Owned { Objects::Owned } else { Objects::Lent };
+            if let (Pass::Owned, TypeRef::Ref(id)) = (param.pass, &param.ty)
+                && !stream.batch
+                && let object @ TypeDef { kind: TypeKind::Object { phases: Phases::One }, .. } = self.model.ty(id)?
+                && object.c.release.is_some()
+            {
+                let local = names::member(&param.name);
+                let release = if Self::scoped(object) { "close" } else { "release" };
+                owned.push(format!("  final {local} = {}._({raw});", names::ty(id)));
+                discards.push(format!("{local}.{release}"));
+                values.push((param.name.as_str(), local));
+                continue;
+            }
             let value = match &param.ty {
                 TypeRef::List(item_ty) => {
                     let view = match &**item_ty {
@@ -910,13 +928,26 @@ impl Emitter<'_, '_> {
                     .ok_or_else(|| format!("`{}` has no parameter for `{}.{}`", def.id, item_def.id, field.name))?;
                 args.push(format!("{}: {value}", names::member(&field.name)));
             }
-            format!("rt.deliver<{item}>($userData, () => {item}({}))", args.join(", "))
+            let discard = match discards.as_slice() {
+                [] => String::new(),
+                [one] => format!(", discard: {one}"),
+                many => format!(
+                    ", discard: () {{ {}; }}",
+                    many.iter().map(|call| format!("{call}()")).collect::<Vec<_>>().join("; ")
+                ),
+            };
+            format!("rt.deliver<{item}>($userData, () => {item}({}){discard})", args.join(", "))
         };
         let callable = callable(def);
         let function = format!("_on{}", names::pascal(&def.id));
+        let body = if owned.is_empty() {
+            format!(" =>\n    {construct};\n")
+        } else {
+            format!(" {{\n{}\n  {construct};\n}}\n", owned.join("\n"))
+        };
         Ok(format!(
             "final ffi.NativeCallable<c.{0}Function> {callable} =\n    ffi.NativeCallable<c.{0}Function>.isolateLocal(\n      \
-             {function},\n    )..keepIsolateAlive = false;\n\nvoid {function}({1}) =>\n    {construct};\n",
+             {function},\n    )..keepIsolateAlive = false;\n\nvoid {function}({1}){body}",
             def.c.name,
             dart_params.join(", "),
         ))
