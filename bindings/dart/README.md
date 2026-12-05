@@ -36,8 +36,9 @@ the C API's declarations:
 - `lib/src/generated`, written by each build: `api.dart`, the surface;
   `ffi.dart`, the `@Native` declarations of the C API that it calls; and
   `status.dart`, the exceptions.
-- `api.txt`, committed: the public declarations of the package, which
-  `mise run generate:bindings` writes and CI checks are current.
+- `api.txt`, committed: the public declarations of the package, and the
+  model's items that it leaves out and why, which `mise run generate:bindings`
+  writes and CI checks are current.
 
 `lib/src/runtime` is the handwritten part: the C API's own primitives
 (`c.dart`), calls and their arguments' memory (`calls.dart`), the delivery queue
@@ -71,7 +72,8 @@ a port, so that completions and callbacks run on the isolate that made the call.
   Cancelling the subscription, or dropping the stream unlistened, revokes the
   callback.
 - A callback that the library calls on its own threads, such as a resource
-  transform, is a table of rules that the library applies itself.
+  transform, is a table of rules that the library applies itself. One without
+  rules, such as a device's queue lock, is left out, as `api.txt` lists.
 - A wake is a `Signal`, a stream of the times the library has work ready.
 - Each failing status is a subclass of the sealed `MapLibreException`, whose
   `kind` is its `ErrorKind`.

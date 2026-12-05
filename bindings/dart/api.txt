@@ -2204,3 +2204,7 @@ final class OpaqueFdDepth {
   final bool dedicated;
   final int format;
 }
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// gpu_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none
+// vulkan_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none

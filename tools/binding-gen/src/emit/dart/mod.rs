@@ -530,7 +530,33 @@ impl<'m, 'a> Emitter<'m, 'a> {
             conversions.push_str(&self.trampoline(self.model.ty(id)?)?);
         }
         source.push_str(&conversions);
-        let skipped: Vec<(&String, &String)> = self.skipped_types.iter().chain(self.skipped_functions.iter()).collect();
+        // An options field that the binding leaves none, which no class or
+        // parameter shows.
+        let supplied: Vec<(String, String)> = self
+            .api()
+            .types
+            .iter()
+            .filter_map(|def| match &def.kind {
+                TypeKind::Options { fields, .. } | TypeKind::Record { fields, .. } => Some((def, fields)),
+                _ => None,
+            })
+            .flat_map(|(def, fields)| {
+                fields.iter().filter(|field| self.supplied(&field.ty)).map(|field| {
+                    (
+                        format!("{}.{}", def.id, field.name),
+                        "a synchronous callback, which the library calls on its own threads and waits for, and which a \
+                         Dart isolate can't answer there: the field stays none"
+                            .to_owned(),
+                    )
+                })
+            })
+            .collect();
+        let skipped: Vec<(&String, &String)> = self
+            .skipped_types
+            .iter()
+            .chain(self.skipped_functions.iter())
+            .chain(supplied.iter().map(|(id, reason)| (id, reason)))
+            .collect();
         if !skipped.is_empty() {
             dump.push_str("\n// Left out: the model's items that this binding has no form for yet, and why.\n");
             for (id, reason) in skipped {

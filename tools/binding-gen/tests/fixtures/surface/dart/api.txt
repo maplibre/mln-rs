@@ -329,3 +329,6 @@ final class MapLibreMap implements ffi.Finalizable {
 abstract final class Values {
   static int maxMaps();
 }
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// prefetch_options.picker: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none
