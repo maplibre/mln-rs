@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+#MISE description="Run the Flutter example on macOS, or on this checkout's Android emulator or a device assigned to it"
+#MISE tools={"flutter"="3.47.9"}
+#USAGE arg "<platform>" help="The platform to run on" {
+#USAGE   choices "macos" "android"
+#USAGE }
+#USAGE arg "[args]..." var=#true help="Arguments to `flutter run`"
+# Builds the C library for the platform first, as flutter:build does; Android
+# runs in the target-android environment (`mise -E target-android run
+# flutter:run android`).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+case "$usage_platform" in
+macos)
+  cargo build -q --locked -p mln-rs-c
+  device=macos
+  ;;
+android)
+  if [[ -z ${ANDROID_NDK_HOME:-} ]]; then
+    echo "flutter:run android runs in the target-android environment: mise -E target-android run flutter:run android" >&2
+    exit 1
+  fi
+  case "$(uname -m)" in
+  arm64 | aarch64) rust=aarch64-linux-android abi=arm64-v8a ;;
+  *) rust=x86_64-linux-android abi=x86_64 ;;
+  esac
+  cargo build -q --locked -p mln-rs-c --target "$rust"
+  device=$(devices-cli get android --api "${MLN_ANDROID_DEVICE_API:-36}" --abi "$abi")
+  ;;
+esac
+cd examples/flutter
+flutter run --debug -d "$device" "$@"

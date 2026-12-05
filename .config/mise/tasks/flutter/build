@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Check the Flutter example's format and lints, and build it for macOS or Android against this checkout's C library"
+#MISE tools={"flutter"="3.47.9"}
+#USAGE arg "<platform>" help="The platform to build for" {
+#USAGE   choices "macos" "android"
+#USAGE }
+#USAGE arg "[args]..." var=#true help="Arguments to `flutter build`, such as `--release`"
+# The app bundles the C library of Cargo's dev profile for each target, as the
+# user-defines of its pubspec.yaml name it (examples/flutter/README.md). Android
+# builds for the ABI of the host's emulator, with the NDK of the
+# target-android environment (`mise -E target-android run flutter:build
+# android`).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cd examples/flutter
+flutter pub get --enforce-lockfile
+dart format --output=none --set-exit-if-changed lib
+flutter analyze --fatal-infos
+case "$usage_platform" in
+macos)
+  cargo build -q --locked -p mln-rs-c
+  flutter build macos --debug "$@"
+  ;;
+android)
+  if [[ -z ${ANDROID_NDK_HOME:-} ]]; then
+    echo "flutter:build android runs in the target-android environment: mise -E target-android run flutter:build android" >&2
+    exit 1
+  fi
+  case "$(uname -m)" in
+  arm64 | aarch64) rust=aarch64-linux-android flutter=android-arm64 ;;
+  *) rust=x86_64-linux-android flutter=android-x64 ;;
+  esac
+  cargo build -q --locked -p mln-rs-c --target "$rust"
+  flutter build apk --debug --target-platform "$flutter" "$@"
+  ;;
+esac

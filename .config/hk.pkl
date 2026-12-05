@@ -37,11 +37,12 @@ local fileSteps = new Mapping<String, Step> {
     fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
   }
   // The Dart binding's handwritten Dart, which `mise run dart:test` also
-  // analyzes once binding-gen has generated the rest. The formatter's style
+  // analyzes once binding-gen has generated the rest, and the Flutter
+  // example's, which `mise run flutter:build` analyzes. The formatter's style
   // follows the package's language version, which it reads from the package
-  // config that `dart pub get` writes; without one it formats for the SDK's.
+  // config that `pub get` writes; without one it formats for the SDK's.
   ["dart-format"] {
-    glob = List("bindings/dart/**/*.dart")
+    glob = List("bindings/dart/**/*.dart", "examples/flutter/lib/**/*.dart")
     exclude = List("bindings/dart/lib/src/generated/**", "bindings/dart/test/fixture/**")
     check = "dart pub get --directory=bindings/dart >/dev/null && dart format --output=none --set-exit-if-changed {{files}}"
     fix = "dart pub get --directory=bindings/dart >/dev/null && dart format {{files}}"

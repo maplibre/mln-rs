@@ -1,0 +1,33 @@
+name: maplibre_flutter_example
+description: A map app over the Dart binding of mln-rs.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+  flutter: ^3.38.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # The Dart binding, from this checkout.
+  maplibre_native:
+    path: ../../bindings/dart
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # The styles that every example offers: a link to examples/styles.json.
+    - assets/styles.json
+
+# The C library that the binding bundles for each target, from Cargo's dev
+# profile, which `mise run flutter:build` builds (README.md).
+hooks:
+  user_defines:
+    maplibre_native:
+      library_macos_arm64: ../../target/debug/libmaplibre_native_c.dylib
+      library_android_arm64: ../../target/aarch64-linux-android/debug/libmaplibre_native_c.so
+      library_android_x64: ../../target/x86_64-linux-android/debug/libmaplibre_native_c.so
