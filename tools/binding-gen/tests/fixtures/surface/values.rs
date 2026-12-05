@@ -154,6 +154,7 @@ impl Drop for FrameState {
 #[ffi::export]
 impl Frame {
     /// Reads the images that the frame draws into.
+    #[ffi(platforms(linux, windows))]
     pub fn get_images(&self) -> Result<FrameImages, Error> {
         self.live()?;
         Ok(self.0.images)

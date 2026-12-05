@@ -345,11 +345,23 @@ typedef struct mln_web_gl_context_descriptor {
 
 /** The kind of a mln_open_gl_context_descriptor. */
 typedef enum mln_open_gl_context_platform : uint32_t {
-  /** A WGL context, on Windows. */
+  /**
+   * A WGL context, on Windows.
+   *
+   * Only on Windows.
+   */
   MLN_OPEN_GL_CONTEXT_PLATFORM_WGL = 1,
-  /** An EGL context. */
+  /**
+   * An EGL context.
+   *
+   * Only on Android, FreeBSD, Linux, macOS and OpenHarmony.
+   */
   MLN_OPEN_GL_CONTEXT_PLATFORM_EGL = 2,
-  /** A WebGL2 context, in a browser. */
+  /**
+   * A WebGL2 context, in a browser.
+   *
+   * Only on the web.
+   */
   MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL = 3,
 } mln_open_gl_context_platform;
 
@@ -915,42 +927,96 @@ typedef struct mln_web_gl_borrowed_textures_target {
 typedef enum mln_render_target_kind : uint32_t {
   /** An image that the session allocates, and that you read back. */
   MLN_RENDER_TARGET_KIND_OFFSCREEN = 1,
-  /** A `CAMetalLayer`. */
+  /**
+   * A `CAMetalLayer`.
+   *
+   * Only on iOS, macOS, tvOS and visionOS.
+   */
   MLN_RENDER_TARGET_KIND_METAL_LAYER = 2,
-  /** A Win32 window. */
+  /**
+   * A Win32 window.
+   *
+   * Only on Windows.
+   */
   MLN_RENDER_TARGET_KIND_WIN32_WINDOW = 3,
-  /** An X11 window, through Xlib. */
+  /**
+   * An X11 window, through Xlib.
+   *
+   * Only on FreeBSD and Linux.
+   */
   MLN_RENDER_TARGET_KIND_XLIB_WINDOW = 4,
-  /** A Wayland surface. */
+  /**
+   * A Wayland surface.
+   *
+   * Only on FreeBSD and Linux.
+   */
   MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE = 5,
-  /** An Android `ANativeWindow`. */
+  /**
+   * An Android `ANativeWindow`.
+   *
+   * Only on Android.
+   */
   MLN_RENDER_TARGET_KIND_ANDROID_WINDOW = 6,
-  /** An OpenHarmony `OHNativeWindow`. */
+  /**
+   * An OpenHarmony `OHNativeWindow`.
+   *
+   * Only on OpenHarmony.
+   */
   MLN_RENDER_TARGET_KIND_OHOS_WINDOW = 7,
-  /** A `VkSurfaceKHR` on the instance of a Vulkan device. */
+  /**
+   * A `VkSurfaceKHR` on the instance of a Vulkan device.
+   *
+   * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+   */
   MLN_RENDER_TARGET_KIND_VULKAN_SURFACE = 10,
   /** An `EGLSurface` or `HDC` for the context that an OpenGL device wraps. */
   MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE = 11,
-  /** A ring of your Metal textures. */
+  /**
+   * A ring of your Metal textures.
+   *
+   * Only on iOS, macOS, tvOS and visionOS.
+   */
   MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES = 12,
-  /** A ring of your Vulkan images. */
+  /**
+   * A ring of your Vulkan images.
+   *
+   * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows.
+   */
   MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES = 13,
   /** A ring of your OpenGL textures. */
   MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES = 14,
-  /** A ring of your WebGPU textures. */
+  /**
+   * A ring of your WebGPU textures.
+   *
+   * Only on the web.
+   */
   MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES = 15,
   /** A ring of textures that the session allocates and shares with you. */
   MLN_RENDER_TARGET_KIND_EXPORTED_RING = 16,
-  /** A canvas to present to, with the device's backend. */
+  /**
+   * A canvas to present to, with the device's backend.
+   *
+   * Only on the web.
+   */
   MLN_RENDER_TARGET_KIND_WEB_CANVAS = 17,
-  /** A ring of your D3D12 textures. */
+  /**
+   * A ring of your D3D12 textures.
+   *
+   * Only on Windows.
+   */
   MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES = 18,
   /**
    * A DirectComposition visual or XAML `SwapChainPanel` that shows a D3D12 swap
    * chain.
+   *
+   * Only on Windows.
    */
   MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION = 19,
-  /** A ring of your WebGL2 textures. */
+  /**
+   * A ring of your WebGL2 textures.
+   *
+   * Only on the web.
+   */
   MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES = 20,
 } mln_render_target_kind;
 

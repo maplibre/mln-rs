@@ -181,7 +181,12 @@ typedef struct mln_frame_images {
   mln_image_id depth;
 } mln_frame_images;
 
-/** Reads the images that the frame draws into. */
+/**
+ * Reads the images that the frame draws into.
+ *
+ * Only on Linux and Windows: elsewhere the function fails with
+ * MLN_STATUS_UNSUPPORTED.
+ */
 MLN_API mln_status mln_frame_get_images(
   mln_frame frame, mln_frame_images* out_images, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

@@ -158,6 +158,21 @@ pub(super) fn resolve(
             *phases = Phases::Two;
         }
     }
+    // Only a single-phase object that no method retires has a release with
+    // no doc of its own, which its `# Release` section is.
+    for (at, def) in &types {
+        if def.doc.sections.release.is_none() {
+            continue;
+        }
+        let retired =
+            functions.iter().any(|(_, function)| function.retires && function.owner.as_ref() == Some(&def.id));
+        if two_phase.contains(&def.id) || retired {
+            errors.push(format!(
+                "{at}: `{}` is ended by methods with docs of their own, so its doc has no `# Release` section",
+                def.id
+            ));
+        }
+    }
     // A function of an impl in another module than its object's has the
     // object's path, which the impl extends.
     let paths: BTreeMap<&str, &str> = types.iter().map(|(_, def)| (def.id.as_str(), def.rust.as_str())).collect();
@@ -915,6 +930,9 @@ impl Resolver {
         }
         if let Some(web) = &mut doc.sections.web {
             *web = self.text(web, module, at, errors);
+        }
+        if let Some(release) = &mut doc.sections.release {
+            *release = self.text(release, module, at, errors);
         }
     }
 

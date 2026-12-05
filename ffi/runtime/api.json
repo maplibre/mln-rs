@@ -7412,7 +7412,10 @@
         "release": "mln_acquired_frame_view_end"
       },
       "doc": {
-        "summary": "A view that keeps an acquired frame's texture and sync objects in place until it ends."
+        "summary": "A view that keeps an acquired frame's texture and sync objects in place until it ends.",
+        "sections": {
+          "release": "Once the frame's last view ends, [[acquired_frame.release]] and\n[[render_session.abandon]] no longer fail as busy, and a frame that you\ndiscarded while a view was open returns to its session."
+        }
       },
       "kind": "object",
       "phases": "one"
@@ -18253,7 +18256,7 @@
       ],
       "doc": {
         "summary": "Stops the session right away, without running its pending graphics work.",
-        "body": "Use it when the target's graphics objects are going away and a detach\ncan't finish first. Pending work fails as the target being lost, and\npending frame demands finish as their target not being ready. Once the call returns, the library no longer\nuses your graphics objects, and you can attach another session to the\nmap. Release the session afterward.\n\nAbandon keeps the session's OpenGL and WebGPU objects until the\nprocess exits, and reports how many it kept. Detach the session\ninstead to free them.\n\nA session lets go of your graphics objects later when you call this on\nthe thread that runs its graphics work: from a callback that the\nsession runs there, once the callback returns, and for a session that\nyour graphics thread drives, at your next service of its driver work."
+        "body": "Use it when the target's graphics objects are going away and a detach\ncan't finish first. Pending work fails as the target being lost, and\npending frame demands finish as their target not being ready. Once the\ncall returns, the library no longer uses your graphics objects, and you\ncan attach another session to the map. Release the session afterward.\n\nAbandon keeps the session's OpenGL and WebGPU objects until the\nprocess exits, and reports how many it kept. Detach the session\ninstead to free them.\n\nA session lets go of your graphics objects later when you call this on\nthe thread that runs its graphics work: from a callback that the\nsession runs there, once the callback returns, and for a session that\nyour graphics thread drives, at your next service of its driver work."
       }
     },
     {

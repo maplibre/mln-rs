@@ -589,10 +589,14 @@ impl Writer<'_, '_> {
             self.imports.typing.insert("Self");
             self.imports.types.insert("TracebackType");
             let _ = writeln!(self.body, "\n    def close(self) -> None:");
-            let doc = format!(
+            let mut doc = format!(
                 "Ends the {words} now, rather than once it's collected. A later call on it raises \
                  :class:`~{PACKAGE}.errors.StateError`, and closing it again does nothing."
             );
+            if let Some(release) = &def.doc.sections.release {
+                doc.push(' ');
+                doc.push_str(&docs::text(self.plan, release));
+            }
             docstring(&mut self.body, 2, &wrap_plain(&doc, doc_width(2)));
             let _ = writeln!(self.body, "\n    def __enter__(self) -> Self:");
             docstring(&mut self.body, 2, &[format!("Returns the {words}.")]);

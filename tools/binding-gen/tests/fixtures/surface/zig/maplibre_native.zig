@@ -310,6 +310,9 @@ pub const CacheView = struct {
 
     /// Releases the cache view.
     ///
+    /// Once the runtime's last view ends, the runtime can close its cache
+    /// database.
+    ///
     /// C: `mln_runtime_cache_view_end`
     pub fn deinit(self: CacheView) void {
         c.mln_runtime_cache_view_end(self.handle);
@@ -1742,6 +1745,9 @@ pub const Frame = struct {
     handle: c.mln_frame,
 
     /// Reads the images that the frame draws into.
+    ///
+    /// Only on Linux and Windows: elsewhere the library fails with
+    /// `error.Unsupported`.
     ///
     /// C: `mln_frame_get_images`
     pub fn getImages(self: Frame, diagnostic: ?*Diagnostic) Error!FrameImages {

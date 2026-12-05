@@ -1070,6 +1070,10 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_view_begin(
 }
 
 /// Releases a `mln_acquired_frame_view`.
+///
+/// Once the frame's last view ends, `mln_acquired_frame_release()` and
+/// `mln_render_session_abandon()` no longer fail as busy, and a frame that you discarded while a
+/// view was open returns to its session.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_acquired_frame_view_end(view: mln_acquired_frame_view) {
     catch_and_log(|| drop(handles::remove::<AcquiredFrameView>(view)));

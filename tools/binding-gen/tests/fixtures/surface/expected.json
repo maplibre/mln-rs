@@ -385,7 +385,10 @@
         "release": "mln_runtime_cache_view_end"
       },
       "doc": {
-        "summary": "A view of a runtime's cache database, which stays open while the view lives."
+        "summary": "A view of a runtime's cache database, which stays open while the view lives.",
+        "sections": {
+          "release": "Once the runtime's last view ends, the runtime can close its cache\ndatabase."
+        }
       },
       "kind": "object",
       "phases": "one"
@@ -2644,6 +2647,10 @@
       },
       "fallible": true,
       "c_result": "images",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
       "doc": {
         "summary": "Reads the images that the frame draws into."
       }

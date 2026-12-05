@@ -5386,7 +5386,11 @@ class AcquiredFrameView:
     def close(self) -> None:
         """Ends the acquired frame view now, rather than once it's collected. A later
         call on it raises :class:`~mln.errors.StateError`, and closing it again
-        does nothing.
+        does nothing. Once the frame's last view ends,
+        :meth:`~mln.render_session.AcquiredFrame.release` and
+        :meth:`~mln.render_session.RenderSession.abandon` no longer fail as busy,
+        and a frame that you discarded while a view was open returns to its
+        session.
         """
 
     def __enter__(self) -> Self:

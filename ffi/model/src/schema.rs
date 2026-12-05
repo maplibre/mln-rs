@@ -98,12 +98,16 @@ pub struct Sections {
     /// run there render it (C, and the browser's own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<String>,
+    /// `# Release`: what releasing a single-phase object does besides
+    /// freeing it, which the docs of each binding's release of it say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
 }
 
 impl Sections {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.threads.is_none() && self.web.is_none()
+        self.threads.is_none() && self.web.is_none() && self.release.is_none()
     }
 }
 

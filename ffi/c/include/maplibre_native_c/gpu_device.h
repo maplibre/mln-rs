@@ -267,6 +267,9 @@ MLN_API mln_status mln_gpu_device_create(
  * Keep the objects that the descriptor names alive until every session on the
  * device detaches or is released, or is abandoned, and the device is released.
  *
+ * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows: elsewhere
+ * the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when an extension's name holds a NUL.
  * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
@@ -285,6 +288,9 @@ MLN_API mln_status mln_gpu_device_wrap_vulkan(
  * The device retains the objects that the descriptor names until every session
  * on it ends and the device is released.
  *
+ * Only on iOS, macOS, tvOS and visionOS: elsewhere the function fails with
+ * MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
  *   MLN_RENDER_BACKEND_METAL.
@@ -301,6 +307,8 @@ MLN_API mln_status mln_gpu_device_wrap_metal(
  * Sessions on the device render into your textures and submit to your queue.
  * The device references the objects that the descriptor names until every
  * session on it ends and the device is released.
+ *
+ * Only on Windows: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
@@ -347,6 +355,8 @@ MLN_API mln_status mln_gpu_device_wrap_open_gl(
  * Wraps your WebGPU device, so that sessions render on it, into your textures
  * and your canvases.
  *
+ * Only on the web: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED in every build: the library's WebGPU (wgpu) can't
  *   wrap a `GPUDevice` yet (<https://github.com/maplibre/mln-rs/issues/263>).
@@ -380,6 +390,9 @@ MLN_API mln_status mln_gpu_device_get_capabilities(
  * To submit to the queue yourself, create the device with a queue lock. The
  * objects stay valid until the device is released.
  *
+ * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows: elsewhere
+ * the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with Vulkan.
  */
@@ -395,6 +408,8 @@ MLN_API mln_status mln_gpu_device_get_vulkan_context(
  * render into, and to submit your reads of them, which the queue orders after
  * the frames submitted before them. The objects stay valid until the device is
  * released: add a reference of your own to keep one longer.
+ *
+ * Only on Windows: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with D3D12.

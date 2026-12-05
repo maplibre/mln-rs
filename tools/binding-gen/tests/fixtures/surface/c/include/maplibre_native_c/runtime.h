@@ -814,7 +814,11 @@ MLN_API mln_status mln_host_work_get_service_count(
   mln_host_work work, uint32_t* out_count, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Releases a mln_cache_view. */
+/**
+ * Releases a mln_cache_view.
+ *
+ * Once the runtime's last view ends, the runtime can close its cache database.
+ */
 MLN_API void mln_runtime_cache_view_end(mln_cache_view view) MLN_NOEXCEPT;
 
 /** Releases a mln_request_question. */

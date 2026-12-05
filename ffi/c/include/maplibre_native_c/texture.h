@@ -368,6 +368,9 @@ MLN_API mln_status mln_render_session_read_texture(
  * the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until it ends.
  *
+ * Only on iOS, macOS, tvOS and visionOS: elsewhere the function fails with
+ * MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the frame's texture is of a different render
  *   backend.
@@ -391,6 +394,9 @@ MLN_API mln_status mln_acquired_frame_get_metal_texture(
  * The image, view, and device stay valid until you release or discard the
  * frame, or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until it ends.
+ *
+ * Only on Android, FreeBSD, Linux, macOS, OpenHarmony and Windows: elsewhere
+ * the function fails with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the frame's texture is of a different render
@@ -436,6 +442,8 @@ MLN_API mln_status mln_acquired_frame_get_open_gl_texture(
  * session is abandoned or disposed. Don't release them. A view from
  * mln_acquired_frame_view_begin() keeps them valid until it ends.
  *
+ * Only on the web: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the frame isn't of a WebGL2 device.
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
@@ -449,6 +457,8 @@ MLN_API mln_status mln_acquired_frame_get_web_gl_texture(
 /**
  * Gets the WebGPU texture of the frame.
  *
+ * Only on the web: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED in every build: the library can't lend a WebGPU
  *   frame's texture yet.
@@ -457,8 +467,9 @@ MLN_API mln_status mln_acquired_frame_get_web_gl_texture(
  *
  * Lifetimes:
  * What `out_frame` points to stays valid until the next call of this function
- * with the same `frame`, from any thread, or until `frame` is released. Make
- * one such call at a time, and copy what you keep before the next.
+ * with the same `frame`, from any thread, or until mln_acquired_frame_release()
+ * or mln_acquired_frame_discard() ends `frame`. Make one such call at a time,
+ * and copy what you keep before the next.
  */
 MLN_API mln_status mln_acquired_frame_get_web_gpu_texture(
   mln_acquired_frame frame, mln_web_gpu_texture_frame* out_frame,
@@ -478,6 +489,9 @@ MLN_API mln_status mln_acquired_frame_get_web_gpu_texture(
  * The surface stays valid until you release or discard the frame, or the
  * session is abandoned or disposed. A view from mln_acquired_frame_view_begin()
  * keeps it valid until it ends.
+ *
+ * Only on iOS, macOS, tvOS and visionOS: elsewhere the function fails with
+ * MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
@@ -505,6 +519,9 @@ MLN_API mln_status mln_acquired_frame_get_io_surface(
  * file descriptor with `dup`. A duplicate keeps the buffer's memory, but not
  * its contents.
  *
+ * Only on FreeBSD and Linux: elsewhere the function fails with
+ * MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
  *   another way.
@@ -513,8 +530,9 @@ MLN_API mln_status mln_acquired_frame_get_io_surface(
  *
  * Lifetimes:
  * What `out_frame` points to stays valid until the next call of this function
- * with the same `frame`, from any thread, or until `frame` is released. Make
- * one such call at a time, and copy what you keep before the next.
+ * with the same `frame`, from any thread, or until mln_acquired_frame_release()
+ * or mln_acquired_frame_discard() ends `frame`. Make one such call at a time,
+ * and copy what you keep before the next.
  */
 MLN_API mln_status mln_acquired_frame_get_dma_buf(
   mln_acquired_frame frame, mln_dma_buf_frame* out_frame,
@@ -532,6 +550,8 @@ MLN_API mln_status mln_acquired_frame_get_dma_buf(
  * The buffer stays valid until you release or discard the frame, or the session
  * is abandoned or disposed. A view from mln_acquired_frame_view_begin() keeps
  * it valid until it ends.
+ *
+ * Only on Android: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
@@ -555,6 +575,8 @@ MLN_API mln_status mln_acquired_frame_get_android_hardware_buffer(
  * The resources and device stay valid until you release or discard the frame,
  * or the session is abandoned or disposed. A view from
  * mln_acquired_frame_view_begin() keeps them valid until it ends.
+ *
+ * Only on Windows: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the frame isn't of a D3D12 device.
@@ -581,6 +603,8 @@ MLN_API mln_status mln_acquired_frame_get_d3d12_texture(
  * keep the handle after you release the frame, duplicate it with
  * `DuplicateHandle`.
  *
+ * Only on Windows: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.
+ *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in
  *   another way.
@@ -604,6 +628,9 @@ MLN_API mln_status mln_acquired_frame_get_dxgi_shared_texture(
  * disposed, and a view from mln_acquired_frame_view_begin() keeps them valid
  * until it ends. An import takes the descriptor, so import a duplicate from
  * `dup`. Memory that you import keeps the image's memory, but not its contents.
+ *
+ * Only on Android, FreeBSD, Linux and OpenHarmony: elsewhere the function fails
+ * with MLN_STATUS_UNSUPPORTED.
  *
  * Returns:
  * - MLN_STATUS_UNSUPPORTED when the session's ring shares its textures in

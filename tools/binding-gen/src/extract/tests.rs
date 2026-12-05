@@ -62,6 +62,8 @@ fn fixture_surfaces_extract_to_their_models_or_errors() {
                  Error>`",
                 "a.rs:67:6: `ticket` has a release and a dispose, so no method retires it",
                 "a.rs:67:6: `ticket.redeem` retires its object, so it returns no value that lends memory",
+                "a.rs:85:12: `permit` is ended by methods with docs of their own, so its doc has no `# Release` \
+                 section",
             ]),
         ),
         (

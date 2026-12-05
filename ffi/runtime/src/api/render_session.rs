@@ -286,9 +286,9 @@ impl RenderSession {
     ///
     /// Use it when the target's graphics objects are going away and a detach
     /// can't finish first. Pending work fails as the target being lost, and
-    /// pending frame demands finish as their target not being ready. Once the call returns, the library no longer
-    /// uses your graphics objects, and you can attach another session to the
-    /// map. Release the session afterward.
+    /// pending frame demands finish as their target not being ready. Once the
+    /// call returns, the library no longer uses your graphics objects, and you
+    /// can attach another session to the map. Release the session afterward.
     ///
     /// Abandon keeps the session's OpenGL and WebGPU objects until the
     /// process exits, and reports how many it kept. Detach the session
@@ -1121,6 +1121,12 @@ impl std::fmt::Debug for AcquiredFrame {
 
 /// A view that keeps an acquired frame's texture and sync objects in place
 /// until it ends.
+///
+/// # Release
+///
+/// Once the frame's last view ends, [`AcquiredFrame::release`] and
+/// [`RenderSession::abandon`] no longer fail as busy, and a frame that you
+/// discarded while a view was open returns to its session.
 #[ffi::object(c_release = "acquired_frame_view_end")]
 #[derive(Clone)]
 pub struct AcquiredFrameView(Arc<ViewInner>);

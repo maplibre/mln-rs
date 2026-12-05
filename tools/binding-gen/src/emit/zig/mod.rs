@@ -1633,7 +1633,8 @@ impl<'m, 'a> Emitter<'m, 'a> {
     fn deinit(&self, def: &TypeDef) -> Result<Item, String> {
         let name = names::ty(&def.id);
         let release = def.c.release.as_deref().ok_or_else(|| format!("`{}` has no C release", def.id))?;
-        let doc = Doc { summary: format!("Releases the {}.", words(&def.id)), ..Doc::default() };
+        let body = def.doc.sections.release.clone().unwrap_or_default();
+        let doc = Doc { summary: format!("Releases the {}.", words(&def.id)), body, ..Doc::default() };
         let mut source = self.doc(&doc, release, 4);
         let _ = writeln!(source, "    pub fn deinit(self: {name}) void {{\n        c.{release}(self.handle);\n    }}");
         Ok(Item { source, dump: vec![format!("    pub fn deinit(self: {name}) void;")] })
@@ -2071,9 +2072,22 @@ impl<'m, 'a> Emitter<'m, 'a> {
             } else {
                 "text, bytes and lists"
             };
+            let enders: Vec<String> = self
+                .model
+                .api
+                .functions
+                .iter()
+                .filter(|method| method.retires && method.owner.is_some() && method.owner == function.owner)
+                .map(|method| format!("`{}`", names::function(&method.name)))
+                .collect();
+            let ends = if enders.is_empty() {
+                "`self` is released".to_owned()
+            } else {
+                format!("{} ends `self`", enders.join(" or "))
+            };
             notes.push(format!(
                 "The result borrows its {what} from the library until the next call of this function on `self`, \
-                 from any thread, or until `self` is released, so make one such call at a time."
+                 from any thread, or until {ends}, so make one such call at a time."
             ));
         }
         if function.thread_bound {

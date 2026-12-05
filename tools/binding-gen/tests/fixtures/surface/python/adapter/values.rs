@@ -224,6 +224,8 @@ pub(crate) fn encode_frame(py: Python<'_>, object: api::values::Frame) -> PyResu
 #[pymethods]
 impl PyFrame {
     /// Reads the images that the frame draws into.
+    ///
+    /// Only on Linux and Windows. Elsewhere, it raises :class:`~mln.errors.UnsupportedError`.
     #[pyo3(signature = ())]
     fn get_images<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;

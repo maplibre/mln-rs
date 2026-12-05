@@ -2600,7 +2600,12 @@ impl<'a> Generator<'a> {
         let handle = format_ident!("{}", receiver(def)?);
         let handles = self.krate_module("handles");
         let catch_and_log = self.krate("export", "catch_and_log");
-        let doc = doc_attrs(&format!("Releases a `{}`.", def.c.name));
+        let body = def.doc.sections.release.clone().unwrap_or_default();
+        let doc = doc_attrs(&self.doc_text(&Doc {
+            summary: format!("Releases a `{}`.", def.c.name),
+            body,
+            ..Doc::default()
+        }));
         Ok(quote! {
             #doc
             #[unsafe(no_mangle)]

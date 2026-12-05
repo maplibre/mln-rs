@@ -213,13 +213,7 @@ fn c_name<'a>(name: Option<&'a String>, def: &TypeDef, what: &str) -> Result<&'a
 fn release_of(model: &Model<'_>, ty: &TypeRef) -> Result<Option<String>, String> {
     let TypeRef::Ref(id) = ty else { return Ok(None) };
     let object = model.ty(id)?;
-    let retiring: Vec<String> = model
-        .api
-        .functions
-        .iter()
-        .filter(|function| function.retires && function.owner.as_deref() == Some(id.as_str()))
-        .map(|function| format!("{}()", function.c))
-        .collect();
+    let retiring = c_abi::retiring_methods(model, id);
     Ok(match object.kind {
         TypeKind::Object { .. } if !retiring.is_empty() => Some(format!("ends with {}", retiring.join(" or "))),
         TypeKind::Object { phases: Phases::One } => {
@@ -356,10 +350,22 @@ impl<'a> Header<'a> {
                 self.structure(name, &members, fields)?;
             }
             TypeKind::Union { variants, .. } => {
-                let kinds = variants
+                let docs: Vec<Doc> = variants
                     .iter()
                     .map(|variant| {
-                        (&variant.doc, format!("{} = {}", variant.c, variant.value), i128::from(variant.value))
+                        let mut doc = variant.doc.clone();
+                        if let Some(platforms) = &variant.platforms {
+                            let note = format!("Only on {}.", crate::emit::text::platform_list(platforms));
+                            with_paragraph(&mut doc, &note);
+                        }
+                        doc
+                    })
+                    .collect();
+                let kinds = variants
+                    .iter()
+                    .zip(&docs)
+                    .map(|(variant, doc)| {
+                        (doc, format!("{} = {}", variant.c, variant.value), i128::from(variant.value))
                     })
                     .collect::<Vec<_>>();
                 let kind = c_name(def.c.kind.as_ref(), def, "kind enum")?;
@@ -594,7 +600,15 @@ impl<'a> Header<'a> {
                 .ok_or_else(|| format!("`{}`: `{len}` has no C count", function.id))?;
             lifetimes.push(format!("The function writes `{count}` items to `out_{word}`, one for each of `{len}`."));
         }
-        self.doc_with(&function.doc, &function.errors, &function.completion_errors, &lifetimes, "");
+        let mut doc = function.doc.clone();
+        if let Some(platforms) = &function.platforms {
+            let note = format!(
+                "Only on {}: elsewhere the function fails with MLN_STATUS_UNSUPPORTED.",
+                crate::emit::text::platform_list(platforms)
+            );
+            with_paragraph(&mut doc, &note);
+        }
+        self.doc_with(&doc, &function.errors, &function.completion_errors, &lifetimes, "");
         self.declare_function(&function.c, &signature);
         Ok(())
     }
@@ -631,8 +645,9 @@ impl<'a> Header<'a> {
 
     fn single_phase_release(&mut self, owner: &TypeDef) -> Result<(), String> {
         let summary = format!("Releases a {}.", owner.c.name);
+        let body = owner.doc.sections.release.clone().unwrap_or_default();
         let release = c_name(owner.c.release.as_ref(), owner, "release")?;
-        self.doc(&Doc { summary, ..Doc::default() }, "");
+        self.doc(&Doc { summary, body, ..Doc::default() }, "");
         self.declare_function(release, &c_abi::single_phase_release(owner)?);
         Ok(())
     }
@@ -711,8 +726,7 @@ impl<'a> Header<'a> {
                 && let TypeRef::Ref(id) = &**inner
                 && let TypeKind::Registration { .. } = self.model.ty(id)?.kind
             {
-                let note = "Null for none.";
-                doc.body = if doc.body.is_empty() { note.to_owned() } else { format!("{}\n\n{note}", doc.body) };
+                with_paragraph(&mut doc, "Null for none.");
             }
             owned.push(doc);
         }
@@ -956,6 +970,18 @@ fn consumed(model: &Model<'_>, function: &Function) -> Result<Option<String>, St
     );
     let Some((last, others)) = names.split_last() else { return Ok(None) };
     Ok(Some(if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) }))
+}
+
+/// `doc` with `paragraph` after its body, or as its summary when it has
+/// none.
+fn with_paragraph(doc: &mut Doc, paragraph: &str) {
+    if doc.summary.is_empty() {
+        paragraph.clone_into(&mut doc.summary);
+    } else if doc.body.is_empty() {
+        paragraph.clone_into(&mut doc.body);
+    } else {
+        doc.body = format!("{}\n\n{paragraph}", doc.body);
+    }
 }
 
 /// The names of the `params` that `lends` picks, as [`lent`] lists them.

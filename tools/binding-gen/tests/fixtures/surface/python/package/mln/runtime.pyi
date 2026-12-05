@@ -93,7 +93,8 @@ class CacheView:
     def close(self) -> None:
         """Ends the cache view now, rather than once it's collected. A later call on
         it raises :class:`~mln.errors.StateError`, and closing it again does
-        nothing.
+        nothing. Once the runtime's last view ends, the runtime can close its
+        cache database.
         """
 
     def __enter__(self) -> Self:

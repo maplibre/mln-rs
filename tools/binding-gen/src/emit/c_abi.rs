@@ -653,15 +653,33 @@ pub(crate) fn lent_result_lifetimes(model: &Model<'_>, function: &Function) -> R
     let word = result_word(model, function)?;
     let owner = function.owner.as_deref().ok_or_else(|| format!("`{}` has no receiver to lend from", function.id))?;
     let receiver = receiver(model.ty(owner)?)?;
+    let retiring = retiring_methods(model, owner);
+    let ends = if retiring.is_empty() {
+        format!("`{receiver}` is released")
+    } else {
+        format!("{} ends `{receiver}`", retiring.join(" or "))
+    };
     let mut text = format!(
         "What `out_{word}` points to stays valid until the next call of this function with the same \
-         `{receiver}`, from any thread, or until `{receiver}` is released. Make one such call at a time, and copy \
-         what you keep before the next."
+         `{receiver}`, from any thread, or until {ends}. Make one such call at a time, and copy what you keep \
+         before the next."
     );
     if function.result.as_ref().is_some_and(|result| holds_handle(model, result)) {
         text.push_str(" So do the handles that it holds, which the caller doesn't release.");
     }
     Ok(text)
+}
+
+/// The C functions, as `name()`, of the methods that retire the object
+/// `owner` in place of a release.
+pub(crate) fn retiring_methods(model: &Model<'_>, owner: &str) -> Vec<String> {
+    model
+        .api
+        .functions
+        .iter()
+        .filter(|function| function.retires && function.owner.as_deref() == Some(owner))
+        .map(|function| format!("{}()", function.c))
+        .collect()
 }
 
 /// Whether a value of `ty` holds an object's handle inside a record,

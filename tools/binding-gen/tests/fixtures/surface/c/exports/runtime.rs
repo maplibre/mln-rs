@@ -1773,6 +1773,8 @@ pub(crate) unsafe extern "C" fn mln_host_work_get_service_count(
 }
 
 /// Releases a `mln_cache_view`.
+///
+/// Once the runtime's last view ends, the runtime can close its cache database.
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn mln_runtime_cache_view_end(view: mln_cache_view) {
     catch_and_log(|| drop(handles::remove::<CacheView>(view)));

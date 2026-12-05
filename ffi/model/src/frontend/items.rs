@@ -30,7 +30,14 @@ pub(super) fn object(cx: &Context<'_>, args: TokenStream, item: &Item, errors: &
             "an object is a newtype of an `Arc`, whose identity is the object's: `pub struct X(Arc<Inner>);`",
         );
     }
-    let doc = type_doc(&item.attrs, &item.ident, errors);
+    let doc = docs::item(
+        &item.attrs,
+        &item.ident,
+        Some(&item.ident.to_string()),
+        Allowed { errors: false, release: true },
+        errors,
+    )
+    .doc;
     let mut lowered = one(cx.type_def(&item.ident, doc, TypeKind::Object { phases: Phases::One }));
     if let Some(receiver) = args.c_receiver {
         lowered.overrides.receivers.insert(lowered.types[0].id.clone(), receiver);
@@ -511,7 +518,7 @@ fn has_repr_u32(attrs: &[Attribute]) -> bool {
 }
 
 pub(super) fn type_doc(attrs: &[Attribute], ident: &syn::Ident, errors: &mut Errors) -> Doc {
-    docs::item(attrs, ident, Some(&ident.to_string()), Allowed { errors: false }, errors).doc
+    docs::item(attrs, ident, Some(&ident.to_string()), Allowed { errors: false, release: false }, errors).doc
 }
 
 fn one(def: TypeDef) -> Lowered {

@@ -75,3 +75,20 @@ impl Ticket {
     #[ffi(retires)]
     pub fn redeem(&self) -> Result<String, Error> {}
 }
+
+/// A permit that a release or a dispose ends.
+///
+/// # Release
+///
+/// Ends the permit.
+#[ffi::object]
+pub struct Permit(Arc<Inner>);
+
+#[ffi::export]
+impl Permit {
+    /// Ends the permit.
+    pub fn release(&self) -> Result<Completion<()>, Error> {}
+
+    /// Ends the permit in the background.
+    pub fn dispose(&self) -> Result<(), Error> {}
+}

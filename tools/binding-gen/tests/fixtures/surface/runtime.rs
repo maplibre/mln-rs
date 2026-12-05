@@ -36,6 +36,11 @@ pub struct RegistryState {
 
 /// A view of a runtime's cache database, which stays open while the view
 /// lives.
+///
+/// # Release
+///
+/// Once the runtime's last view ends, the runtime can close its cache
+/// database.
 #[ffi::object(c_release = "runtime_cache_view_end")]
 #[derive(Clone)]
 pub struct CacheView(Arc<Runtime>);

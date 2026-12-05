@@ -3,7 +3,8 @@
 //! The summary is the first paragraph. The body is the paragraphs after it
 //! and before the first `# Heading`. The sections are `# Errors` and
 //! `# Completion errors`, whose bullets each start with the
-//! [`ErrorKind`] they describe, `# Threads` and `# Web`. How long a value stays
+//! [`ErrorKind`] they describe, `# Threads`, `# Web`, and an object's
+//! `# Release`. How long a value stays
 //! valid is a fact of its type, such as a borrowed parameter's, rather than
 //! a section.
 //! Intra-doc links become `[[RustPath]]`, or `[[RustPath|text]]`.
@@ -34,6 +35,8 @@ pub(crate) struct ItemDoc {
 pub(crate) struct Allowed {
     /// `# Errors` and `# Completion errors`, which only functions have.
     pub(crate) errors: bool,
+    /// `# Release`, which only objects have.
+    pub(crate) release: bool,
 }
 
 /// The doc of an item, which has a summary. `owner` is what `Self` in its
@@ -71,6 +74,10 @@ pub(crate) fn item(
             }
             "Threads" => parsed.doc.sections.threads = Some(rewrite_links(&join(&content), owner)),
             "Web" => parsed.doc.sections.web = Some(rewrite_links(&join(&content), owner)),
+            "Release" if allowed.release => {
+                parsed.doc.sections.release = Some(rewrite_links(&join(&content), owner));
+            }
+            "Release" => errors.at(&at, "only an object's doc has a `# Release` section"),
             "Errors" | "Completion errors" => {
                 errors.at(&at, format!("only a function's doc has a `# {name}` section"));
             }
@@ -80,8 +87,8 @@ pub(crate) fn item(
             _ => errors.at(
                 &at,
                 format!(
-                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors, Threads and \
-                     Web"
+                    "unknown doc section `# {name}`: the binding surface's are Errors, Completion errors, Threads, \
+                     Web and Release"
                 ),
             ),
         }
@@ -415,8 +422,13 @@ mod tests {
                    # Errors\n\n- [`ErrorKind::InvalidArgument`] when the expression fails,\n  such as on a missing \
                    input.\n- [`ErrorKind::Busy`] when [`Self::release`] runs.\n\n# Threads\n\nAny thread.";
         let mut errors = Errors::default();
-        let parsed =
-            item(&attrs(doc), quote::quote!(x), Some("StyleExpression"), Allowed { errors: true }, &mut errors);
+        let parsed = item(
+            &attrs(doc),
+            quote::quote!(x),
+            Some("StyleExpression"),
+            Allowed { errors: true, release: false },
+            &mut errors,
+        );
         assert_eq!(errors.len(), 0);
         assert_eq!(parsed.doc.summary, "Evaluates a style expression and writes its result.");
         assert_eq!(parsed.doc.body, "A number that isn't finite\nhas no value.");
@@ -443,10 +455,11 @@ mod tests {
             ("Summary.\n\n# Errors\n\n- [`ErrorKind::Oops`] when.", "`ErrorKind::Oops` isn't an error kind"),
             ("Summary.\n\n# Threads\n\nA.\n\n# Threads\n\nB.", "two `# Threads` sections"),
             ("Summary.\n\n# Lifetimes\n\n`json` stays valid.", "a lifetime is a type fact"),
+            ("Summary.\n\n# Release\n\nEnds the work.", "only an object's doc has a `# Release` section"),
         ];
         for (doc, message) in cases {
             let mut errors = Errors::default();
-            item(&attrs(doc), quote::quote!(x), None, Allowed { errors: true }, &mut errors);
+            item(&attrs(doc), quote::quote!(x), None, Allowed { errors: true, release: false }, &mut errors);
             let error = errors.finish(()).unwrap_err().to_string();
             assert!(error.contains(message), "{doc:?}: {error}");
         }
@@ -455,7 +468,7 @@ mod tests {
             &attrs("Summary.\n\n# Errors\n\n- [`ErrorKind::Busy`] when."),
             quote::quote!(x),
             None,
-            Allowed { errors: false },
+            Allowed { errors: false, release: false },
             &mut errors,
         );
         assert!(errors.finish(()).unwrap_err().to_string().contains("only a function's doc"));
@@ -479,7 +492,13 @@ mod tests {
             assert_eq!(found, expected, "{text}");
         }
         let mut errors = Errors::default();
-        item(&attrs("Reads mln_runtime_options."), quote::quote!(x), None, Allowed { errors: false }, &mut errors);
+        item(
+            &attrs("Reads mln_runtime_options."),
+            quote::quote!(x),
+            None,
+            Allowed { errors: false, release: false },
+            &mut errors,
+        );
         let error = errors.finish(()).unwrap_err().to_string();
         assert!(error.contains("link the item instead, e.g. [`RuntimeOptions::cache_path`]"), "{error}");
     }

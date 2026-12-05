@@ -878,7 +878,13 @@ MLN_API mln_status mln_acquired_frame_view_begin(
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Releases a mln_acquired_frame_view. */
+/**
+ * Releases a mln_acquired_frame_view.
+ *
+ * Once the frame's last view ends, mln_acquired_frame_release() and
+ * mln_render_session_abandon() no longer fail as busy, and a frame that you
+ * discarded while a view was open returns to its session.
+ */
 MLN_API void mln_acquired_frame_view_end(
   mln_acquired_frame_view view
 ) MLN_NOEXCEPT;

@@ -122,7 +122,7 @@ fn lower_fn(
         errors,
     );
     let owner_name = owner.map(ToString::to_string);
-    let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true }, errors);
+    let doc = docs::item(attrs, &sig.ident, owner_name.as_deref(), Allowed { errors: true, release: false }, errors);
 
     let mut receiver = false;
     let mut consumes = false;

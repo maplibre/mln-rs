@@ -124,7 +124,11 @@ class Frame:
     """
 
     def get_images(self) -> FrameImages:
-        """Reads the images that the frame draws into."""
+        """Reads the images that the frame draws into.
+
+        Only on Linux and Windows. Elsewhere, it raises
+        :class:`~mln.errors.UnsupportedError`.
+        """
 
     def present(self, times: int) -> None:
         """Gives the frame back once the host has shown it ``times`` times.
