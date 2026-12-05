@@ -8,7 +8,7 @@
 
 static void restore_log_defaults(void) {
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 static void restoring_log_state(void (*body)(void)) {
@@ -101,7 +101,7 @@ static void dispatch_all(mln_delivery_queue queue) {
 
 LOG_STATE_CASE(a_queue_handler_copies_each_record) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   static mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
@@ -173,7 +173,7 @@ LOG_STATE_CASE(a_queue_handler_rejects_an_invalid_shape) {
 }
 
 LOG_STATE_CASE(a_handler_on_a_released_queue_refuses_its_records) {
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   static mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
   int tag = 0;
@@ -215,7 +215,7 @@ static void record_dispatched_log(
   if (!is_dump_record(message.data)) return;
   log->records += 1;
   if (
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL) !=
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL) !=
     MLN_STATUS_OK
   ) {
     log->refused_calls += 1;
@@ -234,7 +234,7 @@ static void release_dispatched_log(void* user_data) {
 
 LOG_STATE_CASE(a_dispatched_handler_may_call_the_c_api) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   dispatching_logs = true;
   static mln_test_delivery_queue queue;

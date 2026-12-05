@@ -31,7 +31,7 @@ typedef enum mln_log_severity_flag : uint32_t {
   MLN_LOG_SEVERITY_FLAG_ERROR = 1U << MLN_LOG_SEVERITY_ERROR,
   /**
    * The severities logged on a background thread until
-   * mln_log_set_async_severity_mask() changes them.
+   * mln_log_set_async_severities() changes them.
    */
   MLN_LOG_SEVERITY_FLAG_DEFAULT = MLN_LOG_SEVERITY_FLAG_INFO |
     MLN_LOG_SEVERITY_FLAG_WARNING,
@@ -68,7 +68,7 @@ typedef enum mln_log_event : uint32_t {
  *
  * Threads:
  * Runs on the thread that logged the message, or on a background thread for the
- * severities that mln_log_set_async_severity_mask() selects. The callback can't
+ * severities that mln_log_set_async_severities() selects. The callback can't
  * call the library.
  *
  * Lifetimes:
@@ -114,7 +114,7 @@ mln_log_clear_callback(mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;
  * The library logs other severities on the thread that logged them. `mask`
  * applies to every runtime in the process.
  */
-MLN_API mln_status mln_log_set_async_severity_mask(
+MLN_API mln_status mln_log_set_async_severities(
   mln_log_severity_flags mask, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

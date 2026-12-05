@@ -256,7 +256,7 @@ static void wrap_open_gl_rejects_malformed_contexts(void) {
 // one that renders with Vulkan and OpenGL does. A context of a provider that
 // the build lacks doesn't wrap.
 static void only_the_builds_providers_wrap(void) {
-  const uint32_t supported = mln_open_gl_supported_context_provider_mask();
+  const uint32_t supported = mln_open_gl_supported_context_providers();
   TEST_ASSERT_EQUAL_HEX32(PRESET_PROVIDERS, supported & PRESET_PROVIDERS);
   TEST_ASSERT_EQUAL_HEX32(
     0, supported & ~(uint32_t)(MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL |

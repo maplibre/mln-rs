@@ -269,7 +269,7 @@ MLN_API mln_status mln_gpu_device_create(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when an extension's name holds a NUL.
- * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backend_mask() lacks
+ * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
  *   MLN_RENDER_BACKEND_VULKAN.
  * - MLN_STATUS_NATIVE_ERROR when the library can't load the device's functions.
  */
@@ -286,7 +286,7 @@ MLN_API mln_status mln_gpu_device_wrap_vulkan(
  * on it ends and the device is released.
  *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backend_mask() lacks
+ * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
  *   MLN_RENDER_BACKEND_METAL.
  */
 MLN_API mln_status mln_gpu_device_wrap_metal(
@@ -303,7 +303,7 @@ MLN_API mln_status mln_gpu_device_wrap_metal(
  * session on it ends and the device is released.
  *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backend_mask() lacks
+ * - MLN_STATUS_UNSUPPORTED when mln_supported_render_backends() lacks
  *   MLN_RENDER_BACKEND_D3D12, when the device runs no shader model 6.0, when
  *   the command queue isn't a direct queue of the device, or when the library
  *   can't load DXC (`dxcompiler.dll`) to compile its shaders.
@@ -332,8 +332,8 @@ MLN_API mln_status mln_gpu_device_wrap_d3d12(
  * device detaches or is released, or is abandoned, and the device is released.
  *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when mln_open_gl_supported_context_provider_mask()
- *   lacks the context's platform.
+ * - MLN_STATUS_UNSUPPORTED when mln_open_gl_supported_context_providers() lacks
+ *   the context's platform.
  * - MLN_STATUS_INVALID_ARGUMENT when a WebGL context names no
  *   `WebGL2RenderingContext`.
  * - MLN_STATUS_NATIVE_ERROR when the platform rejects the context.

@@ -942,7 +942,7 @@ pub fn physical_size(extent: LogicalExtent) -> Result<PhysicalSize, Error> {
 /// Returns the render backends that this build of the library draws with,
 /// and that a GPU device can render with.
 #[ffi::export]
-#[ffi(c_name = "supported_render_backend_mask")]
+#[ffi(c_name = "supported_render_backends")]
 #[must_use]
 pub fn supported_render_backends() -> RenderBackends {
     crate::gpu_device::supported_backends()
@@ -951,7 +951,7 @@ pub fn supported_render_backends() -> RenderBackends {
 /// Returns the platform APIs whose OpenGL contexts an OpenGL device of this
 /// build wraps.
 #[ffi::export]
-#[ffi(c_name = "open_gl_supported_context_provider_mask")]
+#[ffi(c_name = "open_gl_supported_context_providers")]
 #[must_use]
 pub fn open_gl_supported_context_providers() -> OpenGlContextProviders {
     crate::gpu_device::open_gl_context_providers()

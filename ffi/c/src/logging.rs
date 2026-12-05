@@ -13,7 +13,7 @@ pub(crate) mod tests {
     use parking_lot::{Mutex, MutexGuard};
 
     use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_release};
-    use crate::exports::logging::{mln_log_clear_callback, mln_log_set_async_severity_mask, mln_log_set_callback};
+    use crate::exports::logging::{mln_log_clear_callback, mln_log_set_async_severities, mln_log_set_callback};
     use crate::generated::types::{
         MLN_LOG_EVENT_CRASH, MLN_LOG_EVENT_DATABASE, MLN_LOG_EVENT_GENERAL, MLN_LOG_EVENT_GLYPH,
         MLN_LOG_EVENT_GRAPHICS_BACKEND, MLN_LOG_EVENT_HTTP_REQUEST, MLN_LOG_EVENT_IMAGE, MLN_LOG_EVENT_PARSE_STYLE,
@@ -42,7 +42,7 @@ pub(crate) mod tests {
             // SAFETY: null diagnostics.
             unsafe {
                 mln_log_clear_callback(NULL_DIAGNOSTIC);
-                mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL_DIAGNOSTIC);
+                mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL_DIAGNOSTIC);
             }
         }
     }
@@ -117,7 +117,7 @@ pub(crate) mod tests {
 
     pub(crate) fn set_async(mask: mln_log_severity_flags) -> mln_status {
         // SAFETY: a null diagnostic.
-        unsafe { mln_log_set_async_severity_mask(mask, NULL_DIAGNOSTIC) }
+        unsafe { mln_log_set_async_severities(mask, NULL_DIAGNOSTIC) }
     }
 
     #[test]

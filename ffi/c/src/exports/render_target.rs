@@ -933,7 +933,7 @@ pub(crate) unsafe extern "C" fn mln_logical_extent_physical_size(
 ///
 /// A panic is logged, and returns zero.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backend_flags {
+pub(crate) extern "C" fn mln_supported_render_backends() -> mln_render_backend_flags {
     let mut result = <mln_render_backend_flags>::default();
     catch_and_log(|| {
         let value = render_target::supported_render_backends();
@@ -946,7 +946,7 @@ pub(crate) extern "C" fn mln_supported_render_backend_mask() -> mln_render_backe
 ///
 /// A panic is logged, and returns zero.
 #[unsafe(no_mangle)]
-pub(crate) extern "C" fn mln_open_gl_supported_context_provider_mask() -> mln_open_gl_context_provider_flags {
+pub(crate) extern "C" fn mln_open_gl_supported_context_providers() -> mln_open_gl_context_provider_flags {
     let mut result = <mln_open_gl_context_provider_flags>::default();
     catch_and_log(|| {
         let value = render_target::open_gl_supported_context_providers();

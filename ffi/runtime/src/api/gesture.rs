@@ -769,7 +769,7 @@ impl GestureRecognizer {
     ///
     /// - [`ErrorKind::InvalidArgument`] when the input or the time isn't
     ///   finite, or a drag decision defers.
-    #[ffi(c_name = "gesture_recognizer_handle")]
+    #[ffi(c_name = "gesture_recognizer_handle_input")]
     pub fn handle_input(&self, gesture_input: GestureInput, time_ms: f64) -> Result<GestureResult, Error> {
         self.0.lock().handle(gesture_input, time_ms)
     }

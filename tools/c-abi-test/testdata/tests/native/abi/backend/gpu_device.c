@@ -101,7 +101,7 @@ static mln_render_backend_flags backend_flag(mln_render_backend backend) {
 
 static void create_reports_each_backend_that_the_build_lacks(void) {
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_supported_render_backends();
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) != 0) continue;
@@ -139,14 +139,14 @@ static void a_device_reports_its_backend_and_renders_offscreen(void) {
   const mln_gpu_device_capabilities capabilities = capabilities_of(native);
   mln_gpu_device_release(native);
   TEST_ASSERT_NOT_EQUAL_UINT32(
-    0, mln_supported_render_backend_mask() & backend_flag(capabilities.backend)
+    0, mln_supported_render_backends() & backend_flag(capabilities.backend)
   );
   TEST_ASSERT_NOT_EQUAL_UINT32(
     0, capabilities.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
   );
 
   const mln_render_backend_flags supported =
-    mln_supported_render_backend_mask();
+    mln_supported_render_backends();
   for (size_t index = 0; index < sizeof(all_backends) / sizeof(all_backends[0]);
        index += 1) {
     if ((supported & backend_flag(all_backends[index])) == 0) continue;

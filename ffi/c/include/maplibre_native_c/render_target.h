@@ -1015,14 +1015,14 @@ MLN_API mln_status mln_logical_extent_physical_size(
  * that a GPU device can render with.
  */
 MLN_API mln_render_backend_flags
-mln_supported_render_backend_mask(void) MLN_NOEXCEPT;
+mln_supported_render_backends(void) MLN_NOEXCEPT;
 
 /**
  * Returns the platform APIs whose OpenGL contexts an OpenGL device of this
  * build wraps.
  */
 MLN_API mln_open_gl_context_provider_flags
-mln_open_gl_supported_context_provider_mask(void) MLN_NOEXCEPT;
+mln_open_gl_supported_context_providers(void) MLN_NOEXCEPT;
 
 // The declarations that follow are handwritten, in
 // ffi/c/handwritten/render_target.h, until the binding model holds them.

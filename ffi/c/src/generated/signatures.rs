@@ -124,7 +124,7 @@ const _: unsafe extern "C" fn(
     f64,
     *mut mln_gesture_result,
     *mut mln_diagnostic,
-) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_handle;
+) -> mln_status = crate::exports::gesture::mln_gesture_recognizer_handle_input;
 const _: unsafe extern "C" fn(mln_gesture_recognizer) = crate::exports::gesture::mln_gesture_recognizer_release;
 const _: unsafe extern "C" fn(
     mln_gesture_recognizer,
@@ -198,7 +198,7 @@ const _: unsafe extern "C" fn(*mut mln_diagnostic) -> mln_status = crate::export
 const _: unsafe extern "C" fn(
     mln_log_severity_flags,
     *mut mln_diagnostic,
-) -> mln_status = crate::exports::logging::mln_log_set_async_severity_mask;
+) -> mln_status = crate::exports::logging::mln_log_set_async_severities;
 const _: unsafe extern "C" fn(
     *const mln_log_handler,
     *mut mln_diagnostic,
@@ -732,7 +732,7 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::camera::mln_map_update_camera;
 const _: unsafe extern "C" fn() -> mln_network_status = crate::exports::runtime::mln_network_get_status;
 const _: unsafe extern "C" fn(mln_network_status, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_network_set_status;
-const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
+const _: unsafe extern "C" fn() -> mln_open_gl_context_provider_flags = crate::exports::render_target::mln_open_gl_supported_context_providers;
 const _: unsafe extern "C" fn(
     *const mln_plugin_after_gpu,
 ) -> *mut mln_plugin_after_gpu = crate::plugin_layer::resources::mln_plugin_after_gpu_clone;
@@ -1928,7 +1928,7 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::style_expression::mln_style_expression_get_info;
 const _: unsafe extern "C" fn(mln_style_expression) = crate::exports::style_expression::mln_style_expression_release;
-const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::exports::render_target::mln_supported_render_backend_mask;
+const _: unsafe extern "C" fn() -> mln_render_backend_flags = crate::exports::render_target::mln_supported_render_backends;
 const _: unsafe extern "C" fn(
     mln_tile_request,
     *const mln_completion,

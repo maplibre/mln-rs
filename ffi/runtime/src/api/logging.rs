@@ -108,7 +108,7 @@ pub fn clear_callback() {
 /// The library logs other severities on the thread that logged them. `mask`
 /// applies to every runtime in the process.
 #[ffi::export]
-#[ffi(c_name = "log_set_async_severity_mask")]
+#[ffi(c_name = "log_set_async_severities")]
 pub fn set_async_severity_mask(mask: LogSeverities) {
     logging::set_async_severities(mask);
 }

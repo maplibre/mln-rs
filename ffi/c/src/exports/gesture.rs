@@ -1272,7 +1272,7 @@ pub(crate) unsafe extern "C" fn mln_gesture_recognizer_set_options(
 /// `gesture_input`, `out_result` and `out_diagnostic` are null or valid for the header's use of
 /// them.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gesture_recognizer_handle(
+pub(crate) unsafe extern "C" fn mln_gesture_recognizer_handle_input(
     recognizer: mln_gesture_recognizer,
     gesture_input: *const mln_gesture_input,
     time_ms: f64,

@@ -231,7 +231,7 @@ static void log_callback_body(void) {
   static lent_logs lent;
   atomic_store(&lent.records, 0);
   atomic_store(&lent.unterminated, 0);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler = {
     .size = sizeof(handler),
     .callback = read_lent_log,
@@ -257,7 +257,7 @@ static void log_callbacks_lend_terminated_messages(void) {
     log_callback_body();
   }
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 MLN_TEST_GROUP {

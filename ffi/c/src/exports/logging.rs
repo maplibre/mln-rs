@@ -152,7 +152,7 @@ pub(crate) unsafe extern "C" fn mln_log_clear_callback(
 ///
 /// `out_diagnostic` is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_log_set_async_severity_mask(
+pub(crate) unsafe extern "C" fn mln_log_set_async_severities(
     mask: mln_log_severity_flags,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {

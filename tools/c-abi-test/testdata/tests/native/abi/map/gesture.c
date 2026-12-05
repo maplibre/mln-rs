@@ -38,7 +38,7 @@ static mln_gesture_result handle(
 ) {
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_OK(
-    mln_gesture_recognizer_handle(recognizer, &input, time_ms, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &input, time_ms, &result, NULL)
   );
   return result;
 }
@@ -147,7 +147,7 @@ static void deltas_end_with_a_fling_or_a_cancel(void) {
   end.data.delta_end.fling.zoom = NAN;
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_INVALID(
-    mln_gesture_recognizer_handle(recognizer, &end, 48, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &end, 48, &result, NULL)
   );
 
   mln_gesture_recognizer_release(recognizer);
@@ -241,7 +241,7 @@ static void deferred_drag_waits_for_a_decision(void) {
   };
   mln_gesture_result result = {.size = sizeof(mln_gesture_result)};
   MLN_TEST_INVALID(
-    mln_gesture_recognizer_handle(recognizer, &invalid, 20, &result, NULL)
+    mln_gesture_recognizer_handle_input(recognizer, &invalid, 20, &result, NULL)
   );
 
   mln_gesture_input decide = {

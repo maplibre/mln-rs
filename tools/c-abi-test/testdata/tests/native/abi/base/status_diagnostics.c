@@ -91,7 +91,7 @@ static void the_library_reports_its_built_backend(void) {
 #error "the native suite builds for exactly one render backend"
 #endif
   TEST_ASSERT_EQUAL_HEX32(
-    expected, mln_supported_render_backend_mask() & expected
+    expected, mln_supported_render_backends() & expected
   );
 }
 

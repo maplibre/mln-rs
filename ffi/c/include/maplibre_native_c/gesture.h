@@ -1044,7 +1044,7 @@ MLN_API mln_status mln_gesture_recognizer_set_options(
  * - MLN_STATUS_INVALID_ARGUMENT when the input or the time isn't finite, or a
  *   drag decision defers.
  */
-MLN_API mln_status mln_gesture_recognizer_handle(
+MLN_API mln_status mln_gesture_recognizer_handle_input(
   mln_gesture_recognizer recognizer, const mln_gesture_input* gesture_input,
   double time_ms, mln_gesture_result* out_result, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

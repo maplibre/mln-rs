@@ -85,7 +85,7 @@ static void describe_ring(mln_test_target_call* call) {
 }
 
 static bool vulkan_build(void) {
-  return (mln_supported_render_backend_mask() &
+  return (mln_supported_render_backends() &
           MLN_RENDER_BACKEND_FLAG_VULKAN) != 0;
 }
 

@@ -265,7 +265,7 @@ static void a_tile_map_at_the_tile_camera_renders_only_that_tile(void) {
     .size = sizeof(mln_log_handler),
     .callback = record_several_tiles_warning,
   };
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   if (TEST_PROTECT()) {
     for (size_t index = 0; index < TILE_CASE_COUNT; index += 1) {
@@ -273,7 +273,7 @@ static void a_tile_map_at_the_tile_camera_renders_only_that_tile(void) {
     }
   }
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 MLN_TEST_GROUP {

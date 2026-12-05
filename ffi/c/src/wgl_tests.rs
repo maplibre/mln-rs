@@ -27,7 +27,7 @@ use crate::exports::gpu_device::{
 };
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::render_session::mln_render_session_get_capabilities;
-use crate::exports::render_target::mln_open_gl_supported_context_provider_mask;
+use crate::exports::render_target::mln_open_gl_supported_context_providers;
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
@@ -307,7 +307,7 @@ fn window_target(window: HWND) -> mln_render_target {
 // default, and no OpenGL ES.
 #[test]
 fn a_wgl_device_renders_desktop_open_gl_offscreen() {
-    assert_eq!(mln_open_gl_supported_context_provider_mask(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
+    assert_eq!(mln_open_gl_supported_context_providers(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
     assert_eq!(gl_device(Some(MLN_OPEN_GL_CLIENT_API_GLES)), Err(MLN_STATUS_UNSUPPORTED));
     let explicit = gl_device(Some(MLN_OPEN_GL_CLIENT_API_GL)).expect("a desktop OpenGL device");
     mln_gpu_device_release(explicit);

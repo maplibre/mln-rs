@@ -1009,7 +1009,7 @@ static void device_create_checks_the_queue_lock(void) {
   };
   for (size_t index = 0; index < sizeof(others) / sizeof(others[0]);
        index += 1) {
-    if ((mln_supported_render_backend_mask() & others[index].flag) == 0) {
+    if ((mln_supported_render_backends() & others[index].flag) == 0) {
       continue;
     }
     options.fields = MLN_GPU_DEVICE_OPTION_BACKEND;

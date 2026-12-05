@@ -1263,7 +1263,7 @@ mod tests {
             (
                 function(
                     None,
-                    "log_set_async_severity_mask",
+                    "log_set_async_severities",
                     vec![param("mask", TypeRef::Ref("log_severities".to_owned()))],
                     None,
                 ),

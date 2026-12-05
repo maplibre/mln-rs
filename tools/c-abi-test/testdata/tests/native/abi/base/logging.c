@@ -7,7 +7,7 @@
 
 static void restore_log_defaults(void) {
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 // Runs body, then restores the defaults whether it passed or failed. A failed
@@ -125,7 +125,7 @@ LOG_STATE_CASE(the_async_mask_accepts_only_severity_bits) {
        index += 1) {
     mln_diagnostic diagnostic = {.size = sizeof(diagnostic)};
     const mln_status status =
-      mln_log_set_async_severity_mask(async_masks[index].mask, &diagnostic);
+      mln_log_set_async_severities(async_masks[index].mask, &diagnostic);
     TEST_ASSERT_EQUAL_INT(async_masks[index].expected, status);
     if (status != MLN_STATUS_OK) {
       TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "unknown bits"));
@@ -159,7 +159,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   static discarded_failure_probe probe;
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.warnings, 0);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler =
     log_handler(record_discarded_failure, &probe, NULL);
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
@@ -216,7 +216,7 @@ LOG_STATE_CASE(a_log_callback_cannot_call_back_into_the_c_api) {
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.callback_status, MLN_STATUS_OK);
   atomic_init(&probe.release_status, MLN_STATUS_OK);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler =
     log_handler(clear_from_log_callback, &probe, clear_from_log_release);
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
@@ -376,7 +376,7 @@ static void dump_debug_logs(dump_probe* probe) {
 
 LOG_STATE_CASE(a_synchronous_record_arrives_on_the_logging_thread) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ERROR, NULL)
   );
   static dump_probe probe;
   dump_debug_logs(&probe);
@@ -391,7 +391,7 @@ LOG_STATE_CASE(a_synchronous_record_arrives_on_the_logging_thread) {
 // MapLibre delivers asynchronous records in order on its own log thread.
 LOG_STATE_CASE(an_asynchronous_record_arrives_on_the_log_thread) {
   MLN_TEST_OK(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_INFO, NULL)
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_INFO, NULL)
   );
   static dump_probe probe;
   dump_debug_logs(&probe);
@@ -404,7 +404,7 @@ LOG_STATE_CASE(an_asynchronous_record_arrives_on_the_log_thread) {
 }
 
 LOG_STATE_CASE(a_cleared_callback_receives_no_more_records) {
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   static dump_probe probe;
   dump_debug_logs(&probe);
 
@@ -420,7 +420,7 @@ LOG_STATE_CASE(a_cleared_callback_receives_no_more_records) {
 // The dump's records are of events that carry no code, so the callback's code
 // points to none.
 LOG_STATE_CASE(a_record_without_a_code_passes_none) {
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   static dump_probe probe;
   dump_debug_logs(&probe);
   for (size_t index = 0; index < DUMP_RECORD_COUNT; index += 1) {
@@ -459,7 +459,7 @@ LOG_STATE_CASE(a_database_error_passes_its_code) {
   static database_code_probe probe;
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.records, 0);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   char path[1024];
   mln_test_temp_path("not-a-database.db", path, sizeof(path));
   FILE* file = fopen(path, "wb");
