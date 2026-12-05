@@ -24,8 +24,11 @@ correctness, not another renderer's code.
 
 `ffi/c` holds the MapLibre Native C API's headers and implements them.
 maplibre-native-ffi builds that crate and generates its language bindings from
-the headers. Read `ffi/c/README.md` before you design, change or review the C
-API.
+the headers. tools/binding-gen generates most of the headers and their exports
+from the binding surface, ffi/runtime/src/api, so change the API there and run
+`mise run generate:bindings`; the native-only plugin headers and C's own
+primitives stay handwritten. Read `ffi/c/README.md` before you design, change or
+review the C API.
 
 ## Library invariants
 
