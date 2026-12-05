@@ -377,7 +377,7 @@ impl Generator<'_, '_> {
                 let mut arms = Vec::new();
                 for variant in variants {
                     let class = self.plan.variant_class(def, variant)?;
-                    let variant_ident = format_ident!("{}", names::pascal(&variant.name));
+                    let variant_ident = format_ident!("{}", names::rust_pascal(&variant.name));
                     let class_fn = if let Some(record) = class.record {
                         self.path(record, &format!("{}_class", record.id))
                     } else {

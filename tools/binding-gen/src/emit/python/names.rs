@@ -138,6 +138,12 @@ pub(crate) fn exception(kind: ErrorKind) -> (&'static str, Option<&'static str>)
 /// A class's name, from a type's id: `lat_lng` is `LatLng`, `d3d12_texture`
 /// is `D3d12Texture`.
 pub(crate) fn pascal(id: &str) -> String {
+    escape(rust_pascal(id))
+}
+
+/// The surface's Rust name of a variant, which keeps a name that Python
+/// reserves: `none` is `None`.
+pub(crate) fn rust_pascal(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for word in id.split('_') {
         let mut chars = word.chars();
@@ -146,7 +152,7 @@ pub(crate) fn pascal(id: &str) -> String {
             out.push_str(chars.as_str());
         }
     }
-    escape(out)
+    out
 }
 
 /// An enum member's or a constant's name: `io_surface` is `IO_SURFACE`.
