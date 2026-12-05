@@ -244,7 +244,10 @@ impl RenderSession {
             extent: LogicalExtent {
                 width: snapshot.extent.size.width,
                 height: snapshot.extent.size.height,
-                scale_factor: self.exact_scale_factor(snapshot.extent.scale_factor),
+                scale_factor: crate::map::exact_scale_factor(
+                    self.map().initial_scale_factor(),
+                    snapshot.extent.scale_factor,
+                ),
             },
             generation: snapshot.generation,
             frame_generation: snapshot.frame_generation,
@@ -429,17 +432,5 @@ impl RenderSession {
     #[ffi(execution = operation)]
     pub fn dump_debug_logs(&self) -> Result<Completion<()>, Error> {
         self.inner().dump_debug_logs()
-    }
-}
-
-impl RenderSession {
-    /// The scale factor that the caller gave for one that the runtime
-    /// reports: the map's first, which the runtime keeps at single
-    /// precision, or one that a resize gave the runtime as it is.
-    fn exact_scale_factor(&self, reported: f64) -> f64 {
-        let initial = self.map().initial_scale_factor();
-        #[expect(clippy::cast_possible_truncation, reason = "the runtime keeps the initial scale factor as an f32")]
-        let kept = f64::from(initial as f32);
-        if reported.to_bits() == kept.to_bits() { initial } else { reported }
     }
 }
