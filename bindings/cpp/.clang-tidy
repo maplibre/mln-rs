@@ -1,0 +1,42 @@
+# The checks that the binding's handwritten and generated headers and its
+# tests pass: `cmake -DMLN_CPP_CLANG_TIDY=ON` runs them as the tests build
+# (README.md).
+#
+# Left out, for the binding's design:
+# - The enums of C kinds keep the C API's 32 bits, and its zero-initialized
+#   fields, as the C API's own structs have them.
+# - Callbacks are noexcept, as the C API calls them: an exception that leaves
+#   one ends the program.
+# - The conversions index the C API's arrays and cast its untyped memory.
+# - Unions, flags, completions and errors convert implicitly from their
+#   alternatives, values and callbacks, which say NOLINT where they do.
+Checks: >
+  bugprone-*, cert-err58-cpp, cert-err60-cpp, cppcoreguidelines-*,
+  google-explicit-constructor, misc-*, modernize-*, performance-*,
+  readability-*, -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape, -bugprone-invalid-enum-default-initialization,
+  -clang-diagnostic-missing-designated-field-initializers,
+  -cppcoreguidelines-avoid-do-while, -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-macro-usage, -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-union-access, -cppcoreguidelines-pro-type-vararg,
+  -misc-include-cleaner, -misc-no-recursion,
+  -misc-non-private-member-variables-in-classes, -misc-use-anonymous-namespace,
+  -modernize-return-braced-init-list, -modernize-use-designated-initializers,
+  -modernize-use-nodiscard, -modernize-use-trailing-return-type,
+  -performance-enum-size, -readability-braces-around-statements,
+  -readability-function-cognitive-complexity, -readability-identifier-length,
+  -readability-implicit-bool-conversion, -readability-magic-numbers,
+  -readability-named-parameter, -readability-redundant-typename,
+  -readability-trailing-comma, -readability-uppercase-literal-suffix
+# The C API's own headers aren't the binding's.
+HeaderFilterRegex: "(maplibre_native\\.hpp|maplibre_native/.*\\.hpp|tests/.*\\.hpp)$"
+WarningsAsErrors: "*"
+CheckOptions:
+  # A union's alternatives move in, whether or not they're trivial.
+  - key: performance-move-const-arg.CheckTriviallyCopyableMove
+    value: false

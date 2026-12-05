@@ -10,7 +10,8 @@
     "proseWrap": "always",
     "sortPackageJson": false,
   },
-  // The C API's headers, in the style maplibre-native-ffi formatted them with.
+  // The C API's headers, in the style maplibre-native-ffi formatted them with,
+  // and the C++ binding, whose .clang-format repeats these for editors.
   "clangFormat": {
     "BasedOnStyle": "Google",
     "ColumnLimit": 80,
