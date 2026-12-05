@@ -286,7 +286,7 @@ class SanitizeAndRenderTest(unittest.TestCase):
             {
                 "format": 1,
                 "kind": "wasm",
-                "name": "maplibre_native_c_bg.wasm",
+                "name": "mln_js_bg.wasm",
                 "total": 4_000_000,
                 "brotli": 1_400_000,
                 "crates": {"mln_engine": 900_000, "mln_style": 300_000},
@@ -296,7 +296,7 @@ class SanitizeAndRenderTest(unittest.TestCase):
             {
                 "format": 1,
                 "kind": "wasm",
-                "name": "maplibre_native_c_bg.wasm",
+                "name": "mln_js_bg.wasm",
                 "total": 4_010_240,
                 "brotli": 1_403_072,
                 "crates": {"mln_engine": 910_240, "mln_style": 300_000},
@@ -337,10 +337,10 @@ class SanitizeAndRenderTest(unittest.TestCase):
         body = render_comment(report)
         assert body is not None
         self.assertIn("**Binary size**", body)
-        self.assertIn("`maplibre_native_c.wasm`", body)
+        self.assertIn("`mln_js.wasm`", body)
         self.assertIn("`libmaplibre_native_c.so`", body)
         self.assertIn("Binary size breakdown (vs `main` @ `1234567`)", body)
-        self.assertIn("Top changed crates in `maplibre_native_c.wasm`", body)
+        self.assertIn("Top changed crates in `mln_js.wasm`", body)
         self.assertIn("`mln_engine`", body)
         self.assertIn("Top changed sections in `libmaplibre_native_c.so`", body)
         self.assertIn("`.text`", body)

@@ -12,7 +12,8 @@ MAX_CRATE_ROWS = 10
 
 # Display order for binary size tables (unknown modules sort alphabetically after).
 SIZE_ORDER = (
-    "maplibre_native_c_bg.wasm",
+    "mln_js_bg.wasm",
+    "mln_js_webgl_bg.wasm",
     "libmaplibre_native_c.so",
     "mln_web_bg.wasm",
     "mln_web_webgl_bg.wasm",
@@ -21,7 +22,7 @@ SIZE_ORDER = (
 
 # Short human-readable labels for the summary line.
 PRIMARY_SIZE_MODULES = (
-    "maplibre_native_c_bg.wasm",
+    "mln_js_bg.wasm",
     "libmaplibre_native_c.so",
 )
 
