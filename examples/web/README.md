@@ -27,39 +27,39 @@ size-optimized build GitHub Pages deploys.
 mice and trackpads in each browser yet.
 
 Serve dist/ over HTTP and open `index.html`. It takes these URL parameters
-(web/main.ts):
+(web/map-bridge.ts):
 
-| Parameter                                | Effect                                                                                                                     |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                       |
-| `probe=<id>`                             | open the Lab drawer directly on a probe (e.g. `location-puck`, `ngon`, `image-process`, `opening-hours`, `projections`)    |
-| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                         |
-| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                    |
-| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                              |
-| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                            |
-| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                               |
-| `debug`                                  | the debug overlay: frame rate, frame time by phase, draw calls, memory, requests                                           |
-| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                                       |
-| `freeBearing`                            | free bearing on the globe                                                                                                  |
-| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                         |
-| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                   |
-| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`) |
+| Parameter                                | Effect                                                                                                                      |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `style=<key or URL>`                     | a style from [examples/styles.json](../styles.json), or any style URL (default: OpenFreeMap Liberty)                        |
+| `probe=<id>`                             | open the Showcases sheet directly on a showcase (e.g. `open-now`, `night-lines`, `true-width`, `earthquakes`, `floor-plan`) |
+| `lat`, `lon`, `zoom`, `bearing`, `pitch` | the starting camera, unless the URL hash has one (`#zoom/lat/lon[/bearing/pitch]`)                                          |
+| `backend=webgpu` or `webgl2`             | the renderer (default: WebGPU where the browser has it)                                                                     |
+| `workers=<n>`                            | the number of tile workers (default: up to 4)                                                                               |
+| `width`, `height`, `ratio`               | a fixed map size in CSS pixels, and pixel ratio                                                                             |
+| `compare`                                | overlay MapLibre GL JS's map of the same style, right of a draggable divider                                                |
+| `debug`                                  | the performance strip: frame rate, frame time by phase, draw calls, memory, requests                                        |
+| `projection=flat`, `globe` or `handoff`  | Mercator, the sphere at every zoom, or the sphere until zoom 11–12, over the style's                                        |
+| `freeBearing`                            | free bearing on the globe                                                                                                   |
+| `localIdeographFontFamily=false`         | download CJK glyphs rather than draw them with the browser's fonts                                                          |
+| `fallbackFontFaces=<json>`               | font files that every font stack falls back to, as a style's `font-faces` entry, unnamed                                    |
+| `panic=map` or `panic=tile`              | make the map's or the first tile worker's wasm instance panic at startup, for the check (requires `web:build --gpu-check`)  |
 
-The page draws its own controls over the map: a style picker, a Lab drawer (`L`)
-driven by the shared Rust probes in [examples/common](../common) (layer,
-expression, and projection plugins, programmatic camera/style APIs, global
-collision-box and tile-boundary overlays, tap feature inspection, and toggles
-for `compare` and `debug`), a backend indicator that switches between WebGPU and
-WebGL2 where both are available, zoom buttons, a compass, attributions, and an
-about/gestures panel. The style picker is a dialog with a live preview of every
-style, each a map of the area in view that follows the map while the dialog is
-open (web/picker.ts). Its Satellite 3D and Liberty 3D are VersaTiles' Satellite
-and OpenFreeMap's Liberty with [Mapterhorn](https://mapterhorn.com)'s terrain
-added once they load, and Liberty 3D with a hillshade of it and a sky
-(web/styles.ts). Its Arctic draws NASA GIBS's imagery in EPSG:3413, a polar
-stereographic projection that the demo registers ([examples/common](../common)),
-and opens over Greenland. The camera tilts up to 85°, past the map's default of
-60°, to look across terrain.
+The page draws a React + Tailwind v4 + Radix UI shell over the map: a top-left
+Dock that expands into a two-tab Sheet (`Showcases` driven by the shared Rust
+definitions in [examples/common](../common), and `Styles` with live map previews
+that follow the viewport while open), a top-right instrument column (one-click
+Flat / Globe / Auto projection icons, a Tools popover for tile grid, label
+boxes, tap inspect, side-by-side GL JS compare, performance telemetry, and
+renderer switching, plus zoom buttons and a compass), a bottom-left renderer and
+performance strip, a collapsible attribution pill, and anchored map popups on
+taps. Its Satellite 3D and Liberty 3D are VersaTiles' Satellite and
+OpenFreeMap's Liberty with [Mapterhorn](https://mapterhorn.com)'s terrain added
+once they load, and Liberty 3D with a hillshade of it and a sky (web/styles.ts).
+Its Arctic draws NASA GIBS's imagery in EPSG:3413, a polar stereographic
+projection that the demo registers ([examples/common](../common)), and opens
+over Greenland. The camera tilts up to 85°, past the map's default of 60°, to
+look across terrain.
 
 ## How it runs
 

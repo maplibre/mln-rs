@@ -1,41 +1,34 @@
-//! Built-in Lab probes, one module per plugin or capability group.
+//! Registered showcases, one self-contained module per scene.
 
-mod camera_and_projection;
-mod camera_scale;
-mod color_expressions;
-mod debug_overlays;
-mod image_process;
-mod live_style_state;
-mod location_puck;
-mod network_and_cache;
-mod ngon;
-mod opening_hours;
-mod projections;
-mod regex;
+mod bike_share;
+mod city_flights;
+mod earth_orbit;
+mod earthquakes;
+mod floor_plan;
+mod night_lines;
+mod open_now;
+mod street_names;
+mod transit;
+mod true_width;
+mod your_location;
 
 use crate::lab::Probe;
 
-/// Returns every registered Lab probe in display order.
+/// Returns every registered showcase in gallery display order.
 #[must_use]
 pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
-        // Layer plugins
-        Box::new(location_puck::LocationPuckProbe::default()),
-        Box::new(ngon::NgonProbe::default()),
-        Box::new(image_process::ImageProcessProbe::default()),
-        Box::new(debug_overlays::DebugOverlaysProbe::default()),
-        // Expression plugins
-        Box::new(opening_hours::OpeningHoursProbe::default()),
-        Box::new(camera_scale::CameraScaleProbe::default()),
-        Box::new(color_expressions::ColorExpressionsProbe::default()),
-        Box::new(regex::RegexProbe::default()),
-        // Projections
-        Box::new(projections::ProjectionsProbe::default()),
-        // Programmatic API
-        Box::new(camera_and_projection::CameraAndProjectionProbe::default()),
-        Box::new(live_style_state::LiveStyleStateProbe::default()),
-        // Runtime & storage (native-only)
-        Box::new(network_and_cache::NetworkAndCacheProbe::default()),
+        Box::new(open_now::OpenNowProbe::default()),
+        Box::new(night_lines::NightLinesProbe::default()),
+        Box::new(true_width::TrueWidthProbe::default()),
+        Box::new(earthquakes::EarthquakesProbe::default()),
+        Box::new(your_location::YourLocationProbe::default()),
+        Box::new(transit::TransitProbe::default()),
+        Box::new(street_names::StreetNamesProbe::default()),
+        Box::new(bike_share::BikeShareProbe::default()),
+        Box::new(city_flights::CityFlightsProbe::default()),
+        Box::new(earth_orbit::EarthOrbitProbe::default()),
+        Box::new(floor_plan::FloorPlanProbe::default()),
     ]
 }
 
@@ -45,53 +38,66 @@ mod tests {
     use mln_style::hash::HashSet;
 
     use super::*;
-    use crate::lab::{HostCapabilities, Lab};
+    use crate::lab::{HostCapabilities, HostState, Lab};
     use crate::registry;
 
     #[test]
-    fn every_probe_has_a_unique_id_and_serializable_controls() {
+    fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new(HostCapabilities { network_and_cache: true });
         let snapshot = lab.snapshot();
-        assert_ne!(snapshot.probes.len(), 0);
+        assert_eq!(snapshot.showcases.len(), 11);
 
+        let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
-        for item in &snapshot.probes {
-            assert!(ids.insert(item.id.as_str()), "duplicate probe id: {}", item.id);
+        for item in &snapshot.showcases {
+            assert!(ids.insert(item.id.as_str()), "duplicate showcase id: {}", item.id);
             assert_ne!(item.title, "");
-            assert_ne!(item.summary, "");
+            assert_ne!(item.icon, "");
+            assert!(item.description.chars().count() <= 70, "description too long: {}", item.description);
+            for term in forbidden {
+                assert!(!item.title.contains(term), "jargon '{term}' in title: {}", item.title);
+                assert!(!item.description.contains(term), "jargon '{term}' in description: {}", item.description);
+            }
+        }
+
+        let host = HostState::default();
+        for probe in all_probes() {
+            for control in probe.controls(&host) {
+                for term in forbidden {
+                    assert!(!control.label.contains(term), "jargon '{term}' in label: {}", control.label);
+                }
+            }
         }
 
         let json = serde_json::to_string(&snapshot).expect("LabSnapshot serializes to JSON");
         let round_trip: crate::lab::LabSnapshot = serde_json::from_str(&json).expect("LabSnapshot deserializes");
         assert_eq!(round_trip, snapshot);
-
-        // Web host hides native-only runtime probes.
-        let web_lab = Lab::new(HostCapabilities { network_and_cache: false });
-        assert!(web_lab.snapshot().probes.iter().all(|p| p.id != "network-cache"));
     }
 
     #[test]
-    fn standalone_probe_styles_parse_against_lab_registry() {
+    fn standalone_showcase_styles_parse_against_lab_registry() {
         let reg = registry();
         let style_reg = reg.style();
 
-        let img = image_process::ImageProcessProbe::default();
-        Style::from_json(style_reg, &img.build_style_json()).expect("image-process style parses");
+        let mut night = night_lines::NightLinesProbe::default();
+        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines neon style parses");
+        night.look = "shorelines".to_owned();
+        Style::from_json(style_reg, &night.build_style_json()).expect("night-lines shorelines style parses");
 
-        let colors = color_expressions::ColorExpressionsProbe::default();
-        Style::from_json(style_reg, &colors.build_style_json()).expect("color-expressions style parses");
+        Style::from_json(style_reg, &earth_orbit::EarthOrbitProbe::build_world_style(true))
+            .expect("earth-orbit day style parses");
+        Style::from_json(style_reg, &earth_orbit::EarthOrbitProbe::build_world_style(false))
+            .expect("earth-orbit night style parses");
+        Style::from_json(style_reg, &earth_orbit::EarthOrbitProbe::build_polar_style())
+            .expect("earth-orbit polar style parses");
 
-        let proj = projections::ProjectionsProbe::default();
-        Style::from_json(style_reg, &proj.build_planar_style()).expect("planar style parses");
-        Style::from_json(style_reg, &projections::ProjectionsProbe::build_epsg4326_style())
-            .expect("EPSG:4326 style parses");
-        Style::from_json(style_reg, &projections::ProjectionsProbe::build_epsg3413_style())
-            .expect("EPSG:3413 style parses");
+        let plan = floor_plan::FloorPlanProbe::default();
+        Style::from_json(style_reg, &plan.build_style_json()).expect("floor-plan style parses");
     }
 
     #[test]
-    fn opening_hours_default_timestamp_is_wednesday_afternoon() {
-        let probe = opening_hours::OpeningHoursProbe::default();
+    fn open_now_default_timestamp_is_wednesday_afternoon() {
+        let probe = open_now::OpenNowProbe::default();
         assert_eq!(probe.unix_seconds(), crate::DEFAULT_OPENING_HOURS_UNIX_SECONDS);
     }
 }

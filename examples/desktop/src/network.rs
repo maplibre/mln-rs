@@ -29,7 +29,6 @@ pub(crate) enum Network {
 }
 
 impl Network {
-    #[cfg(test)]
     pub(crate) const ALL: [Network; 5] =
         [Network::Online, Network::Fast4g, Network::Slow4g, Network::ThreeG, Network::Offline];
 

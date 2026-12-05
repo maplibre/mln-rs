@@ -24,7 +24,9 @@ use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, M
 use mln_engine::map::MapEvent;
 use mln_engine::query::RenderedQueryOptions;
 use mln_example_common::catalog::ProjectionOverride;
-use mln_example_common::lab::{ControlValue, HostCapabilities, HostState, Lab, LabEffect, QueryHit, TapEvent};
+use mln_example_common::lab::{
+    ControlValue, HostCapabilities, HostState, Lab, LabEffect, LiveCamera, QueryHit, TapEvent,
+};
 use mln_example_common::style::{Terrain, add_terrain, set_projection};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::web::{pump, shaper};
@@ -349,15 +351,16 @@ impl WebMap {
     /// degrees but for the zoom, as of the last command that ran.
     #[must_use]
     pub fn camera(&self) -> Vec<f64> {
-        let camera = self.map.snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default();
-        let center = camera.center.unwrap_or_default();
-        vec![
-            center.latitude(),
-            center.longitude(),
-            camera.zoom.unwrap_or_default(),
-            camera.bearing.unwrap_or_default(),
-            camera.pitch.unwrap_or_default(),
-        ]
+        let cam = self.live_camera();
+        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch]
+    }
+
+    /// The full live camera as
+    /// `[latitude, longitude, zoom, bearing, pitch, roll, fov, padding]`.
+    #[must_use]
+    pub fn camera_full(&self) -> Vec<f64> {
+        let cam = self.live_camera();
+        vec![cam.latitude, cam.longitude, cam.zoom, cam.bearing, cam.pitch, cam.roll, cam.fov, cam.padding]
     }
 
     /// Eases the bearing and pitch back to zero, as a step of the page's
@@ -487,6 +490,8 @@ impl WebMap {
         // on each rather than at its deadlines.
         self.gestures.tick(now);
         self.answer_events();
+        let live_cam = self.live_camera();
+        self.lab.set_live_camera(live_cam);
         let completed_queries = std::mem::take(&mut *self.pending_queries.lock());
         for (screen, hits) in completed_queries {
             let effects = self.lab.on_query_result(screen, &hits, &self.map);
@@ -737,10 +742,15 @@ impl WebMap {
         }
     }
 
-    /// Toggles one of the global Lab overlays.
-    pub fn lab_set_global_overlay(&mut self, id: &str, on: bool) {
-        let effects = self.lab.set_global_overlay(id, on, &self.map);
+    /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
+    pub fn lab_set_tool(&mut self, id: &str, on: bool) {
+        let effects = self.lab.set_tool(id, on, &self.map);
         self.run_lab_effects(effects);
+    }
+
+    /// Dismisses the anchored map popup.
+    pub fn lab_clear_popup(&mut self) {
+        self.lab.clear_popup();
     }
 
     /// Returns whether the active probe owns the style document.
@@ -866,6 +876,22 @@ impl WebMap {
         self.run_lab_effects(effects);
     }
 
+    fn live_camera(&self) -> LiveCamera {
+        let camera = self.map.snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default();
+        let center = camera.center.unwrap_or_default();
+        let padding = camera.padding.map_or(0.0, |p| p.top);
+        LiveCamera {
+            latitude: center.latitude(),
+            longitude: center.longitude(),
+            zoom: camera.zoom.unwrap_or_default(),
+            pitch: camera.pitch.unwrap_or_default(),
+            bearing: camera.bearing.unwrap_or_default(),
+            roll: camera.roll.unwrap_or_default(),
+            fov: camera.fov.unwrap_or(36.87),
+            padding,
+        }
+    }
+
     fn sync_lab_host_state(&mut self) {
         let proj_key = self.projection.as_deref().map_or("style", |spec| ProjectionOverride::from_key(spec).key());
         self.lab.set_host_state(HostState {
@@ -873,6 +899,7 @@ impl WebMap {
             free_bearing: self.free_bearing,
             network: "online".to_owned(),
             cache_disabled: false,
+            camera: self.live_camera(),
         });
     }
 
@@ -927,7 +954,6 @@ impl WebMap {
                         });
                     }
                 }
-                LabEffect::SetNetwork(_) | LabEffect::SetCacheDisabled(_) | LabEffect::ResetCache => {}
             }
         }
     }

@@ -12,19 +12,38 @@ import type { Terrain } from "./styles.ts";
 /** A projection type of the style spec. */
 export type ProjectionType = "mercator" | "vertical-perspective" | "globe";
 
-/** One option of a Lab choice control. */
-export interface LabChoiceOption {
+/** One segment in a segmented control. */
+export interface SegmentOption {
   value: string;
   label: string;
+  icon?: string;
 }
 
-/** One control row in an active Lab probe's inspector. */
+/** Camera field bound to a live-synced slider. */
+export type CameraField = "pitch" | "bearing" | "roll" | "fov" | "padding";
+
+/** One destination row in a places list. */
+export interface PlaceItem {
+  id: string;
+  name: string;
+  subtitle?: string;
+}
+
+/** One control row in an active showcase's sheet. */
 export type LabControl =
-  | { id: string; label: string; hint?: string; type: "toggle"; value: boolean }
   | {
       id: string;
       label: string;
-      hint?: string;
+      type: "segmented";
+      value: string;
+      values?: string[];
+      options: SegmentOption[];
+      multi?: boolean;
+      style?: "pills" | "compact";
+    }
+  | {
+      id: string;
+      label: string;
       type: "slider";
       value: number;
       min: number;
@@ -32,79 +51,102 @@ export type LabControl =
       step: number;
       unit: string;
       display?: string;
+      live?: CameraField;
     }
+  | { id: string; label: string; type: "switch"; value: boolean }
   | {
       id: string;
       label: string;
-      hint?: string;
-      type: "choice";
-      value: string;
-      options: LabChoiceOption[];
-    }
-  | {
-      id: string;
-      label: string;
-      hint?: string;
-      type: "button";
-      style: "primary" | "secondary";
-    }
-  | {
-      id: string;
-      label: string;
-      hint?: string;
-      type: "color";
+      type: "swatches";
       value: string;
       presets: string[];
     }
   | {
       id: string;
       label: string;
-      hint?: string;
-      type: "text";
+      type: "search";
       value: string;
       placeholder: string;
     }
-  | { id: string; label: string; hint?: string; type: "readout"; text: string };
+  | {
+      id: string;
+      label: string;
+      type: "places";
+      items: PlaceItem[];
+      active?: string;
+    }
+  | {
+      id: string;
+      label: string;
+      type: "play";
+      playing: boolean;
+      play_label: string;
+      pause_label: string;
+    }
+  | {
+      id: string;
+      label: string;
+      type: "stat";
+      text: string;
+      clear_id?: string;
+    };
 
-/** Value sent back to Rust when the user interacts with a Lab control. */
+/** Value sent back to Rust when the user interacts with a showcase control. */
 export type LabControlValue =
   | { type: "bool"; value: boolean }
   | { type: "number"; value: number }
   | { type: "string"; value: string }
   | { type: "trigger" };
 
-export interface LabProbeListItem {
+export interface ShowcaseListItem {
   id: string;
   title: string;
-  category: string;
-  category_label: string;
-  summary: string;
+  icon: string;
+  description: string;
 }
 
-export interface LabActiveProbe {
+export interface ActiveShowcase {
   id: string;
   title: string;
-  category: string;
-  category_label: string;
-  summary: string;
-  checklist: string[];
+  icon: string;
+  description: string;
   controls: LabControl[];
   needs_tap: boolean;
   owns_style: boolean;
 }
 
-export interface LabGlobalOverlays {
-  collision_boxes: boolean;
-  tile_boundaries: boolean;
-  tap_inspect: boolean;
+export interface ToolState {
+  tile_grid: boolean;
+  label_boxes: boolean;
+  inspect: boolean;
+}
+
+export interface MapPopup {
+  screen_x: number;
+  screen_y: number;
+  title: string;
+  subtitle: string;
+  rows: [string, string][];
 }
 
 export interface LabSnapshot {
-  probes: LabProbeListItem[];
-  active: LabActiveProbe | null;
-  overlays: LabGlobalOverlays;
-  inspect_readout?: string;
+  showcases: ShowcaseListItem[];
+  active: ActiveShowcase | null;
+  tools: ToolState;
+  popup?: MapPopup;
 }
+
+/** Full live camera including roll, FOV, and edge padding. */
+export type CameraFull = [
+  lat: number,
+  lon: number,
+  zoom: number,
+  bearing: number,
+  pitch: number,
+  roll: number,
+  fov: number,
+  padding: number,
+];
 
 /** Host-level effect emitted by the Rust Lab inside the map worker. */
 export type WebLabHostEffect =
@@ -256,10 +298,11 @@ export type ToMap =
   // Whether the page shows its debug overlay (debug.ts): while it does, the
   // map's Web Worker reports each frame that draws.
   | { type: "debug"; on: boolean }
-  // Lab interactions forwarded to the shared Rust Lab core inside WebMap.
+  // Showcase & Tools interactions forwarded to the shared Rust Lab core.
   | { type: "labSelectProbe"; id: string | null }
   | { type: "labControl"; id: string; value: LabControlValue }
-  | { type: "labOverlay"; id: string; on: boolean };
+  | { type: "labTool"; id: string; on: boolean }
+  | { type: "labClearPopup" };
 
 export interface Loaded {
   loadedMs: number;
@@ -325,7 +368,7 @@ export type FromMap =
   | { type: "box"; box: Box | null }
   // A gesture reached a notch: the page plays its haptic.
   | { type: "notch" }
-  | { type: "camera"; camera: Camera }
+  | { type: "camera"; camera: Camera; full: CameraFull }
   | { type: "attribution"; attribution: string[] }
   | { type: "styleName"; name: string }
   // While the page shows its debug overlay.

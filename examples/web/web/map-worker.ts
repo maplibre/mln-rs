@@ -30,6 +30,7 @@ import type {
   Bindings,
   Box,
   Camera,
+  CameraFull,
   CheckBindings,
   CheckWebMap,
   FromMap,
@@ -554,13 +555,32 @@ async function run({
       }
       lastDrawn = time;
     }
-    const [lat = 0, lon = 0, zoom = 0, bearing = 0, pitch = 0] = map.camera();
-    const next = [lat, lon, zoom, bearing, pitch].join();
+    const [
+      lat = 0,
+      lon = 0,
+      zoom = 0,
+      bearing = 0,
+      pitch = 0,
+      roll = 0,
+      fov = 36.87,
+      padding = 0,
+    ] = map.camera_full();
+    const full: CameraFull = [
+      lat,
+      lon,
+      zoom,
+      bearing,
+      pitch,
+      roll,
+      fov,
+      padding,
+    ];
+    const next = full.join();
     const camera: Camera = [lat, lon, zoom, bearing, pitch];
     if (next !== shownCamera) {
       shownCamera = next;
       stillFrames = 0;
-      post({ type: "camera", camera });
+      post({ type: "camera", camera, full });
     } else {
       stillFrames++;
     }
@@ -690,8 +710,12 @@ async function run({
           map.lab_set_control(data.id, JSON.stringify(data.value));
           syncLab();
           break;
-        case "labOverlay":
-          map.lab_set_global_overlay(data.id, data.on);
+        case "labTool":
+          map.lab_set_tool(data.id, data.on);
+          syncLab();
+          break;
+        case "labClearPopup":
+          map.lab_clear_popup();
           syncLab();
           break;
         case "preload":

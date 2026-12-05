@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod lab;
 pub mod style;
+pub mod theme;
 
 use std::sync::Arc;
 

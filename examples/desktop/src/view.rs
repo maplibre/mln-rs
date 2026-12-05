@@ -47,7 +47,9 @@ use mln_engine::map::MapEvent;
 use mln_engine::query::RenderedQueryOptions;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
-use mln_example_common::lab::{HostCapabilities, HostState, Lab, LabEffect, LabSnapshot, QueryHit, TapEvent};
+use mln_example_common::lab::{
+    HostCapabilities, HostState, Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent,
+};
 use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
@@ -536,12 +538,29 @@ impl View {
         }));
     }
 
+    fn live_camera(&self) -> LiveCamera {
+        let camera = self.map.snapshot().ok().map(|s| CameraOptions::from(s.view.camera)).unwrap_or_default();
+        let center = camera.center.unwrap_or_default();
+        let padding = camera.padding.map_or(0.0, |p| p.top);
+        LiveCamera {
+            latitude: center.latitude(),
+            longitude: center.longitude(),
+            zoom: camera.zoom.unwrap_or_default(),
+            pitch: camera.pitch.unwrap_or_default(),
+            bearing: camera.bearing.unwrap_or_default(),
+            roll: camera.roll.unwrap_or_default(),
+            fov: camera.fov.unwrap_or(36.87),
+            padding,
+        }
+    }
+
     fn sync_lab_host_state(&mut self) {
         self.lab.set_host_state(HostState {
             projection: self.projection.key().to_owned(),
             free_bearing: self.free_bearing,
             network: self.network.key().to_owned(),
             cache_disabled: self.cache_disabled,
+            camera: self.live_camera(),
         });
     }
 
@@ -587,20 +606,6 @@ impl View {
                     self.plugin_handles.set_opening_hours_unix_seconds(unix_seconds);
                     log_failure(self.map.invalidate_expression_functions(vec![IS_OPEN_NOW_EXPRESSION.to_owned()]));
                 }
-                LabEffect::SetNetwork(key) => {
-                    if let Ok(network) = Network::parse(&key) {
-                        self.network = network;
-                        log_failure(network.apply(&self.runtime));
-                        self.sync_lab_host_state();
-                    }
-                }
-                LabEffect::SetCacheDisabled(disabled) => {
-                    self.cache_disabled = disabled;
-                    let size = if disabled { 0 } else { DEFAULT_MAX_CACHE_SIZE };
-                    log_failure(self.runtime.set_maximum_ambient_cache_size(size));
-                    self.sync_lab_host_state();
-                }
-                LabEffect::ResetCache => self.reset_cache(),
                 LabEffect::QueryRenderedFeatures { screen, layers } => {
                     if let Some(window) = &self.window {
                         let inbox = Arc::clone(&self.inbox);
@@ -923,13 +928,17 @@ impl View {
         if !pressed {
             return;
         }
-        if code == KeyCode::KeyL
+        if (code == KeyCode::KeyL || code == KeyCode::KeyD)
             && !repeat
             && !modifiers.control_key()
             && !modifiers.super_key()
             && !modifiers.alt_key()
         {
-            self.controls.toggle_lab();
+            if code == KeyCode::KeyL {
+                self.controls.toggle_lab();
+            } else {
+                self.controls.toggle_perf();
+            }
             self.ui_repaint_at = Some(Instant::now());
             return;
         }
@@ -982,25 +991,26 @@ impl View {
         }
         input.time = Some(now.saturating_duration_since(self.start).as_secs_f64());
 
+        let live_camera = self.live_camera();
+        self.lab.set_live_camera(live_camera);
         if self.lab_snapshot_rev != self.lab.revision() {
             self.lab_snapshot = self.lab.snapshot();
             self.lab_snapshot_rev = self.lab.revision();
         }
-        let snapshot = self.map.snapshot().ok();
-        let camera = snapshot.as_ref().map(|snapshot| snapshot.view.camera);
         let adapter = self.window.as_ref().map(|window| window.adapter(&self.paint.borrow())).unwrap_or_default();
-        let status = [adapter, self.frame_report.clone()];
         let shown = Shown {
             styles: &self.styles,
             style: &self.style,
             dark: self.active_dark,
             style_name: &self.style_info.name,
-            loading: !snapshot.as_ref().is_some_and(|snapshot| snapshot.fully_loaded),
-            bearing: camera.map_or(0.0, |camera| camera.bearing),
-            pitch: camera.map_or(0.0, |camera| camera.pitch),
+            projection: self.projection,
+            camera: live_camera,
             attributions: &self.style_info.attributions,
             backend: self.kind,
-            status: &status,
+            network: self.network,
+            cache_disabled: self.cache_disabled,
+            adapter: &adapter,
+            frame_report: &self.frame_report,
             box_zoom: self.box_zoom,
             lab: &self.lab_snapshot,
         };
@@ -1056,6 +1066,11 @@ impl View {
                     }
                 }
             }
+            Action::SetProjection(projection) => {
+                self.projection = projection;
+                log_edit_failure(self.map.with_core(move |map| projection.apply(map)));
+                self.sync_lab_host_state();
+            }
             Action::SelectProbe(id) => {
                 let effects = self.lab.select_probe(id.as_deref(), &self.map);
                 self.run_lab_effects(effects);
@@ -1064,10 +1079,26 @@ impl View {
                 let effects = self.lab.set_control(&id, value, &self.map);
                 self.run_lab_effects(effects);
             }
-            Action::SetGlobalOverlay { id, on } => {
-                let effects = self.lab.set_global_overlay(id, on, &self.map);
+            Action::SetTool { id, on } => {
+                let effects = self.lab.set_tool(id, on, &self.map);
                 self.run_lab_effects(effects);
             }
+            Action::ClearPopup => {
+                self.lab.clear_popup();
+                self.ui_repaint_at = Some(Instant::now());
+            }
+            Action::SetNetwork(network) => {
+                self.network = network;
+                log_failure(network.apply(&self.runtime));
+                self.sync_lab_host_state();
+            }
+            Action::SetCacheDisabled(disabled) => {
+                self.cache_disabled = disabled;
+                let size = if disabled { 0 } else { DEFAULT_MAX_CACHE_SIZE };
+                log_failure(self.runtime.set_maximum_ambient_cache_size(size));
+                self.sync_lab_host_state();
+            }
+            Action::ResetCache => self.reset_cache(),
             Action::SetBackend(kind) => {
                 self.next_backend = Some(kind);
                 self.dirty = true;
