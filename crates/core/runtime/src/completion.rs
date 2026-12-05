@@ -103,6 +103,14 @@ impl<T: Send + 'static> Completion<T> {
         (Completion { shared: None }, Resolver { target: Target::Discard(on_failure) })
     }
 
+    /// A completion that the returned function resolves, on any thread.
+    /// Dropping the function unresolved completes it with
+    /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind::Cancelled).
+    pub fn channel() -> (Completion<T>, impl FnOnce(Result<T, Error>) + Send + 'static) {
+        let (completion, resolver) = Completion::new(None);
+        (completion, move |result| resolver.resolve(result))
+    }
+
     /// A completion that already has its result.
     pub fn ready(result: Result<T, Error>) -> Completion<T> {
         let (completion, resolver) = Completion::new(None);
@@ -352,6 +360,16 @@ mod tests {
     fn a_dropped_resolver_cancels() {
         let (completion, resolver) = Completion::<()>::new(None);
         drop(resolver);
+        assert_eq!(ErrorKind::Cancelled, completion.wait().unwrap_err().kind);
+    }
+
+    #[test]
+    fn a_channel_completes_with_what_its_function_gives_or_cancels_when_dropped() {
+        let (completion, resolve) = Completion::channel();
+        std::thread::spawn(move || resolve(Ok(5))).join().unwrap();
+        assert_eq!(Ok(5), completion.wait());
+        let (completion, resolve) = Completion::<u32>::channel();
+        drop(resolve);
         assert_eq!(ErrorKind::Cancelled, completion.wait().unwrap_err().kind);
     }
 
