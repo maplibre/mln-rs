@@ -352,7 +352,7 @@ static void invalid_routes_are_rejected(void) {
   mln_resource_route long_route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = {.data = long_url, .size = 4096},
   };
   MLN_TEST_OK(submit_routes(runtime, &long_route, 1, NULL));
@@ -372,7 +372,7 @@ static void invalid_routes_are_rejected(void) {
   const mln_resource_route boundary_route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = {.data = escapes_and_run, .size = sizeof(escapes_and_run)},
   };
   MLN_TEST_OK(submit_routes(runtime, &boundary_route, 1, NULL));
@@ -404,7 +404,7 @@ static void routes_step_by_their_declared_size(void) {
   };
   MLN_TEST_INVALID(submit_routes(runtime, &routes[0].route, 2, &diagnostic));
   TEST_ASSERT_NOT_NULL(strstr(diagnostic.message, "route 1"));
-  routes[1].route.flags = MLN_URL_MATCH_GLOB;
+  routes[1].route.flags = MLN_URL_MATCH_FLAG_GLOB;
   MLN_TEST_OK(submit_routes(runtime, &routes[0].route, 2, NULL));
 
   mln_resource_route undersized = {.size = sizeof(mln_resource_route)};
@@ -457,11 +457,11 @@ static void routes_filter_a_callback_provider(void) {
     // Another kind: claims nothing here.
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_TILE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("**")},
     {.size = sizeof(mln_resource_route),
      .kinds = MLN_RESOURCE_KIND_FLAG_STYLE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("http://127.0.0.1:*/routed/**")},
   };
   const mln_resource_provider provider = {
@@ -506,7 +506,7 @@ static void routes_filter_a_queue_provider(void) {
   const mln_resource_route route = {
     .size = sizeof(mln_resource_route),
     .kinds = MLN_RESOURCE_KIND_FLAG_ALL,
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("custom://routed/**"),
   };
   mln_resource_provider provider = queue_provider(queue.handle, NULL);

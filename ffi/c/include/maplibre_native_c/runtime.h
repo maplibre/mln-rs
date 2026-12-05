@@ -658,7 +658,7 @@ typedef enum MLN_BINDING("kind=bitmask") mln_url_match_flag : uint32_t {
   /// `/`. `\` makes the next character match only itself. For example,
   /// `https://*.example.com/tiles/**` matches every URL under `/tiles/` on
   /// each subdomain of `example.com`.
-  MLN_URL_MATCH_GLOB = 1U << 0U,
+  MLN_URL_MATCH_FLAG_GLOB = 1U << 0U,
 } mln_url_match_flag;
 
 /** A set of mln_url_match_flag bits. */

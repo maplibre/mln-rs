@@ -111,7 +111,7 @@ static void reset_rule_under_test(void) {
   };
   rule_under_test = (mln_resource_transform_rule){
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("http://127.0.0.1/**"),
     .parameters = &parameter_under_test,
     .parameter_count = 1,
@@ -470,7 +470,7 @@ static void a_rules_transform_adds_query_parameters(void) {
   const mln_resource_transform_rule rules[] = {
     {.size = sizeof(mln_resource_transform_rule),
      .kinds = MLN_RESOURCE_KIND_FLAG_TILE,
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = MLN_BUFFER_LITERAL("**"),
      .parameters = &tile_parameter,
      .parameter_count = 1},
@@ -479,12 +479,12 @@ static void a_rules_transform_adds_query_parameters(void) {
      .parameters = &exact_parameter,
      .parameter_count = 1},
     {.size = sizeof(mln_resource_transform_rule),
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = mln_buffer_view_from_cstr(glob),
      .parameters = glob_parameters,
      .parameter_count = 2},
     {.size = sizeof(mln_resource_transform_rule),
-     .flags = MLN_URL_MATCH_GLOB,
+     .flags = MLN_URL_MATCH_FLAG_GLOB,
      .url = mln_buffer_view_from_cstr(glob_tree),
      .parameters = &shadowed_parameter,
      .parameter_count = 1},
@@ -549,7 +549,7 @@ static void a_retry_keeps_the_parameters_of_its_first_request(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,
@@ -610,7 +610,7 @@ static void a_passed_through_request_reaches_the_rules(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,
@@ -893,7 +893,7 @@ static void header_rules_see_the_rewritten_url(void) {
   };
   const mln_resource_transform_rule rule = {
     .size = sizeof(mln_resource_transform_rule),
-    .flags = MLN_URL_MATCH_GLOB,
+    .flags = MLN_URL_MATCH_FLAG_GLOB,
     .url = MLN_BUFFER_LITERAL("**"),
     .parameters = &parameter,
     .parameter_count = 1,

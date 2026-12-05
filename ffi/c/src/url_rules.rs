@@ -14,7 +14,7 @@ use crate::generated::abi::{KNOWN_RESOURCE_KIND_FLAGS, KNOWN_URL_MATCH_FLAGS};
 use crate::generated::types::{
     MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE, MLN_RESOURCE_KIND_PLUGIN, MLN_RESOURCE_KIND_SOURCE,
     MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_SPRITE_JSON, MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE,
-    MLN_RESOURCE_KIND_UNKNOWN, MLN_URL_MATCH_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule,
+    MLN_RESOURCE_KIND_UNKNOWN, MLN_URL_MATCH_FLAG_GLOB, mln_buffer_view, mln_http_header, mln_http_header_rule,
     mln_resource_kind, mln_resource_kind_flags, mln_resource_route, mln_resource_transform_rule, mln_url_match_flags,
     mln_url_query_parameter,
 };
@@ -105,7 +105,7 @@ unsafe fn pattern(
     if flags & !KNOWN_URL_MATCH_FLAGS != 0 {
         return Err(reject("has unknown flag bits"));
     }
-    Ok(UrlPattern::new(what, index, kinds(kind_mask), flags & MLN_URL_MATCH_GLOB != 0, url)?)
+    Ok(UrlPattern::new(what, index, kinds(kind_mask), flags & MLN_URL_MATCH_FLAG_GLOB != 0, url)?)
 }
 
 /// A struct of the headers that leads with its `size`, in an array whose
@@ -327,7 +327,7 @@ mod tests {
     fn patterns_refuse_unknown_bits_and_bad_urls() {
         // SAFETY: each view names a live slice, or is null with a size.
         unsafe {
-            let tiles = pattern("route", 0, MLN_RESOURCE_KIND_FLAG_TILE, MLN_URL_MATCH_GLOB, view(b"**")).unwrap();
+            let tiles = pattern("route", 0, MLN_RESOURCE_KIND_FLAG_TILE, MLN_URL_MATCH_FLAG_GLOB, view(b"**")).unwrap();
             assert!(tiles.matches(Kind::Tile, "anything"));
             assert!(!tiles.matches(Kind::Style, "anything"));
             let error = pattern("route", 3, 0, 1 << 31, view(b"**")).unwrap_err();

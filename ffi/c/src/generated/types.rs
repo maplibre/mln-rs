@@ -628,7 +628,7 @@ pub type mln_resource_kind_flag = u32;
 /// A set of mln_resource_kind_flag bits.
 pub type mln_resource_kind_flags = u32;
 #[doc = " The URL matches the pattern as a glob. `*` matches any characters except\n `/`, `**` matches any characters, and `?` matches one character except\n `/`. `\\` makes the next character match only itself. For example,\n `https://*.example.com/tiles/**` matches every URL under `/tiles/` on\n each subdomain of `example.com`."]
-pub const MLN_URL_MATCH_GLOB: mln_url_match_flag = 1;
+pub const MLN_URL_MATCH_FLAG_GLOB: mln_url_match_flag = 1;
 /** How a URL pattern matches a request's URL.
 
  A pattern matches the whole URL, query included. Without flags, it matches
