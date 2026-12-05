@@ -463,16 +463,21 @@ internal static unsafe partial class Trampolines
             return;
         }
 
+        RequestQuestion? ownedQuestion = null;
+
         try
         {
+            ownedQuestion = Objects.Own(question, static handle => new RequestQuestion(handle));
             var stream = UserData.Get<EventStream<RequestAsked>.Sink>(userData);
             stream.Write(new RequestAsked(
                 Codec.Decode(*info),
-                Objects.Own(question, static handle => new RequestQuestion(handle)),
+                ownedQuestion,
                 Objects.Lent(source, static handle => new Runtime(handle))));
+            ownedQuestion = null;
         }
         catch (Exception exception)
         {
+            ownedQuestion?.Dispose();
             Callbacks.Report(exception);
         }
     }

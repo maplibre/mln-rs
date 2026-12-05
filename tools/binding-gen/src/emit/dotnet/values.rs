@@ -1084,6 +1084,10 @@ impl Emitter<'_, '_> {
         }
         // The .NET values of the callback's parameters.
         let mut values = Vec::new();
+        // The objects that a stream's call gives, which the trampoline owns
+        // before it reads anything else, and disposes if reading fails, so
+        // that their library gets its default answer.
+        let mut owned = Vec::new();
         for param in params {
             let name = names::camel(&param.name);
             let value = match &param.ty {
@@ -1113,7 +1117,15 @@ impl Emitter<'_, '_> {
                     if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. })
                         && param.pass == mln_ffi_model::schema::Pass::Owned =>
                 {
-                    format!("Objects.Own({name}, static handle => new {}(handle))", names::ty(id))
+                    let class = names::ty(id);
+                    let own = format!("Objects.Own({name}, static handle => new {class}(handle))");
+                    if stream.is_some() {
+                        let local = format!("owned{}", names::ty(&param.name));
+                        owned.push((local.clone(), class, own));
+                        local
+                    } else {
+                        own
+                    }
                 }
                 ty => {
                     // A value that C passes by pointer, as it does a sized
@@ -1133,6 +1145,13 @@ impl Emitter<'_, '_> {
         }
         let failed = if returns_status { " -5" } else { "" };
         let mut body = String::new();
+        let mut declarations = String::new();
+        let mut on_failure = String::new();
+        for (local, class, own) in &owned {
+            let _ = writeln!(declarations, "        {class}? {local} = null;");
+            let _ = writeln!(body, "            {local} = {own};");
+            let _ = writeln!(on_failure, "            {local}?.Dispose();");
+        }
         if let Some(stream) = stream {
             let item_def = self.model.ty(&stream.item)?;
             let item = names::ty(&stream.item);
@@ -1146,6 +1165,9 @@ impl Emitter<'_, '_> {
             } else {
                 let construct = Self::construct(item_def, &values, 12);
                 let _ = writeln!(body, "            stream.Write({construct});");
+                for (local, ..) in &owned {
+                    let _ = writeln!(body, "            {local} = null;");
+                }
             }
         } else if *synchronous {
             let callback = names::ty(&def.id);
@@ -1175,10 +1197,12 @@ impl Emitter<'_, '_> {
             return Err(format!("`{}` is called later without a stream", def.id));
         }
         let returns = if returns_status { "int" } else { "void" };
-        let _ = &failed;
         let report_return = if returns_status { "            return -5;\n" } else { "" };
+        if !declarations.is_empty() {
+            declarations.push('\n');
+        }
         Ok(format!(
-            "    /// <summary>Calls <c>{}</c>'s target.</summary>\n    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]\n    internal static {returns} {}({})\n    {{\n        if (Library.Exiting)\n        {{\n            return{failed};\n        }}\n\n        try\n        {{\n{body}        }}\n        catch (Exception exception)\n        {{\n            Callbacks.Report(exception);\n{report_return}        }}\n    }}\n",
+            "    /// <summary>Calls <c>{}</c>'s target.</summary>\n    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]\n    internal static {returns} {}({})\n    {{\n        if (Library.Exiting)\n        {{\n            return{failed};\n        }}\n\n{declarations}        try\n        {{\n{body}        }}\n        catch (Exception exception)\n        {{\n{on_failure}            Callbacks.Report(exception);\n{report_return}        }}\n    }}\n",
             def.c.name,
             def.c.name,
             declared.join(", ")

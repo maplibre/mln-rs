@@ -2505,24 +2505,34 @@ impl<'m, 'a> Emitter<'m, 'a> {
             };
             let mut index = 1;
             let mut args = Vec::new();
+            let mut owned = String::new();
             let mut throws = false;
             for (param, field) in params.iter().zip(fields) {
                 let (value, fails) = self.callback_arg(param, &members, &mut index)?;
                 throws |= fails;
-                args.push(format!("{}: {value}", names::member(&field.name)));
+                let field_name = names::member(&field.name);
+                // An object that the call gives is the stream's before any
+                // other argument is read, so that a failure to read one drops
+                // the object, whose library gets its default answer.
+                let gives_object = param.pass == Pass::Owned
+                    && matches!(&param.ty, TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Object { .. }));
+                if gives_object {
+                    let local = format!("owned{}", names::ty(&field.name));
+                    let _ = writeln!(owned, "    let {local} = {value}");
+                    args.push(format!("{field_name}: {local}"));
+                } else {
+                    args.push(format!("{field_name}: {value}"));
+                }
             }
-            let construct = call_lines(&format!("{}{item}", attempt(throws)), &args, 4);
-            format!("StreamSink<{item}>.send(userData) {{\n{construct}  }}")
+            let head = if owned.is_empty() { String::new() } else { "return ".to_owned() };
+            let construct = call_lines(&format!("{head}{}{item}", attempt(throws)), &args, 4);
+            format!("StreamSink<{item}>.send(userData) {{\n{owned}{construct}  }}")
         };
-        let raw_fields = stream.registration.c.name.clone();
-        let _ = raw_fields;
         lines.push(format!("registration.callback = {{ {} in", closure_params.join(", ")));
         lines.push(format!("  {send}"));
         lines.push("}".to_owned());
         lines.push("registration.user_data = arena.adopt(StreamSink(stream))".to_owned());
         lines.push("registration.release_user_data = releaseUserData".to_owned());
-        let TypeKind::Callback { synchronous, .. } = &stream.callback.kind else { unreachable!() };
-        let _ = synchronous;
         for field in stream.fields {
             for line in self.field_to_c(stream.registration, field)? {
                 lines.push(line.replace("raw.", "registration."));

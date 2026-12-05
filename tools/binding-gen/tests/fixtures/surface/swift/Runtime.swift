@@ -500,9 +500,10 @@ public final class Runtime: Hashable, Sendable {
     registration.size = cSize(of: mln_request_questioner.self)
     registration.callback = { userData, info, question, source in
       StreamSink<RequestAsked>.send(userData) {
-        try RequestAsked(
+        let ownedQuestion = RequestQuestion(owning: question)
+        return try RequestAsked(
           info: RequestInfo(decoding: required(info)),
-          question: RequestQuestion(owning: question),
+          question: ownedQuestion,
           source: Runtime.lent(source)
         )
       }
