@@ -23,6 +23,9 @@ pub(crate) struct Links {
     pub(crate) functions: BTreeMap<String, String>,
     /// Each union variant's type, by `union.variant`.
     pub(crate) variants: BTreeMap<String, String>,
+    /// The function that returns each stream callback's stream, which has
+    /// no Go type of its own, by the callback's id.
+    pub(crate) streams: BTreeMap<String, String>,
 }
 
 /// What a doc comment says besides its item's doc.
@@ -49,7 +52,7 @@ pub(crate) fn error_name(kind: ErrorKind) -> String {
 /// The Go name that a link to `target` stands for.
 fn link(links: &Links, target: Target<'_>) -> String {
     match target {
-        Target::Type(def) => names::pascal(&def.id),
+        Target::Type(def) => links.streams.get(&def.id).cloned().unwrap_or_else(|| names::pascal(&def.id)),
         Target::Function(function) => {
             links.functions.get(&function.id).cloned().unwrap_or_else(|| names::pascal(&function.name))
         }

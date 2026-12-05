@@ -15,7 +15,7 @@ import (
 	"unsafe"
 )
 
-// MaxQueuedMessages is the most messages that wait for a [LogCallback].
+// MaxQueuedMessages is the most messages that wait for a [LoggingMessages].
 const MaxQueuedMessages uint32 = 1024
 
 // LogSeverity is the severity of a log message.
@@ -69,7 +69,7 @@ func mlnGoLogCallback(userData unsafe.Pointer, severity C.mln_log_severity, code
 	sink.push(item)
 }
 
-// LogMessage is a log message, as a [LogCallback]'s stream yields it.
+// LogMessage is a log message, as a [LoggingMessages]'s stream yields it.
 type LogMessage struct {
 	// How severe the message is.
 	Severity LogSeverity

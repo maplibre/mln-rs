@@ -948,7 +948,7 @@ func (r *Runtime) MeasureRegions(ids []int64) ([]uint64, error) {
 
 // Request makes a request of url, which the runtime's [URLRewriter] rewrites,
 // its [RequestFilter] allows or not, with the headers of its [HeaderSource],
-// and which its [RequestCallback] asks about.
+// and which its [Runtime.Requests] asks about.
 //
 // Errors:
 //   - [ErrNotFound] when the filter doesn't allow the request.
@@ -1371,7 +1371,7 @@ func (rq *RequestQuestion) Close() {
 	C.mln_request_question_release(rq.handle)
 }
 
-// What a [RequestCallback] learns of a request.
+// What a [Runtime.Requests] learns of a request.
 type RequestInfo struct {
 	URL string
 	// Levels is the zoom levels that the runtime downloads.
@@ -1397,7 +1397,7 @@ func mlnGoRequestCallback(userData unsafe.Pointer, info *C.mln_request_info, que
 	sink.push(item)
 }
 
-// RequestAsked is a request that a [RequestCallback] asks about.
+// RequestAsked is a request that a [Runtime.Requests] asks about.
 type RequestAsked struct {
 	Info RequestInfo
 	// Question is the question, which dropping answers.

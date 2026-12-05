@@ -184,6 +184,14 @@ impl<'m, 'a> Emitter<'m, 'a> {
                 (Some(owner), role) if role != Role::Constructor => format!("{}.{name}", names::pascal(owner)),
                 _ => name,
             };
+            for param in &function.params {
+                let TypeRef::Ref(id) = &param.ty else { continue };
+                if let TypeKind::Registration { callback, .. } = &self.model.ty(id)?.kind
+                    && matches!(self.model.ty(callback)?.kind, TypeKind::Callback { stream: Some(_), .. })
+                {
+                    self.links.streams.insert(callback.clone(), link.clone());
+                }
+            }
             self.links.functions.insert(function.id.clone(), link);
         }
         for def in &self.api().types {
