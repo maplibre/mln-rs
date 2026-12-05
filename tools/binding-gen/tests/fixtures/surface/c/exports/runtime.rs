@@ -21,17 +21,18 @@ use crate::callback::{self, Answer, Held, Registration};
 use crate::completion::{self, Lending, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
+use crate::exports::values::read_surface;
 use crate::generated::types::{
     MLN_MAX_ZOOM_LEVELS, MLN_PREFETCH_OPTION_LIMIT,
     MLN_RUNTIME_OPTION_MAXIMUM_CACHE_SIZE, MLN_STATUS_OK, MLN_WATCH_OPTION_INTERVAL,
     mln_buffer_view, mln_cache_database_operation, mln_cache_view, mln_completion,
     mln_diagnostic, mln_header_source_response, mln_header_sourcing, mln_host_work,
-    mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
+    mln_map, mln_prefetch_option_fields, mln_prefetch_options, mln_priority_picking,
     mln_query_parameter, mln_region, mln_region_batch, mln_region_list, mln_registry,
     mln_request_handler, mln_request_header, mln_request_info, mln_request_question,
     mln_request_questioner, mln_rewrite_rule, mln_runtime, mln_runtime_event,
     mln_runtime_event_handler, mln_runtime_event_list, mln_runtime_info,
-    mln_runtime_option_fields, mln_runtime_options, mln_status,
+    mln_runtime_option_fields, mln_runtime_options, mln_status, mln_surface,
     mln_url_rewriter_response, mln_url_rewriting, mln_watch_option_fields,
     mln_watch_options, mln_zoom_levels,
 };
@@ -1215,6 +1216,30 @@ pub(crate) unsafe extern "C" fn mln_runtime_take(
         let runtime = handles::resolve::<Runtime>(runtime)?;
         let registry = registry?;
         runtime.take(registry)?;
+        Ok(())
+    })
+}
+
+/// Creates a map on `surface`, a union of another module.
+///
+/// # Safety
+///
+/// `surface`, `out_map` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_create_map(
+    runtime: mln_runtime,
+    surface: *const mln_surface,
+    out_map: *mut mln_map,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // SAFETY: the caller's contract.
+        let out_map = unsafe { handles::out_handle(out_map, "out_map") }?;
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let surface = unsafe { read_surface(surface) }?;
+        let map = runtime.create_map(surface)?;
+        *out_map = handles::insert(map)?;
         Ok(())
     })
 }

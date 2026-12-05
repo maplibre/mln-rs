@@ -218,6 +218,149 @@ pub struct mln_log_handler {
  MLN_LOG_SEVERITY_FLAG_ALL nowhere else.*/
     pub platform_severities: mln_log_severity_flags,
 }
+/** A handle to a JavaScript object in this module instance's object table.
+
+ `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
+
+ Lifetimes:
+ Valid only in the instance that created it. Functions that take a handle
+ retain their own reference before returning, so you may release the handle
+ right after the call. Handles given by the library stay valid until their
+ owner is released or the callback returns; don't release them.*/
+pub type mln_web_object = u32;
+/// A point on the map.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_lat_lng {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+/// The borders of each tile.
+pub const MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS: mln_debug_overlay_flag = 1;
+/// The borders of each tile.
+pub const MLN_DEBUG_OVERLAY_FLAG_COLLISION: mln_debug_overlay_flag = 1099511627776;
+/// Every overlay.
+pub const MLN_DEBUG_OVERLAY_FLAG_ALL: mln_debug_overlay_flag = 1099511627777;
+/// A bit of mln_debug_overlay_flags.
+pub type mln_debug_overlay_flag = u64;
+/// The overlays that show how the map draws, each a bit of its own.
+pub type mln_debug_overlay_flags = u64;
+pub const MLN_EDGE_TOP: mln_edge_field = 1;
+pub const MLN_EDGE_BOTTOM: mln_edge_field = 2;
+/// The fields that mln_edges sets.
+pub type mln_edge_field = u32;
+/// A set of mln_edge_field bits.
+pub type mln_edge_fields = u32;
+/// Space around the map's center, in pixels.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_edges {
+    pub fields: mln_edge_fields,
+    pub top: f64,
+    pub bottom: f64,
+}
+/// Nowhere, until it gets a surface.
+pub const MLN_SURFACE_KIND_DETACHED: mln_surface_kind = 0;
+/// Around a point.
+pub const MLN_SURFACE_KIND_ANCHORED: mln_surface_kind = 1;
+/// The kind of a mln_surface.
+pub type mln_surface_kind = u32;
+/// The data of a mln_surface, which its kind selects.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_surface_data {
+    pub anchored: mln_lat_lng,
+}
+/// Where a map draws.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_surface {
+    pub size: u32,
+    pub kind: mln_surface_kind,
+    pub data: mln_surface_data,
+}
+/// Where the camera looks, or none to keep its center.
+pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;
+/// Where the map draws from now on, or none to keep its surface.
+pub const MLN_CAMERA_OPTION_SURFACE: mln_camera_option_field = 2;
+/// The fields that mln_camera_options sets.
+pub type mln_camera_option_field = u32;
+/// A set of mln_camera_option_field bits.
+pub type mln_camera_option_fields = u32;
+/// How the camera moves.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_camera_options {
+    pub size: u32,
+    pub fields: mln_camera_option_fields,
+    /// Where the camera looks, or none to keep its center.
+    pub center: mln_lat_lng,
+    pub padding: mln_edges,
+    /// Where the map draws from now on, or none to keep its surface.
+    pub surface: mln_surface,
+}
+/// The camera's padding.
+pub const MLN_PADDING_OPTION_EDGES: mln_padding_option_field = 1;
+/** The zooms at which the padding applies, of which the map keeps the first as
+ its zoom.*/
+pub const MLN_PADDING_OPTION_ZOOMS: mln_padding_option_field = 2;
+/// The fields that mln_padding_options sets.
+pub type mln_padding_option_field = u32;
+/// A set of mln_padding_option_field bits.
+pub type mln_padding_option_fields = u32;
+/// How the camera is padded, each setting given or kept.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_padding_options {
+    pub size: u32,
+    pub fields: mln_padding_option_fields,
+    /// The camera's padding.
+    pub edges: mln_edges,
+    /** The zooms at which the padding applies, of which the map keeps the first as
+ its zoom.*/
+    pub zooms: *const f64,
+    pub zoom_count: usize,
+}
+/// The zoom that the source has loaded, if any.
+pub const MLN_SOURCE_STATE_ZOOM: mln_source_state_field = 1;
+/// The fields that mln_source_state sets.
+pub type mln_source_state_field = u32;
+/// A set of mln_source_state_field bits.
+pub type mln_source_state_fields = u32;
+/// What a source reports about itself.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_source_state {
+    pub fields: mln_source_state_fields,
+    /// The zoom that the source has loaded, if any.
+    pub zoom: f64,
+    /// Why the source failed, or none.
+    pub error: mln_status,
+}
+/// What a map shows and follows.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_map_status {
+    pub size: u32,
+    /// Where the map draws.
+    pub surface: mln_surface,
+    /// The map that this one follows, if any.
+    pub leader: mln_map,
+}
+/// A window of the host's that a map draws into, by its platform's objects.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_native_window {
+    pub size: u32,
+    /// The window.
+    pub window: *mut ::core::ffi::c_void,
+    /// The window's display, or none for the platform's default one.
+    pub display: *mut ::core::ffi::c_void,
+    /// The texture that the window shows, or none.
+    pub texture: u32,
+    /// The canvas of the window's page, or none.
+    pub canvas: mln_web_object,
+}
 /// What a runtime reports about itself.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -563,147 +706,4 @@ pub struct mln_runtime_event_handler {
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
-}
-/** A handle to a JavaScript object in this module instance's object table.
-
- `0` names no object. Create handles with `mlnWebObjectInsert(value)`.
-
- Lifetimes:
- Valid only in the instance that created it. Functions that take a handle
- retain their own reference before returning, so you may release the handle
- right after the call. Handles given by the library stay valid until their
- owner is released or the callback returns; don't release them.*/
-pub type mln_web_object = u32;
-/// A point on the map.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_lat_lng {
-    pub latitude: f64,
-    pub longitude: f64,
-}
-/// The borders of each tile.
-pub const MLN_DEBUG_OVERLAY_FLAG_TILE_BORDERS: mln_debug_overlay_flag = 1;
-/// The borders of each tile.
-pub const MLN_DEBUG_OVERLAY_FLAG_COLLISION: mln_debug_overlay_flag = 1099511627776;
-/// Every overlay.
-pub const MLN_DEBUG_OVERLAY_FLAG_ALL: mln_debug_overlay_flag = 1099511627777;
-/// A bit of mln_debug_overlay_flags.
-pub type mln_debug_overlay_flag = u64;
-/// The overlays that show how the map draws, each a bit of its own.
-pub type mln_debug_overlay_flags = u64;
-pub const MLN_EDGE_TOP: mln_edge_field = 1;
-pub const MLN_EDGE_BOTTOM: mln_edge_field = 2;
-/// The fields that mln_edges sets.
-pub type mln_edge_field = u32;
-/// A set of mln_edge_field bits.
-pub type mln_edge_fields = u32;
-/// Space around the map's center, in pixels.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_edges {
-    pub fields: mln_edge_fields,
-    pub top: f64,
-    pub bottom: f64,
-}
-/// Nowhere, until it gets a surface.
-pub const MLN_SURFACE_KIND_DETACHED: mln_surface_kind = 0;
-/// Around a point.
-pub const MLN_SURFACE_KIND_ANCHORED: mln_surface_kind = 1;
-/// The kind of a mln_surface.
-pub type mln_surface_kind = u32;
-/// The data of a mln_surface, which its kind selects.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_surface_data {
-    pub anchored: mln_lat_lng,
-}
-/// Where a map draws.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_surface {
-    pub size: u32,
-    pub kind: mln_surface_kind,
-    pub data: mln_surface_data,
-}
-/// Where the camera looks, or none to keep its center.
-pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;
-/// Where the map draws from now on, or none to keep its surface.
-pub const MLN_CAMERA_OPTION_SURFACE: mln_camera_option_field = 2;
-/// The fields that mln_camera_options sets.
-pub type mln_camera_option_field = u32;
-/// A set of mln_camera_option_field bits.
-pub type mln_camera_option_fields = u32;
-/// How the camera moves.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_camera_options {
-    pub size: u32,
-    pub fields: mln_camera_option_fields,
-    /// Where the camera looks, or none to keep its center.
-    pub center: mln_lat_lng,
-    pub padding: mln_edges,
-    /// Where the map draws from now on, or none to keep its surface.
-    pub surface: mln_surface,
-}
-/// The camera's padding.
-pub const MLN_PADDING_OPTION_EDGES: mln_padding_option_field = 1;
-/** The zooms at which the padding applies, of which the map keeps the first as
- its zoom.*/
-pub const MLN_PADDING_OPTION_ZOOMS: mln_padding_option_field = 2;
-/// The fields that mln_padding_options sets.
-pub type mln_padding_option_field = u32;
-/// A set of mln_padding_option_field bits.
-pub type mln_padding_option_fields = u32;
-/// How the camera is padded, each setting given or kept.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_padding_options {
-    pub size: u32,
-    pub fields: mln_padding_option_fields,
-    /// The camera's padding.
-    pub edges: mln_edges,
-    /** The zooms at which the padding applies, of which the map keeps the first as
- its zoom.*/
-    pub zooms: *const f64,
-    pub zoom_count: usize,
-}
-/// The zoom that the source has loaded, if any.
-pub const MLN_SOURCE_STATE_ZOOM: mln_source_state_field = 1;
-/// The fields that mln_source_state sets.
-pub type mln_source_state_field = u32;
-/// A set of mln_source_state_field bits.
-pub type mln_source_state_fields = u32;
-/// What a source reports about itself.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_source_state {
-    pub fields: mln_source_state_fields,
-    /// The zoom that the source has loaded, if any.
-    pub zoom: f64,
-    /// Why the source failed, or none.
-    pub error: mln_status,
-}
-/// What a map shows and follows.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_map_status {
-    pub size: u32,
-    /// Where the map draws.
-    pub surface: mln_surface,
-    /// The map that this one follows, if any.
-    pub leader: mln_map,
-}
-/// A window of the host's that a map draws into, by its platform's objects.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_native_window {
-    pub size: u32,
-    /// The window.
-    pub window: *mut ::core::ffi::c_void,
-    /// The window's display, or none for the platform's default one.
-    pub display: *mut ::core::ffi::c_void,
-    /// The texture that the window shows, or none.
-    pub texture: u32,
-    /// The canvas of the window's page, or none.
-    pub canvas: mln_web_object,
 }

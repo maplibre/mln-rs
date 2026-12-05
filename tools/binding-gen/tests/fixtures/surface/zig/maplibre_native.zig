@@ -446,6 +446,18 @@ pub const Runtime = struct {
         try support.call(c.mln_runtime_take, .{ self.handle, if (registry) |value| value.handle else 0 }, diagnostic);
     }
 
+    /// Creates a map on `surface`, a union of another module.
+    ///
+    /// The caller deinits the result.
+    ///
+    /// C: `mln_runtime_create_map`
+    pub fn createMap(self: Runtime, surface: Surface, diagnostic: ?*Diagnostic) Error!Map {
+        const raw_surface = surface.toC();
+        var out: c.mln_map = 0;
+        try support.call(c.mln_runtime_create_map, .{ self.handle, &raw_surface, &out }, diagnostic);
+        return .{ .handle = out };
+    }
+
     /// Filters the runtime's requests.
     ///
     /// C: `mln_runtime_set_request_filter`

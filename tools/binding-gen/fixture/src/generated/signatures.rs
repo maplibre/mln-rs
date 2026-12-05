@@ -58,6 +58,12 @@ const _: unsafe extern "C" fn(
     *const mln_completion,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::runtime::mln_runtime_clear_event_handler;
+const _: unsafe extern "C" fn(
+    mln_runtime,
+    *const mln_surface,
+    *mut mln_map,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_runtime_create_map;
 const _: unsafe extern "C" fn(mln_runtime, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_runtime_dispose;
 const _: unsafe extern "C" fn(
     mln_runtime,

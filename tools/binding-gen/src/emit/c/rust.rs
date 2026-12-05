@@ -117,9 +117,10 @@ pub(crate) fn module(model: &Model<'_>, module: &Module) -> Result<Option<String
     if functions.is_empty() && unions.is_empty() {
         return Ok(None);
     }
-    let mut generator = Generator::new(model);
-    // A union's reader is the crate's, for the handwritten exports that take
-    // one too, but a union that only C's callers receive has no reader.
+    let mut generator = Generator::new(model, &module.name);
+    // A union's reader is the crate's, for the other modules' exports and
+    // the handwritten ones that take one too, but a union that only C's
+    // callers receive has no reader.
     for id in unions {
         if !only_received(model, id) {
             generator.request(Helper::Union(id.to_owned()));
@@ -208,7 +209,7 @@ fn only_received(model: &Model<'_>, id: &str) -> bool {
 /// Why `function` has no export, which the header then leaves out too: it
 /// has no C form, or one that the emitter doesn't generate yet.
 pub(crate) fn unexported(model: &Model<'_>, function: &Function) -> Option<String> {
-    let mut generator = Generator::new(model);
+    let mut generator = Generator::new(model, &function.module);
     if let Err(error) = generator.export(function) {
         return Some(error);
     }
@@ -379,6 +380,8 @@ impl Decode {
 
 struct Generator<'a> {
     model: &'a Model<'a>,
+    /// The module whose exports this generates.
+    module: &'a str,
     uses: Uses,
     /// Whether the options reader being made keeps the user data of the
     /// wakes and registrations it reads.
@@ -394,9 +397,10 @@ struct Generator<'a> {
 }
 
 impl<'a> Generator<'a> {
-    fn new(model: &'a Model<'a>) -> Self {
+    fn new(model: &'a Model<'a>, module: &'a str) -> Self {
         Self {
             model,
+            module,
             uses: Uses::default(),
             reading_held: false,
             bit_set: false,
@@ -494,6 +498,19 @@ impl<'a> Generator<'a> {
 
     fn error(&mut self) -> TokenStream {
         self.krate("error", "Error")
+    }
+
+    /// The reader of union `id`: its module's, which this module imports
+    /// when the union is another's.
+    fn union_read(&mut self, id: &str) -> Result<syn::Ident, String> {
+        let read = format_ident!("read_{id}");
+        let home = &self.model.ty(id)?.module;
+        if home == self.module {
+            self.request(Helper::Union(id.to_owned()));
+        } else {
+            self.uses.add(&format!("crate::exports::{home}"), &read.to_string());
+        }
+        Ok(read)
     }
 
     /// Notes that the exports call `helper`.
@@ -1204,8 +1221,7 @@ impl<'a> Generator<'a> {
                     return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
                 }
                 TypeKind::Union { .. } => {
-                    self.request(Helper::Union(id.clone()));
-                    let read = format_ident!("read_{id}");
+                    let read = self.union_read(id)?;
                     let comment = self.comment("SAFETY: the caller's contract.");
                     return Ok(Binding::bound(vec![quote! { #comment let #ident = unsafe { #read(#ident) }?; }]));
                 }
@@ -1287,8 +1303,7 @@ impl<'a> Generator<'a> {
         if let TypeRef::Ref(id) = inner {
             match &self.model.ty(id)?.kind {
                 TypeKind::Union { .. } => {
-                    self.request(Helper::Union(id.clone()));
-                    let read = format_ident!("read_{id}");
+                    let read = self.union_read(id)?;
                     let comment = self.comment(contract);
                     statements.push(quote! { #comment Some(unsafe { #read(#var) }?) });
                 }
@@ -1759,8 +1774,7 @@ impl<'a> Generator<'a> {
         if let TypeRef::Ref(id) = inner
             && let TypeKind::Union { .. } = self.model.ty(id)?.kind
         {
-            self.request(Helper::Union(id.clone()));
-            return Ok(Some(OptionalDecode::Union(format_ident!("read_{id}"))));
+            return Ok(Some(OptionalDecode::Union(self.union_read(id)?)));
         }
         if let TypeRef::Ref(id) = inner
             && let TypeKind::Object { .. } = self.model.ty(id)?.kind
@@ -2833,7 +2847,6 @@ impl<'a> Generator<'a> {
             return Err(format!("`{}` is no callback", def.id));
         };
         let status = self.c("mln_status");
-        let ok = self.c("MLN_STATUS_OK");
         let absent = if let Some(returns) = returns {
             let default = self.default_answer(returns)?;
             quote!(return #default)
@@ -2901,6 +2914,7 @@ impl<'a> Generator<'a> {
             _ => (quote!(), quote!()),
         };
         let check = if returns.is_some() {
+            let ok = self.c("MLN_STATUS_OK");
             let comment = self.comment(if gives {
                 "A call that fails, or that doesn't run once the process is exiting, has the default answer, and one \
                  that doesn't run drops the objects it would give."

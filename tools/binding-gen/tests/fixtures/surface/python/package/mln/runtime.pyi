@@ -10,6 +10,7 @@ from typing import Final, Self, final
 
 from mln import Json, Signal, Stream
 from mln.log import LogSeverity
+from mln.values import Map, Surface
 
 __all__ = [
     "CacheDatabaseOperation",
@@ -170,6 +171,9 @@ class Runtime:
         :param registry: The call consumes it: a later call on it raises
             :class:`~mln.errors.StateError`.
         """
+
+    def create_map(self, surface: Surface) -> Map:
+        """Creates a map on ``surface``, a union of another module."""
 
     def set_request_filter(self, rules: RequestRules) -> None:
         """Filters the runtime's requests.

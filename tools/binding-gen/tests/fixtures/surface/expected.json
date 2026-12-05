@@ -1918,6 +1918,32 @@
       }
     },
     {
+      "id": "runtime.create_map",
+      "name": "create_map",
+      "module": "runtime",
+      "owner": "runtime",
+      "rust": "runtime::Runtime::create_map",
+      "c": "mln_runtime_create_map",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "surface",
+          "type": {
+            "ref": "surface"
+          }
+        }
+      ],
+      "result": {
+        "ref": "map"
+      },
+      "fallible": true,
+      "c_result": "map",
+      "doc": {
+        "summary": "Creates a map on `surface`, a union of another module."
+      }
+    },
+    {
       "id": "runtime::reset",
       "name": "reset",
       "module": "runtime",

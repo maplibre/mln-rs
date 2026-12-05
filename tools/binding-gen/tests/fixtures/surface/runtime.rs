@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
+use crate::api::values::{Map, Surface};
 use crate::vocab::{Completion, Error, ErrorKind, Json, Started, Wake};
 use crate::{ffi, upstream};
 
@@ -141,6 +142,11 @@ impl Runtime {
             self.0.label.lock().clone_from(&registry.0.path);
         }
         Ok(())
+    }
+
+    /// Creates a map on `surface`, a union of another module.
+    pub fn create_map(&self, surface: Surface) -> Result<Map, Error> {
+        Map::new(surface)
     }
 }
 

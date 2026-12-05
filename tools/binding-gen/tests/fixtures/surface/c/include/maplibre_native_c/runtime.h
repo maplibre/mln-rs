@@ -12,6 +12,7 @@
 
 #include "base.h"
 #include "completion.h"
+#include "values.h"
 #include "wake.h"
 
 #ifdef __cplusplus
@@ -514,6 +515,18 @@ MLN_API mln_status mln_runtime_begin_cache_view(
  */
 MLN_API mln_status mln_runtime_take(
   mln_runtime runtime, mln_registry registry, mln_diagnostic* out_diagnostic
+) MLN_NOEXCEPT;
+
+/**
+ * Creates a map on `surface`, a union of another module.
+ *
+ * Lifetimes:
+ * On success, `out_map` is a new handle, which the caller releases with
+ * mln_map_release().
+ */
+MLN_API mln_status mln_runtime_create_map(
+  mln_runtime runtime, const mln_surface* surface, mln_map* out_map,
+  mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**

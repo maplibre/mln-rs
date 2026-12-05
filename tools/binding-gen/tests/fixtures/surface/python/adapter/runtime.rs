@@ -486,6 +486,22 @@ impl PyRuntime {
         runtime::call(py, move || object.take(registry))
     }
 
+    /// Creates a map on ``surface``, a union of another module.
+    #[pyo3(signature = (surface))]
+    fn create_map<'py>(
+        &self,
+        py: Python<'py>,
+        surface: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let surface = crate::generated::values::decode_surface(
+            surface,
+            Name::Arg("surface"),
+        )?;
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || object.create_map(surface))?;
+        crate::generated::values::encode_map(py, result)
+    }
+
     /// Filters the runtime's requests.
     ///
     /// :param rules: The hosts that requests may go to, which decide for a :meth:`RequestFilter

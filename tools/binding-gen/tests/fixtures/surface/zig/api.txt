@@ -182,6 +182,7 @@ pub const Runtime = struct {
     pub fn mergeInto(self: Runtime, other: Runtime, diagnostic: ?*Diagnostic) Error!void;
     pub fn beginCacheView(self: Runtime, diagnostic: ?*Diagnostic) Error!CacheView;
     pub fn take(self: Runtime, registry: ?Registry, diagnostic: ?*Diagnostic) Error!void;
+    pub fn createMap(self: Runtime, surface: Surface, diagnostic: ?*Diagnostic) Error!Map;
     pub fn setRequestFilter(self: Runtime, allocator: Allocator, handler: RequestHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setHeaderSource(self: Runtime, allocator: Allocator, source: HeaderSourcing, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn prefetch(self: Runtime, options: PrefetchOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
