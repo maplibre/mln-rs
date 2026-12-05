@@ -1,6 +1,7 @@
 //! The emitters, each of which writes one language's binding from the model
 //! alone.
 
+pub(crate) mod adapter;
 pub mod c;
 pub(crate) mod c_abi;
 pub mod cpp;
