@@ -1,4 +1,4 @@
-# mln-rs for Dart
+# MapLibre Native for Dart
 
 The `maplibre_native` package: mln-rs's C API for Dart 3.10 and later, through
 `dart:ffi`.
@@ -36,9 +36,9 @@ the C API's declarations:
 - `lib/src/generated`, written by each build: `api.dart`, the surface;
   `ffi.dart`, the `@Native` declarations of the C API that it calls; and
   `status.dart`, the exceptions.
-- `api.txt`, committed: the public declarations of the package, and the
-  model's items that it leaves out and why, which `mise run generate:bindings`
-  writes and CI checks are current.
+- `api.txt`, committed: the public declarations of the package, and the model's
+  items that it leaves out and why, which `mise run generate:bindings` writes
+  and CI checks are current.
 
 `lib/src/runtime` is the handwritten part: the C API's own primitives
 (`c.dart`), calls and their arguments' memory (`calls.dart`), the delivery queue
@@ -55,11 +55,7 @@ The generation is a mise task rather than part of the hook because it runs
 binding-gen and Cargo from this checkout, which a package's hook can't count on;
 the hook only bundles the library that the task built.
 
-## How it behaves
-
-Dart never runs on the library's threads. Every call runs on the calling
-isolate, and each isolate has a delivery queue, which the library wakes through
-a port, so that completions and callbacks run on the isolate that made the call.
+## How the C API looks in Dart
 
 - A function whose work completes later returns a `Future`. A command sends its
   work before it returns, whether or not the future is awaited.
@@ -85,10 +81,16 @@ a port, so that completions and callbacks run on the isolate that made the call.
   object has a `release()` future and a `dispose()` that tears it down in the
   background, which does nothing after any teardown.
 
+## Threads
+
+Dart never runs on the library's threads. Every call runs on the calling
+isolate, and each isolate has a delivery queue, which the library wakes through
+a port, so that completions and callbacks run on the isolate that made the call.
+
 A pending future, and a stream whose consumer waits, keep the isolate alive;
 nothing else that the binding holds does.
 
-## Build and test
+## Building and testing
 
 ```sh
 mise run dart:build  # the generated libraries, the packages and the C library

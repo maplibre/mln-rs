@@ -106,6 +106,3 @@ the extracted archive's pkg-config file on `PKG_CONFIG_PATH`, which
 `CMapLibreNative` reads; `MLN_NATIVE` names the archive, whose library the tests
 load. On macOS, Xcode's Swift builds it; on Linux, the Swift that mise pins,
 Ubuntu 24.04's build, with the libxml2 it loads (`tools/swift-env.sh`).
-
-Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
-written in Rust.
