@@ -275,13 +275,13 @@ export declare const camera: {
    * Computes the camera that shows exactly one tile on a square map.
    *
    * Jump a map in `"tile"` to the camera to render the tile, where
-   * `logical_size` is the map's size. The camera centers the tile, zooms until
+   * `logicalSize` is the map's size. The camera centers the tile, zooms until
    * the tile fills the map, and looks straight down with north up and no
    * padding. The map keeps its camera within its zoom limits, so for a deep
    * tile, raise the maximum zoom past the camera's with {@link Map.setBounds}.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `logical_size` isn't square, or is wider than 512 pixels. For denser
+   *   `logicalSize` isn't square, or is wider than 512 pixels. For denser
    *   tiles, raise the map's scale factor instead.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the tile's
    *   column or row isn't less than 2 to the power of its zoom level, or when
@@ -972,7 +972,7 @@ export declare class GestureRecognizer {
   setOptions(options?: GestureOptions): void;
 
   /**
-   * Handles one input at `time_ms`, in milliseconds on any clock that only goes
+   * Handles one input at `timeMs`, in milliseconds on any clock that only goes
    * forward, the same for every input and frame.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when the input
@@ -982,7 +982,7 @@ export declare class GestureRecognizer {
 
   /**
    * Times long presses, steps the eases of discrete deltas, ends deltas once
-   * they idle, and samples the camera for notches, at `time_ms` on the inputs'
+   * they idle, and samples the camera for notches, at `timeMs` on the inputs'
    * clock. Call it when the last result's {@link GestureResult.nextTick | next
    * tick} says: on the next display frame, or at its time with a frame or a
    * timer. A tick at any other time does no harm.
@@ -1007,7 +1007,7 @@ export declare class GestureRecognizer {
  * wraps yours lets go of its queue lock then.
  */
 export declare class GpuDevice {
-  /** A gpu device comes only from the library. */
+  /** A GPU device comes only from the library. */
   private constructor();
 
   /**
@@ -1268,7 +1268,7 @@ export interface VulkanDeviceDescriptor {
   /**
    * A `VkQueue` from {@link VulkanDeviceDescriptor.graphicsQueueFamilyIndex}
    * that supports graphics. If you submit to it too, give the device your
-   * `QueueLock`.
+   * `queue lock`.
    */
   readonly graphicsQueue: bigint;
   readonly graphicsQueueFamilyIndex: number;
@@ -1400,9 +1400,7 @@ export type LogEvent =
   | "glyph"
   | "timing";
 
-/**
- * A log message, as a {@link log.messages | LogCallback}'s stream yields it.
- */
+/** A log message, as a {@link log.messages | log}'s stream yields it. */
 export interface LogMessage {
   /** How severe the message is. */
   readonly severity: LogSeverity;
@@ -2247,7 +2245,7 @@ export declare class Map implements AsyncDisposable {
 
   /**
    * Stops the running camera animations whose {@link
-   * AnimationOptions.transitionId | transition ID} is `transition_id`.
+   * AnimationOptions.transitionId | transition ID} is `transitionId`.
    *
    * Other animations keep running. Each stopped change ends as {@link
    * CameraTransitionOutcome | cancelled}.
@@ -2473,17 +2471,17 @@ export declare class Map implements AsyncDisposable {
   /**
    * Makes a plugin source ask for a tile again when the map needs it.
    *
-   * `tile_id` uses the source's configured `scheme`.
+   * `tileId` uses the source's configured `scheme`.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `tile_id`
-   *   is out of range or the source named `source_id` isn't a plugin source.
+   *   source named `sourceId`.
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `tileId` is
+   *   out of range or the source named `sourceId` isn't a plugin source.
    */
   invalidateSourceTile(
     sourceId: string,
@@ -2497,12 +2495,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when `bounds` is
-   *   invalid or the source named `source_id` isn't a plugin source.
+   *   invalid or the source named `sourceId` isn't a plugin source.
    */
   invalidateSourceRegion(
     sourceId: string,
@@ -2515,12 +2513,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't a plugin source.
+   *   named `sourceId` isn't a plugin source.
    */
   clearSourceTiles(sourceId: string): Promise<MapUpdate>;
 
@@ -2587,18 +2585,18 @@ export declare class Map implements AsyncDisposable {
   /**
    * Adds a source to the map's style.
    *
-   * `source_json` is a
+   * `sourceJson` is a
    * [source](https://maplibre.org/maplibre-style-spec/sources/) object.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "already-exists" when the style
-   *   already has a source named `source_id`.
+   *   already has a source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `source_json` isn't a valid source.
+   *   `sourceJson` isn't a valid source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2610,10 +2608,10 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-state" when a layer still
    *   uses the source, or while the map's style isn't loaded.
    */
@@ -2621,7 +2619,7 @@ export declare class Map implements AsyncDisposable {
 
   /**
    * Reads a source of the map's style, or none when the style has no source
-   * named `source_id`.
+   * named `sourceId`.
    *
    * A tile source with a URL has no attribution until its TileJSON loads, which
    * raises a `"map-source-changed"` event.
@@ -2629,7 +2627,7 @@ export declare class Map implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    */
   getStyleSource(
@@ -2646,10 +2644,10 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2680,11 +2678,11 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty, or a {@link GeoJsonSourceOptions | GeoJSON source option} is
    *   out of range.
    * @throws {@link MapLibreError} with kind "already-exists" when the style
-   *   already has a source named `source_id`.
+   *   already has a source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when an option
    *   is out of range.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
@@ -2702,12 +2700,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   or `url` is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't a GeoJSON source.
+   *   named `sourceId` isn't a GeoJSON source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2729,14 +2727,14 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   or `data` is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't a GeoJSON source, when `data` isn't valid
-   *   GeoJSON, or when the source clusters and `data` isn't a feature
-   *   collection of points. The source keeps its data.
+   *   named `sourceId` isn't a GeoJSON source, when `data` isn't valid GeoJSON,
+   *   or when the source clusters and `data` isn't a feature collection of
+   *   points. The source keeps its data.
    * @throws {@link MapLibreError} with kind "cancelled" when newer data for the
    *   source replaces `data` while it waits, or when the source's URL, its
    *   removal, a style load, or the map's release replaces the source's data
@@ -2756,12 +2754,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't a GeoJSON source.
+   *   named `sourceId` isn't a GeoJSON source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2771,12 +2769,12 @@ export declare class Map implements AsyncDisposable {
   ): Promise<MapUpdate>;
 
   /**
-   * Adds an image to the map's style, or replaces the image named `image_id`.
+   * Adds an image to the map's style, or replaces the image named `imageId`.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `image_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `imageId`
    *   is empty, the image has no pixels, a stride shorter than its rows or
    *   fewer pixels than its rows need, or an {@link StyleImageOptions | option}
    *   is invalid: a pixel ratio that isn't finite and positive, stretches that
@@ -2797,10 +2795,10 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `image_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `imageId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   image named `image_id`.
+   *   image named `imageId`.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2808,12 +2806,12 @@ export declare class Map implements AsyncDisposable {
 
   /**
    * Reads an image of the map's style, or none when the style has no image
-   * named `image_id`.
+   * named `imageId`.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `image_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `imageId`
    *   is empty.
    */
   getStyleImage(
@@ -2829,12 +2827,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty, there aren't four coordinates, a coordinate is off the globe,
    *   they all match, or the image has no pixels, a stride shorter than its
    *   rows or fewer pixels than its rows need.
    * @throws {@link MapLibreError} with kind "already-exists" when the style
-   *   already has a source named `source_id`.
+   *   already has a source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2850,12 +2848,12 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   or `url` is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't an image source.
+   *   named `sourceId` isn't an image source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2867,13 +2865,13 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty, or the image has no pixels, a stride shorter than its rows or
    *   fewer pixels than its rows need.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't an image source.
+   *   named `sourceId` isn't an image source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2890,13 +2888,13 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty, there aren't four coordinates, a coordinate is off the globe,
    *   or they all match.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't an image source.
+   *   named `sourceId` isn't an image source.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2911,12 +2909,12 @@ export declare class Map implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   source named `source_id`.
+   *   source named `sourceId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
-   *   named `source_id` isn't an image source.
+   *   named `sourceId` isn't an image source.
    */
   getImageSourceCoordinates(
     sourceId: string,
@@ -2926,20 +2924,20 @@ export declare class Map implements AsyncDisposable {
   /**
    * Adds a layer to the map's style.
    *
-   * `layer_json` is a [layer](https://maplibre.org/maplibre-style-spec/layers/)
-   * object. The layer goes below the layer named `before_layer_id`, or above
+   * `layerJson` is a [layer](https://maplibre.org/maplibre-style-spec/layers/)
+   * object. The layer goes below the layer named `beforeLayerId`, or above
    * every layer without one.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   layer named `before_layer_id`, or no source with the ID that the layer
+   *   layer named `beforeLayerId`, or no source with the ID that the layer
    *   uses.
    * @throws {@link MapLibreError} with kind "already-exists" when the style
    *   already has a layer with the new layer's ID.
-   * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `layer_json` isn't a valid layer.
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerJson`
+   *   isn't a valid layer.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2954,10 +2952,10 @@ export declare class Map implements AsyncDisposable {
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   layer named `layer_id`.
+   *   layer named `layerId`.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -2965,12 +2963,12 @@ export declare class Map implements AsyncDisposable {
 
   /**
    * Reads a layer of the map's style, or none when the style has no layer named
-   * `layer_id`.
+   * `layerId`.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
    *   is empty.
    */
   getStyleLayer(
@@ -2987,16 +2985,16 @@ export declare class Map implements AsyncDisposable {
   listStyleLayers({ signal }?: Abortable): Promise<readonly StyleLayerInfo[]>;
 
   /**
-   * Moves a layer of the map's style below the layer named `before_layer_id`,
-   * or above every layer without one.
+   * Moves a layer of the map's style below the layer named `beforeLayerId`, or
+   * above every layer without one.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   layer named `layer_id` or `before_layer_id`.
+   *   layer named `layerId` or `beforeLayerId`.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -3005,12 +3003,12 @@ export declare class Map implements AsyncDisposable {
   /**
    * Reads a layer of the map's style as a
    * [layer](https://maplibre.org/maplibre-style-spec/layers/) object, or none
-   * when the style has no layer named `layer_id`.
+   * when the style has no layer named `layerId`.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
    *   is empty.
    */
   getStyleLayerJson(
@@ -3023,19 +3021,19 @@ export declare class Map implements AsyncDisposable {
    * the map's style, such as `light`, `sky`, `projection`, or `terrain`,
    * without reloading the style.
    *
-   * `property_name` is a root property other than `sources` and `layers`, which
+   * `propertyName` is a root property other than `sources` and `layers`, which
    * the source and layer methods change, or an extension's member, named
-   * `<namespace>:<name>`. A `null` `property_value` resets the property to its
+   * `<namespace>:<name>`. A `null` `propertyValue` resets the property to its
    * default, as if the style didn't set it.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `property_name` is empty.
+   *   `propertyName` is empty.
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `property_name` isn't a root property, is `sources` or `layers`, or when
-   *   `property_value` isn't a valid value for it.
+   *   `propertyName` isn't a root property, is `sources` or `layers`, or when
+   *   `propertyValue` isn't a valid value for it.
    * @throws {@link MapLibreError} with kind "unsupported" when the library
    *   can't change the property while the style is loaded. Load a style that
    *   sets it instead.
@@ -3060,9 +3058,9 @@ export declare class Map implements AsyncDisposable {
    * value; the library's work goes on.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `property_name` is empty.
+   *   `propertyName` is empty.
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `property_name` isn't a root property, or is `sources` or `layers`.
+   *   `propertyName` isn't a root property, or is `sources` or `layers`.
    */
   getStyleRootProperty(
     propertyName: string,
@@ -3100,21 +3098,21 @@ export declare class Map implements AsyncDisposable {
   /**
    * Sets a property of a layer in the map's style.
    *
-   * `property_name` is one of the layer's layout or paint
+   * `propertyName` is one of the layer's layout or paint
    * [properties](https://maplibre.org/maplibre-style-spec/layers/), `filter`,
    * `minzoom`, `maxzoom`, `source`, or `source-layer`, or an extension's
-   * member, named `<namespace>:<name>`. A `null` `property_value` resets any of
+   * member, named `<namespace>:<name>`. A `null` `propertyValue` resets any of
    * these but `source` and `source-layer` to its default.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
-   *   or `property_name` is empty.
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
+   *   or `propertyName` is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   layer named `layer_id`.
+   *   layer named `layerId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `property_value` isn't a valid value of the property.
+   *   `propertyValue` isn't a valid value of the property.
    * @throws {@link MapLibreError} with kind "invalid-state" while the map's
    *   style isn't loaded.
    */
@@ -3134,10 +3132,10 @@ export declare class Map implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `layer_id`
-   *   or `property_name` is empty.
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `layerId`
+   *   or `propertyName` is empty.
    * @throws {@link MapLibreError} with kind "not-found" when the style has no
-   *   layer named `layer_id`.
+   *   layer named `layerId`.
    */
   getStyleLayerProperty(
     layerId: string,
@@ -3149,7 +3147,7 @@ export declare class Map implements AsyncDisposable {
    * Makes the style re-evaluate what reads host-dependent expression functions,
    * those that a native plugin registers as reading the host's state, in the
    * next frame: the style properties, color ramps, and tiled layouts that use
-   * one of `function_names`, or any of them when `function_names` is empty.
+   * one of `functionNames`, or any of them when `functionNames` is empty.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
@@ -4358,7 +4356,7 @@ export declare class RenderSession implements AsyncDisposable {
   ): Promise<readonly RenderedFeature[]>;
 
   /**
-   * Finds the features of the source named `source_id`.
+   * Finds the features of the source named `sourceId`.
    *
    * The query covers only the tiles that the source has loaded for the current
    * view. A source loads tiles only while a visible layer uses it.
@@ -4366,7 +4364,7 @@ export declare class RenderSession implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty, or the filter isn't a valid filter.
    * @throws {@link MapLibreError} with kind "invalid-state" when the session
    *   was detached, abandoned, released or disposed.
@@ -4382,8 +4380,8 @@ export declare class RenderSession implements AsyncDisposable {
   /**
    * Reads the children of a cluster in a clustered GeoJSON source.
    *
-   * `cluster_id` is the `cluster_id` property of a cluster feature. The result
-   * is a GeoJSON feature collection of the clusters and points that the cluster
+   * `clusterId` is the `clusterId` property of a cluster feature. The result is
+   * a GeoJSON feature collection of the clusters and points that the cluster
    * splits into at the next zoom level.
    *
    * The query reads the source's data from the session's most recent render
@@ -4398,13 +4396,13 @@ export declare class RenderSession implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "invalid-state" when the session
    *   was detached, abandoned, released or disposed.
    * @throws {@link MapLibreError} with kind "not-found" when the session's most
-   *   recent render attempt had no source named `source_id`, or the source has
-   *   no cluster `cluster_id`.
+   *   recent render attempt had no source named `sourceId`, or the source has
+   *   no cluster `clusterId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
    *   isn't a GeoJSON source with clustering turned on.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
@@ -4419,10 +4417,10 @@ export declare class RenderSession implements AsyncDisposable {
   /**
    * Reads the points in a cluster of a clustered GeoJSON source.
    *
-   * `cluster_id` is the `cluster_id` property of a cluster feature. The result
-   * is a GeoJSON feature collection of the original point features. It skips
-   * the first `offset` points and then holds up to `limit` of them, so a
-   * `limit` of 0 gives an empty collection.
+   * `clusterId` is the `clusterId` property of a cluster feature. The result is
+   * a GeoJSON feature collection of the original point features. It skips the
+   * first `offset` points and then holds up to `limit` of them, so a `limit` of
+   * 0 gives an empty collection.
    *
    * A cluster ID can go out of date as {@link RenderSession.getClusterChildren}
    * describes.
@@ -4430,13 +4428,13 @@ export declare class RenderSession implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "invalid-state" when the session
    *   was detached, abandoned, released or disposed.
    * @throws {@link MapLibreError} with kind "not-found" when the session's most
-   *   recent render attempt had no source named `source_id`, or the source has
-   *   no cluster `cluster_id`.
+   *   recent render attempt had no source named `sourceId`, or the source has
+   *   no cluster `clusterId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
    *   isn't a GeoJSON source with clustering turned on.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
@@ -4454,7 +4452,7 @@ export declare class RenderSession implements AsyncDisposable {
    * Reads the zoom level at which a cluster of a clustered GeoJSON source
    * splits.
    *
-   * `cluster_id` is the `cluster_id` property of a cluster feature. At the
+   * `clusterId` is the `clusterId` property of a cluster feature. At the
    * result's zoom level, the cluster splits into two or more clusters or
    * points.
    *
@@ -4464,13 +4462,13 @@ export declare class RenderSession implements AsyncDisposable {
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
    *
-   * @throws {@link MapLibreError} with kind "invalid-argument" when `source_id`
+   * @throws {@link MapLibreError} with kind "invalid-argument" when `sourceId`
    *   is empty.
    * @throws {@link MapLibreError} with kind "invalid-state" when the session
    *   was detached, abandoned, released or disposed.
    * @throws {@link MapLibreError} with kind "not-found" when the session's most
-   *   recent render attempt had no source named `source_id`, or the source has
-   *   no cluster `cluster_id`.
+   *   recent render attempt had no source named `sourceId`, or the source has
+   *   no cluster `clusterId`.
    * @throws {@link MapLibreError} with kind "invalid-argument" when the source
    *   isn't a GeoJSON source with clustering turned on.
    * @throws {@link MapLibreError} with kind "target-lost" when the session
@@ -4667,7 +4665,7 @@ export interface RenderSessionSnapshot {
  * frame that you neither released nor discarded discards it.
  */
 export declare class AcquiredFrame {
-  /** A acquired frame comes only from the library. */
+  /** An acquired frame comes only from the library. */
   private constructor();
 
   /**
@@ -4696,7 +4694,7 @@ export declare class AcquiredFrame {
   /**
    * Gives the frame back to the session once you're done reading it.
    *
-   * `consumer_completion` says when your GPU work on the texture, and on its
+   * `consumerCompletion` says when your GPU work on the texture, and on its
    * depth texture, finishes. Pass `"cpu-complete"` when that work has already
    * finished, or a `"sync-fd"` of -1, which Vulkan exports for a semaphore that
    * is already signaled. The session waits for that point before it renders
@@ -4704,7 +4702,7 @@ export declare class AcquiredFrame {
    * outside the session's share group, the session fails.
    *
    * Once the release succeeds, the session owns the sync file descriptor or the
-   * OpenGL fence that `consumer_completion` names. After a failure, they stay
+   * OpenGL fence that `consumerCompletion` names. After a failure, they stay
    * yours.
    *
    * A call that succeeds ends the acquired frame: a later call on it throws a
@@ -4712,13 +4710,13 @@ export declare class AcquiredFrame {
    * call it again.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `consumer_completion` names no object of a kind that names one, or a sync
+   *   `consumerCompletion` names no object of a kind that names one, or a sync
    *   file that is neither a file descriptor nor -1.
    * @throws {@link MapLibreError} with kind "busy" while a view of the frame is
    *   open.
    * @throws {@link MapLibreError} with kind "unsupported" when
    *   {@link RenderSessionCapabilities.consumerSyncKinds} lacks the kind of
-   *   `consumer_completion`.
+   *   `consumerCompletion`.
    */
   release(consumerCompletion: GpuSync): void;
 
@@ -5000,7 +4998,7 @@ export declare class AcquiredFrame {
  * it ends.
  */
 export declare class AcquiredFrameView implements Disposable {
-  /** A acquired frame view comes only from the library. */
+  /** An acquired frame view comes only from the library. */
   private constructor();
 
   /**
@@ -6565,8 +6563,7 @@ export interface ResourceRoute {
 }
 
 /**
- * A request that a {@link Runtime.resourceRequests | ResourceProviderCallback}
- * serves.
+ * A request that a {@link Runtime.resourceRequests | resource provider} serves.
  */
 export interface ResourceRequested {
   /** What the request asks for. */
@@ -6613,8 +6610,8 @@ export interface ResourceTransformRule {
 
 /**
  * The rules that rewrite request URLs, which decide for a {@link
- * Runtime.setResourceTransform | ResourceTransformCallback} where a host's own
- * code can't.
+ * Runtime.setResourceTransform | resource transform} where a host's own code
+ * can't.
  *
  * The first rule that matches a request adds its parameters, and no other. A
  * request that no rule matches keeps its URL. A rule whose URL holds a NUL, or
@@ -6653,8 +6650,8 @@ export interface HttpHeaderRule {
 
 /**
  * The rules that add headers to HTTP requests, which decide for an {@link
- * Runtime.setHttpHeaderTransform | HttpHeaderTransformCallback} where a host's
- * own code can't.
+ * Runtime.setHttpHeaderTransform | HTTP header transform} where a host's own
+ * code can't.
  *
  * The first rule that matches a request adds its headers, and no other. A rule
  * whose URL holds a NUL, or is a glob of more than 4096 tokens, matches no
@@ -6914,8 +6911,8 @@ export declare class Runtime implements AsyncDisposable {
    * finishes, or rejects with its failure.
    *
    * @param rules - The rules that rewrite request URLs, which decide for a
-   *   {@link Runtime.setResourceTransform | ResourceTransformCallback} where a
-   *   host's own code can't. The first rule that matches a request adds its
+   *   {@link Runtime.setResourceTransform | resource transform} where a host's
+   *   own code can't. The first rule that matches a request adds its
    *   parameters, and no other. A request that no rule matches keeps its URL. A
    *   rule whose URL holds a NUL, or is a glob of more than 4096 tokens,
    *   matches no request.
@@ -6940,8 +6937,7 @@ export declare class Runtime implements AsyncDisposable {
    * finishes, or rejects with its failure.
    *
    * @param rules - The rules that add headers to HTTP requests, which decide
-   *   for an
-   *   {@link Runtime.setHttpHeaderTransform | HttpHeaderTransformCallback}
+   *   for an {@link Runtime.setHttpHeaderTransform | HTTP header transform}
    *   where a host's own code can't. The first rule that matches a request adds
    *   its headers, and no other. A rule whose URL holds a NUL, or is a glob of
    *   more than 4096 tokens, matches no request.
@@ -7063,8 +7059,8 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<OfflineRegionInfo>;
 
   /**
-   * Reads the offline region `region_id`, or none when the cache database has
-   * no region with that ID.
+   * Reads the offline region `regionId`, or none when the cache database has no
+   * region with that ID.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
@@ -7102,7 +7098,7 @@ export declare class Runtime implements AsyncDisposable {
    * value; the library's work goes on.
    *
    * @throws {@link MapLibreError} with kind "invalid-argument" when
-   *   `side_database_path` isn't a readable database file.
+   *   `sideDatabasePath` isn't a readable database file.
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    */
@@ -7112,7 +7108,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<readonly OfflineRegionInfo[]>;
 
   /**
-   * Replaces the metadata of the offline region `region_id`.
+   * Replaces the metadata of the offline region `regionId`.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
@@ -7120,7 +7116,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   updateOfflineRegionMetadata(
     regionId: OfflineRegionId,
@@ -7129,7 +7125,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<OfflineRegionInfo>;
 
   /**
-   * Reads the download progress of the offline region `region_id`.
+   * Reads the download progress of the offline region `regionId`.
    *
    * While the download is active, the counts cover what it has visited. Once
    * it's inactive, they cover every resource the region holds, including those
@@ -7142,7 +7138,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   getOfflineRegionStatus(
     regionId: OfflineRegionId,
@@ -7150,7 +7146,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<OfflineRegionStatus>;
 
   /**
-   * Reads how long the resources of the offline region `region_id` stay usable.
+   * Reads how long the resources of the offline region `regionId` stay usable.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
@@ -7158,7 +7154,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   getOfflineRegionExpiry(
     regionId: OfflineRegionId,
@@ -7167,7 +7163,7 @@ export declare class Runtime implements AsyncDisposable {
 
   /**
    * Selects the events that the runtime reports about the download of the
-   * offline region `region_id`.
+   * offline region `regionId`.
    *
    * `events` holds events of {@link RuntimeEvents.ALL_RUNTIME_EVENTS} and
    * replaces the region's previous selection. No events stops the region's
@@ -7181,7 +7177,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   setOfflineRegionObserved(
     regionId: OfflineRegionId,
@@ -7190,7 +7186,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<void>;
 
   /**
-   * Starts or pauses the download of the offline region `region_id`.
+   * Starts or pauses the download of the offline region `regionId`.
    *
    * A download fetches the resources that the region lacks, and checks those
    * that are stale with the server, keeping each stored copy until its refresh
@@ -7203,7 +7199,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   setOfflineRegionDownloadState(
     regionId: OfflineRegionId,
@@ -7212,7 +7208,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<void>;
 
   /**
-   * Makes each resource of the offline region `region_id` stale, so maps check
+   * Makes each resource of the offline region `regionId` stale, so maps check
    * it with the server when they next use it.
    *
    * The region keeps its resources, and maps show them while they check them,
@@ -7229,7 +7225,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   invalidateOfflineRegion(
     regionId: OfflineRegionId,
@@ -7237,7 +7233,7 @@ export declare class Runtime implements AsyncDisposable {
   ): Promise<void>;
 
   /**
-   * Deletes the offline region `region_id` from the runtime's cache database.
+   * Deletes the offline region `regionId` from the runtime's cache database.
    *
    * Aborting the signal rejects the promise with its reason and drops the
    * value; the library's work goes on.
@@ -7245,7 +7241,7 @@ export declare class Runtime implements AsyncDisposable {
    * @throws {@link MapLibreError} with kind "unsupported" without a cache
    *   database.
    * @throws {@link MapLibreError} with kind "not-found" when the cache database
-   *   has no region `region_id`.
+   *   has no region `regionId`.
    */
   deleteOfflineRegion(
     regionId: OfflineRegionId,

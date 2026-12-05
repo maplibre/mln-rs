@@ -5,7 +5,7 @@
 import { native } from "../runtime/native.ts";
 import type { Stream } from "../runtime/stream.ts";
 
-/** The most messages that wait for a {@link log.messages | LogCallback}. */
+/** The most messages that wait for a {@link log.messages | log}. */
 export const MAX_QUEUED_MESSAGES = 1024;
 
 /**
@@ -35,9 +35,7 @@ export const LogSeverities = {
 } as const;
 Object.freeze(LogSeverities);
 
-/**
- * A log message, as a {@link log.messages | LogCallback}'s stream yields it.
- */
+/** A log message, as a {@link log.messages | log}'s stream yields it. */
 export interface LogMessage {
   /** How severe the message is. */
   readonly severity: LogSeverity;

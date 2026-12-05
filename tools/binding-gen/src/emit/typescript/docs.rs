@@ -10,7 +10,7 @@ use mln_ffi_model::schema::{Doc, ErrorDoc, ErrorKind, Overflow, Pass, Platform, 
 
 use super::names;
 use super::plan::{ArgType, Plan, Returns, Shape, TsFunction};
-use crate::emit::text::{platform_list, reflow, words};
+use crate::emit::text::{noun, platform_list, reflow};
 
 /// `MapLibreError` of `kind`, as a `@throws` tag's text.
 fn throws(kind: ErrorKind) -> String {
@@ -18,8 +18,8 @@ fn throws(kind: ErrorKind) -> String {
 }
 
 /// The `@throws` tags of `errors`.
-fn throws_tags(plan: &Plan<'_>, errors: &[ErrorDoc]) -> Vec<String> {
-    errors.iter().map(|error| format!("@throws {} {}", throws(error.kind), text(plan, &error.doc))).collect()
+fn throws_tags(plan: &Plan<'_>, errors: &[ErrorDoc], scope: &[&str]) -> Vec<String> {
+    errors.iter().map(|error| format!("@throws {} {}", throws(error.kind), text_naming(plan, &error.doc, scope))).collect()
 }
 
 /// A note that names the platforms where an item works.
@@ -28,24 +28,33 @@ pub(crate) fn platforms(platforms: &[Platform]) -> String {
 }
 
 /// The `@remarks` of an item's `# Web` section, if it has one.
-fn web(plan: &Plan<'_>, doc: &Doc) -> Option<String> {
+fn web(plan: &Plan<'_>, doc: &Doc, scope: &[&str]) -> Option<String> {
     let web = doc.sections.web.as_deref()?;
-    Some(format!("@remarks In a browser, {}", lower_first(&text(plan, web))))
+    Some(format!("@remarks In a browser, {}", lower_first(&text_naming(plan, web, scope))))
 }
 
 /// A doc comment's lines for `doc`, with `extra` paragraphs, then `tags`.
-pub(crate) fn lines(plan: &Plan<'_>, doc: &Doc, extra: &[String], tags: &[String], width: usize) -> Vec<String> {
+/// Its code spans that name one of `scope`, the model's names of the
+/// parameters or fields in scope, take their TypeScript names.
+pub(crate) fn lines(
+    plan: &Plan<'_>,
+    doc: &Doc,
+    scope: &[&str],
+    extra: &[String],
+    tags: &[String],
+    width: usize,
+) -> Vec<String> {
     let mut paragraphs: Vec<Vec<String>> = Vec::new();
     for source in [&doc.summary, &doc.body] {
         if !source.is_empty() {
-            paragraphs.extend(reflow(&text(plan, source), width));
+            paragraphs.extend(reflow(&text_naming(plan, source, scope), width));
         }
     }
     for source in extra {
         paragraphs.extend(reflow(source, width));
     }
     let mut tags: Vec<String> = tags.to_vec();
-    tags.extend(web(plan, doc));
+    tags.extend(web(plan, doc, scope));
     let tags: Vec<String> = tags.iter().flat_map(|tag| wrap(tag, width)).collect();
     if !tags.is_empty() {
         paragraphs.push(tags);
@@ -64,6 +73,8 @@ pub(crate) fn lines(plan: &Plan<'_>, doc: &Doc, extra: &[String], tags: &[String
 /// its arguments and its errors.
 pub(crate) fn function(plan: &Plan<'_>, function: &TsFunction<'_>, width: usize) -> Vec<String> {
     let model = function.model;
+    let params: Vec<&str> = model.params.iter().map(|param| param.name.as_str()).collect();
+    let scope = params.as_slice();
     let mut extra = Vec::new();
     if function.is_command() {
         extra.push(
@@ -75,10 +86,10 @@ pub(crate) fn function(plan: &Plan<'_>, function: &TsFunction<'_>, width: usize)
     if let (Returns::Started(_), Some(owner)) = (function.returns, &model.owner) {
         let object = match &model.result {
             Some(TypeRef::Started(object)) => match &**object {
-                TypeRef::Ref(id) => words(id),
-                _ => words(owner),
+                TypeRef::Ref(id) => noun(id),
+                _ => noun(owner),
             },
-            _ => words(owner),
+            _ => noun(owner),
         };
         extra.push(format!("Resolves with the {object} once it's ready."));
     }
@@ -129,33 +140,33 @@ pub(crate) fn function(plan: &Plan<'_>, function: &TsFunction<'_>, width: usize)
     if model.consumes
         && let Some(owner) = &model.owner
     {
-        extra.push(format!("The call consumes the {}: a later call on it throws a {invalid_state}.", words(owner)));
+        extra.push(format!("The call consumes the {}: a later call on it throws a {invalid_state}.", noun(owner)));
     }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.retires) {
         extra.push(format!(
             "A call that succeeds ends the {}: a later call on it throws a {invalid_state}. After a failure, you can \
              call it again.",
-            words(owner)
+            noun(owner)
         ));
     }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.thread_bound) {
         extra.push(format!(
             "The {} belongs to the first thread that calls one of its thread-bound methods, until it's released: a \
              call from another thread throws a {{@link MapLibreError}} with kind \"wrong-thread\".",
-            words(owner)
+            noun(owner)
         ));
     }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.role == Role::Dispose && model.result.is_some()) {
         extra.push(format!(
             "The methods that take the {} after a release take it until the teardown that this starts ends. A dispose \
              while a release or dispose is pending leaves the {0} to that teardown.",
-            words(owner)
+            noun(owner)
         ));
     }
     if let Some(owner) = model.owner.as_deref().filter(|_| model.after_release) {
         extra.push(format!(
             "It takes the {} while a release or dispose of it is pending, until the teardown that it started ends.",
-            words(owner)
+            noun(owner)
         ));
     }
     if let Some(platforms) = &model.platforms {
@@ -178,7 +189,7 @@ pub(crate) fn function(plan: &Plan<'_>, function: &TsFunction<'_>, width: usize)
                     .iter()
                     .flat_map(|doc| [doc.summary.as_str(), doc.body.as_str()])
                     .filter(|text| !text.is_empty())
-                    .map(|text| self::text(plan, text))
+                    .map(|text| text_naming(plan, text, scope))
                     .collect(),
             };
             if arg.pass == Pass::Consumed {
@@ -187,9 +198,9 @@ pub(crate) fn function(plan: &Plan<'_>, function: &TsFunction<'_>, width: usize)
             (!text.is_empty()).then(|| format!("@param {} - {}", arg.name, text.join(" ")))
         })
         .collect();
-    tags.extend(throws_tags(plan, &model.errors));
-    tags.extend(throws_tags(plan, &model.completion_errors));
-    lines(plan, &model.doc, &extra, &tags, width)
+    tags.extend(throws_tags(plan, &model.errors, scope));
+    tags.extend(throws_tags(plan, &model.completion_errors, scope));
+    lines(plan, &model.doc, scope, &extra, &tags, width)
 }
 
 /// `text`'s words in lines of at most `width`, continued under two spaces.
@@ -227,16 +238,41 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 /// `markdown` with its intra-doc links as `{@link}`s, and its code spans
 /// and links as they are, which `TSDoc` reads as Markdown.
 pub(crate) fn text(plan: &Plan<'_>, markdown: &str) -> String {
+    text_naming(plan, markdown, &[])
+}
+
+/// [`text`], with each code span that names one of `scope`, the model's
+/// names of the parameters or fields in scope, in its TypeScript name.
+fn text_naming(plan: &Plan<'_>, markdown: &str, scope: &[&str]) -> String {
     let mut out = String::with_capacity(markdown.len());
     for segment in plan.index.segments(markdown) {
         match segment {
-            Segment::Text(text) => out.push_str(text),
+            Segment::Text(text) => out.push_str(&spans(text, scope)),
             Segment::Link { target: Some(target), label, .. } => out.push_str(&link(plan, target, label)),
             Segment::Link { id, target: None, label } => {
                 out.push('`');
                 out.push_str(label.unwrap_or(id));
                 out.push('`');
             }
+        }
+    }
+    out
+}
+
+/// `text` with each code span that names one of `scope` in its camel-case
+/// name.
+fn spans(text: &str, scope: &[&str]) -> String {
+    let parts: Vec<&str> = text.split('`').collect();
+    let mut out = String::with_capacity(text.len());
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.push('`');
+        }
+        let span = index % 2 == 1 && index + 1 < parts.len();
+        if span && scope.contains(part) {
+            out.push_str(&names::camel(part));
+        } else {
+            out.push_str(part);
         }
     }
     out
@@ -280,9 +316,13 @@ fn link(plan: &Plan<'_>, target: Target<'_>, label: Option<&str>) -> String {
 }
 
 /// A link to the function that takes the registration or callback `def`,
-/// which has no TypeScript type of its own.
+/// which has no TypeScript type of its own, so that a label that would name
+/// it names what it does instead: `LogCallback` is `log`.
 fn taker_link(plan: &Plan<'_>, def: &TypeDef, label: Option<&str>) -> String {
-    let label = label.map_or_else(|| names::pascal(&def.id), str::to_owned);
+    let label = match label {
+        Some(label) if label.trim_matches('`') != names::pascal(&def.id) => label.to_owned(),
+        _ => noun(def.id.strip_suffix("_callback").unwrap_or(&def.id)),
+    };
     match plan.taker(&def.id) {
         Some(taker) => format!("{{@link {} | {label}}}", reference(plan, taker)),
         None => format!("`{label}`"),
@@ -298,6 +338,12 @@ pub(crate) fn reference(plan: &Plan<'_>, function: &TsFunction<'_>) -> String {
         (Shape::Static | Shape::Method, Some(owner)) => format!("{}.{}", names::pascal(&owner.id), function.name),
         _ => format!("{}.{}", names::module(&function.model.module), function.name),
     }
+}
+
+/// `text` with its first letter in upper case, as a sentence starts.
+pub(crate) fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// `text` with its first letter in lower case, unless its first word is a
@@ -324,5 +370,17 @@ mod tests {
         assert_eq!(lower_first("A request fails."), "a request fails.");
         assert_eq!(lower_first("WebGL draws."), "WebGL draws.");
         assert_eq!(platforms(&[Platform::Macos, Platform::Ios]), "Only on macOS and iOS.");
+    }
+
+    #[test]
+    fn code_spans_that_name_a_parameter_take_its_typescript_name() {
+        let cases = [
+            ("Moves `source_id` before `before_layer_id`.", "Moves `sourceId` before `beforeLayerId`."),
+            ("Leaves `other_name` and `source_id.x` as they are.", "Leaves `other_name` and `source_id.x` as they are."),
+            ("An unclosed `source_id", "An unclosed `source_id"),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(spans(text, &["source_id", "before_layer_id"]), expected, "{text}");
+        }
     }
 }

@@ -53,7 +53,7 @@ export declare class MapLibreError extends Error {
 
 // Log messages from the library.
 
-/** The most messages that wait for a {@link log.messages | LogCallback}. */
+/** The most messages that wait for a {@link log.messages | log}. */
 export declare const MAX_QUEUED_MESSAGES = 1024;
 
 /**
@@ -82,9 +82,7 @@ export declare const LogSeverities: {
   readonly ALL: 0xe;
 };
 
-/**
- * A log message, as a {@link log.messages | LogCallback}'s stream yields it.
- */
+/** A log message, as a {@link log.messages | log}'s stream yields it. */
 export interface LogMessage {
   /** How severe the message is. */
   readonly severity: LogSeverity;
@@ -292,7 +290,7 @@ export declare class Runtime implements AsyncDisposable {
    * Filters the runtime's requests.
    *
    * @param rules - The hosts that requests may go to, which decide for a
-   *   `RequestFilter` where a host's own code can't.
+   *   `request filter` where a host's own code can't.
    */
   setRequestFilter(rules: RequestRules): void;
 
@@ -301,7 +299,7 @@ export declare class Runtime implements AsyncDisposable {
    * the work ends.
    *
    * @param rules - The hosts that requests may go to, which decide for a
-   *   `RequestFilter` where a host's own code can't.
+   *   `request filter` where a host's own code can't.
    * @throws {@link MapLibreError} with kind "invalid-argument" when `services`
    *   is the largest count, which no service can count past.
    */
@@ -311,7 +309,7 @@ export declare class Runtime implements AsyncDisposable {
    * Adds headers to the runtime's requests.
    *
    * @param rules - The headers that every request gets, which decide for a
-   *   {@link Runtime.setHeaderSource | HeaderSource} where a host's own code
+   *   {@link Runtime.setHeaderSource | header source} where a host's own code
    *   can't.
    */
   setHeaderSource(rules: HeaderRules): void;
@@ -326,7 +324,7 @@ export declare class Runtime implements AsyncDisposable {
    * Rewrites the URLs of the runtime's requests.
    *
    * @param rules - The rules that rewrite URLs, which decide for a
-   *   {@link Runtime.setUrlRewriter | UrlRewriter} where a host's own code
+   *   {@link Runtime.setUrlRewriter | URL rewriter} where a host's own code
    *   can't: the first rule whose prefix a URL starts with adds its parameters,
    *   and a URL that no rule matches keeps its URL.
    */
@@ -418,9 +416,9 @@ export declare class Runtime implements AsyncDisposable {
 
   /**
    * Makes a request of `url`, which the runtime's {@link Runtime.setUrlRewriter
-   * | UrlRewriter} rewrites, its `RequestFilter` allows or not, with the
-   * headers of its {@link Runtime.setHeaderSource | HeaderSource}, and which
-   * its {@link Runtime.requests | RequestCallback} asks about.
+   * | URL rewriter} rewrites, its `request filter` allows or not, with the
+   * headers of its {@link Runtime.setHeaderSource | header source}, and which
+   * its {@link Runtime.requests | request} asks about.
    *
    * @throws {@link MapLibreError} with kind "not-found" when the filter doesn't
    *   allow the request.
@@ -453,8 +451,8 @@ export interface RuntimeOptions {
 }
 
 /**
- * The hosts that requests may go to, which decide for a `RequestFilter` where a
- * host's own code can't.
+ * The hosts that requests may go to, which decide for a `request filter` where
+ * a host's own code can't.
  */
 export interface RequestRules {
   readonly allowedHosts: readonly string[];
@@ -487,7 +485,7 @@ export interface RequestHeader {
 
 /**
  * The headers that every request gets, which decide for a {@link
- * Runtime.setHeaderSource | HeaderSource} where a host's own code can't.
+ * Runtime.setHeaderSource | header source} where a host's own code can't.
  */
 export interface HeaderRules {
   /** The headers, in order. */
@@ -513,7 +511,7 @@ export interface RewriteRule {
 
 /**
  * The rules that rewrite URLs, which decide for a {@link Runtime.setUrlRewriter
- * | UrlRewriter} where a host's own code can't: the first rule whose prefix a
+ * | URL rewriter} where a host's own code can't: the first rule whose prefix a
  * URL starts with adds its parameters, and a URL that no rule matches keeps its
  * URL.
  */
@@ -533,14 +531,14 @@ export declare class RequestQuestion {
   block(): void;
 }
 
-/** What a {@link Runtime.requests | RequestCallback} learns of a request. */
+/** What a {@link Runtime.requests | request} learns of a request. */
 export interface RequestInfo {
   readonly url: string;
   /** The zoom levels that the runtime downloads. */
   readonly levels: ZoomLevels;
 }
 
-/** A request that a {@link Runtime.requests | RequestCallback} asks about. */
+/** A request that a {@link Runtime.requests | request} asks about. */
 export interface RequestAsked {
   readonly info: RequestInfo;
   /** The question, which dropping answers. */

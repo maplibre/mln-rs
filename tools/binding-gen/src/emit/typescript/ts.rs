@@ -22,7 +22,7 @@ use mln_ffi_model::schema::{Constant, IdWidth, Prim, Repr, Role, TypeDef, TypeKi
 use super::plan::{ArgType, Default, Plan, Returns, Shape, TsFunction, VariantShape, field_default, scoped, two_phase};
 use super::{docs, names};
 use crate::emit::adapter::supplied;
-use crate::emit::text::words;
+use crate::emit::text::{a_noun, noun, words};
 
 /// The first line of every generated file.
 pub(crate) const BANNER: &str =
@@ -52,6 +52,7 @@ pub(crate) fn module(plan: &Plan<'_>, module: &str, declare: bool) -> String {
         for line in docs::lines(
             plan,
             &mln_ffi_model::schema::Doc { summary: doc.summary.clone(), ..mln_ffi_model::schema::Doc::default() },
+            &[],
             &[],
             &[],
             WIDTH - 3,
@@ -322,7 +323,13 @@ impl<'p, 'a> Writer<'p, 'a> {
     }
 
     fn doc_of(&mut self, indent: usize, doc: &mln_ffi_model::schema::Doc, extra: &[String]) {
-        let lines = docs::lines(self.plan, doc, extra, &[], WIDTH - indent - 3);
+        self.doc_naming(indent, doc, &[], extra);
+    }
+
+    /// [`Self::doc_of`], with the code spans that name one of `scope`, the
+    /// model's names of the fields in `scope`, in their TypeScript names.
+    fn doc_naming(&mut self, indent: usize, doc: &mln_ffi_model::schema::Doc, scope: &[&str], extra: &[String]) {
+        let lines = docs::lines(self.plan, doc, scope, extra, &[], WIDTH - indent - 3);
         self.doc(indent, &lines);
     }
 
@@ -340,11 +347,12 @@ impl<'p, 'a> Writer<'p, 'a> {
     fn item(&mut self, def: &TypeDef) {
         match &def.kind {
             TypeKind::Record { fields, .. } => {
+                let fields_named: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
                 self.out.push('\n');
-                self.doc_of(0, &def.doc, &[]);
+                self.doc_naming(0, &def.doc, &fields_named, &[]);
                 let _ = writeln!(self.out, "export interface {} {{", names::pascal(&def.id));
                 for field in fields {
-                    self.doc_of(2, &field.doc, &[]);
+                    self.doc_naming(2, &field.doc, &fields_named, &[]);
                     let optional = matches!(field.ty, TypeRef::Optional(_));
                     let ty = match &field.ty {
                         TypeRef::Optional(inner) => self.ty(inner),
@@ -361,8 +369,9 @@ impl<'p, 'a> Writer<'p, 'a> {
                 {
                     return;
                 }
+                let fields_named: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
                 self.out.push('\n');
-                self.doc_of(0, &def.doc, &[]);
+                self.doc_naming(0, &def.doc, &fields_named, &[]);
                 let _ = writeln!(self.out, "export interface {} {{", names::pascal(&def.id));
                 for field in fields.iter().filter(|field| !supplied(self.plan.index, &field.ty)) {
                     let mut extra = Vec::new();
@@ -373,7 +382,7 @@ impl<'p, 'a> Writer<'p, 'a> {
                                 .to_owned(),
                         );
                     }
-                    self.doc_of(2, &field.doc, &extra);
+                    self.doc_naming(2, &field.doc, &fields_named, &extra);
                     let optional = field_default(self.plan.index, field) != Default::Required;
                     let ty = match &field.ty {
                         TypeRef::Optional(inner) => self.ty(inner),
@@ -525,7 +534,7 @@ impl<'p, 'a> Writer<'p, 'a> {
         };
         if !functions.iter().any(|function| function.shape == Shape::Class) {
             separate(&mut self.out);
-            self.doc(2, &[format!("A {} comes only from the library.", words(&def.id))]);
+            self.doc(2, &[format!("{} comes only from the library.", docs::capitalized(&a_noun(&def.id)))]);
             if self.declare {
                 self.out.push_str("  private constructor();\n");
             } else {
@@ -541,7 +550,7 @@ impl<'p, 'a> Writer<'p, 'a> {
             let dispose = functions.iter().find(|function| function.model.role == Role::Dispose);
             if let (Some(release), Some(dispose)) = (release, dispose) {
                 separate(&mut self.out);
-                let words = words(&def.id);
+                let words = noun(&def.id);
                 self.doc(
                     2,
                     &docs_lines(&format!(
@@ -564,7 +573,7 @@ impl<'p, 'a> Writer<'p, 'a> {
             }
         }
         if scoped {
-            let words = words(&def.id);
+            let words = noun(&def.id);
             separate(&mut self.out);
             self.doc(
                 2,
