@@ -681,36 +681,49 @@ test "an offscreen session renders a frame that reads back" {
     try release(runtime, map);
 }
 
-/// A new `CAMetalLayer`, through the Objective-C runtime, on macOS.
+/// The Objective-C runtime's functions, on macOS.
+const objc = struct {
+    extern "objc" fn objc_getClass(name: [*:0]const u8) ?*anyopaque;
+    extern "objc" fn sel_registerName(name: [*:0]const u8) ?*anyopaque;
+    extern "objc" fn objc_msgSend() void;
+
+    /// Sends `selector`, which takes no arguments, to `receiver`.
+    fn send(receiver: ?*anyopaque, selector: [*:0]const u8) ?*anyopaque {
+        const msg_send: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(&objc_msgSend);
+        return msg_send(receiver, sel_registerName(selector));
+    }
+};
+
+/// A new `CAMetalLayer`, which the caller releases, on macOS.
 fn metalLayer() ?*anyopaque {
     if (@import("builtin").os.tag != .macos) return null;
-    const objc = struct {
-        extern "objc" fn objc_getClass(name: [*:0]const u8) ?*anyopaque;
-        extern "objc" fn sel_registerName(name: [*:0]const u8) ?*anyopaque;
-        extern "objc" fn objc_msgSend() void;
-    };
     const class = objc.objc_getClass("CAMetalLayer") orelse return null;
-    const send: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(&objc.objc_msgSend);
-    return send(class, objc.sel_registerName("new"));
+    return objc.send(class, "new");
 }
 
 test "a session that the caller's thread drives runs its work in that thread's services" {
     // A Metal layer is the target that a session driven on the caller's
     // thread renders to without the host's device or textures.
     const layer = metalLayer() orelse return error.SkipZigTest;
+    defer _ = objc.send(layer, "release");
     const runtime, const map = try redMap();
     var wakes: Wakes = .{};
 
-    // The attach completes in a service.
+    // The attach completes in a service, on this thread, but nothing
+    // promises that, so the flag is atomic.
     const Done = struct {
-        done: bool = false,
+        done: std.atomic.Value(bool) = .init(false),
         status: ?mln.Error = null,
 
         fn complete(self: *@This(), result: mln.Completion(void).Result) void {
             _ = result.value catch |err| {
                 self.status = err;
             };
-            self.done = true;
+            self.done.store(true, .release);
+        }
+
+        fn isDone(self: *const @This()) bool {
+            return self.done.load(.acquire);
         }
     };
     var attached: Done = .{};
@@ -724,9 +737,12 @@ test "a session that the caller's thread drives runs its work in that thread's s
         .driver_work_wake = wakes.init(),
         .keep_depth = false,
     }, .init(&attached, Done.complete, null), null);
-    while (!attached.done) {
+    // A dispose after the release below finds the handle retired, and does
+    // nothing.
+    defer session.dispose(null) catch {};
+    while (!attached.isDone()) {
         try session.serviceDriverWork(null);
-        if (!attached.done) try wakes.wait();
+        if (!attached.isDone()) try wakes.wait();
     }
     try testing.expectEqual(@as(?mln.Error, null), attached.status);
     try testing.expectEqual(mln.RenderDriverKind.caller_graphics_thread, (try session.getCapabilities(null)).driver);
@@ -745,11 +761,88 @@ test "a session that the caller's thread drives runs its work in that thread's s
     // takes the released session, and the handle goes once it completes.
     var released: Done = .{};
     try session.release(.init(&released, Done.complete, null), null);
-    while (!released.done) {
+    while (!released.isDone()) {
         try session.serviceDriverWork(null);
-        if (!released.done) try wakes.wait();
+        if (!released.isDone()) try wakes.wait();
     }
     try testing.expectEqual(@as(?mln.Error, null), released.status);
     try testing.expectError(error.InvalidState, session.serviceDriverWork(null));
     try release(runtime, map);
+}
+
+/// Renders a frame of `token` and acquires it.
+fn renderAndAcquire(session: mln.RenderSession, frames: *Wakes, token: u64) !mln.AcquiredFrame {
+    try session.demandFrame(.{ .flags = .{ .force = true }, .token = token }, null);
+    var results = try session.drainFrameResults(null);
+    while (results.len == 0) {
+        try frames.wait();
+        results = try session.drainFrameResults(null);
+    }
+    try testing.expectEqual(token, results.at(0).token);
+    try testing.expectEqual(mln.RenderResult.rendered, results.at(0).disposition);
+    return (try session.acquireFrame(null)) orelse error.TestUnexpectedResult;
+}
+
+test "an exported ring lends its frames until a release or discard ends them" {
+    const runtime, const map = try redMap();
+    defer runtime.dispose(null) catch unreachable;
+    defer map.dispose(null) catch unreachable;
+    var frames: Wakes = .{};
+    var attached: Awaited(void) = .{};
+    // Without a device, the session renders on the first of the platform's
+    // backends whose device exports one of the kinds: IOSurfaces on Apple's
+    // platforms, and Vulkan memory elsewhere.
+    const session = try map.attach(testing.allocator, .{ .exported_ring = .{
+        .logical_size = .{ .width = 64, .height = 32 },
+        .texture_count = 3,
+        .export_kinds = .{ .io_surface = true, .opaque_fd = true },
+        .dma_buf_formats = &.{},
+        .android_hardware_buffer_usage = 0,
+    } }, null, .{
+        .driver = .core_worker,
+        .producer_sync_kinds = .{},
+        .frame_wake = frames.init(),
+        .keep_depth = false,
+    }, attached.completion(), null);
+    defer session.dispose(null) catch unreachable;
+    attached.wait() catch |err| switch (err) {
+        error.Unsupported => return error.SkipZigTest,
+        else => return err,
+    };
+    const capabilities = try session.getCapabilities(null);
+    const finished: mln.GpuSync = .{ .kind = .cpu_complete, .handle = 0, .value = 0 };
+
+    // Without producer sync kinds, a frame finishes before it's acquired.
+    const first = try renderAndAcquire(session, &frames, 1);
+    try testing.expectEqual(@as(u64, 1), (try first.getResult(null)).token);
+    try testing.expectEqual(mln.GpuSyncKind.cpu_complete, (try first.getProducerSync(null)).kind);
+    // The texture has the ring's size in pixels.
+    const width: u32, const height: u32, const scale_factor: f64 = switch (capabilities.export_kind) {
+        .io_surface => texture: {
+            const surface = try first.getIoSurface(null);
+            break :texture .{ surface.width, surface.height, surface.scale_factor };
+        },
+        .opaque_fd => texture: {
+            const memory = try first.getOpaqueFd(null);
+            try testing.expect(memory.fd >= 0);
+            break :texture .{ memory.width, memory.height, memory.scale_factor };
+        },
+        else => return error.TestUnexpectedResult,
+    };
+    const size = try mln.render_target.computePhysicalSize(.{ .width = 64, .height = 32, .scale_factor = scale_factor }, null);
+    try testing.expectEqual([2]u32{ size.width, size.height }, [2]u32{ width, height });
+    // A view holds the frame, so a release fails and leaves it to release
+    // again once the view ends.
+    const view = try first.viewBegin(null);
+    try testing.expectError(error.Busy, first.release(finished, null));
+    view.deinit();
+    try first.release(finished, null);
+    try testing.expectError(error.InvalidState, first.getResult(null));
+
+    // A discard ends the frame even while a view of it is open.
+    const second = try renderAndAcquire(session, &frames, 2);
+    const second_view = try second.viewBegin(null);
+    try second.discard(null);
+    try testing.expectError(error.InvalidState, second.getResult(null));
+    second_view.deinit();
 }
