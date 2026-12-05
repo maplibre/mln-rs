@@ -2,14 +2,12 @@
 //! that take or report a map. The binding surface's exports (`exports::map`,
 //! `exports::camera`) implement the header's functions.
 
-use ::mln_runtime::Applied;
 use mln_ffi_runtime::api::map::{Camera, LatLng, Map, MapView};
 
-use crate::completion::Plain;
 use crate::error::Error;
 use crate::generated::types::{
-    mln_camera, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map, mln_map_update, mln_map_view,
-    mln_map_viewport, mln_projection_definition, mln_projection_mode,
+    mln_camera, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map, mln_map_view, mln_map_viewport,
+    mln_projection_definition, mln_projection_mode,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
@@ -41,12 +39,6 @@ impl CObject for Map {
 /// The map that `map` names.
 pub(crate) fn resolve(map: mln_map) -> Result<Map, Error> {
     handles::resolve(map)
-}
-
-/// What a map command changed, the value of its completion: the first
-/// generations of the map's snapshot and render updates that include it.
-pub(crate) fn update(applied: Applied) -> Plain<mln_map_update> {
-    Plain(mln_map_update { generation: applied.generation, render_update_generation: applied.render_update_generation })
 }
 
 /// Releases `map` whatever its state, without waiting, as
