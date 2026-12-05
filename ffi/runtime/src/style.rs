@@ -23,6 +23,7 @@ use crate::api::style::{
     StyleSourceInfo, StyleSourceTileInfo, StyleSourceType, StyleTileScheme, StyleTransitionOptions,
     StyleVectorTileEncoding,
 };
+use crate::camera::{duration_ms, unit_bezier_points};
 use crate::geojson_source;
 use crate::vocab::Json;
 
@@ -368,28 +369,6 @@ pub fn layer_info(info: LayerInfo) -> StyleLayerInfo {
     }
 }
 
-/// A span of `milliseconds`, named `name`.
-fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
-    }
-}
-
-/// A transition's easing, named `name`: every control point finite, and
-/// `x1` and `x2` within [0, 1].
-fn easing(bezier: UnitBezier, name: &str) -> Result<[f64; 4], Error> {
-    let UnitBezier { x1, y1, x2, y2 } = bezier;
-    if [x1, y1, x2, y2].iter().all(|value| value.is_finite()) && (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2)
-    {
-        Ok([x1, y1, x2, y2])
-    } else {
-        Err(Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite")))
-    }
-}
-
 /// The style's transition of `options`.
 ///
 /// # Errors
@@ -400,7 +379,7 @@ pub fn transition_options(options: StyleTransitionOptions) -> Result<TransitionO
     let duration = options.duration_ms.map(|duration| duration_ms(duration, "transition duration_ms")).transpose()?;
     let delay = options.delay_ms.map(|delay| duration_ms(delay, "transition delay_ms")).transpose()?;
     let placement = options.enable_placement_transitions.unwrap_or(true);
-    let easing = options.easing.map(|bezier| easing(bezier, "transition easing")).transpose()?;
+    let easing = options.easing.map(|curve| unit_bezier_points(curve, "transition easing")).transpose()?;
     Ok(TransitionOptions { easing, ..TransitionOptions::new(duration, delay, placement) })
 }
 

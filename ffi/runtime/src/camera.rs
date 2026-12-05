@@ -97,21 +97,26 @@ impl From<mln_style::geo::LatLngBounds> for LatLngBounds {
     }
 }
 
+/// The control points of `curve`, checked to be finite with `x1` and `x2`
+/// within 0 to 1. `name` names the curve in the error.
+pub(crate) fn unit_bezier_points(curve: UnitBezier, name: &str) -> Result<[f64; 4], Error> {
+    let UnitBezier { x1, y1, x2, y2 } = curve;
+    if ![x1, y1, x2, y2].iter().all(|value| value.is_finite())
+        || !(0.0..=1.0).contains(&x1)
+        || !(0.0..=1.0).contains(&x2)
+    {
+        return Err(Error::invalid_argument(format!("{name} must have x1 and x2 within [0, 1], and finite points")));
+    }
+    Ok([x1, y1, x2, y2])
+}
+
 /// The curve, checked to have finite control points with `x1` and `x2`
 /// within 0 to 1.
 impl TryFrom<UnitBezier> for mln_style::unitbezier::UnitBezier {
     type Error = Error;
 
     fn try_from(curve: UnitBezier) -> Result<Self, Error> {
-        let UnitBezier { x1, y1, x2, y2 } = curve;
-        if ![x1, y1, x2, y2].iter().all(|value| value.is_finite())
-            || !(0.0..=1.0).contains(&x1)
-            || !(0.0..=1.0).contains(&x2)
-        {
-            return Err(Error::invalid_argument(
-                "a timing curve's x1 and x2 must be within [0, 1], and its points finite",
-            ));
-        }
+        let [x1, y1, x2, y2] = unit_bezier_points(curve, "a timing curve")?;
         Ok(Self::new(x1, y1, x2, y2))
     }
 }

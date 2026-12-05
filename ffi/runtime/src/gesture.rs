@@ -25,6 +25,7 @@ use crate::api::gesture::{
     GestureTapDragOptions, GestureTapZoomOptions, MomentumDecay, MomentumDecayModel, MomentumSnap, PointerKind,
 };
 use crate::api::map::{ScreenBox, ScreenPoint};
+use crate::camera::duration_ms;
 
 /// A recognizer that moves a map's camera, and the events that a call
 /// couldn't fit in its result, which the next one reports first.
@@ -115,16 +116,6 @@ fn invalid(error: impl std::fmt::Display) -> Error {
 
 fn finite(value: f64, name: &str) -> Result<f64, Error> {
     if value.is_finite() { Ok(value) } else { Err(Error::invalid_argument(format!("{name} must be finite"))) }
-}
-
-/// `milliseconds` as a duration: finite, not negative, and in range.
-fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
-    }
 }
 
 /// As [`duration_ms`], rejecting zero as well.
