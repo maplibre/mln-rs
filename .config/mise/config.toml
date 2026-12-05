@@ -110,6 +110,8 @@ dart = "3.14.2"
 "brew:glib" = { version = "latest", os = "macos" }
 "brew:gobject-introspection" = { version = "latest", os = "macos" }
 "brew:pkgconf" = { version = "latest", os = "macos" }
+# GTK 4, which the GTK example (examples/gtk) runs on.
+"brew:gtk4" = { version = "latest", os = "macos" }
 
 [deps.pnpm]
 auto = true

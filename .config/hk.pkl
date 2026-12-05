@@ -111,6 +111,13 @@ local fileSteps = new Mapping<String, Step> {
     check = "ruff format --config bindings/gobject/pyproject.toml --check {{files}} && ruff check --config bindings/gobject/pyproject.toml {{files}}"
     fix = "ruff format --config bindings/gobject/pyproject.toml {{files}} && ruff check --fix --config bindings/gobject/pyproject.toml {{files}}"
   }
+  // The GTK example's Python (examples/gtk/pyproject.toml).
+  ["ruff-gtk"] {
+    glob = List("examples/gtk/**/*.py")
+    exclude = List("examples/gtk/.venv/**")
+    check = "ruff format --config examples/gtk/pyproject.toml --check {{files}} && ruff check --config examples/gtk/pyproject.toml {{files}}"
+    fix = "ruff format --config examples/gtk/pyproject.toml {{files}} && ruff check --fix --config examples/gtk/pyproject.toml {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
