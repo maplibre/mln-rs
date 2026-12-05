@@ -3,8 +3,8 @@
 
 import type { MapLibreError } from "../generated/errors.ts";
 import type { Native } from "../generated/native.ts";
-import type { Wake } from "./wake.ts";
 import type { Stream } from "./stream.ts";
+import type { Wake } from "./wake.ts";
 
 /** The runtime's own functions of the native table. */
 export interface RuntimeNative {

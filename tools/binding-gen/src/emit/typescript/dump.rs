@@ -30,7 +30,8 @@ pub fn read_sources(repo: &Path) -> Result<Vec<(String, String)>, String> {
         let entries = std::fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
         for entry in entries.flatten() {
             let path = entry.path();
-            let name = path.strip_prefix(&root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
+            let name =
+                path.strip_prefix(&root).map_err(|error| error.to_string())?.to_string_lossy().replace('\\', "/");
             if path.is_dir() {
                 if name != "generated" {
                     dirs.push(path);
@@ -59,7 +60,8 @@ pub(crate) fn entry(sources: &[(String, String)], entry: &str) -> Result<String,
     for statement in statements(text) {
         let head = statement.head();
         if let Some(rest) = head.strip_prefix("export type {").or_else(|| head.strip_prefix("export {")) {
-            let (names, from) = rest.split_once("} from").ok_or_else(|| format!("{entry}: `{head}` re-exports from nowhere"))?;
+            let (names, from) =
+                rest.split_once("} from").ok_or_else(|| format!("{entry}: `{head}` re-exports from nowhere"))?;
             let from = from.trim().trim_end_matches(';').trim_matches('"');
             let path = resolve(entry, from);
             let file = source(sources, &path)?;
@@ -301,7 +303,8 @@ impl Statement<'_> {
                     }
                 }
             } else {
-                while !own.last().is_some_and(|last| last.ends_with(';') || last.ends_with("{}")) && index < body.len() {
+                while !own.last().is_some_and(|last| last.ends_with(';') || last.ends_with("{}")) && index < body.len()
+                {
                     let next = body[index];
                     index += 1;
                     own.push(next);
@@ -348,7 +351,10 @@ mod tests {
     fn a_parameter_with_a_default_is_optional() {
         let cases = [
             ("function f(a: A = {}, b?: B): void", "function f(a?: A, b?: B): void"),
-            ("function g(spawn: () => Worker, n: number = 1): void", "function g(spawn: () => Worker, n?: number): void"),
+            (
+                "function g(spawn: () => Worker, n: number = 1): void",
+                "function g(spawn: () => Worker, n?: number): void",
+            ),
             ("function h(): void", "function h(): void"),
         ];
         for (signature, expected) in cases {

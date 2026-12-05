@@ -115,7 +115,8 @@ mod tests {
 
     #[test]
     fn types_that_would_shadow_a_default_import_take_the_librarys_name() {
-        let cases = [("map", "MapLibreMap"), ("runtime", "MapLibreRuntime"), ("map_mode", "MapMode"), ("lat_lng", "LatLng")];
+        let cases =
+            [("map", "MapLibreMap"), ("runtime", "MapLibreRuntime"), ("map_mode", "MapMode"), ("lat_lng", "LatLng")];
         for (id, name) in cases {
             assert_eq!(ty(id), name, "{id}");
         }

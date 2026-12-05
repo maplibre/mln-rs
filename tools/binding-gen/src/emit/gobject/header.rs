@@ -850,7 +850,11 @@ fn getter(plan: &Plan<'_>, out: &mut String, def: &TypeDef, field: &Field) -> Re
             &symbol,
             Some(self_param(&def.id, true)),
             &[out_param],
-            Some(("gboolean".to_owned(), vec![], format!("whether @self has {}", crate::emit::text::a_noun(&field.name)))),
+            Some((
+                "gboolean".to_owned(),
+                vec![],
+                format!("whether @self has {}", crate::emit::text::a_noun(&field.name)),
+            )),
             &body,
         );
         return Ok(());

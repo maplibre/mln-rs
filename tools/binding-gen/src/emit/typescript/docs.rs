@@ -19,7 +19,10 @@ fn throws(kind: ErrorKind) -> String {
 
 /// The `@throws` tags of `errors`.
 fn throws_tags(plan: &Plan<'_>, errors: &[ErrorDoc], scope: &[&str]) -> Vec<String> {
-    errors.iter().map(|error| format!("@throws {} {}", throws(error.kind), text_naming(plan, &error.doc, scope))).collect()
+    errors
+        .iter()
+        .map(|error| format!("@throws {} {}", throws(error.kind), text_naming(plan, &error.doc, scope)))
+        .collect()
 }
 
 /// A note that names the platforms where an item works.
@@ -376,7 +379,10 @@ mod tests {
     fn code_spans_that_name_a_parameter_take_its_typescript_name() {
         let cases = [
             ("Moves `source_id` before `before_layer_id`.", "Moves `sourceId` before `beforeLayerId`."),
-            ("Leaves `other_name` and `source_id.x` as they are.", "Leaves `other_name` and `source_id.x` as they are."),
+            (
+                "Leaves `other_name` and `source_id.x` as they are.",
+                "Leaves `other_name` and `source_id.x` as they are.",
+            ),
             ("An unclosed `source_id", "An unclosed `source_id"),
         ];
         for (text, expected) in cases {

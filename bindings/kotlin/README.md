@@ -65,13 +65,13 @@ still to come, and so are examples of a Kotlin app, such as one with Compose.
   `MapLibreException`, whose `kind` is its `ErrorKind`, and carries the
   library's message. `CancelledException`, the library's cancellation, is a
   `RuntimeException` of its own, so that coroutines don't take it for theirs.
-- An object is a class that owns its handle. One whose teardown is immediate
-  is `AutoCloseable`. One whose teardown takes time, such as a runtime, map or
+- An object is a class that owns its handle. One whose teardown is immediate is
+  `AutoCloseable`. One whose teardown takes time, such as a runtime, map or
   render session, has `suspend fun release()`, which returns once its teardown
   has, and `close()`, which `use {}` calls: it disposes the object, ending it at
-  once and letting the teardown finish in the background. An object that
-  nobody closes is disposed once the garbage collector finds it. An object that
-  the library hands back, such as an event's map, is the one its owner holds.
+  once and letting the teardown finish in the background. An object that nobody
+  closes is disposed once the garbage collector finds it. An object that the
+  library hands back, such as an event's map, is the one its owner holds.
 - A call that the library completes later is a `suspend fun`, which sends the
   call before it suspends; cancelling the coroutine ends the wait, not the call.
   A call that the library refuses at once, such as one on a released object,

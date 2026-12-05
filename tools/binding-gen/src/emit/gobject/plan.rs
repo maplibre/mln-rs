@@ -568,7 +568,7 @@ fn infallible(ty: &TypeRef) -> bool {
 /// The C symbol of `function`: its owner's or module's prefix, then its
 /// name, or the name of the stream that it returns. An object's `create`
 /// constructor is its class's `_new`, which g-ir-scanner marks as a
-/// constructor, and a dispose is `_release_in_background`, since GObject's
+/// constructor, and a dispose is `_release_in_background`, since `GObject`'s
 /// `dispose` is the vfunc of every object, which Vala's classes inherit.
 fn symbol(function: &Function) -> String {
     let name = match function.role {

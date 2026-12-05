@@ -139,12 +139,12 @@ it on that environment's thread.
   runs in a microtask once the code that runs returns, so no callback runs
   inside the call that started it.
 - Only a pending promise keeps the event loop alive: a completion's, or a
-  stream's or wake's `next()` while it waits for an item, as a socket's
-  pending read does. The dispatcher holds the loop while any is pending and lets
-  it go when the last settles. Objects, streams and wakes that nobody waits on
-  don't, so the process exits with them live: the environment's cleanup hook
-  stops the dispatcher, which drops what the library delivers after, and the
-  library calls no callback once the process has begun to exit.
+  stream's or wake's `next()` while it waits for an item, as a socket's pending
+  read does. The dispatcher holds the loop while any is pending and lets it go
+  when the last settles. Objects, streams and wakes that nobody waits on don't,
+  so the process exits with them live: the environment's cleanup hook stops the
+  dispatcher, which drops what the library delivers after, and the library calls
+  no callback once the process has begun to exit.
 
 ## How the surface looks in TypeScript
 
