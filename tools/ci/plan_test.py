@@ -116,6 +116,7 @@ class PlanTest(unittest.TestCase):
             ["typescript-web"],
             ["kotlin"],
             ["kotlin-android"],
+            ["kotlin-web"],
             ["gobject"],
             ["linux-x64"],
         ):

@@ -885,6 +885,50 @@ jobs:
           path: ~/.local/state/devices-cli/logs
           if-no-files-found: ignore
 
+  # The Kotlin binding's browser targets (`mise run kotlin:js-test` and
+  # `kotlin:wasm-test`, bindings/kotlin/README.md): the TypeScript binding's
+  # browser package, whose native module the Kotlin/JS and Kotlin/Wasm calls
+  # generated from the binding model call, and the common tests compiled for
+  # each, in headless Chromium through Karma, with the package's WebGPU build
+  # and its WebGL2 build; then the emitter's fixture snapshot, compiled with the
+  # binding's runtime for both. The Chromium is Playwright's build that
+  # examples/web pins, which draws both on the SwiftShader it bundles.
+  kotlin-web:
+    name: kotlin-web
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'kotlin-web') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 50
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # The Chromium that examples/web's playwright-core pins. The runner's own
+      # Chrome brings the system libraries it needs.
+      - name: Install Chromium
+        run: |
+          pnpm -C examples/web install --frozen-lockfile
+          pnpm -C examples/web exec playwright-core install --no-shell chromium
+
+      - name: Test Kotlin/JS
+        run: mise run kotlin:js-test
+
+      - name: Test Kotlin/Wasm
+        run: mise run kotlin:wasm-test
+
+      - name: Compile the fixture binding
+        run: mise run kotlin:fixture
+
   # The GObject binding (`mise run gobject:test`, bindings/gobject/README.md):
   # its library, generated from the binding model, introspected into a typelib
   # with g-ir-scanner's warnings as errors, its header compiled with every
@@ -1277,6 +1321,7 @@ jobs:
         typescript-web,
         kotlin,
         kotlin-android,
+        kotlin-web,
         gobject,
         web,
         web-preview,

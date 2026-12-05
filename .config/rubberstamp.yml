@@ -501,6 +501,34 @@ ci:
               - .config/mise/config.target-android.toml
               - tools/ci/boot-android.sh
           then: apply
+    kotlin-web:
+      covers: >-
+        Builds the Kotlin binding's browser targets, Kotlin/JS and Kotlin/Wasm
+        (bindings/kotlin), from the binding model, over the TypeScript binding's
+        browser package, which it builds with WebGPU and with WebGL2, and runs
+        the common tests in headless Chromium with each (`mise run
+        kotlin:js-test` and `kotlin:wasm-test`): their suspend calls, flows,
+        objects, values and exceptions over the package's native module,
+        plugin-source tiles and rendering into canvases; then compiles the
+        emitter's fixture snapshot (`mise run kotlin:fixture`). Catches breakage
+        in the Kotlin emitter's browser backend, the binding's web runtime and
+        Karma setup, the browser package's native module, and binding surface
+        changes in the browser.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - ffi/web-shaper/**
+              - crates/core/runtime/src/web/**
+              - tools/web-build.sh
+              - tools/kotlin-web-test.sh
+              - .config/mise/tasks/kotlin/**
+              - .config/mise/tasks/typescript/**
+          then: apply
     gobject:
       covers: >-
         Builds the GObject binding (bindings/gobject) from the binding model on

@@ -254,6 +254,7 @@
   { "job": "typescript-web", "unit": "typescript-web" },
   { "job": "kotlin", "unit": "kotlin" },
   { "job": "kotlin-android", "unit": "kotlin-android" },
+  { "job": "kotlin-web", "unit": "kotlin-web" },
   { "job": "gobject", "unit": "gobject" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
