@@ -11,4 +11,5 @@ pub mod go;
 pub mod python;
 pub mod swift;
 pub(crate) mod text;
+pub mod typescript;
 pub mod zig;

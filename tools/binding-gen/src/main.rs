@@ -8,9 +8,10 @@
 //! writes the C++ binding's generated headers and API dump to `<dir>`,
 //! formatted with dprint where it runs; `binding-gen emit dotnet --out <dir>`
 //! writes the .NET binding's generated C# and API dump to `<dir>`; and
-//! `binding-gen emit go --out <dir>`, `binding-gen emit swift --out <dir>`
-//! and `binding-gen emit dart --out <dir>` write the Go, Swift and Dart
-//! bindings' generated sources to `<dir>`. The emitters of files that
+//! `binding-gen emit go --out <dir>`, `binding-gen emit swift --out <dir>`,
+//! `binding-gen emit dart --out <dir>` and
+//! `binding-gen emit typescript --out <dir>` write the Go, Swift, Dart and
+//! TypeScript bindings' generated sources to `<dir>`. The emitters of files that
 //! `<dir>` holds alone remove the ones they no longer write. Each reads
 //! api.json, or the model that `--model <path>` names.
 
@@ -20,7 +21,7 @@ use std::process::ExitCode;
 use binding_gen::{API_JSON, Output};
 use mln_ffi_model::schema::Api;
 
-const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go \
+const USAGE: &str = "usage: binding-gen extract | generate | emit python --out <dir> | emit (zig | cpp | dart | dotnet | go | typescript \
                      | swift) --out <dir> [--model <api.json>]";
 
 #[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
@@ -68,6 +69,12 @@ fn main() -> ExitCode {
         ["emit", "dart", "--out", dir] => (emit_dart(&repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir)),
         ["emit", "dart", "--out", dir, "--model", model] => {
             (emit_dart(Path::new(model), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "typescript", "--out", dir] => {
+            (emit_typescript(&repo, &repo.join(API_JSON), Path::new(dir)), PathBuf::from(dir))
+        }
+        ["emit", "typescript", "--out", dir, "--model", model] => {
+            (emit_typescript(&repo, Path::new(model), Path::new(dir)), PathBuf::from(dir))
         }
         ["emit", "python", "--out", dir] => {
             let outputs = read_api(&repo.join(API_JSON)).and_then(|api| binding_gen::emit::python::emit(&api));
@@ -175,6 +182,21 @@ fn emit_dotnet(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, Str
 fn emit_dart(model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
     let outputs = binding_gen::emit::dart::emit(&read_api(model)?)?;
     remove_stale(dir, &outputs, &["dart"])?;
+    Ok(outputs)
+}
+
+/// The TypeScript binding's generated modules of the model at `model`,
+/// formatted with dprint where it runs, once the generated files of `dir`
+/// that they leave out are deleted.
+#[expect(clippy::print_stderr, reason = "a command-line tool reports to stderr")]
+fn emit_typescript(repo: &Path, model: &Path, dir: &Path) -> Result<Vec<Output>, String> {
+    let mut outputs = binding_gen::emit::typescript::emit(&read_api(model)?)?;
+    match binding_gen::cppfmt::format_typescript(repo, &mut outputs) {
+        Ok(()) => {}
+        Err(binding_gen::cppfmt::Error::Missing(error)) => eprintln!("leaving the modules unformatted: {error}"),
+        Err(error @ binding_gen::cppfmt::Error::Failed(_)) => return Err(error.to_string()),
+    }
+    remove_stale(dir, &outputs, &["ts"])?;
     Ok(outputs)
 }
 
