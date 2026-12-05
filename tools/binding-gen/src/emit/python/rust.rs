@@ -505,7 +505,7 @@ impl Generator<'_, '_> {
                 ));
                 self.items.push(quote! {
                     #sender_doc
-                    pub(crate) struct #sender(runtime::stream::Sender);
+                    pub(crate) struct #sender(pub(crate) runtime::stream::Sender);
 
                     impl #rust for #sender {
                         fn #method(&self, #(#fields: #param_types),*) {

@@ -378,7 +378,7 @@ pub(crate) fn encode_runtime_event(
 }
 
 /// A `RuntimeEventCallback` that queues each item of a call as a `RuntimeEvent` of its stream.
-pub(crate) struct RuntimeEventCallbackStream(runtime::stream::Sender);
+pub(crate) struct RuntimeEventCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
     fn events(&self, events: &[api::runtime::RuntimeEvent]) {
@@ -762,7 +762,7 @@ pub(crate) fn decode_resource_route(
 }
 
 /// A `ResourceProviderCallback` that queues each call as a `ResourceRequested` of its stream.
-pub(crate) struct ResourceProviderCallbackStream(runtime::stream::Sender);
+pub(crate) struct ResourceProviderCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::runtime::ResourceProviderCallback for ResourceProviderCallbackStream {
     fn request(

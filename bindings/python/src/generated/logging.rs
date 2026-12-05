@@ -33,7 +33,7 @@ pub(crate) fn log_event_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 /// A `LogCallback` that queues each call as a `LogMessage` of its stream.
-pub(crate) struct LogCallbackStream(runtime::stream::Sender);
+pub(crate) struct LogCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::logging::LogCallback for LogCallbackStream {
     fn log(

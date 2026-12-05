@@ -1036,7 +1036,7 @@ pub(crate) fn encode_request_info(
 }
 
 /// A `RequestCallback` that queues each call as a `RequestAsked` of its stream.
-pub(crate) struct RequestCallbackStream(runtime::stream::Sender);
+pub(crate) struct RequestCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::runtime::RequestCallback for RequestCallbackStream {
     fn ask(
@@ -1098,7 +1098,7 @@ pub(crate) fn encode_runtime_event(
 }
 
 /// A `RuntimeEventCallback` that queues each item of a call as a `RuntimeEvent` of its stream.
-pub(crate) struct RuntimeEventCallbackStream(runtime::stream::Sender);
+pub(crate) struct RuntimeEventCallbackStream(pub(crate) runtime::stream::Sender);
 
 impl api::runtime::RuntimeEventCallback for RuntimeEventCallbackStream {
     fn events(&self, events: &[api::runtime::RuntimeEvent]) {
