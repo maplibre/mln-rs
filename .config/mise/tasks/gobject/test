@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#MISE description="Test the GObject binding (bindings/gobject/tests) through its typelib"
+#MISE depends=["gobject:build"]
+# Checks the binding that `mise run gobject:build` put in target/gobject: a C
+# file that includes maplibre-gobject.h compiles with every warning as an
+# error and runs, ruff formats and lints the tests, and PyGObject's tests
+# (bindings/gobject/tests) call the library through the typelib, from the
+# environment of bindings/gobject/uv.lock.
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/gobject"
+tests="$PWD/bindings/gobject/tests"
+export CC="${GOBJECT_CC:-$(command -v clang || command -v cc)}"
+
+case "$(uname -s)" in
+  Darwin) library_path=DYLD_LIBRARY_PATH ;;
+  *) library_path=LD_LIBRARY_PATH ;;
+esac
+glib_libdir="$(pkg-config --variable=libdir glib-2.0)"
+export "$library_path=$out:$glib_libdir${!library_path:+:${!library_path}}"
+
+# shellcheck disable=SC2046
+"$CC" -std=c11 -Wall -Wextra -Werror -I"$out" $(pkg-config --cflags gio-2.0) \
+  "$tests/header.c" -o "$out/header-test" \
+  -L"$out" -lmaplibre-gobject-0 $(pkg-config --libs gio-2.0)
+"$out/header-test"
+
+cd bindings/gobject
+UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system uv sync --locked --python python3
+uv run --no-sync ruff format --config pyproject.toml --check tests
+uv run --no-sync ruff check --config pyproject.toml tests
+# The environment's own Python, which keeps the library path that `uv run`
+# loses on macOS, where GLib's typelibs name their libraries without a path.
+GI_TYPELIB_PATH="$out" .venv/bin/python -m pytest -c pyproject.toml tests

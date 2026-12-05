@@ -8,9 +8,19 @@ Vala, and others.
 
 tools/binding-gen writes the header and the Rust adapter that implements it from
 the binding model (`emit/gobject`), over the handwritten runtime in
-`src/runtime`. For now, `mise run gobject:fixture` builds, introspects and tests
-the adapter of binding-gen's fixture surface
-(tools/binding-gen/fixture-gobject).
+`src/runtime`. `mise run generate:bindings` writes the adapter into
+`src/generated` and the header into `api.h`, the binding's API dump.
+
+- `mise run gobject:build` builds the library with its `system-glib` feature,
+  which links the system's GLib, and puts it in `target/gobject` with its
+  header, `MapLibre-0.gir` and `MapLibre-0.typelib`. Without the feature, as in
+  the workspace's own builds, the library is empty.
+- `mise run gobject:test` compiles a C file against the header with every
+  warning as an error, and runs the tests in `tests` through the typelib.
+- `mise run gobject:fixture` builds, introspects and tests the adapter of
+  binding-gen's fixture surface (tools/binding-gen/fixture-gobject), which holds
+  shapes that the binding surface doesn't, such as a stream that can't drop its
+  items.
 
 ## Shapes
 
@@ -35,8 +45,16 @@ the adapter of binding-gen's fixture surface
   `G_IO_ERROR_CANCELLED`, and drops its result.
 - A stream callback is a `MapLibre<Item>Stream`, a subclass of `MapLibreStream`,
   which emits its `item` signal for each item, in order, on the creator's main
-  context, and `closed` once the library stops sending them.
-  `maplibre_stream_close()` or the last reference ends it.
+  context, and `closed` once the library stops sending them. A full stream drops
+  the items that its overflow names and counts them in its `dropped` property,
+  or, if it can't drop them, closes with `MAPLIBRE_ERROR_STREAM_OVERFLOW`.
+  `maplibre_stream_close()` or the last reference ends it without a `closed`
+  signal, and revokes its callback.
+- A wake is a `MapLibreSignal`, whose `wake` signal stands for every wake since
+  its last emission, on the main context that was thread-default where it was
+  made.
+- An object's thread-bound method fails with `MAPLIBRE_ERROR_WRONG_THREAD` on
+  any thread but the first that called one.
 
 No library thread runs a host's code or touches its objects: results and items
 reach the host's main context by an idle source, and the host's thread turns
