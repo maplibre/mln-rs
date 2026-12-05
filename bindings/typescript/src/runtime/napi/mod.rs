@@ -494,7 +494,9 @@ impl Cx {
         self.check(status).map(|()| (!result.is_null()).then_some(Value(result)))
     }
 
-    /// A web object, which only a browser holds: Node-API's hosts have none.
+    /// A web object, which only a browser holds: Node-API's hosts have none,
+    /// whatever the value, since their own canvases and contexts aren't a
+    /// browser's.
     pub(crate) fn lend(&mut self, _: Value, name: Name<'_>) -> JsResult<mln_ffi_runtime::vocab::WebObject> {
         let error = Error::unsupported(format!("{name} is a web object, which exists only in a browser"));
         Err(super::throw(self, error))

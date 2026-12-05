@@ -444,11 +444,9 @@ impl<T: Encode + Copy + Default + PartialEq> Encode for NativeId<T> {
 
 impl Decode for WebObject {
     /// A JavaScript object that the call lends the library, which only a
-    /// browser's backend holds.
+    /// browser's backend holds: elsewhere, any value is unsupported, since
+    /// a host's own canvases and contexts aren't a browser's.
     fn decode(cx: &mut Cx, value: Value, name: Name<'_>) -> JsResult<Self> {
-        if cx.kind(value)? != Kind::Object {
-            return Err(type_error(cx, name, "an object"));
-        }
         cx.lend(value, name)
     }
 }

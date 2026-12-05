@@ -396,7 +396,10 @@ impl Cx {
     /// Lends the library `value`, a JavaScript object, for this call: its
     /// web object, which names it in ffi/runtime's table until the call
     /// returns.
-    pub(crate) fn lend(&mut self, value: Value, _: Name<'_>) -> JsResult<WebObject> {
+    pub(crate) fn lend(&mut self, value: Value, name: Name<'_>) -> JsResult<WebObject> {
+        if self.kind(value)? != Kind::Object {
+            return Err(super::value::type_error(self, name, "an object"));
+        }
         let id = mln_ffi_runtime::web::insert(self.js(value).clone());
         self.lent.push(id);
         WebObject::new(id).ok_or_else(|| self.plain_error("the web objects' table gave no ID"))
