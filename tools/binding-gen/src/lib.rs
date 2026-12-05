@@ -97,6 +97,30 @@ fn emit_all(repo: &Path) -> Result<Vec<Output>, extract::Errors> {
     Ok(outputs)
 }
 
+/// The Go binding's handwritten runtime in the repository at `repo`: each
+/// Go file of [`emit::go::RUNTIME_DIR`] but the generated ones and tests,
+/// by name, with its text, in order of name.
+///
+/// # Errors
+///
+/// When a file can't be read.
+pub fn go_runtime(repo: &Path) -> Result<Vec<(String, String)>, String> {
+    let dir = repo.join(emit::go::RUNTIME_DIR);
+    let entries = std::fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let go = Path::new(&name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("go"));
+        if !go || name.ends_with("_gen.go") || name.ends_with("_test.go") {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).map_err(|error| format!("{name}: {error}"))?;
+        files.push((name, text));
+    }
+    files.sort();
+    Ok(files)
+}
+
 /// The files in the generator's own directories of the repository at
 /// `repo`, such as `ffi/c/src/exports`, and the generated headers among the
 /// handwritten ones, that `outputs` leave out.

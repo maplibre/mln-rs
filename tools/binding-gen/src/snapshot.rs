@@ -30,6 +30,13 @@ pub(crate) fn cpp_support() -> String {
     std::fs::read_to_string(repo.join(crate::emit::cpp::SUPPORT)).unwrap()
 }
 
+/// The Go binding's handwritten runtime, whose declarations its API dump
+/// lists.
+pub(crate) fn go_runtime() -> Vec<(String, String)> {
+    let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    crate::go_runtime(&repo).unwrap()
+}
+
 fn blessing() -> bool {
     std::env::var_os("BINDING_GEN_BLESS").is_some()
 }
