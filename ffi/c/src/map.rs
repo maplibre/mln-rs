@@ -711,6 +711,43 @@ pub(crate) unsafe extern "C" fn mln_map_remove_feature_state(
     })
 }
 
+/// `mln_map_invalidate_expression_functions()`.
+///
+/// # Safety
+///
+/// Each pointer is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
+    map: mln_map,
+    function_names: *const mln_buffer_view,
+    function_count: usize,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let names = if function_count == 0 {
+            Vec::new()
+        } else if function_names.is_null() {
+            return Err(Error::invalid_argument("function_names must not be null when function_count is nonzero"));
+        } else {
+            // SAFETY: non-null with `function_count > 0`, and caller's contract.
+            let views = unsafe { core::slice::from_raw_parts(function_names, function_count) };
+            let mut names = Vec::with_capacity(views.len());
+            for view in views {
+                // SAFETY: caller's contract.
+                let name = unsafe { buffer::text(*view, "function_names") }?;
+                if name.is_empty() {
+                    return Err(Error::invalid_argument("function_names must not contain an empty name"));
+                }
+                names.push(name.to_owned());
+            }
+            names
+        };
+        // SAFETY: the caller's contract.
+        unsafe { command(map, completion, move |map| map.invalidate_expression_functions(names)) }
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

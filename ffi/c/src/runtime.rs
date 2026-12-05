@@ -98,6 +98,14 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
             };
             (runtime_options, options.registry)
         };
+        #[cfg(target_family = "wasm")]
+        let (registry, keep_alive, web_plugins) = if registry_handle == handles::NULL {
+            (crate::registry::registry(), crate::registry::empty_keep_alive(), Vec::new())
+        } else {
+            let entry = crate::registry::resolve(registry_handle)?;
+            (Arc::clone(&entry.registry), Arc::clone(&entry.keep_alive), entry.web_plugins.clone_all())
+        };
+        #[cfg(not(target_family = "wasm"))]
         let (registry, keep_alive) = if registry_handle == handles::NULL {
             (crate::registry::registry(), crate::registry::empty_keep_alive())
         } else {
@@ -108,6 +116,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_create(
         let out_runtime = unsafe { handles::out_handle(out_runtime, "out_runtime") }?;
         // Before the runtime's threads can call the host.
         crate::process_exit::watch();
+        #[cfg(target_family = "wasm")]
+        let runtime = Runtime::with_registry_and_web_plugins(&options, registry, web_plugins)?;
+        #[cfg(not(target_family = "wasm"))]
         let runtime = Runtime::with_registry(&options, registry)?;
         *out_runtime = RUNTIMES.insert(Arc::new(RuntimeObject {
             runtime,

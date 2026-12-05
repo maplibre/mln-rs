@@ -14,10 +14,76 @@ use std::sync::Arc;
 
 use mln_engine::Registry;
 use mln_engine::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
+use mln_style::hash::HashMap;
 use mln_wire::host_bytes::HostBytes;
 use mln_wire::payload::Payload;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
+
+/// A standalone WebAssembly plugin to instantiate in each tile worker Web
+/// Worker connected by a runtime.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebWorkerPlugin {
+    /// The compiled `WebAssembly.Module` of the plugin.
+    pub module: JsValue,
+    /// The configuration bytes passed to the plugin's entry point.
+    pub config: Vec<u8>,
+}
+
+/// The tile-worker plugins of live runtimes on this thread, by handle ID.
+#[derive(Default)]
+struct WebPluginsTable {
+    next_id: u64,
+    entries: HashMap<u64, Rc<[WebWorkerPlugin]>>,
+}
+
+thread_local! {
+    #[expect(clippy::disallowed_types, reason = "thread-local !Send Web Worker plugin table on single-threaded wasm32")]
+    static WEB_PLUGINS: std::cell::RefCell<WebPluginsTable> = std::cell::RefCell::default();
+}
+
+/// Runs `f` with the plugin table, unless this thread is ending.
+fn with_web_plugins<R>(f: impl FnOnce(&mut WebPluginsTable) -> R) -> Option<R> {
+    WEB_PLUGINS.try_with(|table| f(&mut table.borrow_mut())).ok()
+}
+
+struct WebPluginsEntry {
+    id: u64,
+}
+
+impl Drop for WebPluginsEntry {
+    fn drop(&mut self) {
+        let _ = with_web_plugins(|table| table.entries.remove(&self.id));
+    }
+}
+
+/// A `Send + Sync` handle to a runtime's [`WebWorkerPlugin`]s stored on this
+/// single-threaded wasm32 instance. Dropping the last clone removes its entry.
+#[derive(Clone, Default)]
+pub(crate) struct WebPluginsHandle {
+    entry: Option<Arc<WebPluginsEntry>>,
+}
+
+impl WebPluginsHandle {
+    pub(crate) fn new(plugins: Vec<WebWorkerPlugin>) -> Self {
+        if plugins.is_empty() {
+            return Self::default();
+        }
+        let plugins: Rc<[WebWorkerPlugin]> = plugins.into();
+        let entry = with_web_plugins(|table| {
+            let id = table.next_id;
+            table.next_id += 1;
+            table.entries.insert(id, plugins);
+            Arc::new(WebPluginsEntry { id })
+        });
+        Self { entry }
+    }
+
+    pub(crate) fn get(&self) -> Option<Rc<[WebWorkerPlugin]>> {
+        let entry = self.entry.as_ref()?;
+        with_web_plugins(|table| table.entries.get(&entry.id).cloned()).flatten()
+    }
+}
 
 type PortWithHandle = (web_sys::MessagePort, Option<Rc<WorkerHandle>>);
 type RespawnFn = Box<dyn Fn(usize) -> Option<PortWithHandle>>;
@@ -185,9 +251,13 @@ struct WorkerGroup {
 }
 
 impl WorkerGroup {
-    fn respawn(&self, instance: usize) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
+    fn respawn(
+        &self,
+        instance: usize,
+        plugins: &[WebWorkerPlugin],
+    ) -> Result<(web_sys::MessagePort, Rc<WorkerHandle>), String> {
         let worker = Rc::new(WorkerHandle(start_one(&self.spawn)?));
-        let port = port_to(&worker.0)?;
+        let port = port_to(&worker.0, plugins)?;
         let old = {
             let mut workers = self.workers.lock();
             workers.get_mut(instance).map(|slot| std::mem::replace(slot, Rc::clone(&worker)))
@@ -220,10 +290,13 @@ thread_local! {
 /// `spawn`, none start, and each map side loads its tiles on the instance's
 /// thread. Reconfiguring retires any active pool; its workers keep serving
 /// already-connected maps and terminate once those maps disconnect. Each Web
-/// Worker gets a message `{module, port}` for each map side that connects:
-/// `module` the instance's `WebAssembly.Module`, which it instantiates with
-/// the first, and `port` to serve with the module's `mlnWebServeTileWorker`
-/// export, which calls [`tile_worker::serve`](super::tile_worker::serve).
+/// Worker gets a message `{module, port}` (or `{module, port, plugins}` when
+/// the runtime has [`WebWorkerPlugin`]s, each `{module, config}` with the
+/// plugin's `WebAssembly.Module` and `Uint8Array` configuration bytes) for
+/// each map side that connects: `module` the instance's `WebAssembly.Module`,
+/// which it instantiates with the first, and `port` to serve with the
+/// module's `mlnWebServeTileWorker` export, which calls
+/// [`tile_worker::serve`](super::tile_worker::serve).
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebConfigureTileWorkers)]
 pub fn configure(count: Option<u32>, spawn: Option<js_sys::Function>) {
     let retired = with_pool(|pool| {
@@ -264,12 +337,30 @@ fn start_one(spawn: &js_sys::Function) -> Result<JsValue, String> {
     spawn.call0(&JsValue::NULL).map_err(|error| format!("spawn() threw {error:?}"))
 }
 
+/// Converts `plugins` into the JS array of `{module, config}` descriptors sent
+/// to a tile worker Web Worker.
+fn plugins_array(plugins: &[WebWorkerPlugin]) -> js_sys::Array {
+    plugins
+        .iter()
+        .map(|plugin| {
+            let entry = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("module"), &plugin.module);
+            let config = js_sys::Uint8Array::from(plugin.config.as_slice());
+            let _ = js_sys::Reflect::set(&entry, &JsValue::from_str("config"), &config);
+            JsValue::from(entry)
+        })
+        .collect()
+}
+
 /// A port to `worker` for a new map side.
-fn port_to(worker: &JsValue) -> Result<web_sys::MessagePort, String> {
+fn port_to(worker: &JsValue, plugins: &[WebWorkerPlugin]) -> Result<web_sys::MessagePort, String> {
     let channel = web_sys::MessageChannel::new().map_err(|error| format!("{error:?}"))?;
     let message = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("module"), &wasm_bindgen::module());
     let _ = js_sys::Reflect::set(&message, &JsValue::from_str("port"), &channel.port2());
+    if !plugins.is_empty() {
+        let _ = js_sys::Reflect::set(&message, &JsValue::from_str("plugins"), &plugins_array(plugins));
+    }
     let post: js_sys::Function = js_sys::Reflect::get(worker, &JsValue::from_str("postMessage"))
         .map_err(|error| format!("{error:?}"))?
         .unchecked_into();
@@ -282,6 +373,7 @@ fn port_to(worker: &JsValue) -> Result<web_sys::MessagePort, String> {
 /// generation on the first connection after [`configure`].
 pub(crate) fn connect_workers(
     registry: Arc<Registry>,
+    plugins: Option<Rc<[WebWorkerPlugin]>>,
     on_fatal: impl Fn(usize, JsValue) + 'static,
     on_respawn_error: impl Fn(usize, String) + 'static,
 ) -> Result<RemoteWorkers, String> {
@@ -292,15 +384,16 @@ pub(crate) fn connect_workers(
         None => (Rc::new(start(count, spawn)?), true),
     };
     let workers = group.workers.lock().clone();
+    let plugin_slice = plugins.as_deref().unwrap_or(&[]);
     let ports = workers
         .into_iter()
-        .map(|worker| Ok((port_to(&worker.0)?, Some(worker))))
+        .map(|worker| Ok((port_to(&worker.0, plugin_slice)?, Some(worker))))
         .collect::<Result<Vec<_>, String>>()?;
     if created {
         let replaced = with_pool(|pool| pool.workers.replace(Rc::clone(&group)));
         drop(replaced);
     }
-    let respawn = move |instance: usize| match group.respawn(instance) {
+    let respawn = move |instance: usize| match group.respawn(instance, plugins.as_deref().unwrap_or(&[])) {
         Ok((port, worker)) => Some((port, Some(worker))),
         Err(error) => {
             on_respawn_error(instance, error);

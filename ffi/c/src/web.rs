@@ -161,6 +161,34 @@ mod tile_worker {
     }
 }
 
+/// The JavaScript bridge hooks for standalone WebAssembly (`WEB_MODULE`)
+/// plugins (`maplibre_plugin_abi.h`).
+#[cfg(target_family = "wasm")]
+mod plugin_bridge {
+    use wasm_bindgen::prelude::*;
+
+    /// Registers the JavaScript bridge object providing
+    /// `loadModule(instanceId, wasmModule, abiVersion, config)`,
+    /// `invoke(instanceId, opcode, handle, req, payload)`, and
+    /// `dropInstance(instanceId)`.
+    #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
+    #[wasm_bindgen(js_name = mlnWebSetPluginBridge)]
+    pub fn set_plugin_bridge(bridge: JsValue) {
+        crate::plugin_host::web::set_bridge(bridge);
+    }
+
+    /// Dispatches a `"mln_plugin_host".host_call` from a standalone Wasm
+    /// plugin instance through the active host-call context.
+    ///
+    /// Returns `{ status, reply, payload, diagnostic }`.
+    #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
+    #[wasm_bindgen(js_name = mlnWebPluginHostCall)]
+    #[must_use]
+    pub fn plugin_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> JsValue {
+        crate::plugin_host::web::handle_plugin_host_call(opcode, handle, req, payload)
+    }
+}
+
 use core::ffi::c_void;
 use std::alloc::Layout;
 
