@@ -1963,7 +1963,16 @@ impl<'a> Generator<'a> {
                 (Some(payload), Some(data_type)) => {
                     let member = format_ident!("{}", variant.name);
                     let encoded = self.encode_field(payload, &quote!(payload), &what)?;
-                    quote!(data: #data_type { #member: #encoded },)
+                    // The bytes past a smaller variant are zeros, not whatever
+                    // the stack held.
+                    let comment = self.comment("SAFETY: zero is a valid value of a header union.");
+                    let zeroed = self.std("core::mem", "zeroed");
+                    quote!(data: {
+                        #comment
+                        let mut data: #data_type = unsafe { #zeroed() };
+                        data.#member = #encoded;
+                        data
+                    },)
                 }
                 (None, Some(_)) => {
                     let comment = self.comment("SAFETY: zero is a valid value of a header union.");

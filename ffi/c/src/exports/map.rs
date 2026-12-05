@@ -2,6 +2,8 @@
 
 //! `map.h`: maps, the types that describe their camera and view, and offline regions.
 
+use core::mem::zeroed;
+
 use mln_ffi_runtime::api::map::{
     Camera, CameraBounds, EdgeInsets, FeatureId, FeatureStateSelector, FreeCamera,
     LatLng, LatLngBounds, LogicalExtent, Map, MapOptions, MapSnapshot, MapTileSettings,
@@ -452,11 +454,16 @@ fn encode_offline_region_definition(
             mln_offline_region_definition {
                 size: 0,
                 kind: MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
-                data: mln_offline_region_definition_data {
-                    tile_pyramid: encode_offline_tile_pyramid_region_definition(
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_offline_region_definition_data = unsafe {
+                        zeroed()
+                    };
+                    data.tile_pyramid = encode_offline_tile_pyramid_region_definition(
                         payload,
                         memory,
-                    ),
+                    );
+                    data
                 },
             }
         }
@@ -464,8 +471,16 @@ fn encode_offline_region_definition(
             mln_offline_region_definition {
                 size: 0,
                 kind: MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
-                data: mln_offline_region_definition_data {
-                    geometry: encode_offline_geometry_region_definition(payload, memory),
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_offline_region_definition_data = unsafe {
+                        zeroed()
+                    };
+                    data.geometry = encode_offline_geometry_region_definition(
+                        payload,
+                        memory,
+                    );
+                    data
                 },
             }
         }

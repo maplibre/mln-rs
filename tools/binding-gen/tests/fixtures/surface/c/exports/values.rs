@@ -167,8 +167,11 @@ fn encode_surface(value: Surface) -> mln_surface {
             mln_surface {
                 size: 0,
                 kind: MLN_SURFACE_KIND_ANCHORED,
-                data: mln_surface_data {
-                    anchored: encode_lat_lng(payload),
+                data: {
+                    // SAFETY: zero is a valid value of a header union.
+                    let mut data: mln_surface_data = unsafe { zeroed() };
+                    data.anchored = encode_lat_lng(payload);
+                    data
                 },
             }
         }
