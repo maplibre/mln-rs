@@ -482,7 +482,17 @@ impl Writer<'_, '_> {
             self.body.push('\n');
         }
         for (member, value, doc) in members {
-            let _ = writeln!(self.body, "    {member} = {value}");
+            // A long set breaks as ruff breaks it: in parentheses, on one
+            // line of its own when it fits there, or else one bit a line.
+            let line = format!("    {member} = {value}");
+            if line.len() <= WIDTH {
+                let _ = writeln!(self.body, "{line}");
+            } else if 8 + value.len() <= WIDTH {
+                let _ = write!(self.body, "    {member} = (\n        {value}\n    )\n");
+            } else {
+                let _ =
+                    write!(self.body, "    {member} = (\n        {}\n    )\n", value.replace(" | ", "\n        | "));
+            }
             docstring(&mut self.body, 1, &docs::lines(self.plan, doc, &[], &[], doc_width(1)));
         }
         self.all.push(name.to_owned());

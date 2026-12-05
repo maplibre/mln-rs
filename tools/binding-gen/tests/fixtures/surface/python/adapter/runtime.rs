@@ -172,6 +172,10 @@ impl PyRegistry {
 
 /// A view of a runtime's cache database, which stays open while the view lives.
 #[pyclass(frozen, weakref, module = "mln.runtime", name = "CacheView")]
+#[expect(
+    dead_code,
+    reason = "no method or argument of the surface reads the object yet"
+)]
 pub(crate) struct PyCacheView(runtime::object::Handle<api::runtime::CacheView>);
 
 /// The Python object of each cache view.

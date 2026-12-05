@@ -610,9 +610,14 @@ impl Generator<'_, '_> {
         let encoded = self.plan.encoded.contains(id.as_str());
         let consumed = self.plan.consumed.contains(id.as_str());
         let identity = encoded || constructor.is_some();
+        // A class that nothing reads the object of yet only holds it.
+        let unread = (functions.is_empty() && !decoded).then(
+            || quote!(#[expect(dead_code, reason = "no method or argument of the surface reads the object yet")]),
+        );
         self.items.push(quote! {
             #doc
             #[pyclass(frozen, weakref, module = #qualified, name = #python)]
+            #unread
             pub(crate) struct #class(runtime::object::Handle<#rust>);
         });
         if identity {
@@ -787,10 +792,12 @@ impl Generator<'_, '_> {
             } else {
                 quote!(runtime::call(py, move || #call))
             };
+            let many = many_arguments(params.len() + usize::from(function.shape == Shape::Method));
             return Ok(quote! {
                 #doc
                 #statics
                 #signature
+                #many
                 async fn #name(#this #(#params),*) -> PyResult<Py<PyAny>> {
                     let started = Python::attach(|py| -> PyResult<_> {
                         #(#binds)*
@@ -838,11 +845,13 @@ impl Generator<'_, '_> {
             let params = async_params(function);
             let binds = async_binds(function);
             let settle = self.settle(function);
+            let many = many_arguments(params.len());
             return Ok((
                 quote! {
                     #doc
                     #[pyfunction]
                     #signature
+                    #many
                     async fn #name(#(#params),*) -> PyResult<Py<PyAny>> {
                         let started = Python::attach(|py| -> PyResult<_> {
                             #(#binds)*
