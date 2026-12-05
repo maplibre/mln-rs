@@ -1072,10 +1072,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_info(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_info) }?;
-        let object = handles::resolve::<Runtime>(runtime)?;
+        let (object, lease) = handles::resolve_lending::<
+            Runtime,
+        >(runtime, handles::Access::default(), "mln_runtime_get_info")?;
         let info = object.get_info();
         let (encoded, memory) = lend::encode(|memory| encode_runtime_info(info, memory));
-        handles::lend_result::<Runtime>(runtime, "mln_runtime_get_info", memory)?;
+        lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_info, &encoded) }?;
         Ok(())
@@ -1699,7 +1701,9 @@ pub(crate) unsafe extern "C" fn mln_runtime_regions(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_regions) }?;
-        let object = handles::resolve::<Runtime>(runtime)?;
+        let (object, lease) = handles::resolve_lending::<
+            Runtime,
+        >(runtime, handles::Access::default(), "mln_runtime_regions")?;
         let regions = object.regions();
         let (encoded, memory) = lend::encode(|memory| {
             let (items, count) = memory
@@ -1718,7 +1722,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_regions(
                 count,
             }
         });
-        handles::lend_result::<Runtime>(runtime, "mln_runtime_regions", memory)?;
+        lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_regions, &encoded) }?;
         Ok(())
@@ -1740,13 +1744,15 @@ pub(crate) unsafe extern "C" fn mln_runtime_get_last_batch(
         if out_batch.is_null() {
             return Err(Error::invalid_argument("out_batch must not be null"));
         }
-        let object = handles::resolve::<Runtime>(runtime)?;
+        let (object, lease) = handles::resolve_lending::<
+            Runtime,
+        >(runtime, handles::Access::default(), "mln_runtime_get_last_batch")?;
         let batch = object.get_last_batch();
         let (encoded, memory) = lend::encode(|memory| encode_region_batch(
             batch,
             memory,
         ));
-        handles::lend_result::<Runtime>(runtime, "mln_runtime_get_last_batch", memory)?;
+        lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { out_batch.write(encoded) };
         Ok(())

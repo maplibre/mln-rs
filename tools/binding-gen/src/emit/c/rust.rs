@@ -39,14 +39,16 @@
 //! whose slot the export reserves through `handles::reserve` before it
 //! accepts any user data and before the call, so that a full handle table
 //! fails the call before the library owns anything, and filling it after
-//! the call can't fail. A returned record is written with `abi::write_sized`, and returned text to
-//! the caller's buffer with `buffer::write_text`. A record encodes in a
-//! function of its own, `encode_<record>`, which copies the text, bytes and
-//! lists that it holds into a `lend::Memory` that it's given; a method keeps
-//! that memory for its result through `handles::lend_result`, until its next
-//! call on the handle or the handle's retirement. A returned list is a view
-//! of the encoded items, and a list as long as a parameter is written to the
-//! caller's array. A returned completion is the caller's `mln_completion`,
+//! the call can't fail. A returned record is written with
+//! `abi::write_sized`, and returned text to the caller's buffer with
+//! `buffer::write_text`. A record encodes in a function of its own,
+//! `encode_<record>`, which copies the text, bytes and lists that it holds
+//! into a `lend::Memory` that it's given; a method keeps that memory for its
+//! result through the lease that `handles::resolve_lending` takes with its
+//! receiver before the call, until its next call on the handle or the
+//! handle's retirement, so that storing it can't fail once the call has
+//! acted. A returned list is a view of the encoded items, and a list as long
+//! as a parameter is written to the caller's array. A returned completion is the caller's `mln_completion`,
 //! checked through `PendingCompletion` after the parameters (optional for a
 //! command), accepted once the call succeeds, and given the result through
 //! `completion::forward`, as a `completion::Lending` of the value's encoded
@@ -564,13 +566,26 @@ impl<'a> Generator<'a> {
                 let ty = self.api(&def.rust);
                 let handles = self.krate_module("handles");
                 let handle = format_ident!("{}", receiver(def)?);
-                // A release retires the handle once the object agrees, and a
-                // method lends its result's memory from the handle, so both
-                // keep the handle's name for it.
-                let keeps_handle = function.role == Role::Release || c_abi::lent_result(self.model, function);
+                // A release retires the handle once the object agrees, so it
+                // keeps the handle's name for it.
+                let lends = c_abi::lent_result(self.model, function);
+                let keeps_handle = function.role == Role::Release || lends;
                 let receiver = if keeps_handle { format_ident!("object") } else { handle.clone() };
                 if function.consumes {
                     body.push(quote!(let #receiver = #handle?;));
+                } else if lends {
+                    // The lease on the memory that the result lends is checked
+                    // with the receiver, before the call takes anything from it.
+                    let (thread_bound, after_release) = (function.thread_bound, function.after_release);
+                    let access = if thread_bound || after_release {
+                        quote!(#handles::Access { thread_bound: #thread_bound, after_release: #after_release })
+                    } else {
+                        quote!(#handles::Access::default())
+                    };
+                    let symbol = &function.c;
+                    body.push(quote! {
+                        let (#receiver, lease) = #handles::resolve_lending::<#ty>(#handle, #access, #symbol)?;
+                    });
                 } else if function.thread_bound || function.after_release {
                     let (thread_bound, after_release) = (function.thread_bound, function.after_release);
                     body.push(quote! {
@@ -1088,21 +1103,16 @@ impl<'a> Generator<'a> {
 
     /// The statements that bind `encoded` to the C value of expression
     /// `encoded`, which copies what it points to into `memory`, and keep that
-    /// memory in the receiver's handle in place of what the function's last
-    /// result there lent.
+    /// memory through the receiver's lease in place of what the function's
+    /// last result there lent.
     fn lent(&mut self, function: &Function, encoded: &TokenStream) -> Result<TokenStream, String> {
-        let Some(owner) = &function.owner else {
+        if function.owner.is_none() {
             return Err(format!("`{}`: a free function has no receiver to lend memory from", function.id));
-        };
-        let def = self.model.ty(owner)?;
-        let ty = self.api(&def.rust);
-        let handle = format_ident!("{}", receiver(def)?);
+        }
         let lend = self.krate_module("lend");
-        let handles = self.krate_module("handles");
-        let symbol = &function.c;
         Ok(quote! {
             let (encoded, memory) = #lend::encode(|memory| #encoded);
-            #handles::lend_result::<#ty>(#handle, #symbol, memory)?;
+            lease.lend(memory);
         })
     }
 

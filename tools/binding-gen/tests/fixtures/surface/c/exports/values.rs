@@ -643,10 +643,12 @@ pub(crate) unsafe extern "C" fn mln_map_get_status(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_status) }?;
-        let object = handles::resolve::<Map>(map)?;
+        let (object, lease) = handles::resolve_lending::<
+            Map,
+        >(map, handles::Access::default(), "mln_map_get_status")?;
         let status = object.get_status();
         let (encoded, memory) = lend::encode(|memory| encode_map_status(status, memory));
-        handles::lend_result::<Map>(map, "mln_map_get_status", memory)?;
+        lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_status, &encoded) }?;
         Ok(())

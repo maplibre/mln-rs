@@ -635,7 +635,13 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         unsafe { abi::check_out_size(out_results) }?;
-        let object = handles::resolve::<RenderSession>(session)?;
+        let (object, lease) = handles::resolve_lending::<
+            RenderSession,
+        >(
+            session,
+            handles::Access::default(),
+            "mln_render_session_drain_frame_results",
+        )?;
         let results = object.drain_frame_results()?;
         let (encoded, memory) = lend::encode(|memory| {
             let (items, count) = memory
@@ -654,9 +660,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_drain_frame_results(
                 count,
             }
         });
-        handles::lend_result::<
-            RenderSession,
-        >(session, "mln_render_session_drain_frame_results", memory)?;
+        lease.lend(memory);
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_results, &encoded) }?;
         Ok(())

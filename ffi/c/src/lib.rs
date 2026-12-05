@@ -18,11 +18,13 @@
 //! and regenerate. Each handwritten function lives in the module of its header's
 //! name, which reads the caller's structs, checks their fields and views,
 //! and owns the handles. The modules the headers share hold the C-only rules:
-//! `export!` bodies, `handles`, struct versioning (`abi`), `buffer`s, the
-//! memory that a returned value points to (`lend`), `callback` registrations,
-//! `delivery` queues and `completion`s, the event masks and render modes of
-//! the handwritten exports (`events`), and the headers' geometry values
-//! (`geo`). Tests of the API go in this crate, and maplibre-native-ffi's ABI
+//! `export!` bodies, `handles`, whose reservations and leases an export takes
+//! before the call so that storing a new handle or a result's lent memory
+//! can't fail after the call has acted, struct versioning (`abi`),
+//! `buffer`s, the memory that a returned value points to (`lend`),
+//! `callback` registrations, `delivery` queues and `completion`s, the event
+//! masks and render modes of the handwritten exports (`events`), and the
+//! headers' geometry values (`geo`). Tests of the API go in this crate, and maplibre-native-ffi's ABI
 //! suite also runs against the library (`mise run test:c-abi`).
 //!
 //! The rules that every language binding shares live in `mln_ffi_runtime`

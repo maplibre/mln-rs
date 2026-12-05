@@ -6,9 +6,9 @@
 //! and keeps the handles of the objects that it holds there.
 //! Whoever lends the value keeps the `Memory` for as long as the header says
 //! the value stays valid: a completion until its callback returns
-//! (`completion::Lending`), and a method's result until the same thread's
-//! next call of the same function on the same handle, or until the handle is
-//! retired (`handles::lend_result`).
+//! (`completion::Lending`), and a method's result until the next call of the
+//! same function on the same handle, from any thread, or until the handle is
+//! retired (`handles::resolve_lending`).
 
 use core::any::Any;
 

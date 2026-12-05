@@ -14,7 +14,7 @@
 //! second object.
 //!
 //! A slot also keeps the memory that a function's result lends its caller
-//! ([`lend_result`]) until the next call of that function on the handle,
+//! ([`resolve_lending`]) until the next call of that function on the handle,
 //! from any thread, or until the handle is retired; the thread that its object's
 //! thread-bound functions belong to; and whether its object's release is
 //! pending, while the handle names it only for the functions that take it
@@ -192,11 +192,37 @@ impl<T> HandleTable<T> {
     /// The object that `handle` names, for a call that needs `access`.
     pub(crate) fn get_as(&self, handle: u64, access: Access) -> Result<Arc<T>, Error> {
         let mut table = self.slots.lock();
-        let Some(slot) = table.live_mut(self.kind, handle) else {
-            return Err(self.fault(&table, handle));
-        };
+        let slot = self.checked(&mut table, handle, access)?;
+        slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))
+    }
+
+    /// The object that `handle` names, for a call that needs `access` and
+    /// whose result lends memory, with the lease that keeps that memory in
+    /// place of what the last result of `function` on `handle` lent.
+    pub(crate) fn get_lending(
+        &self,
+        handle: u64,
+        access: Access,
+        function: &'static str,
+    ) -> Result<(Arc<T>, Lease<'_, T>), Error> {
+        let mut table = self.slots.lock();
+        let slot = self.checked(&mut table, handle, access)?;
+        let object = slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))?;
+        // The function's place among the slot's lent memory exists from here
+        // on, so that the lease fills it without allocating.
+        if !slot.lent.iter().any(|(known, _)| *known == function) {
+            slot.lent.push((function, Memory::default()));
+        }
+        Ok((object, Lease { table: self, handle, function }))
+    }
+
+    /// The live slot that `handle` names, for a call that needs `access`.
+    fn checked<'s>(&self, table: &'s mut Slots<T>, handle: u64, access: Access) -> Result<&'s mut Slot<T>, Error> {
+        if table.live_mut(self.kind, handle).is_none() {
+            return Err(self.fault(table, handle));
+        }
+        let slot = &mut table.slots[index_of(handle)];
         if slot.releasing && !access.after_release {
-            drop(table);
             return Err(Error::invalid_state(format!(
                 "{} handle {} was released, and its release is pending",
                 self.kind.name(),
@@ -206,7 +232,6 @@ impl<T> HandleTable<T> {
         if access.thread_bound {
             let current = std::thread::current().id();
             if *slot.thread.get_or_insert(current) != current {
-                drop(table);
                 return Err(Error::wrong_thread(format!(
                     "{} handle {} belongs to the thread that first called one of its thread-bound functions",
                     self.kind.name(),
@@ -214,7 +239,7 @@ impl<T> HandleTable<T> {
                 )));
             }
         }
-        slot.object.as_ref().map(Arc::clone).ok_or_else(|| Error::failed("a live slot holds an object"))
+        Ok(slot)
     }
 
     /// Marks `handle`'s release as pending: from here on, it names its object
@@ -275,24 +300,6 @@ impl<T> HandleTable<T> {
         })
     }
 
-    /// Keeps `memory`, which the latest result of `function` on `handle`
-    /// lends, in place of what its result lent before, which it frees.
-    pub(crate) fn lend(&self, handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
-        let mut table = self.slots.lock();
-        let Some(slot) = table.live_mut(self.kind, handle) else {
-            return Err(self.fault(&table, handle));
-        };
-        let earlier = if let Some((_, lent)) = slot.lent.iter_mut().find(|(known, _)| *known == function) {
-            Some(core::mem::replace(lent, memory))
-        } else {
-            slot.lent.push((function, memory));
-            None
-        };
-        drop(table);
-        drop(earlier);
-        Ok(())
-    }
-
     fn fault(&self, table: &Slots<T>, handle: u64) -> Error {
         if handle == NULL {
             return Error::invalid_argument(format!("{} handle must not be null", self.kind.name()));
@@ -346,6 +353,35 @@ impl<T> Reservation<'_, T> {
 impl<T> Drop for Reservation<'_, T> {
     fn drop(&mut self) {
         self.table.slots.lock().free.push(self.index);
+    }
+}
+
+/// Where a handle keeps the memory that one call's result lends, from
+/// [`HandleTable::get_lending`]: the call checks its receiver and takes the
+/// lease before it acts, so storing what its result lends can't fail
+/// afterwards.
+pub(crate) struct Lease<'a, T> {
+    table: &'a HandleTable<T>,
+    handle: u64,
+    function: &'static str,
+}
+
+impl<T> Lease<'_, T> {
+    /// Keeps `memory` in place of what the last result of the function lent,
+    /// which it frees, until the next call of the function on the handle or
+    /// the handle's retirement. A handle that another thread retired since
+    /// the call began frees `memory` at once, as its retirement would have.
+    pub(crate) fn lend(self, memory: Memory) {
+        let mut table = self.table.slots.lock();
+        let place = table
+            .live_mut(self.table.kind, self.handle)
+            .and_then(|slot| slot.lent.iter_mut().find(|(known, _)| *known == self.function));
+        let freed = match place {
+            Some((_, lent)) => core::mem::replace(lent, memory),
+            None => memory,
+        };
+        drop(table);
+        drop(freed);
     }
 }
 
@@ -520,11 +556,19 @@ pub(crate) fn retire<T: CObject>(handle: u64) -> Result<Option<T>, Error> {
     Ok(T::table().retire(handle)?.map(|entry| T::object(&entry)))
 }
 
-/// Keeps `memory`, which the result of `function` lends to the caller of
-/// `handle`, until the next call of `function` on `handle`, from any thread,
-/// or until `handle` is retired, as the header promises.
-pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memory: Memory) -> Result<(), Error> {
-    T::table().lend(handle, function, memory)
+/// The object that `handle` names, for a call of `function` that needs
+/// `access` and whose result lends memory, with the lease that keeps that
+/// memory until the next call of `function` on `handle`, from any thread,
+/// or until `handle` is retired, as the header promises. The call takes the
+/// lease before it acts, so that what it takes from the object, such as
+/// queued results, can't be lost to a stale handle afterwards.
+pub(crate) fn resolve_lending<T: CObject>(
+    handle: u64,
+    access: Access,
+    function: &'static str,
+) -> Result<(T, Lease<'static, T::Entry>), Error> {
+    let (entry, lease) = T::table().get_lending(handle, access, function)?;
+    Ok((T::object(&entry), lease))
 }
 
 /// Retires `handle` and returns the object it named.
@@ -644,22 +688,28 @@ mod tests {
         };
         let table = HandleTable::new(HandleKind::Map);
         let handle = table.insert(Arc::new(())).unwrap();
-        table.lend(handle, "a", lent()).unwrap();
-        table.lend(handle, "b", lent()).unwrap();
+        let call = |function| table.get_lending(handle, Access::default(), function).map(|(_, lease)| lease);
+        call("a").unwrap().lend(lent());
+        call("b").unwrap().lend(lent());
         assert_eq!(freed.load(Ordering::Relaxed), 0);
         // The next call of `a` frees what its last call lent, not what `b`'s
         // did.
-        table.lend(handle, "a", lent()).unwrap();
+        call("a").unwrap().lend(lent());
         assert_eq!(freed.load(Ordering::Relaxed), 1);
         // A call of `a` on another thread frees it too, as a host's task
         // that moved between threads makes its calls on either.
         std::thread::scope(|scope| {
-            scope.spawn(|| table.lend(handle, "a", lent()).unwrap());
+            scope.spawn(|| call("a").unwrap().lend(lent()));
         });
         assert_eq!(freed.load(Ordering::Relaxed), 2);
+        // A call that began before another thread retired the handle frees
+        // what it lends, as the retirement freed what was lent before.
+        let lease = call("a").unwrap();
         table.remove(handle).unwrap();
         assert_eq!(freed.load(Ordering::Relaxed), 4);
-        assert_eq!(table.lend(handle, "a", lent()).unwrap_err().status(), MLN_STATUS_INVALID_STATE);
+        lease.lend(lent());
+        assert_eq!(freed.load(Ordering::Relaxed), 5);
+        assert_eq!(call("a").err().unwrap().status(), MLN_STATUS_INVALID_STATE);
     }
 
     #[test]
