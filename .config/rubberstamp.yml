@@ -516,7 +516,9 @@ ci:
               - bindings/gobject/**
               - tools/binding-gen/**
               - ffi/model/**
-              - ffi/runtime/api.json
+              # The workspace's builds leave the adapter empty without GLib,
+              # so only this job compiles it against the FFI runtime.
+              - ffi/runtime/**
               - .config/mise/tasks/gobject/**
           then: apply
     package:
