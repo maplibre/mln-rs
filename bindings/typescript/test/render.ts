@@ -1,0 +1,167 @@
+// Render sessions: a session attaches to a map, renders its frames, and
+// reads them back.
+
+import assert from "node:assert/strict";
+
+import {
+  type AcquiredFrame,
+  GpuExportKinds,
+  type GpuSync,
+  MapLibreError,
+  type RenderSession,
+  Runtime,
+  renderTarget,
+  Signal,
+} from "../src/node.ts";
+import { test, skip, throwsKind } from "./harness.ts";
+import {
+  attach,
+  BLUE,
+  offscreen,
+  pixel,
+  RED,
+  RED_STYLE,
+  WEST_BLUE_STYLE,
+} from "./support.ts";
+
+const EXTENT = { width: 64, height: 32, scaleFactor: 1 };
+
+/** A consumer that waited on nothing, and is done with a frame. */
+const FINISHED: GpuSync = { kind: "cpu-complete", handle: 0n, value: 0n };
+
+/** Demands a frame of `token`, and waits for its result. */
+async function render(
+  session: RenderSession,
+  frames: Signal,
+  token: bigint,
+): Promise<void> {
+  session.demandFrame({ flags: 0x1, token });
+  let results = session.drainFrameResults();
+  while (results.length === 0) {
+    await frames.next();
+    results = session.drainFrameResults();
+  }
+  assert.deepEqual(
+    results.map((result) => [result.token, result.disposition]),
+    [[token, "rendered"]],
+  );
+}
+
+test("a still image renders offscreen and reads back", async () => {
+  await using runtime = new Runtime();
+  await using map = await runtime.createMap({
+    initialExtent: EXTENT,
+    mapMode: "static",
+  });
+  await map.setStyleJson(WEST_BLUE_STYLE);
+  await using session = await attach(map, offscreen(64, 32));
+  // The image waits for the GeoJSON source's tiles, which the library's
+  // threads make while the event loop goes on.
+  await map.requestStillImage();
+  const image = await session.readTexture();
+  assert.deepEqual([image.width, image.height], [64, 32]);
+  assert.deepEqual(pixel(image, 16, 16), BLUE);
+  assert.deepEqual(pixel(image, 48, 16), RED);
+});
+
+test("a continuous map's demanded frame wakes its signal and reads back", async () => {
+  await using runtime = new Runtime();
+  await using frames = new Signal();
+  await using map = await runtime.createMap({
+    initialExtent: EXTENT,
+    mapMode: "continuous",
+  });
+  await map.setStyleJson(RED_STYLE);
+  await using session = await attach(map, offscreen(64, 32), frames);
+  await render(session, frames, 7n);
+  const image = await session.readTexture();
+  assert.deepEqual(pixel(image, 0, 0), RED);
+  // An offscreen session has no frames to acquire.
+  throwsKind(() => session.acquireFrame(), "unsupported");
+});
+
+/** The size in pixels and scale factor of an exported frame's texture. */
+function textureSize(
+  session: RenderSession,
+  frame: AcquiredFrame,
+): [number, number, number] {
+  const kind = session.getCapabilities().exportKind;
+  switch (kind) {
+    case "io-surface": {
+      const surface = frame.getIoSurface();
+      assert.notEqual(surface.surface, 0n);
+      return [surface.width, surface.height, surface.scaleFactor];
+    }
+    case "opaque-fd": {
+      const memory = frame.getOpaqueFd();
+      assert.ok(memory.fd >= 0);
+      return [memory.width, memory.height, memory.scaleFactor];
+    }
+    default:
+      return assert.fail(`the ring exports ${kind}`);
+  }
+}
+
+test("an exported ring lends its frames until a release or discard", async () => {
+  await using runtime = new Runtime();
+  await using frames = new Signal();
+  await using map = await runtime.createMap({
+    initialExtent: EXTENT,
+    mapMode: "continuous",
+  });
+  await map.setStyleJson(RED_STYLE);
+  // Without a device, the session renders on the first of the platform's
+  // backends whose device exports one of the kinds: IOSurfaces on Apple's
+  // platforms, and Vulkan memory elsewhere.
+  let session: RenderSession;
+  try {
+    session = await attach(
+      map,
+      {
+        kind: "exported-ring",
+        logicalSize: { width: 64, height: 32 },
+        textureCount: 3,
+        exportKinds: GpuExportKinds.IO_SURFACE | GpuExportKinds.OPAQUE_FD,
+        dmaBufFormats: [],
+        androidHardwareBufferUsage: 0n,
+      },
+      frames,
+    );
+  } catch (error) {
+    if (error instanceof MapLibreError && error.kind === "unsupported") {
+      skip("no device here exports an IOSurface or opaque memory");
+    }
+    throw error;
+  }
+  await using _session = session;
+
+  // Without producer sync kinds, a frame finishes before it's acquired.
+  await render(session, frames, 1n);
+  const first = session.acquireFrame();
+  assert.ok(first !== undefined);
+  assert.equal(first.getResult().token, 1n);
+  assert.equal(first.getProducerSync().kind, "cpu-complete");
+  const [width, height, scaleFactor] = textureSize(session, first);
+  const size = renderTarget.computePhysicalSize({ ...EXTENT, scaleFactor });
+  assert.deepEqual([width, height], [size.width, size.height]);
+  // A view holds the frame, so a release fails and leaves it to release
+  // again once the view ends.
+  {
+    using _view = first.viewBegin();
+    throwsKind(() => {
+      first.release(FINISHED);
+    }, "busy");
+  }
+  first.release(FINISHED);
+  throwsKind(() => first.getResult(), "invalid-state");
+
+  // A discard ends the frame even while a view of it is open.
+  await render(session, frames, 2n);
+  const second = session.acquireFrame();
+  assert.ok(second !== undefined);
+  {
+    using _view = second.viewBegin();
+    second.discard();
+    throwsKind(() => second.getResult(), "invalid-state");
+  }
+});
