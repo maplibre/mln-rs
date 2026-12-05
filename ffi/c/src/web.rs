@@ -1,7 +1,7 @@
 //! `web.h`: the handles of the JavaScript objects that a browser app lends
 //! the library, which name entries of the instance's table
-//! (`mln_ffi_runtime::web`). The app that links the library puts its objects
-//! there itself.
+//! (`mln_ffi_runtime::web`). The app's Rust code that links the library puts
+//! its objects there with `mln_ffi_runtime::web::insert`.
 
 use crate::generated::types::mln_web_object;
 

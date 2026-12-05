@@ -5,7 +5,7 @@
  * In a browser, each WebAssembly instance runs on one thread with its own
  * memory. An app that links the library into its own module from source puts
  * the JavaScript objects that it lends the library in the instance's object
- * table, whose handles are `mln_web_object`s.
+ * table from its Rust code, and the table's handles are `mln_web_object`s.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_WEB_H
@@ -22,8 +22,11 @@ extern "C" {
 /**
  * A handle to a JavaScript object in this module instance's object table.
  *
- * `0` names no object. The app that links the library creates handles in
- * the instance's object table.
+ * `0` names no object. Only Rust code creates handles: the app's Rust
+ * code that links the library into its module puts its objects in the
+ * instance's object table with `mln_ffi_runtime::web::insert`, and can hand
+ * the handles to C code in the same module, which releases them with
+ * mln_web_object_release().
  *
  * Lifetimes:
  * Valid only in the instance that created it. Functions that take a handle
