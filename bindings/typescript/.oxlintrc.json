@@ -15,7 +15,18 @@
     {
       // The runners import each suite for its tests' registrations, and the
       // entry that binds their host's native module.
-      "files": ["test/run.ts", "test/suites.ts", "test/web/worker.ts"],
+      "files": [
+        "test/run.ts",
+        "test/suites.ts",
+        "test/web/worker.ts",
+        "test/hermes/run.ts"
+      ],
+      "rules": { "import/no-unassigned-import": "off" }
+    },
+    {
+      // The entries of engines without `Symbol.asyncDispose` define it
+      // before the package's classes name it.
+      "files": ["src/hermes.ts", "src/arkts.ts"],
       "rules": { "import/no-unassigned-import": "off" }
     }
   ]

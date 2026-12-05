@@ -16,7 +16,7 @@ export interface Files {
 
 /** The host that runs the suite. */
 export interface Host {
-  readonly name: "node" | "bun" | "deno" | "browser";
+  readonly name: "node" | "bun" | "deno" | "browser" | "hermes" | "arkts";
   /**
    * Collects the garbage now, which runs the finalizers of what nothing
    * reaches, where the host exposes its collector.

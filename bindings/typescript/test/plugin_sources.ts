@@ -90,11 +90,19 @@ test("a source type serves the tiles that a map draws", async () => {
   await served;
 });
 
-test("a source type's stream ends once its builder is collected", async () => {
-  const requests = new RegistryBuilder().tileRequests({
+/**
+ * A source type's stream, whose builder nothing reaches once it returns:
+ * no frame that runs keeps it, as an engine's registers may.
+ */
+function abandonedBuilder(): Stream<TileRequested> {
+  return new RegistryBuilder().tileRequests({
     name: NAME,
     kind: { kind: "raster" },
   });
+}
+
+test("a source type's stream ends once its builder is collected", async () => {
+  const requests = abandonedBuilder();
   // The builder's finalizer drops it.
   collect();
   assert.deepEqual(await requests.next(), { value: undefined, done: true });

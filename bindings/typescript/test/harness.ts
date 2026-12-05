@@ -37,9 +37,11 @@ function describe(error: unknown): string {
     return String(error);
   }
   const parts = [error.stack ?? String(error)];
-  if (error instanceof SuppressedError) {
-    parts.push(`which suppressed: ${describe(error.suppressed)}`);
-    parts.push(`while handling: ${describe(error.error)}`);
+  // By its name: a host without SuppressedError has its lowering's own.
+  if (error.name === "SuppressedError") {
+    const { error: handled, suppressed } = error as SuppressedError;
+    parts.push(`which suppressed: ${describe(suppressed)}`);
+    parts.push(`while handling: ${describe(handled)}`);
   }
   if (error.cause !== undefined) {
     parts.push(`caused by: ${describe(error.cause)}`);
