@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(plugin(libs.plugins.kotlin.multiplatform))
+    implementation(libs.android.gradle)
 }
 
 gradlePlugin {

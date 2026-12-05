@@ -9,7 +9,7 @@ set -euo pipefail
 eval "set -- ${usage_args:-}"
 cd bindings/kotlin
 ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt' 'jni-host/build/generated/mln/**/*.kt' \
-  'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts' 'fixture/*.kts' 'jni-host/*.kts'
+  'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts' 'fixture/*.kts' 'jni-host/*.kts' 'android/*.kts'
 # The host's Kotlin/Native target, whose tests run here.
 case "$(uname -s)-$(uname -m)" in
 Darwin-arm64) native=macosArm64Test ;;
