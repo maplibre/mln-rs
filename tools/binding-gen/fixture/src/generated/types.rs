@@ -462,6 +462,7 @@ pub struct mln_query_parameter {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_rewrite_rule {
     pub size: u32,
+    #[doc = " The start of the URLs to rewrite, as `https://example.com/` covers\n `https://example.com/*`."]
     pub prefix: mln_buffer_view,
     /// The parameters, in order.
     pub parameters: *const mln_query_parameter,
