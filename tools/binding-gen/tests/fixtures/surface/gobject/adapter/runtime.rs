@@ -272,7 +272,7 @@ mod registry_imp {
     impl Drop for Registry {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::REGISTRY_OBJECTS.forget(object);
+                super::REGISTRY_OBJECTS.forget(&object);
             }
         }
     }
@@ -325,7 +325,7 @@ mod cache_view_imp {
     impl Drop for CacheView {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::CACHE_VIEW_OBJECTS.forget(object);
+                super::CACHE_VIEW_OBJECTS.forget(&object);
             }
         }
     }
@@ -362,7 +362,7 @@ pub(crate) unsafe extern "C" fn maplibre_cache_view_close(this: crate::runtime::
             unsafe { crate::runtime::object::borrow::<CacheView>(this, crate::runtime::Name::Arg("self")) }
             && let Ok(handle) = this.imp().0.handle()
         {
-            handle.release();
+            CACHE_VIEW_OBJECTS.end(handle);
         }
     });
 }
@@ -390,7 +390,7 @@ mod runtime_imp {
     impl Drop for Runtime {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::RUNTIME_OBJECTS.forget(object);
+                super::RUNTIME_OBJECTS.forget(&object);
             }
         }
     }
@@ -1237,7 +1237,7 @@ mod request_question_imp {
     impl Drop for RequestQuestion {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::REQUEST_QUESTION_OBJECTS.forget(object);
+                super::REQUEST_QUESTION_OBJECTS.forget(&object);
             }
         }
     }
@@ -1475,7 +1475,7 @@ mod host_work_imp {
     impl Drop for HostWork {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::HOST_WORK_OBJECTS.forget(object);
+                super::HOST_WORK_OBJECTS.forget(&object);
             }
         }
     }

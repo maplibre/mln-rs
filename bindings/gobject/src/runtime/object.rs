@@ -7,7 +7,8 @@
 //! identity, to a `GWeakRef` of its `GObject`, so that a result or an item
 //! that names an object gives the host's own. The entry goes as the `GObject`
 //! is finalized, which drops the class's clone of the object, and dropping
-//! one never blocks.
+//! one never blocks. A scope's object, which ends as its last clone drops,
+//! drops the class's clones as its `close()` ends it.
 
 use core::hash::Hash;
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -94,9 +95,10 @@ impl<T: Clone> Holder<T> {
     }
 
     /// The object that the `GObject` stands for, whatever happened to it
-    /// since: the key of its class's [`Identity`].
-    pub(crate) fn identity(&self) -> Option<&T> {
-        self.0.get().map(|handle| &handle.identity)
+    /// since: the key of its class's [`Identity`], until a scope's `close()`
+    /// ends it.
+    pub(crate) fn identity(&self) -> Option<T> {
+        self.0.get()?.identity.lock().clone()
     }
 }
 
@@ -105,8 +107,9 @@ pub(crate) struct Handle<T> {
     /// The object, shared with the end of a teardown that retires it.
     object: Arc<Mutex<Slot<T>>>,
     /// The object that the `GObject` stands for, which its class's
-    /// [`Identity`] maps to it until it's finalized.
-    identity: T,
+    /// [`Identity`] maps to it until it's finalized, or a scope's `close()`
+    /// ends it.
+    identity: Mutex<Option<T>>,
     /// What errors call the object, such as "runtime".
     what: &'static str,
     /// The thread that the first thread-bound call came from.
@@ -131,7 +134,7 @@ pub(crate) struct WrongThread(pub(crate) String);
 impl<T: Clone> Handle<T> {
     fn new(object: T, what: &'static str) -> Self {
         Self {
-            identity: object.clone(),
+            identity: Mutex::new(Some(object.clone())),
             object: Arc::new(Mutex::new(Slot::Live(object))),
             what,
             thread: Mutex::new(None),
@@ -307,6 +310,17 @@ impl<T: Clone + Eq + Hash + Send + Sync + 'static, W: ObjectType + Send + Sync> 
         // Outside the lock: the stale entry's object may run its teardown.
         drop(replaced);
         created
+    }
+
+    /// Ends a scope's object, whose last clone's drop ends it: retires
+    /// `handle`, and drops its clone and the class's own, which would keep
+    /// it.
+    pub(crate) fn end(&self, handle: &Handle<T>) {
+        let identity = handle.identity.lock().take();
+        let removed = identity.as_ref().and_then(|object| self.objects.lock().remove_entry(object));
+        handle.release();
+        // Outside the lock: the object's drop runs its end.
+        drop((removed, identity));
     }
 
     /// Removes `object`'s entry as its `GObject` is finalized, unless another

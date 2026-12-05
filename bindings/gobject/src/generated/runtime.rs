@@ -1978,7 +1978,7 @@ mod resource_request_imp {
     impl Drop for ResourceRequest {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::RESOURCE_REQUEST_OBJECTS.forget(object);
+                super::RESOURCE_REQUEST_OBJECTS.forget(&object);
             }
         }
     }
@@ -3007,7 +3007,7 @@ mod runtime_imp {
     impl Drop for Runtime {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::RUNTIME_OBJECTS.forget(object);
+                super::RUNTIME_OBJECTS.forget(&object);
             }
         }
     }

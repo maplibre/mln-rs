@@ -24,7 +24,7 @@ mod registry_imp {
     impl Drop for Registry {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::REGISTRY_OBJECTS.forget(object);
+                super::REGISTRY_OBJECTS.forget(&object);
             }
         }
     }
@@ -77,7 +77,7 @@ mod registry_builder_imp {
     impl Drop for RegistryBuilder {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::REGISTRY_BUILDER_OBJECTS.forget(object);
+                super::REGISTRY_BUILDER_OBJECTS.forget(&object);
             }
         }
     }

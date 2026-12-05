@@ -508,7 +508,7 @@ mod style_expression_imp {
     impl Drop for StyleExpression {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::STYLE_EXPRESSION_OBJECTS.forget(object);
+                super::STYLE_EXPRESSION_OBJECTS.forget(&object);
             }
         }
     }

@@ -381,7 +381,7 @@ impl<'a> Emitter<'_, 'a> {
             "mod {id}_imp {{\n    use glib::subclass::prelude::*;\n    use mln_ffi_runtime::api;\n\n    #[derive(Default)]\n    pub(crate) struct {name}(pub(crate) {RT}::object::Holder<{api}>);\n\n    \
              #[glib::object_subclass]\n    impl ObjectSubclass for {name} {{\n        const NAME: &'static str = \"{NAMESPACE}{name}\";\n        type Type = super::{name};\n    }}\n\n    \
              impl ObjectImpl for {name} {{}}\n\n    impl Drop for {name} {{\n        fn drop(&mut self) {{\n            if let Some(object) = self.0.identity() {{\n                \
-             super::{objects}.forget(object);\n            }}\n        }}\n    }}\n}}\n"
+             super::{objects}.forget(&object);\n            }}\n        }}\n    }}\n}}\n"
         );
         let _ = writeln!(
             out,
@@ -401,7 +401,7 @@ impl<'a> Emitter<'_, 'a> {
             let _ = writeln!(
                 out,
                 "#[unsafe(no_mangle)]\npub(crate) unsafe extern \"C\" fn {}_close(this: {RT}::object::Ptr<{name}>) {{\n    {RT}::export_infallible(|| {{\n        \
-                 if let Ok(this) = unsafe {{ {RT}::object::borrow::<{name}>(this, {}) }}\n            && let Ok(handle) = this.imp().0.handle()\n        {{\n            handle.release();\n        }}\n    }});\n}}\n",
+                 if let Ok(this) = unsafe {{ {RT}::object::borrow::<{name}>(this, {}) }}\n            && let Ok(handle) = this.imp().0.handle()\n        {{\n            {objects}.end(handle);\n        }}\n    }});\n}}\n",
                 names::symbol(id),
                 arg("self")
             );

@@ -180,7 +180,7 @@ mod render_session_imp {
     impl Drop for RenderSession {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::RENDER_SESSION_OBJECTS.forget(object);
+                super::RENDER_SESSION_OBJECTS.forget(&object);
             }
         }
     }
@@ -822,7 +822,7 @@ mod acquired_frame_imp {
     impl Drop for AcquiredFrame {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::ACQUIRED_FRAME_OBJECTS.forget(object);
+                super::ACQUIRED_FRAME_OBJECTS.forget(&object);
             }
         }
     }
@@ -877,7 +877,7 @@ mod acquired_frame_view_imp {
     impl Drop for AcquiredFrameView {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::ACQUIRED_FRAME_VIEW_OBJECTS.forget(object);
+                super::ACQUIRED_FRAME_VIEW_OBJECTS.forget(&object);
             }
         }
     }
@@ -918,7 +918,7 @@ pub(crate) unsafe extern "C" fn maplibre_acquired_frame_view_close(
             unsafe { crate::runtime::object::borrow::<AcquiredFrameView>(this, crate::runtime::Name::Arg("self")) }
             && let Ok(handle) = this.imp().0.handle()
         {
-            handle.release();
+            ACQUIRED_FRAME_VIEW_OBJECTS.end(handle);
         }
     });
 }

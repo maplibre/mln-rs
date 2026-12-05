@@ -142,7 +142,7 @@ mod map_projection_imp {
     impl Drop for MapProjection {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::MAP_PROJECTION_OBJECTS.forget(object);
+                super::MAP_PROJECTION_OBJECTS.forget(&object);
             }
         }
     }

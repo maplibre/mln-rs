@@ -1290,7 +1290,7 @@ mod tile_request_imp {
     impl Drop for TileRequest {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::TILE_REQUEST_OBJECTS.forget(object);
+                super::TILE_REQUEST_OBJECTS.forget(&object);
             }
         }
     }

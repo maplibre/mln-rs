@@ -727,7 +727,7 @@ mod frame_imp {
     impl Drop for Frame {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::FRAME_OBJECTS.forget(object);
+                super::FRAME_OBJECTS.forget(&object);
             }
         }
     }
@@ -780,7 +780,7 @@ mod map_imp {
     impl Drop for Map {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::MAP_OBJECTS.forget(object);
+                super::MAP_OBJECTS.forget(&object);
             }
         }
     }

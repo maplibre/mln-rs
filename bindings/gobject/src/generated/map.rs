@@ -2081,7 +2081,7 @@ mod map_imp {
     impl Drop for Map {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::MAP_OBJECTS.forget(object);
+                super::MAP_OBJECTS.forget(&object);
             }
         }
     }

@@ -24,7 +24,7 @@ mod gpu_device_imp {
     impl Drop for GpuDevice {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::GPU_DEVICE_OBJECTS.forget(object);
+                super::GPU_DEVICE_OBJECTS.forget(&object);
             }
         }
     }

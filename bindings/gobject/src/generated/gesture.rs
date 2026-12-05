@@ -3246,7 +3246,7 @@ mod gesture_recognizer_imp {
     impl Drop for GestureRecognizer {
         fn drop(&mut self) {
             if let Some(object) = self.0.identity() {
-                super::GESTURE_RECOGNIZER_OBJECTS.forget(object);
+                super::GESTURE_RECOGNIZER_OBJECTS.forget(&object);
             }
         }
     }
