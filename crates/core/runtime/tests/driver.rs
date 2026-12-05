@@ -317,6 +317,26 @@ fn a_released_session_detaches_at_its_next_service() {
 }
 
 #[test]
+fn a_disposed_sessions_end_completes_in_the_service_that_detaches_it() {
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let (session, driven) = attach(&map, caller_options());
+    assert_eq!(ErrorKind::InvalidState, session.ended().unwrap_err().kind);
+
+    session.dispose().unwrap();
+    let ended = session.ended().unwrap();
+    // The runtime's thread runs what it had to before the read.
+    wait(map.camera());
+    assert!(!ended.is_complete(), "the session ended before its detach was serviced");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    ended.on_complete(move |result| sender.send(result).unwrap());
+    driven.service_until(|| driven.driver.is_finished());
+    receiver.try_recv().expect("the service that detached the session ended it").unwrap();
+    // Once the session ended, its end is there at once.
+    assert!(session.ended().unwrap().is_complete());
+}
+
+#[test]
 fn a_session_released_while_attaching_lets_go_of_the_map_without_a_service() {
     let runtime = runtime();
     let map = map_of(&runtime, "#ff0000");

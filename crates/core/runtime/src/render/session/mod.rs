@@ -803,6 +803,28 @@ impl RenderSession {
         Ok(())
     }
 
+    /// The end of the session's teardown, which a release or dispose
+    /// started: the completion resolves once the session has let go of its
+    /// map and its graphics objects, as a release's does, whichever started
+    /// it. A caller-driven session's ends in the host's service that
+    /// finishes it.
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
+    /// when neither a release nor a dispose started one.
+    pub fn ended(&self) -> Result<Completion<()>, Error> {
+        let shared = self.shared();
+        let mut state = shared.state.lock();
+        if !state.released {
+            return Err(Error::invalid_state("the render session was neither released nor disposed"));
+        }
+        if matches!(state.lifecycle, RenderSessionState::Detached | RenderSessionState::Abandoned) {
+            return Ok(Completion::ready(Ok(())));
+        }
+        let (completion, resolver) = shared.completion();
+        state.release_waiters.push(resolver);
+        Ok(completion)
+    }
+
     /// Releases the session in any state, without waiting and without a
     /// graphics call past the one in progress. A session that hasn't ended
     /// is abandoned, keeping its graphics objects until the process exits,
