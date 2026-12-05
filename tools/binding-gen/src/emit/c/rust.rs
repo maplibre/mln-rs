@@ -1706,8 +1706,7 @@ impl<'a> Generator<'a> {
                 Ok(Binding::bound(vec![quote! { #comment let #var = unsafe { #decode(#pointer) }?; }]))
             }
             TypeRef::Ref(id) if matches!(self.model.ty(id)?.kind, TypeKind::Union { .. }) => {
-                self.request(Helper::Union(id.clone()));
-                let read = format_ident!("read_{id}");
+                let read = self.union_read(id)?;
                 let pointer = match source {
                     Source::Pointer(pointer) => {
                         let member = format_ident!("{member}");
