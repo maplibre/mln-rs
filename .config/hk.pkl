@@ -46,6 +46,20 @@ local fileSteps = new Mapping<String, Step> {
     check = "dart pub get --directory=bindings/dart >/dev/null && dart format --output=none --set-exit-if-changed {{files}}"
     fix = "dart pub get --directory=bindings/dart >/dev/null && dart format {{files}}"
   }
+  // The TypeScript binding's handwritten TypeScript
+  // (bindings/typescript/.oxlintrc.json); the tsc step type-checks it with
+  // the generated modules.
+  ["oxlint"] {
+    glob = List("bindings/typescript/**/*.ts")
+    exclude = List(
+      "bindings/typescript/src/generated/**",
+      "bindings/typescript/node_modules/**",
+      "bindings/typescript/build/**",
+      "bindings/typescript/api.d.ts"
+    )
+    check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings -c bindings/typescript/.oxlintrc.json {{files}}"
+    fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix -c bindings/typescript/.oxlintrc.json {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
@@ -58,6 +72,18 @@ local workspaceSteps = new Mapping<String, Step> {
   ["licenses"] {
     glob = List("**/Cargo.toml", "Cargo.lock", ".cargo/deny.toml")
     check = "mise run licenses"
+  }
+  // The TypeScript binding's package and binding-gen's fixture modules, with
+  // the modules that binding-gen generates for them.
+  ["tsc"] {
+    glob = List(
+      "bindings/typescript/**/*.ts",
+      "bindings/typescript/tsconfig.json",
+      "tools/binding-gen/src/emit/typescript/**",
+      "tools/binding-gen/tests/fixtures/surface/typescript/**",
+      "ffi/runtime/api.json"
+    )
+    check = "mise run typescript:check"
   }
 }
 

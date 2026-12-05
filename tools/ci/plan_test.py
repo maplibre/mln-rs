@@ -111,6 +111,7 @@ class PlanTest(unittest.TestCase):
             ["go"],
             ["dotnet"],
             ["dart"],
+            ["typescript"],
             ["linux-x64"],
         ):
             with self.subTest(units=units):

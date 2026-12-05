@@ -688,6 +688,30 @@ jobs:
       - name: Test
         run: mise run dart:test
 
+  # The TypeScript binding (`mise run typescript:test`,
+  # bindings/typescript/README.md): its native module, its modules generated
+  # from the binding model, tsc and oxlint, and its tests on Node, which
+  # include the process's exit with the library live. Its tests render
+  # offscreen with Vulkan, on lavapipe.
+  typescript:
+    name: typescript
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'typescript') }}
+    runs-on: blacksmith-4vcpu-ubuntu-2604
+    timeout-minutes: 30
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          lavapipe: "true"
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: mise run typescript:test
+
   # The browser build in headless Chromium (`mise run web:check --profile
   # release`, examples/web/README.md): views of the render suite, served offline from
   # its cache database to the page with its tile workers in Web Workers, each
@@ -1044,6 +1068,7 @@ jobs:
         go,
         dotnet,
         dart,
+        typescript,
         web,
         web-preview,
         bench,

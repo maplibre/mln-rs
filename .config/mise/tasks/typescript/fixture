@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Type-check binding-gen's fixture TypeScript modules with the TypeScript binding's runtime"
+# Type-checks tools/binding-gen's fixture modules, the TypeScript emitter's
+# snapshot of the shapes that the binding surface lacks, with the handwritten
+# runtime, under the binding's own compiler options. The fixture's native
+# module, tools/binding-gen/fixture-typescript, compiles with the workspace.
+set -euo pipefail
+package=bindings/typescript
+mkdir -p "$package/build"
+fixture="$(mktemp -d "$PWD/$package/build/fixture.XXXXXX")"
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/src/generated" "$fixture/src/runtime"
+cp tools/binding-gen/tests/fixtures/surface/typescript/ts/*.ts "$fixture/src/generated/"
+cp "$package"/src/runtime/*.ts "$fixture/src/runtime/"
+printf '{ "extends": "../../tsconfig.json", "include": ["src/**/*.ts"] }\n' >"$fixture/tsconfig.json"
+"$package/node_modules/.bin/tsc" -p "$fixture/tsconfig.json"

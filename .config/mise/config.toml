@@ -48,7 +48,8 @@ all_compile = false
 # wasm-bindgen publishes no build for Windows on Arm, which runs the x64 one.
 "github:wasm-bindgen/wasm-bindgen" = { version = "0.2.130", platforms = { windows-arm64 = { asset_pattern = "wasm-bindgen-*-x86_64-pc-windows-msvc.tar.gz" } } }
 "aqua:WebAssembly/binaryen" = "133"
-# The browser build's page (examples/web) and its check.
+# The browser build's page (examples/web) and its check, and the TypeScript
+# binding (bindings/typescript).
 "core:node" = "24.22.2"
 "aqua:pnpm/pnpm" = "12.18.0"
 # The jq that reads Cargo's JSON output.
@@ -94,6 +95,19 @@ dart = "3.14.2"
 [deps.pnpm]
 auto = true
 dir = "examples/web"
+
+# The TypeScript binding's packages (bindings/typescript/package.json): its
+# compiler, linter and Node's types, which its checks run.
+[deps.typescript]
+auto = true
+description = "Install the TypeScript binding's packages from its pnpm-lock.yaml"
+sources = [
+  "bindings/typescript/package.json",
+  "bindings/typescript/pnpm-lock.yaml",
+  "bindings/typescript/pnpm-workspace.yaml",
+]
+outputs = ["bindings/typescript/node_modules/.modules.yaml"]
+run = "pnpm --dir bindings/typescript install --frozen-lockfile"
 
 # Once per user and Unicode version. One curl command, which cmd runs on
 # Windows too; --fail-early and --remove-on-error leave a file that it couldn't
@@ -175,8 +189,8 @@ run = "hk fix --all"
 # clang (tools/zig-cc.sh), unless CC_i686_unknown_linux_gnu and
 # AR_i686_unknown_linux_gnu name another compiler and archiver.
 # The C library, the binding surface it and the bindings are built from, the
-# binding generator and its fixtures, the Python adapter and the packager, with
-# their tests.
+# binding generator and its fixtures, the Python and TypeScript adapters and the
+# packager, with their tests.
 [tasks."check:32bit"]
 description = "Lint the C library, the binding surface and the bindings for 32-bit Linux"
 tools = { "core:zig" = "0.17.1" }
@@ -186,6 +200,7 @@ run = [
   """cargo clippy --target i686-unknown-linux-gnu --all-targets \
     -p mln-rs-c -p mln-rs-ffi-model -p mln-rs-ffi-macros -p mln-rs-ffi-runtime \
     -p mln-rs-binding-gen -p mln-rs-binding-fixture -p mln-rs-binding-fixture-python \
+    -p mln-rs-binding-fixture-typescript -p mln-rs-typescript \
     -p mln-rs-python -p mln-rs-package""",
 ]
 
@@ -302,6 +317,29 @@ run = [
   "dart format --output=none --set-exit-if-changed .",
   "dart analyze --fatal-infos",
   "dart test",
+]
+
+# The TypeScript binding's type check (bindings/typescript/README.md): its
+# package with the modules that binding-gen generates from api.json, and
+# binding-gen's fixture modules, which hk's tsc step runs.
+[tasks."typescript:check"]
+description = "Type-check the TypeScript binding's package and binding-gen's fixture modules"
+run = [
+  "cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out bindings/typescript/src/generated",
+  "bindings/typescript/node_modules/.bin/tsc -p bindings/typescript/tsconfig.json",
+  "mise run typescript:fixture",
+]
+
+# The TypeScript binding's checks and tests (bindings/typescript/test), which
+# CI's typescript job runs on Node.
+[tasks."typescript:test"]
+description = "Check the TypeScript binding's types and lints, and test it (bindings/typescript/test)"
+depends = ["typescript:build"]
+dir = "{{ config_root }}/bindings/typescript"
+run = [
+  "node_modules/.bin/tsc -p tsconfig.json",
+  "node_modules/.bin/oxlint --deny-warnings src test",
+  "node --expose-gc test/run.ts",
 ]
 
 # Needs libclang, which bindgen loads at run time (LIBCLANG_PATH names its

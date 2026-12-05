@@ -249,6 +249,7 @@
   { "job": "go", "unit": "go" },
   { "job": "dotnet", "unit": "dotnet" },
   { "job": "dart", "unit": "dart" },
+  { "job": "typescript", "unit": "typescript" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }
 ]

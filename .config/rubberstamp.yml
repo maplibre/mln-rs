@@ -391,6 +391,25 @@ ci:
               - ffi/c/**
               - .config/mise/tasks/dart/**
           then: apply
+    typescript:
+      covers: >-
+        Builds the TypeScript binding (bindings/typescript), its native module
+        over Node-API and its modules generated from the binding model, on Linux
+        x64, and runs tsc, oxlint and its tests on Node (`mise run
+        typescript:test`): its promises, async iterators, objects, values and
+        errors, offscreen rendering and the process's exit with the library
+        live. Catches breakage in the TypeScript emitter, the binding's
+        handwritten runtime, and binding surface changes that TypeScript's
+        projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - .config/mise/tasks/typescript/**
+          then: apply
     package:
       covers: >-
         Runs `cargo package --locked` for every publishable crate and builds all
