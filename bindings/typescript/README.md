@@ -54,9 +54,13 @@ re-exports:
 
 The package's entry, `src/node.ts`, loads the native module through `require`,
 which Node, Bun and Deno each give a Node-API module, so one entry serves all
-three. Each runs the package's TypeScript as it is: Node strips its types, so it
-uses only TypeScript's erasable syntax. Deno needs the permissions to load the
-module, read it, and read `MLN_JS_ADDON`:
+three. In this checkout, each runs the package's TypeScript as it is: Node
+strips its types, so it uses only TypeScript's erasable syntax. A dependent gets
+the JavaScript and declarations that `mise run typescript:build` compiles into
+`dist/` (tsconfig.build.json), which package.json's exports name, since Node
+strips no types under `node_modules` and a dependent's compiler would check the
+sources with its own settings. Deno needs the permissions to load the module,
+read it, and read `MLN_JS_ADDON`:
 
 ```sh
 node app.ts
@@ -177,8 +181,9 @@ it on that environment's thread.
 ## Build and test
 
 ```sh
-mise run typescript:build      # the native module and modules, into the package
-mise run typescript:test       # tsc and oxlint, then the suite on Node, Bun and Deno
+mise run typescript:build      # the native module, modules and dist/, into the package
+mise run typescript:test       # tsc and oxlint, the suite on Node, Bun and Deno, then pack-test
+mise run typescript:pack-test  # the packed package, installed and imported on Node, Bun and Deno
 mise run typescript:web-build  # the browser package, into build/web
 mise run typescript:web-test   # the suite in headless Chromium, with WebGPU and WebGL2
 mise run typescript:hermes-test  # the suite on Hermes, in a desktop host

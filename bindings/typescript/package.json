@@ -1,16 +1,31 @@
 {
   "name": "@maplibre/native",
+  "version": "0.0.0",
   "private": true,
   "license": "BSD-2-Clause",
   "description": "mln-rs's TypeScript binding: MapLibre maps in Node, Bun, Deno and browsers, over mln-rs's native module",
   "type": "module",
   "exports": {
     ".": {
-      "react-native": "./src/hermes.ts",
-      "browser": "./build/web/browser.js",
-      "default": "./src/node.ts"
+      "react-native": {
+        "types": "./dist/hermes.d.ts",
+        "default": "./dist/hermes.js"
+      },
+      "browser": {
+        "types": "./build/web/browser.d.ts",
+        "default": "./build/web/browser.js"
+      },
+      "default": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      }
     }
   },
+  "files": [
+    "dist",
+    "build/mln_js.node",
+    "build/web"
+  ],
   "engines": {
     "node": ">=24"
   },

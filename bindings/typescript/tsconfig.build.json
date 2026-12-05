@@ -1,0 +1,22 @@
+{
+  // The package's JavaScript and declarations for Node, Bun, Deno and React
+  // Native, which `mise run typescript:build` compiles into dist/ and
+  // package.json's exports name: a package's dependents don't strip types
+  // from TypeScript under node_modules, or compile it with their own
+  // settings. dist/ sits beside src/, so the entries find the native module
+  // in build/ by the same relative path from either.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": [
+    "src/browser.ts",
+    "src/web",
+    "src/arkts.ts",
+    "src/arkts-module.d.ts"
+  ]
+}

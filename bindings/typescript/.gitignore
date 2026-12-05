@@ -1,6 +1,8 @@
-# What `mise run typescript:build` writes: the native module, and the
-# generated TypeScript, which tools/binding-gen writes from api.json.
+# What `mise run typescript:build` writes: the native module, the generated
+# TypeScript, which tools/binding-gen writes from api.json, and the package's
+# JavaScript and declarations.
 /build/
+/dist/
 /node_modules/
 /src/generated/*.ts
 # What `mise run typescript:react-native-build` writes: mln_js's static

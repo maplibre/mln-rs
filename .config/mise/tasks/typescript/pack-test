@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Pack the TypeScript binding as its dependents get it, install the tarball in a new package, type-check an import of it with that package's settings, and import it on Node, Bun and Deno"
+#MISE depends=["typescript:build"]
+# The suite imports the package's sources from this checkout; this checks
+# what a dependent gets instead: the files that package.json's `files` packs,
+# and the JavaScript and declarations that its exports name, which a
+# dependent's runtime loads from node_modules and its compiler checks with
+# its own settings.
+set -euo pipefail
+package="$PWD/bindings/typescript"
+dir="$(mktemp -d)"
+trap 'rm -rf "$dir"' EXIT
+pnpm --dir "$package" pack --pack-destination "$dir" >/dev/null
+tarballs=("$dir"/*.tgz)
+mkdir "$dir/app"
+cd "$dir/app"
+cat >package.json <<'JSON'
+{ "name": "app", "private": true, "type": "module" }
+JSON
+npm install --offline --no-audit --no-fund --no-package-lock "${tarballs[0]}" >/dev/null
+cat >check.ts <<'TS'
+import { MapLibreError, Runtime, Signal, type Stream } from "@maplibre/native";
+
+const stream: Stream<unknown> | undefined = undefined;
+console.log(typeof Runtime, typeof Signal, typeof MapLibreError, stream);
+TS
+cat >tsconfig.json <<JSON
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "lib": ["esnext"],
+    "typeRoots": ["$package/node_modules/@types"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true
+  },
+  "files": ["check.ts"]
+}
+JSON
+"$package/node_modules/.bin/tsc" -p tsconfig.json
+cat >check.mjs <<'JS'
+import { MapLibreError, Runtime, Signal } from "@maplibre/native";
+
+const loaded = [Runtime, Signal, MapLibreError].every((value) => typeof value === "function");
+if (!loaded) {
+  throw new Error("the package's entry didn't load its API");
+}
+// The native module loads, and makes a runtime.
+await new Runtime().release();
+JS
+node check.mjs
+bun check.mjs
+deno run --allow-ffi --allow-read --allow-env check.mjs
