@@ -223,8 +223,9 @@ impl Probe for LiveLocationProbe {
         } else {
             "Simulated GPS walk · Tap map to move puck"
         };
+        let play_label = if self.place == "alps" { "Walk Brooklyn Bridge" } else { "Walk route" };
         vec![
-            Control::play("play", "Walk route", "Pause walk", self.playing),
+            Control::play("play", play_label, "Pause walk", self.playing),
             Control::segmented(
                 "follow",
                 "Camera",
@@ -267,7 +268,12 @@ impl Probe for LiveLocationProbe {
     fn on_control(&mut self, id: &str, value: ControlValue, cx: &mut ProbeCx<'_>) {
         match (id, value) {
             ("play", ControlValue::Trigger | ControlValue::Bool(_)) => {
-                self.playing = !self.playing;
+                if !self.playing && self.place == "alps" {
+                    self.place = "brooklyn".to_owned();
+                    self.jump_to_place(cx);
+                } else {
+                    self.playing = !self.playing;
+                }
             }
             ("follow", ControlValue::String(v)) => {
                 self.follow = v;

@@ -296,8 +296,20 @@ impl Lab {
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut activate_effects = Vec::new();
+            let mut cx = ProbeCx { map, effects: &mut activate_effects, popup: &mut self.popup };
             probe.activate(&mut cx);
+            if prev_owned_style && !next_owns_style {
+                for effect in activate_effects {
+                    if let LabEffect::Camera(update) = effect {
+                        self.pending_camera = Some(update);
+                    } else {
+                        effects.push(effect);
+                    }
+                }
+            } else {
+                effects.extend(activate_effects);
+            }
         }
 
         self.revision += 1;

@@ -1,5 +1,6 @@
 import { Check, MapPin, Pause, Play, Search, X } from "lucide-react";
 import { RadioGroup, Slider, Switch, ToggleGroup } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
 
 import type {
   CameraField,
@@ -186,44 +187,13 @@ export function ShowcaseControl({
 
     case "search":
       return (
-        <div className="space-y-1.5">
-          {control.label && (
-            <label
-              htmlFor={`ctrl-${control.id}`}
-              className="block text-[12px] font-medium text-ink-muted"
-            >
-              {control.label}
-            </label>
-          )}
-          <div className="relative flex items-center">
-            <Search
-              className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
-              strokeWidth={1.75}
-            />
-            <input
-              id={`ctrl-${control.id}`}
-              type="text"
-              value={control.value}
-              placeholder={control.placeholder}
-              onChange={(e) =>
-                onChange(control.id, { type: "string", value: e.target.value })
-              }
-              className="h-9 w-full rounded-[8px] border border-rule bg-surface pl-8 pr-8 font-mono text-[12px] text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-accent"
-            />
-            {control.value && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() =>
-                  onChange(control.id, { type: "string", value: "" })
-                }
-                className="absolute right-1.5 flex size-6 items-center justify-center rounded-[6px] text-ink-muted hover:bg-hover hover:text-ink"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
+        <SearchControl
+          id={control.id}
+          label={control.label}
+          value={control.value}
+          placeholder={control.placeholder}
+          onChange={onChange}
+        />
       );
 
     case "places":
@@ -299,4 +269,74 @@ export function ShowcaseControl({
         </div>
       );
   }
+}
+
+function SearchControl({
+  id,
+  label,
+  value,
+  placeholder,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  onChange: (id: string, value: LabControlValue) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const pending = useRef<string[]>([]);
+
+  useEffect(() => {
+    const idx = pending.current.indexOf(value);
+    if (idx !== -1) {
+      pending.current.splice(0, idx + 1);
+      return;
+    }
+    pending.current = [];
+    setDraft(value);
+  }, [value]);
+
+  const update = (next: string) => {
+    pending.current.push(next);
+    setDraft(next);
+    onChange(id, { type: "string", value: next });
+  };
+
+  return (
+    <div className="space-y-1.5">
+      {label && (
+        <label
+          htmlFor={`ctrl-${id}`}
+          className="block text-[12px] font-medium text-ink-muted"
+        >
+          {label}
+        </label>
+      )}
+      <div className="relative flex items-center">
+        <Search
+          className="pointer-events-none absolute left-2.5 size-3.5 text-ink-muted"
+          strokeWidth={1.75}
+        />
+        <input
+          id={`ctrl-${id}`}
+          type="text"
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => update(e.target.value)}
+          className="h-9 w-full rounded-[8px] border border-rule bg-surface pl-8 pr-8 font-mono text-[12px] text-ink placeholder:font-sans placeholder:text-ink-muted focus:border-accent"
+        />
+        {draft && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => update("")}
+            className="absolute right-1.5 flex size-6 items-center justify-center rounded-[6px] text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
