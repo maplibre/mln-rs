@@ -60,6 +60,15 @@ local fileSteps = new Mapping<String, Step> {
     check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings -c bindings/typescript/.oxlintrc.json {{files}}"
     fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix -c bindings/typescript/.oxlintrc.json {{files}}"
   }
+  // The examples over the TypeScript binding, each with the .oxlintrc.json
+  // in its directory, with the binding's oxlint. Their builds type-check
+  // them against the binding's packages.
+  ["oxlint-examples"] {
+    glob = List("examples/browser/**/*.ts")
+    exclude = List("examples/*/node_modules/**", "examples/*/dist/**")
+    check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings {{files}}"
+    fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix {{files}}"
+  }
   // The Kotlin binding's handwritten Kotlin and its Gradle scripts
   // (.editorconfig). `mise run kotlin:test` also checks the Kotlin that
   // binding-gen generates.

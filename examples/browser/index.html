@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MapLibre Native in the browser</title>
+    <link rel="icon" href="data:," />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <canvas id="map" tabindex="0" aria-label="Map"></canvas>
+    <aside class="panel" aria-label="Map controls">
+      <h1>MapLibre Native</h1>
+      <label class="field">
+        <span>Style</span>
+        <select id="style"></select>
+      </label>
+      <p id="status" class="status" role="status" data-kind="busy">Loading…</p>
+    </aside>
+    <footer id="attribution" class="attribution" hidden></footer>
+  </body>
+</html>

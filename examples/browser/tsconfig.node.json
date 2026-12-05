@@ -1,0 +1,13 @@
+{
+  // The scripts that run on Node: Vite's configuration and the smoke test,
+  // which Node runs as they are, stripping their types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "customConditions": [],
+    "lib": ["es2024", "esnext.disposable"],
+    "types": ["node"]
+  },
+  "include": ["vite.config.ts", "check/*.ts"]
+}

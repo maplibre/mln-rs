@@ -111,7 +111,8 @@ workers' script that builds the same registry and serves each port with
 cache path, and has no offline regions. A binding of another language that runs
 over the package, as Kotlin/JS and Kotlin/Wasm do (bindings/kotlin), calls the
 native module's functions in place of the package's classes, through
-`nativeModule()`.
+`nativeModule()`. [examples/browser](../../examples/browser) is a page over the
+package.
 
 ## Threads
 

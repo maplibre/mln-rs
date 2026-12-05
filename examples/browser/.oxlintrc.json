@@ -1,0 +1,22 @@
+{
+  // The page's lints, which the hk check denies as errors: oxlint's correct
+  // and suspicious categories, as for the TypeScript binding.
+  "$schema": "../../bindings/typescript/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "import", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "overrides": [
+    {
+      // The page imports its stylesheet for Vite to bundle.
+      "files": ["src/main.ts"],
+      "rules": { "import/no-unassigned-import": "off" }
+    },
+    {
+      // A worker's postMessage() posts to its page, and takes no origin.
+      "files": ["src/map.worker.ts"],
+      "rules": { "unicorn/require-post-message-target-origin": "off" }
+    }
+  ]
+}
