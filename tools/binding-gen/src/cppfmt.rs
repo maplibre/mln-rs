@@ -4,7 +4,8 @@
 //! one. The emitter writes the header near enough to it that the formatter
 //! changes only line breaks and indentation, so a header that isn't
 //! formatted still compiles and reads, and [`normalized`] compares one with
-//! a formatted one.
+//! a formatted one. The generated TypeScript is formatted alike, with
+//! dprint's oxc plugin ([`format_typescript`]).
 
 use std::io::Write as _;
 use std::path::Path;
@@ -45,11 +46,31 @@ fn cpp(path: &Path) -> bool {
 /// [`Error::Missing`] when dprint doesn't run, and [`Error::Failed`] when it
 /// rejects a file.
 pub fn format(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
-    if !outputs.iter().any(|output| cpp(&output.path)) {
+    format_matching(repo, outputs, cpp, "C++")
+}
+
+/// Whether `path` is TypeScript that the formatter formats.
+fn typescript(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "ts")
+}
+
+/// Formats each TypeScript file of `outputs` in place, as [`format`] does
+/// the C++ headers.
+///
+/// # Errors
+///
+/// As [`format`]'s.
+pub fn format_typescript(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
+    format_matching(repo, outputs, typescript, "TypeScript")
+}
+
+/// Formats each file of `outputs` that `matches`, of the language `what`.
+fn format_matching(repo: &Path, outputs: &mut [Output], matches: fn(&Path) -> bool, what: &str) -> Result<(), Error> {
+    if !outputs.iter().any(|output| matches(&output.path)) {
         return Ok(());
     }
-    installed()?;
-    for output in outputs.iter_mut().filter(|output| cpp(&output.path)) {
+    installed(what)?;
+    for output in outputs.iter_mut().filter(|output| matches(&output.path)) {
         output.contents = format_text(repo, &output.path, &output.contents)
             .map_err(|error| Error::Failed(format!("{}: {error}", output.path.display())))?;
     }
@@ -63,7 +84,7 @@ fn dprint(repo: &Path) -> Command {
 }
 
 /// Fails with [`Error::Missing`] unless dprint runs.
-fn installed() -> Result<(), Error> {
+fn installed(what: &str) -> Result<(), Error> {
     let output = Command::new("dprint").arg("--version").output();
     let detail = match output {
         Ok(output) if output.status.success() => return Ok(()),
@@ -71,7 +92,7 @@ fn installed() -> Result<(), Error> {
         Err(error) => error.to_string(),
     };
     Err(Error::Missing(format!(
-        "the generated C++ is formatted with dprint, which doesn't run ({detail}); install it with `mise install`"
+        "the generated {what} is formatted with dprint, which doesn't run ({detail}); install it with `mise install`"
     )))
 }
 

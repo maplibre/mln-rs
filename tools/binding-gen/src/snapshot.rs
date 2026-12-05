@@ -72,7 +72,7 @@ pub(crate) fn check_file(path: &Path, contents: &str) {
 /// it, and no other file. Rust files are formatted as the generator formats
 /// them, or without the pinned rustfmt compared as
 /// [`rustfmt::normalized`](crate::rustfmt::normalized) prints them, and C++
-/// headers likewise with dprint, or without it as
+/// headers and TypeScript likewise with dprint, or without it as
 /// [`cppfmt::normalized`](crate::cppfmt::normalized) leaves them.
 pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
     let repo = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../..");
@@ -92,6 +92,14 @@ pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
         Ok(()) => true,
         Err(crate::cppfmt::Error::Missing(error)) if !blessing() => {
             eprintln!("comparing the snapshot's C++ without its formatting: {error}");
+            false
+        }
+        Err(error) => panic!("{error}"),
+    };
+    let exact_ts = match crate::cppfmt::format_typescript(&repo, &mut formatted) {
+        Ok(()) => true,
+        Err(crate::cppfmt::Error::Missing(error)) if !blessing() => {
+            eprintln!("comparing the snapshot's TypeScript without its formatting: {error}");
             false
         }
         Err(error) => panic!("{error}"),
@@ -124,7 +132,9 @@ pub(crate) fn check_dir(dir: &Path, outputs: &[(PathBuf, String)]) {
                 "{} differs from what the test writes; rewrite it with BINDING_GEN_BLESS=1 and review the diff:\n{contents}",
                 dir.join(path).display()
             );
-        } else if !exact_cpp && path.extension().is_some_and(|extension| extension == "hpp") {
+        } else if (!exact_cpp && path.extension().is_some_and(|extension| extension == "hpp"))
+            || (!exact_ts && path.extension().is_some_and(|extension| extension == "ts"))
+        {
             let snapshot = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
             let normalized = crate::cppfmt::normalized;
             assert!(
