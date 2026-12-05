@@ -11,7 +11,7 @@ use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use super::{DemandGuard, RenderSessionCapabilities, RenderSessionState};
-use crate::completion::{Completion, Home, Resolver};
+use crate::completion::{Completion, Home, LateCallback, Redeliver, Redelivery, Resolver};
 use crate::frame_pacer::{FramePacer, RefreshWaiter};
 use crate::log_target;
 use crate::map::Map;
@@ -280,9 +280,12 @@ pub(crate) struct SessionShared {
 }
 
 impl SessionShared {
-    /// A completion that the session's thread resolves.
-    pub(super) fn completion<T: Send + 'static>(&self) -> (Completion<T>, Resolver<T>) {
-        Completion::at(Home::Later(Arc::clone(&self.thread), self.runtime_thread))
+    /// A completion that the session's thread resolves. A callback attached
+    /// after a driver call delivered the result runs in the session's next
+    /// driver call.
+    pub(super) fn completion<T: Send + 'static>(self: &Arc<Self>) -> (Completion<T>, Resolver<T>) {
+        let redeliver: Redeliver = Arc::new(InDriverCalls(Arc::downgrade(self)));
+        Completion::redelivered(Home::Later(Arc::clone(&self.thread), self.runtime_thread), Some(redeliver))
     }
 
     /// The completion of the work `id`, unless an end of the session
@@ -642,6 +645,26 @@ fn with_sending<R>(f: impl FnOnce(&mut Vec<SessionId>) -> R) -> R {
         sending.set(ids);
         result
     })
+}
+
+/// Runs a callback that comes after its result in the session's next driver
+/// call, when a driver call delivered the result.
+struct InDriverCalls(Weak<SessionShared>);
+
+impl Redelivery for InDriverCalls {
+    fn holds_late_callbacks(&self) -> bool {
+        self.0.upgrade().is_some_and(|shared| {
+            shared.in_call.load(Ordering::SeqCst) && shared.thread.get() == Some(&std::thread::current().id())
+        })
+    }
+
+    fn redeliver(&self, callback: LateCallback) {
+        // A session that is gone, or whose queue is closed, drops the
+        // callback, which runs as it drops.
+        if let Some(shared) = self.0.upgrade() {
+            worker::post(&shared.queue, move |_, outbox| outbox.push(move || callback.run()));
+        }
+    }
 }
 
 /// A session's sending lock, which [`SessionShared::hold_sending`] took.

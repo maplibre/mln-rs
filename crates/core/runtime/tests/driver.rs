@@ -182,6 +182,28 @@ fn a_caller_driven_session_works_only_when_serviced() {
     driven.release(&session);
 }
 
+/// A callback attached after its command finished waits for the next
+/// service, so it runs inside a driver call too.
+#[test]
+fn a_late_callback_runs_in_the_next_service() {
+    let runtime = runtime();
+    let map = map_of(&runtime, "#ff0000");
+    let wakes = Count::default();
+    let (session, attached, driven) = start_attach(&map, offscreen(), caller_options(), wakes);
+    driven.serviced(attached).unwrap();
+    let finished = session.barrier().unwrap();
+    driven.service_until(|| finished.is_complete());
+    let ran = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+    finished.on_complete(move |result| {
+        result.unwrap();
+        flag.store(true, Ordering::SeqCst);
+    });
+    assert!(!ran.load(Ordering::SeqCst));
+    driven.service_until(|| ran.load(Ordering::SeqCst));
+    driven.release(&session);
+}
+
 #[test]
 fn a_wait_on_the_drivers_thread_fails_instead_of_hanging() {
     let runtime = runtime();

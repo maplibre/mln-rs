@@ -1,6 +1,7 @@
 //! The result of a command that runs on a runtime's thread.
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::thread::ThreadId;
@@ -9,6 +10,40 @@ use mln_style::error::Error;
 use parking_lot::{Condvar, Mutex};
 
 type Callback<T> = Box<dyn FnOnce(Result<T, Error>) + Send>;
+
+/// Where a callback goes that comes after its completion's result, so that
+/// it runs where the result was delivered.
+pub(crate) trait Redelivery: Send + Sync {
+    /// Whether a result that this thread delivers now sends a callback that
+    /// comes after it to [`redeliver`](Self::redeliver).
+    fn holds_late_callbacks(&self) -> bool;
+
+    /// Runs `callback` where the result was delivered. A [`LateCallback`]
+    /// that never runs there runs as it drops.
+    fn redeliver(&self, callback: LateCallback);
+}
+
+pub(crate) type Redeliver = Arc<dyn Redelivery>;
+
+/// A callback with its completion's result, which runs once: when
+/// [`run`](Self::run), or else as it drops.
+pub(crate) struct LateCallback(Option<Box<dyn FnOnce() + Send>>);
+
+impl LateCallback {
+    pub(crate) fn run(mut self) {
+        if let Some(callback) = self.0.take() {
+            callback();
+        }
+    }
+}
+
+impl Drop for LateCallback {
+    fn drop(&mut self) {
+        if let Some(callback) = self.0.take() {
+            callback();
+        }
+    }
+}
 
 enum State<T> {
     Pending {
@@ -46,6 +81,12 @@ struct Shared<T> {
     state: Mutex<State<T>>,
     ready: Condvar,
     home: Home,
+    /// Where a callback goes that comes after the result, if not to the
+    /// thread that attaches it.
+    redeliver: Option<Redeliver>,
+    /// Whether the result was delivered where `redeliver` holds a callback
+    /// that comes after it.
+    holds_late_callbacks: AtomicBool,
 }
 
 /// The result of a command, which arrives once the command has run.
@@ -87,10 +128,18 @@ impl<T: Send + 'static> Completion<T> {
 
     /// A completion that a resolver on the thread `home` resolves.
     pub(crate) fn at(home: Home) -> (Completion<T>, Resolver<T>) {
+        Completion::redelivered(home, None)
+    }
+
+    /// A completion that a resolver on the thread `home` resolves, and
+    /// whose callbacks that come after its result go to `redeliver`.
+    pub(crate) fn redelivered(home: Home, redeliver: Option<Redeliver>) -> (Completion<T>, Resolver<T>) {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::Pending { waker: None, callback: None }),
             ready: Condvar::new(),
             home,
+            redeliver,
+            holds_late_callbacks: AtomicBool::new(false),
         });
         (Completion { shared: Some(Arc::clone(&shared)) }, Resolver { target: Target::Completion(shared) })
     }
@@ -158,12 +207,22 @@ impl<T: Send + 'static> Completion<T> {
         }
     }
 
-    /// Calls `callback` with the result once it arrives: on the thread that
-    /// resolves the completion, or at once on this thread when the result is
-    /// already there.
+    /// Calls `callback` with the result once it arrives, on the thread that
+    /// resolves the completion. When the result is already there, a render
+    /// session's completion that a driver call delivered calls back in the
+    /// session's next driver call, or where the session's work drops once
+    /// the session has ended. Otherwise it calls back at once on this
+    /// thread.
     pub fn on_complete(self, callback: impl FnOnce(Result<T, Error>) + Send + 'static) {
+        let shared = self.shared.clone();
         if let Some((callback, result)) = self.on_complete_unless_ready(callback) {
-            callback(result);
+            let redeliver = shared
+                .filter(|shared| shared.holds_late_callbacks.load(Ordering::SeqCst))
+                .and_then(|shared| shared.redeliver.clone());
+            match redeliver {
+                Some(redeliver) => redeliver.redeliver(LateCallback(Some(Box::new(move || callback(result))))),
+                None => callback(result),
+            }
         }
     }
 
@@ -173,7 +232,7 @@ impl<T: Send + 'static> Completion<T> {
     /// whose result is discarded.
     pub fn map<U: Send + 'static>(self, f: impl FnOnce(T) -> U + Send + 'static) -> Completion<U> {
         let Some(shared) = &self.shared else { return Completion { shared: None } };
-        let (completion, resolver) = Completion::at(shared.home.clone());
+        let (completion, resolver) = Completion::redelivered(shared.home.clone(), shared.redeliver.clone());
         self.on_complete(move |result| resolver.resolve(result.map(f)));
         completion
     }
@@ -182,7 +241,7 @@ impl<T: Send + 'static> Completion<T> {
     /// resolves with its failure.
     pub fn and_then<U: Send + 'static>(self, f: impl FnOnce(T) -> Result<U, Error> + Send + 'static) -> Completion<U> {
         let Some(shared) = &self.shared else { return Completion { shared: None } };
-        let (completion, resolver) = Completion::at(shared.home.clone());
+        let (completion, resolver) = Completion::redelivered(shared.home.clone(), shared.redeliver.clone());
         self.on_complete(move |result| resolver.resolve(result.and_then(f)));
         completion
     }
@@ -260,6 +319,9 @@ impl<T> Resolver<T> {
             match std::mem::replace(&mut *state, State::Taken) {
                 State::Pending { callback: Some(callback), .. } => (Some((callback, result)), None),
                 State::Pending { waker, callback: None } => {
+                    if shared.redeliver.as_ref().is_some_and(|redeliver| redeliver.holds_late_callbacks()) {
+                        shared.holds_late_callbacks.store(true, Ordering::SeqCst);
+                    }
                     *state = State::Ready(result);
                     shared.ready.notify_all();
                     (None, waker)
@@ -297,7 +359,6 @@ impl<T> Drop for Resolver<T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::task::Wake;
 
     use mln_style::error::ErrorKind;

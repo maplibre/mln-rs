@@ -169,8 +169,8 @@ impl RenderSession {
     /// calls `callback` once with its result, where the session delivers
     /// it: on the session's thread, inside its driver call, even when the
     /// command runs before `send` returns. A [`Completion::on_complete`]
-    /// after the command returned would run at once on this thread instead.
-    /// The callback doesn't run when `send` fails.
+    /// after the command returned would wait for the session's next driver
+    /// call instead. The callback doesn't run when `send` fails.
     ///
     /// Fails as `send` does.
     pub fn send_then<T: Send + 'static>(

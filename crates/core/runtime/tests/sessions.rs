@@ -712,6 +712,26 @@ fn send_then_delivers_on_the_sessions_thread() {
     assert_eq!(ErrorKind::InvalidState, error.kind);
 }
 
+/// A callback attached after its command finished runs on the session's
+/// thread, as one attached before would.
+#[test]
+fn a_late_callback_runs_on_the_sessions_thread() {
+    let runtime = runtime();
+    let map = red_map(&runtime);
+    let session = attach(&map);
+    let finished = session.barrier().unwrap();
+    // The session runs its work in order, so the first barrier has its
+    // result once the second's arrives.
+    wait(session.barrier());
+    assert!(finished.is_complete());
+    let (sent, received) = channel();
+    finished.on_complete(move |result| sent.send((result, std::thread::current().id())).unwrap());
+    let (result, thread) = received.recv().unwrap();
+    result.unwrap();
+    assert_ne!(std::thread::current().id(), thread);
+    wait(session.detach());
+}
+
 /// An attach, resize, detach or release on a core worker can finish before
 /// its call returns too, and a callback attached after it would then run on
 /// the sending thread: the callbacks of `attach_then` and `send_then` run on
