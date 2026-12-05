@@ -10,12 +10,12 @@ use mln_style::error::ErrorKind;
 use crate::api::gpu_device::GpuDeviceCapabilities;
 #[cfg(doc)]
 use crate::api::render_session::RenderSessionAttachOptions;
-#[cfg(doc)]
-use crate::api::render_target::{MetalBorrowedTexturesTarget, WebGlBorrowedTexturesTarget};
 use crate::api::render_session::{AcquiredFrame, RenderSession};
 use crate::api::render_target::VulkanNonDispatchableHandle;
 #[cfg(doc)]
 use crate::api::render_target::{DepthStencilFormats, GpuExportKind};
+#[cfg(doc)]
+use crate::api::render_target::{MetalBorrowedTexturesTarget, WebGlBorrowedTexturesTarget};
 use crate::api::style::PremultipliedRgba8Image;
 use crate::ffi;
 use crate::vocab::{Completion, NativeId, NativePointer, WebObject};

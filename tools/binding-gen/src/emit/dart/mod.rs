@@ -745,7 +745,8 @@ fn imports(body: &str) -> String {
     let shown: Vec<&str> =
         ["BoundedStream", "Signal", "Started", "WebObject"].into_iter().filter(|name| names(name)).collect();
     if !shown.is_empty() {
-        let _ = writeln!(out, "import 'package:maplibre_native/src/runtime/runtime.dart'\n    show {};", shown.join(", "));
+        let _ =
+            writeln!(out, "import 'package:maplibre_native/src/runtime/runtime.dart'\n    show {};", shown.join(", "));
     }
     out.push_str("\nimport 'ffi.dart' as c;\n");
     out
