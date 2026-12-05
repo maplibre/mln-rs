@@ -3,7 +3,7 @@
 import { Signal } from "../src/index.ts";
 import { native } from "../src/runtime/native.ts";
 import * as assert from "./assert.ts";
-import { test, turn, watch } from "./harness.ts";
+import { rejectsKind, test, turn, watch } from "./harness.ts";
 
 test("a signal yields once for the wakes before its consumer waits, and again for one while it waits", async () => {
   const signal = new Signal();
@@ -14,6 +14,19 @@ test("a signal yields once for the wakes before its consumer waits, and again fo
   assert.equal(waiting.settled, false);
   native.testingWake(signal, 1);
   assert.deepEqual(await waiting.promise, { value: undefined, done: false });
+  await signal.return();
+});
+
+test("a wake settles the wait that came first, while a later call in its turn is refused", async () => {
+  const signal = new Signal();
+  const first = signal.next();
+  native.testingWake(signal, 1);
+  // The first call still waits for the wake's delivery, so the second can't
+  // take the wake before it.
+  await rejectsKind(signal.next(), "invalid-state");
+  assert.deepEqual(await first, { value: undefined, done: false });
+  native.testingWake(signal, 1);
+  assert.deepEqual(await signal.next(), { value: undefined, done: false });
   await signal.return();
 });
 

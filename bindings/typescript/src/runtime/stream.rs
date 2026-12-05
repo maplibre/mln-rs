@@ -9,7 +9,10 @@
 //! takes no more and ends the iteration with a `MapLibreError` with kind
 //! "stream-overflow" once the consumer has the items that wait. Only a send
 //! that finds a consumer waiting wakes it, through the environment's
-//! dispatcher, where the item becomes a JavaScript value. A waiting stream
+//! dispatcher, where the item becomes a JavaScript value. The waiting
+//! `next()` stays in the queue until that job settles it, on the
+//! environment's thread, so that a later `next()` can't take an item before
+//! it, nor wait in its place. A waiting stream
 //! doesn't keep the environment's loop alive. The sender's drop, when the
 //! library drops the callback, ends the iteration once the queue is empty.
 //!
@@ -89,6 +92,21 @@ struct Queue {
     dropped: u64,
     /// The consumer's pending `next()`.
     waiter: Option<Waiter>,
+    /// Whether a job that settles the waiter is posted and hasn't run yet.
+    settling: bool,
+}
+
+impl Queue {
+    /// What posts the job that settles the waiter, if one waits and no job
+    /// that settles it is posted yet.
+    fn notify(&mut self) -> Option<Poster> {
+        if self.settling {
+            return None;
+        }
+        let poster = self.waiter.as_ref()?.poster.clone();
+        self.settling = true;
+        Some(poster)
+    }
 }
 
 /// A pending `next()`: its promise, on its environment's thread, which holds
@@ -179,6 +197,7 @@ pub(crate) fn channel(capacity: usize, overflow: Overflow) -> (Sender, Stream) {
             failure: None,
             dropped: 0,
             waiter: None,
+            settling: false,
         }),
         capacity,
         overflow,
@@ -197,7 +216,7 @@ impl Sender {
     /// Queues `value`, which `encode` makes a JavaScript value once the
     /// consumer takes it.
     pub(crate) fn send<T: Send + 'static>(&self, value: T, encode: Encode<T>) {
-        let waiter = {
+        let poster = {
             let mut queue = self.0.queue.lock();
             if queue.ended || queue.overflowed {
                 return;
@@ -209,49 +228,66 @@ impl Sender {
                     Overflow::DropNewest => return,
                     Overflow::Fail => {
                         queue.overflowed = true;
-                        let waiter = queue.waiter.take();
+                        let poster = queue.notify();
                         drop(queue);
-                        wake(&self.0, waiter);
+                        settle(&self.0, poster);
                         return;
                     }
                 }
             }
             queue.items.push_back(Box::new(Encoded { value, encode }));
-            queue.waiter.take()
+            queue.notify()
         };
-        wake(&self.0, waiter);
+        settle(&self.0, poster);
     }
 }
 
 impl Drop for Sender {
     fn drop(&mut self) {
-        let waiter = {
+        let poster = {
             let mut queue = self.0.queue.lock();
             queue.closed = true;
-            queue.waiter.take()
+            queue.notify()
         };
-        wake(&self.0, waiter);
+        settle(&self.0, poster);
     }
 }
 
-/// Has the dispatcher settle `waiter`, if any, on its environment's thread.
-fn wake(shared: &Arc<Shared>, waiter: Option<Waiter>) {
-    let Some(Waiter { deferred, poster }) = waiter else { return };
+/// Has `poster`, if any, which [`Queue::notify`] gave, settle the waiting
+/// `next()` on its environment's thread with what the queue holds by then.
+fn settle(shared: &Arc<Shared>, poster: Option<Poster>) {
+    let Some(poster) = poster else { return };
     let shared = Arc::clone(shared);
-    let again = poster.clone();
     poster.post(move |cx| {
-        let next = {
+        let (Waiter { deferred, poster }, next) = {
             let mut queue = shared.queue.lock();
+            queue.settling = false;
+            // The consumer ended the stream, and settled the wait, first.
+            let Some(waiter) = queue.waiter.take() else { return };
             let next = next_of(&mut queue);
             if matches!(next, Next::Wait) {
-                // Another call took the item first: wait for the next.
-                queue.waiter = Some(Waiter { deferred, poster: again });
+                queue.waiter = Some(waiter);
                 return;
             }
-            next
+            (waiter, next)
         };
-        again.release(cx);
+        poster.release(cx);
         let _ = match result(cx, next) {
+            Ok(value) => cx.resolve(deferred, value),
+            Err(error) => cx.reject(deferred, error),
+        };
+    });
+}
+
+/// Has the dispatcher settle `waiter`, if any, the wait of an ended stream,
+/// with the end, on its environment's thread.
+fn finish(waiter: Option<Waiter>) {
+    let Some(Waiter { deferred, poster }) = waiter else { return };
+    let again = poster.clone();
+    poster.post(move |cx| {
+        again.release(cx);
+        let done = cx.undefined().and_then(|value| iterator_result(cx, value, true));
+        let _ = match done {
             Ok(value) => cx.resolve(deferred, value),
             Err(error) => cx.reject(deferred, error),
         };
@@ -333,7 +369,7 @@ impl Stream {
         self.shared.queue.lock().registering = true;
         let shared = Arc::clone(&self.shared);
         completion.on_complete(move |result| {
-            let waiter = {
+            let poster = {
                 let mut queue = shared.queue.lock();
                 queue.registering = false;
                 if let Err(error) = result
@@ -341,9 +377,9 @@ impl Stream {
                 {
                     queue.failure = Some(error);
                 }
-                queue.waiter.take()
+                queue.notify()
             };
-            wake(&shared, waiter);
+            settle(&shared, poster);
         });
         self
     }
@@ -414,8 +450,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        let waiter = self.end();
-        wake(&self.shared, waiter);
+        finish(self.end());
     }
 }
 
@@ -429,8 +464,7 @@ impl Wrappable for Stream {
     }
 
     fn close(&self) {
-        let waiter = self.end();
-        wake(&self.shared, waiter);
+        finish(self.end());
     }
 }
 
