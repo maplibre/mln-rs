@@ -681,8 +681,9 @@ test "an offscreen session renders a frame that reads back" {
     try release(runtime, map);
 }
 
-/// The Objective-C runtime's functions, on macOS.
-const objc = struct {
+/// The Objective-C runtime's functions on macOS, and stand-ins that find no
+/// class elsewhere, so that no other target links the runtime.
+const objc = if (@import("builtin").os.tag == .macos) struct {
     extern "objc" fn objc_getClass(name: [*:0]const u8) ?*anyopaque;
     extern "objc" fn sel_registerName(name: [*:0]const u8) ?*anyopaque;
     extern "objc" fn objc_msgSend() void;
@@ -692,11 +693,18 @@ const objc = struct {
         const msg_send: *const fn (?*anyopaque, ?*anyopaque) callconv(.c) ?*anyopaque = @ptrCast(&objc_msgSend);
         return msg_send(receiver, sel_registerName(selector));
     }
+} else struct {
+    fn objc_getClass(_: [*:0]const u8) ?*anyopaque {
+        return null;
+    }
+
+    fn send(_: ?*anyopaque, _: [*:0]const u8) ?*anyopaque {
+        return null;
+    }
 };
 
 /// A new `CAMetalLayer`, which the caller releases, on macOS.
 fn metalLayer() ?*anyopaque {
-    if (@import("builtin").os.tag != .macos) return null;
     const class = objc.objc_getClass("CAMetalLayer") orelse return null;
     return objc.send(class, "new");
 }
