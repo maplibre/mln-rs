@@ -121,7 +121,7 @@ static inline void probe_demand_frame(mln_render_session session) {
     mln_render_session_demand_frame(
       session,
       &(mln_frame_demand){
-        .size = sizeof(mln_frame_demand), .flags = MLN_FRAME_DEMAND_FORCE
+        .size = sizeof(mln_frame_demand), .flags = MLN_FRAME_DEMAND_FLAG_FORCE
       },
       NULL
     ),

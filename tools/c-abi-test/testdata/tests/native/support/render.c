@@ -157,7 +157,7 @@ mln_status mln_test_render_session_failure(
   TEST_ASSERT_TRUE_MESSAGE(
     capacity == 0 || length < capacity, "failure message did not fit"
   );
-  return snapshot.failure_status;
+  return snapshot.failure;
 }
 
 typedef struct disposal_state {

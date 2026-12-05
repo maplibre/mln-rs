@@ -25,20 +25,21 @@ use crate::completion::{self, CompletionValue, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::generated::abi::{KNOWN_FRAME_DEMAND_FLAGS, KNOWN_FRAME_PACING_OPTION_FIELDS, KNOWN_GPU_SYNC_KIND_FLAGS};
 use crate::generated::types::{
-    MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FORCE,
-    MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW,
-    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
-    MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD, MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED,
-    MLN_RENDER_RESULT_NO_UPDATE, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED,
-    MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
-    MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK,
-    MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
-    MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING, MLN_RENDER_SESSION_STATE_FAILED,
-    MLN_STATUS_INVALID_STATE, MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, mln_completion,
-    mln_diagnostic, mln_frame_demand, mln_frame_pacing_options, mln_frame_projection, mln_logical_extent, mln_map_view,
-    mln_mat4, mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view, mln_render_frame_result,
-    mln_render_session, mln_render_session_attach_options, mln_render_session_capabilities,
-    mln_render_session_snapshot, mln_status, mln_vec4,
+    MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE, MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE, MLN_FRAME_DEMAND_FLAG_FORCE,
+    MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND,
+    MLN_FRAME_PACING_OPTION_VIEW, MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_ABANDON_DISPOSITION_CLEAN,
+    MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
+    MLN_RENDER_DRIVER_KIND_CORE_WORKER, MLN_RENDER_RESULT_FAILED, MLN_RENDER_RESULT_NO_UPDATE,
+    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_SUPERSEDED, MLN_RENDER_RESULT_TARGET_NOT_READY,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK, MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED,
+    MLN_RENDER_SESSION_STATE_ATTACHING, MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING,
+    MLN_RENDER_SESSION_STATE_FAILED, MLN_STATUS_INVALID_STATE, MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK,
+    MLN_STATUS_TARGET_LOST, mln_completion, mln_diagnostic, mln_frame_demand, mln_frame_pacing_options,
+    mln_frame_projection, mln_logical_extent, mln_map_view, mln_mat4, mln_render_abandon_result,
+    mln_render_frame_batch, mln_render_frame_batch_view, mln_render_frame_result, mln_render_session,
+    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_status,
+    mln_vec4,
 };
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 use crate::{acquired_frame, buffer, events, map, render_target};
@@ -282,7 +283,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_snapshot(
             generation: snapshot.generation,
             frame_generation: snapshot.frame_generation,
             acquired_frame_count: snapshot.acquired_frames,
-            failure_status: failure_status(snapshot.failure.as_ref()),
+            failure: failure_status(snapshot.failure.as_ref()),
             has_target: snapshot.has_target,
         };
         // SAFETY: the caller's contract.
@@ -298,17 +299,17 @@ pub(crate) unsafe extern "C" fn mln_render_session_get_snapshot(
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_render_session_get_failure(
     session: mln_render_session,
-    out_message: *mut c_char,
-    message_capacity: usize,
-    out_message_length: *mut usize,
+    out_text: *mut c_char,
+    text_capacity: usize,
+    out_text_length: *mut usize,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         let snapshot = resolve(session)?.inner().snapshot()?;
         let message = snapshot.failure.as_ref().map_or("", |error| error.message.as_str());
-        let names = ("out_message", "out_message_length");
+        let names = ("out_text", "out_text_length");
         // SAFETY: the caller's contract.
-        unsafe { buffer::write_text(message, out_message, message_capacity, out_message_length, names) }
+        unsafe { buffer::write_text(message, out_text, text_capacity, out_text_length, names) }
     })
 }
 
@@ -329,14 +330,15 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
         // SAFETY: the caller's contract.
         let demand = unsafe { abi::read_sized(demand) }?;
         let flags = Fields::new(demand.flags, KNOWN_FRAME_DEMAND_FLAGS, "mln_frame_demand.flags")?;
-        let mode = match (flags.get(MLN_FRAME_DEMAND_FORCE, ()), flags.get(MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, ())) {
-            (None, None) => DemandMode::IfChanged,
-            (Some(()), None) => DemandMode::Force,
-            (None, Some(())) => DemandMode::WaitForUpdate,
-            (Some(()), Some(())) => {
-                return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
-            }
-        };
+        let mode =
+            match (flags.get(MLN_FRAME_DEMAND_FLAG_FORCE, ()), flags.get(MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, ())) {
+                (None, None) => DemandMode::IfChanged,
+                (Some(()), None) => DemandMode::Force,
+                (None, Some(())) => DemandMode::WaitForUpdate,
+                (Some(()), Some(())) => {
+                    return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
+                }
+            };
         if demand.token == STILL_IMAGE_TOKEN {
             return Err(Error::invalid_argument("the token is reserved for still images"));
         }
@@ -995,7 +997,7 @@ pub(crate) mod tests {
             )
         };
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
         (runtime, map, session)
     }
@@ -1040,7 +1042,7 @@ pub(crate) mod tests {
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
         let attached = snapshot(session).unwrap();
         assert_eq!(attached.state, MLN_RENDER_SESSION_STATE_ATTACHED);
-        assert_eq!((attached.extent.width, attached.extent.height, attached.failure_status), (64, 32, MLN_STATUS_OK));
+        assert_eq!((attached.extent.width, attached.extent.height, attached.failure), (64, 32, MLN_STATUS_OK));
         assert!(attached.has_target);
         let mut capabilities = sized::<mln_render_session_capabilities>();
         // SAFETY: local capabilities.
@@ -1048,10 +1050,10 @@ pub(crate) mod tests {
         assert_eq!((status, capabilities.flags), (MLN_STATUS_OK, MLN_RENDER_SESSION_CAPABILITY_FLAG_READBACK));
 
         assert_eq!(read_pixel(session).0, MLN_STATUS_INVALID_STATE);
-        let both = MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+        let both = MLN_FRAME_DEMAND_FLAG_FORCE | MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
         assert_eq!(demand(session, both, 1), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(demand(session, 0, u64::MAX), MLN_STATUS_INVALID_ARGUMENT);
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 7), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 7), MLN_STATUS_OK);
         let result = wait_for_result(session);
         assert_eq!((result.token, result.disposition), (7, MLN_RENDER_RESULT_RENDERED));
         assert_eq!((result.view.extent.width, result.view.extent.scale_factor), (64, 1.0));
@@ -1121,7 +1123,7 @@ pub(crate) mod tests {
         // SAFETY: a null diagnostic.
         assert_eq!(unsafe { mln_map_dispose(map, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         assert_eq!(map_snapshot(map), MLN_STATUS_INVALID_STATE);
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 2), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 2), MLN_STATUS_OK);
         let result = wait_for_result(session);
         assert_eq!((result.token, result.disposition), (2, MLN_RENDER_RESULT_RENDERED));
         let refused = Waiter::new();
@@ -1307,7 +1309,7 @@ mod driver_tests {
         unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, NO_DIAGNOSTIC) };
         assert_eq!(capabilities.driver, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD);
 
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(service(session), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
@@ -1361,7 +1363,7 @@ mod driver_tests {
         let map = create_map(runtime, &options(1.0));
         let (session, host) = attach_caller_driven(map);
         host.service_until_attached(session);
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(service(session), MLN_STATUS_OK);
         wait_for_result(session);
 

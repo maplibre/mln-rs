@@ -107,7 +107,7 @@ static void paint_background_blue(mln_map map) {
 static uint32_t render_frame(const mln_test_render_fixture* fixture) {
   static uint64_t next_token = 1;
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = next_token++;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   const mln_render_frame_batch batch =
@@ -338,7 +338,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
     MLN_TEST_OK(mln_acquired_frame_discard(frame, NULL));
   }
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = 2000;
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_STATE,
@@ -385,7 +385,7 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   // Forced, since the map may have published nothing newer than the frame
   // above.
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = 1000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   mln_test_completion completion = mln_test_completion_default(0);
@@ -437,7 +437,7 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   restore_fixture_context(fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 3000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
@@ -492,7 +492,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 3500;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   completion = mln_test_completion_default(0);
@@ -955,7 +955,7 @@ static void a_release_finishes_a_waiting_demand(void) {
   mln_test_render_until_idle(map.runtime, map.map, fixture);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = 4000;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.

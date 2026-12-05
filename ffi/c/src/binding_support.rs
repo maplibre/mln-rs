@@ -212,7 +212,7 @@ mod tests {
     use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
     use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_acquired_frame, mln_dma_buf_format, mln_exported_ring_target, mln_gpu_device_capabilities,
         mln_gpu_device_options, mln_logical_size, mln_map, mln_render_frame_result, mln_render_target,
@@ -276,7 +276,7 @@ mod tests {
         };
         mln_gpu_device_release(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
         let mut frame = 0;
         // SAFETY: local output.

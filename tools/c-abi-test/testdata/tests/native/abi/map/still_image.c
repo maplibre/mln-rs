@@ -282,7 +282,7 @@ static void host_demands_and_a_still_image_demand_never_replace_each_other(
   render_until_tile_requested(&fixture, &held);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT, mln_render_session_demand_frame(

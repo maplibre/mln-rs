@@ -61,14 +61,14 @@ typedef enum mln_render_session_state : uint32_t {
 typedef enum MLN_BINDING("kind=bitmask") mln_frame_demand_flag : uint32_t {
   /**
    * Draws a frame even when nothing changed since the last one. It can't be
-   * combined with MLN_FRAME_DEMAND_WAIT_FOR_UPDATE.
+   * combined with MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE.
    */
-  MLN_FRAME_DEMAND_FORCE = 1U << 0U,
+  MLN_FRAME_DEMAND_FLAG_FORCE = 1U << 0U,
   /**
    * When the map has nothing new to draw, waits for its next update instead of
    * finishing with MLN_RENDER_RESULT_NO_UPDATE.
    */
-  MLN_FRAME_DEMAND_WAIT_FOR_UPDATE = 1U << 2U,
+  MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE = 1U << 2U,
 } mln_frame_demand_flag;
 
 /** A set of mln_frame_demand_flag bits. */
@@ -79,7 +79,7 @@ typedef uint32_t mln_frame_demand_flags;
  * image of mln_map_request_still_image(), which says how that demand runs.
  * Your own demands can't use it.
  */
-#define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_MAX
+#define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE 18446744073709551615ull
 
 /** A demand for one frame. */
 typedef struct mln_frame_demand {
@@ -136,7 +136,7 @@ typedef struct mln_render_session_snapshot {
    * it failed because it lost its target, or MLN_STATUS_NATIVE_ERROR when it
    * failed for another reason.
    */
-  mln_status failure_status;
+  mln_status failure;
   /**
    * Whether the session is attached and has a target to render to. It's false
    * from when mln_render_session_release_target() completes until you give the
@@ -270,22 +270,21 @@ MLN_API mln_status mln_render_session_get_snapshot(
 /**
  * Reads the message of the error that made the session fail.
  *
- * mln_render_session_snapshot.failure_status reports the error's status. The
+ * mln_render_session_snapshot.failure reports the error's status. The
  * message is empty while the session hasn't failed, and doesn't change once
  * it fails.
  *
  * Lifetimes:
- * The function writes the message and a terminating NUL to `out_message` only
- * when `message_capacity` is greater than the message's length. It always
- * sets `out_message_length` to the length without the NUL.
+ * The function writes the message and a terminating NUL to `out_text` only
+ * when `text_capacity` is greater than the message's length. It always
+ * sets `out_text_length` to the length without the NUL.
  */
 MLN_API mln_status mln_render_session_get_failure(
   mln_render_session session,
-  char* out_message MLN_BINDING(
-    "direction=out;length=message_capacity;result_length=out_message_length"
+  char* out_text MLN_BINDING(
+    "direction=out;length=text_capacity;result_length=out_text_length"
   ),
-  size_t message_capacity,
-  size_t* out_message_length MLN_BINDING("direction=out"),
+  size_t text_capacity, size_t* out_text_length MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -301,14 +300,14 @@ MLN_API mln_status mln_render_session_get_failure(
  * You can call it once the attach call returns. While the attach runs, the
  * demand waits for it to complete. Every demand finishes with one frame result
  * that carries its token, and mln_render_session_drain_frame_results() takes
- * it. A demand without MLN_FRAME_DEMAND_FORCE replaces each pending demand with
- * the same flags.
+ * it. A demand without MLN_FRAME_DEMAND_FLAG_FORCE replaces each pending demand
+ * with the same flags.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `demand.token` is
  *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE.
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_session_snapshot.failure_status reports, when the session has
+ *   mln_render_session_snapshot.failure reports, when the session has
  *   failed.
  * - MLN_STATUS_INVALID_STATE when you detached, abandoned, released, or
  *   disposed the session, or discarded a frame from every texture of its ring.
@@ -381,7 +380,7 @@ typedef struct mln_frame_pacing_options {
  *   before 14, and when `options` sets `view` on a platform other than macOS,
  *   iOS, and tvOS.
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_session_snapshot.failure_status reports, when the session has
+ *   mln_render_session_snapshot.failure reports, when the session has
  *   failed.
  * - MLN_STATUS_INVALID_STATE when you attached the session with a redraw
  *   wake, or detached, abandoned, released, or disposed it, and when
@@ -433,7 +432,7 @@ MLN_API void mln_render_frame_batch_release(
  * - MLN_STATUS_UNSUPPORTED when the session lacks
  *   MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION.
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
- *   mln_render_session_snapshot.failure_status reports, when the session has
+ *   mln_render_session_snapshot.failure reports, when the session has
  *   failed.
  * - MLN_STATUS_INVALID_STATE when you detached, abandoned, released, or
  *   disposed the session.

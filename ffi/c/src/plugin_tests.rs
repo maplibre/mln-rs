@@ -19,12 +19,12 @@ use crate::exports::registry::{
 use crate::exports::runtime::mln_runtime_create;
 use crate::exports::style::mln_map_remove_style_layer;
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2, MLN_PLUGIN_ATTRIBUTE_FLOAT4,
-    MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT, MLN_PLUGIN_BLOCK_MEMBER_MAT4,
-    MLN_PLUGIN_BLOCK_MEMBER_VEC2, MLN_PLUGIN_BLOCK_MEMBER_VEC4, MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY,
-    MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM, MLN_PLUGIN_BUFFER_KIND_STORAGE, MLN_PLUGIN_BUFFER_KIND_UNIFORM,
-    MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT, MLN_PLUGIN_COLOR_MODE_UNBLENDED, MLN_PLUGIN_DEPTH_MODE_OFF,
-    MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, MLN_PLUGIN_ATTRIBUTE_FLOAT2,
+    MLN_PLUGIN_ATTRIBUTE_FLOAT4, MLN_PLUGIN_ATTRIBUTE_SHORT2, MLN_PLUGIN_BLOCK_MEMBER_FLOAT,
+    MLN_PLUGIN_BLOCK_MEMBER_MAT4, MLN_PLUGIN_BLOCK_MEMBER_VEC2, MLN_PLUGIN_BLOCK_MEMBER_VEC4,
+    MLN_PLUGIN_BLOCK_MEMBER_VEC4_ARRAY, MLN_PLUGIN_BUFFER_KIND_DRAW_UNIFORM, MLN_PLUGIN_BUFFER_KIND_STORAGE,
+    MLN_PLUGIN_BUFFER_KIND_UNIFORM, MLN_PLUGIN_BUFFER_KIND_VERTICES_FLOAT, MLN_PLUGIN_COLOR_MODE_UNBLENDED,
+    MLN_PLUGIN_DEPTH_MODE_OFF, MLN_PLUGIN_DRAW_MODE_TRIANGLES, MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_BUFFER,
     MLN_PLUGIN_GEOMETRY_SOURCE_OPTION_TOLERANCE, MLN_PLUGIN_GLSL_PRECISION_HIGH, MLN_PLUGIN_GPU_END_COMPLETED,
     MLN_PLUGIN_GPU_END_CONTEXT_LOST, MLN_PLUGIN_HIT_IN_PLACE, MLN_PLUGIN_LAYER_INPUT_FRAME,
     MLN_PLUGIN_LAYER_INPUT_GEOMETRY_TILES, MLN_PLUGIN_LEND_AT_BEFORE_PASSES, MLN_PLUGIN_LEND_AT_PASS,
@@ -204,7 +204,7 @@ fn tile_response_error(message: &str, retrying: bool) -> mln_plugin_tile_respons
 fn render_until_pixel(session: mln_render_session, token: &mut u64, size: u32, color: [u8; 4]) {
     while read_pixel(session) != (MLN_STATUS_OK, Some((size, size, color))) {
         *token += 1;
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
         let _ = wait_for_result(session);
     }
 }
@@ -1527,7 +1527,7 @@ fn no_source_plugin_layer_renders_evaluates_properties_and_handles_frame_query()
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     assert!(type_state.evaluated_ok.load(Ordering::SeqCst), "all 8 property getters should match style JSON");
@@ -2231,7 +2231,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     let status = unsafe { mln_map_set_style_json(map, bv(bad_style), &raw const bad_styled.descriptor, NO_DIAG) };
     assert_eq!((status, bad_styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(source_state.fetches.load(Ordering::SeqCst), 0, "rejected source must not fetch tiles");
 
@@ -2269,7 +2269,7 @@ fn geometry_plugin_layer_and_plugin_source_render_and_query_end_to_end() {
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let mut token = 2u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
@@ -2409,7 +2409,7 @@ fn failed_create_instance_falls_back_without_panicking() {
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     let session = attach_offscreen(map, 16, 16);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(read_pixel(session), (MLN_STATUS_OK, Some((16, 16, [255, 0, 0, 255]))));
 
@@ -2626,7 +2626,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
 
     // Session 1: render, remove layer -> COMPLETED fires on next frame.
     let session1 = attach_offscreen(map, 32, 32);
-    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session1).disposition, MLN_RENDER_RESULT_RENDERED);
     assert!(state.frame_ok.load(Ordering::SeqCst));
     #[cfg(backend_metal)]
@@ -2636,7 +2636,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     // SAFETY: local arguments.
     let status = unsafe { mln_map_remove_style_layer(map, bv("lender"), &raw const removed.descriptor, NO_DIAG) };
     assert_eq!((status, removed.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FORCE, 2), MLN_STATUS_OK);
+    assert_eq!(demand(session1, MLN_FRAME_DEMAND_FLAG_FORCE, 2), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session1).disposition, MLN_RENDER_RESULT_RENDERED);
     release_session(session1);
 
@@ -2654,7 +2654,7 @@ fn plugin_layer_lend_and_after_gpu_lifecycle() {
     let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const restyled.descriptor, NO_DIAG) };
     assert_eq!((status, restyled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
     let session2 = attach_offscreen(map, 32, 32);
-    assert_eq!(demand(session2, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session2, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session2).disposition, MLN_RENDER_RESULT_RENDERED);
     let mut abandoned = mln_render_abandon_result { size: size_of::<mln_render_abandon_result>() as u32, ..zeroed() };
     // SAFETY: live session and local output struct.
@@ -2764,7 +2764,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
 
     let session = attach_offscreen(map, 32, 32);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     // Fetch callback must NOT have run before dispatching the delivery queue!
@@ -2792,7 +2792,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
 
     // Pump frame & dispatch until refetch arrives.
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2818,7 +2818,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     assert_eq!((status, inv_region.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2847,7 +2847,7 @@ fn plugin_source_delivery_queue_formats_and_invalidation() {
     assert_eq!((status, cleared.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     while state.pending.lock().is_empty() {
         // SAFETY: live queue handle.
@@ -2968,7 +2968,7 @@ fn plugin_source_raster_delivers_encoded_image() {
 
     let session = attach_offscreen(map, 16, 16);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
 
     render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
@@ -3068,7 +3068,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
 
     let session = attach_offscreen(map, 16, 16);
     let mut token = 1u64;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
 
@@ -3081,7 +3081,7 @@ fn plugin_source_restyle_with_changed_custom_json_clears_tiles_and_updates_optio
     assert_eq!((status, styled2.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
     token += 1;
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let _ = wait_for_result(session);
     render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
 
@@ -3273,7 +3273,7 @@ fn offscreen_draw_group_pointers_stay_stable_when_adding_more_targets() {
     let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
     assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert!(state.verified.load(Ordering::SeqCst), "prepare callback did not run");
 

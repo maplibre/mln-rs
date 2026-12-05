@@ -128,7 +128,7 @@ mod tests {
     };
     use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
         MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_KIND_SYNC_FD,
         MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
@@ -360,7 +360,7 @@ mod tests {
     }
 
     fn rendered(session: mln_render_session, token: u64) {
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     }
 
@@ -399,7 +399,7 @@ mod tests {
             // The platform destroys the window: its frames go nowhere, and
             // the session lets go of it.
             drop(second);
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 3), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 3), MLN_STATUS_OK);
             let disposition = wait_for_result(session).disposition;
             assert!(
                 matches!(disposition, MLN_RENDER_RESULT_RENDERED | MLN_RENDER_RESULT_TARGET_NOT_READY),

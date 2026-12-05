@@ -260,7 +260,7 @@ static void a_rendered_ease_completes_at_its_target(void) {
   TEST_ASSERT_DOUBLE_WITHIN(1e-9, 5.0, query_camera(map).zoom);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture.session, &demand, NULL));
   MLN_TEST_OK(mln_test_render_step_until(
     &fixture, settled_result, (void*)&fixture, mln_test_deadline_default(),
@@ -293,7 +293,7 @@ static void an_unobserved_animation_publishes_its_final_snapshot(void) {
   mln_render_frame_result result;
   do {
     mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-    demand.flags |= MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+    demand.flags |= MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
     MLN_TEST_OK(
       mln_render_session_demand_frame(fixture.session, &demand, NULL)
     );

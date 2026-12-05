@@ -5,6 +5,7 @@ pub const MLN_C_VERSION: u32 = 0;
 pub const MLN_GESTURE_RESULT_EVENT_CAPACITY: u32 = 4;
 pub const MLN_TEXTURE_RING_MAX_DEPTH: u32 = 8;
 pub const MLN_PLUGIN_TILE_EXTENT: u32 = 8192;
+pub const MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE: i32 = -1;
 pub const MLN_STATUS_OK: mln_status = 0;
 /// An argument is invalid, such as malformed JSON or a value out of range.
 pub const MLN_STATUS_INVALID_ARGUMENT: mln_status = -1;
@@ -6218,11 +6219,11 @@ pub const MLN_RENDER_SESSION_STATE_ABANDONED: mln_render_session_state = 6;
 /// Where a render session is in its life.
 pub type mln_render_session_state = u32;
 /** Draws a frame even when nothing changed since the last one. It can't be
- combined with MLN_FRAME_DEMAND_WAIT_FOR_UPDATE.*/
-pub const MLN_FRAME_DEMAND_FORCE: mln_frame_demand_flag = 1;
+ combined with MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE.*/
+pub const MLN_FRAME_DEMAND_FLAG_FORCE: mln_frame_demand_flag = 1;
 /** When the map has nothing new to draw, waits for its next update instead of
  finishing with MLN_RENDER_RESULT_NO_UPDATE.*/
-pub const MLN_FRAME_DEMAND_WAIT_FOR_UPDATE: mln_frame_demand_flag = 4;
+pub const MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE: mln_frame_demand_flag = 4;
 /** How a frame demand behaves.
 
  Without flags, a demand draws a frame when the map changed since the last
@@ -6284,7 +6285,7 @@ pub struct mln_render_session_snapshot {
     /** MLN_STATUS_OK until the session fails. Then MLN_STATUS_TARGET_LOST when
  it failed because it lost its target, or MLN_STATUS_NATIVE_ERROR when it
  failed for another reason.*/
-    pub failure_status: mln_status,
+    pub failure: mln_status,
     /** Whether the session is attached and has a target to render to. It's false
  from when mln_render_session_release_target() completes until you give the
  session a new target.*/

@@ -24,7 +24,7 @@ use crate::acquired_frame::{
 };
 use crate::exports::map::mln_map_set_style_json;
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
     MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
     MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
@@ -254,7 +254,7 @@ fn device_capabilities(device: mln_gpu_device) -> mln_gpu_device_capabilities {
 }
 
 fn rendered(session: mln_render_session, token: u64) -> u32 {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let disposition = wait_for_result(session).disposition;
     pump();
     disposition

@@ -1052,7 +1052,7 @@ mod tests {
         use parking_lot::{Condvar, Mutex};
 
         use crate::generated::types::{
-            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
+            MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
             MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
             mln_gpu_device_options, mln_render_session_capabilities,
@@ -1269,7 +1269,7 @@ mod tests {
             };
             assert_eq!(session_capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
             let token = 10 * index as u64;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 1), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token + 1), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED, "{backend:?}");
             // SAFETY: the live image.
             assert_eq!(unsafe { newest_frame(image) }, ((48, 40), [0xff, 0, 0]), "{backend:?}");
@@ -1278,10 +1278,10 @@ mod tests {
             // and the next finds no window.
             // SAFETY: the image is the test's. The session holds the window.
             unsafe { OH_NativeImage_Destroy(&raw mut image) };
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 2), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token + 2), MLN_STATUS_OK);
             let first = wait_for_result(session).disposition;
             assert!([MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY].contains(&first), "{backend:?}");
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 3), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token + 3), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_TARGET_NOT_READY, "{backend:?}");
             release_session(session);
             presented += 1;
@@ -1330,7 +1330,7 @@ mod tests {
         use winit::window::Window;
 
         use crate::generated::types::{
-            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
+            MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
             MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
             mln_render_session_capabilities,
         };
@@ -1359,7 +1359,7 @@ mod tests {
         unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
         let rendered = |session, token| {
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
             let result = wait_for_result(session);
             assert_eq!(result.disposition, MLN_RENDER_RESULT_RENDERED);
             result

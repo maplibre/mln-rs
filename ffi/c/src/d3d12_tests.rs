@@ -46,7 +46,7 @@ use crate::exports::style::mln_map_add_style_layer_json;
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
     MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
     MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_QUEUE_ORDER, MLN_PLUGIN_LAYER_INPUT_FRAME,
     MLN_PLUGIN_LEND_AT_PASS, MLN_PLUGIN_RENDER_PASS_TRANSLUCENT, MLN_PLUGIN_TERRAIN_FLAT, MLN_PLUGIN_TILE_ORDER_BY_ID,
@@ -262,7 +262,7 @@ fn center_pixel(
 
 /// Renders a forced frame of `session` and acquires it.
 fn render_and_acquire(session: u64, token: u64) -> u64 {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     let mut frame = 0;
     // SAFETY: local outputs.
@@ -338,7 +338,7 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(read_pixel(session), (MLN_STATUS_OK, Some((WIDTH, HEIGHT, RED))));
     release_session(session);
@@ -622,7 +622,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
         unsafe { composition.Commit() }.unwrap();
         for token in 1..=2 {
             pump();
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
         }
         release_session(session);
@@ -741,7 +741,7 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     release_session(session);
     release_map(map);

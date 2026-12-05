@@ -466,7 +466,7 @@ static void demand_waiting(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
 }
@@ -725,7 +725,7 @@ static void a_waiting_demand_ends_by_supersession_barrier_or_detach(void) {
   mln_test_render_fixture fixture = {0};
   attach(&runtime, &map, &fixture);
   mln_frame_demand forced_wait = {.size = sizeof(mln_frame_demand)};
-  forced_wait.flags = MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  forced_wait.flags = MLN_FRAME_DEMAND_FLAG_FORCE | MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   MLN_TEST_INVALID(
     mln_render_session_demand_frame(fixture.session, &forced_wait, NULL)
   );

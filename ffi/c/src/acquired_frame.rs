@@ -846,7 +846,7 @@ mod windows_tests {
     use crate::exports::gpu_device::mln_gpu_device_release;
     use crate::exports::map::mln_map_set_style_json;
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
         MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD,
         MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_exported_ring_target,
@@ -926,7 +926,7 @@ mod windows_tests {
         assert_eq!(MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, session_capabilities.export_kind);
 
         for token in 1..=4 {
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
             let mut frame = 0;
             // SAFETY: local outputs.

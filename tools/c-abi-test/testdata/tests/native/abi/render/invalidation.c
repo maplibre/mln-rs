@@ -552,7 +552,7 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
+      .flags = MLN_FRAME_DEMAND_FLAG_FORCE,
       .disposition = MLN_RENDER_RESULT_RENDERED,
       .needs_repaint = false,
     },
@@ -581,7 +581,7 @@ static void frame_results_report_whether_the_map_needs_another_frame(void) {
   demand_until(
     (frame_seek){
       .fixture = &fixture,
-      .flags = MLN_FRAME_DEMAND_FORCE,
+      .flags = MLN_FRAME_DEMAND_FLAG_FORCE,
       .disposition = MLN_RENDER_RESULT_RENDERED,
       .needs_repaint = true,
     },
