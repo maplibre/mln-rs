@@ -75,8 +75,12 @@ pub fn format_headers(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> 
 }
 
 /// Formats each file of `outputs` whose path `formats` picks, of the language
-/// `what`.
-fn format_where(repo: &Path, outputs: &mut [Output], formats: fn(&Path) -> bool, what: &str) -> Result<(), Error> {
+/// `what`, as [`format()`] does the C++.
+///
+/// # Errors
+///
+/// As [`format()`]'s.
+pub fn format_where(repo: &Path, outputs: &mut [Output], formats: fn(&Path) -> bool, what: &str) -> Result<(), Error> {
     if !outputs.iter().any(|output| formats(&output.path)) {
         return Ok(());
     }
