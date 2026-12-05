@@ -5,11 +5,9 @@
 #include "support/test_support.h"
 
 static mln_camera read_camera(mln_map_projection projection) {
-  mln_map_projection_camera_result result = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
-  MLN_TEST_OK(mln_map_projection_get_camera(projection, &result, NULL));
-  return result.camera;
+  mln_camera camera = {0};
+  MLN_TEST_OK(mln_map_projection_get_camera(projection, &camera, NULL));
+  return camera;
 }
 
 static void projection_outlives_its_source_map_and_runtime(void) {
@@ -25,9 +23,7 @@ static void projection_outlives_its_source_map_and_runtime(void) {
   mln_map_projection_release(projection);
 
   mln_map_projection_release(projection);
-  mln_map_projection_camera_result camera = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera camera = {0};
   MLN_TEST_INVALID_STATE(
     mln_map_projection_get_camera(projection, &camera, NULL)
   );
@@ -113,30 +109,24 @@ static void a_projection_without_a_view_converts_for_the_maps_view(void) {
   }
 
   const mln_lat_lng origin = {.latitude = 0.0, .longitude = 0.0};
-  mln_map_projection_terrain_elevation_result elevation = {
-    .size = sizeof(mln_map_projection_terrain_elevation_result),
-    .has_elevation = true,
-  };
+  double elevation = -1.0;
+  bool has_elevation = true;
   MLN_TEST_OK(mln_map_projection_get_terrain_elevation(
-    projection, origin, &elevation, NULL
+    projection, origin, &elevation, &has_elevation, NULL
   ));
-  TEST_ASSERT_FALSE(elevation.has_elevation);
-  mln_map_projection_terrain_elevation_result undersized = {
-    .size = sizeof(mln_map_projection_terrain_elevation_result) - 1,
-    .has_elevation = true,
-  };
+  TEST_ASSERT_FALSE(has_elevation);
+  TEST_ASSERT_EQUAL_DOUBLE(0.0, elevation);
   MLN_TEST_INVALID(mln_map_projection_get_terrain_elevation(
-    projection, origin, &undersized, NULL
+    projection, origin, NULL, &has_elevation, NULL
   ));
-  TEST_ASSERT_TRUE(undersized.has_elevation);
-  MLN_TEST_INVALID(
-    mln_map_projection_get_terrain_elevation(projection, origin, NULL, NULL)
-  );
+  MLN_TEST_INVALID(mln_map_projection_get_terrain_elevation(
+    projection, origin, &elevation, NULL, NULL
+  ));
 
   mln_map_projection_release(projection);
   mln_map_projection_release(from_view);
   MLN_TEST_INVALID_STATE(mln_map_projection_get_terrain_elevation(
-    projection, origin, &elevation, NULL
+    projection, origin, &elevation, &has_elevation, NULL
   ));
 }
 
@@ -482,14 +472,6 @@ static void setters_apply_before_return(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_map_projection projection = mln_test_map_create_projection(map);
 
-  // A camera passed by pointer versions itself, unlike one embedded in an
-  // update.
-  mln_map_projection_camera_result too_small_result = {
-    .size = sizeof(mln_map_projection_camera_result) - 1
-  };
-  MLN_TEST_INVALID(
-    mln_map_projection_get_camera(projection, &too_small_result, NULL)
-  );
   MLN_TEST_INVALID(mln_map_projection_get_camera(projection, NULL, NULL));
   mln_camera_options too_small = {.size = sizeof(mln_camera_options) - 1};
   MLN_TEST_INVALID(mln_map_projection_set_camera(projection, &too_small, NULL));
@@ -766,12 +748,10 @@ static void projection_foreign_thread(void* argument) {
   probe->set_camera_status =
     mln_map_projection_set_camera(probe->projection, &camera, NULL);
 
-  mln_map_projection_camera_result observed = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera observed = {0};
   probe->get_camera_status =
     mln_map_projection_get_camera(probe->projection, &observed, NULL);
-  probe->observed_zoom = observed.camera.zoom;
+  probe->observed_zoom = observed.zoom;
 
   mln_screen_point pixel = {0};
   probe->pixel_status = mln_map_projection_pixel_for_lat_lng(
@@ -809,9 +789,7 @@ static void projection_handles_are_callable_from_foreign_threads(void) {
   MLN_TEST_OK(probe.pixel_status);
   MLN_TEST_OK(probe.coordinate_status);
   TEST_ASSERT_DOUBLE_WITHIN(1e-7, 15.0, probe.round_trip_latitude);
-  mln_map_projection_camera_result camera = {
-    .size = sizeof(mln_map_projection_camera_result)
-  };
+  mln_camera camera = {0};
   MLN_TEST_INVALID_STATE(
     mln_map_projection_get_camera(probe.projection, &camera, NULL)
   );

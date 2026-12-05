@@ -37,15 +37,19 @@ static const char level_terrain_style[] =
   "\"tiles\":[\"test://dem/{z}/{x}/{y}.png\"],\"maxzoom\":0}},"
   "\"layers\":[{\"id\":\"background\",\"type\":\"background\"}]}";
 
-static mln_map_projection_terrain_elevation_result elevation_at(
+// The height of the ground at a coordinate, if the map drew terrain there.
+typedef struct terrain_elevation {
+  bool has_elevation;
+  double elevation_meters;
+} terrain_elevation;
+
+static terrain_elevation elevation_at(
   mln_map_projection projection, double latitude, double longitude
 ) {
-  mln_map_projection_terrain_elevation_result result = {
-    .size = sizeof(mln_map_projection_terrain_elevation_result)
-  };
+  terrain_elevation result = {0};
   MLN_TEST_OK(mln_map_projection_get_terrain_elevation(
     projection, (mln_lat_lng){.latitude = latitude, .longitude = longitude},
-    &result, NULL
+    &result.elevation_meters, &result.has_elevation, NULL
   ));
   return result;
 }
@@ -113,8 +117,7 @@ static void a_maps_projection_meets_and_reads_the_drawn_ground(void) {
   const mln_map_snapshot snapshot = read_snapshot(map);
   TEST_ASSERT_DOUBLE_WITHIN(1e-6, 0.0, snapshot.view.camera.center_altitude);
   const mln_map_projection projection = create_projection(map, NULL);
-  const mln_map_projection_terrain_elevation_result center =
-    elevation_at(projection, 10.0, 20.0);
+  const terrain_elevation center = elevation_at(projection, 10.0, 20.0);
   TEST_ASSERT_TRUE(center.has_elevation);
   TEST_ASSERT_DOUBLE_WITHIN(0.1, 1000.0, center.elevation_meters);
   TEST_ASSERT_FALSE(elevation_at(projection, -60.0, -100.0).has_elevation);
