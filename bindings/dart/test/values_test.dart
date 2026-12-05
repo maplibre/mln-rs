@@ -173,6 +173,7 @@ void main() {
 
   test('each failing status is the exception of its kind', () {
     for (final kind in ErrorKind.values) {
+      if (kind == ErrorKind.streamOverflow) continue;
       final exception = c.exceptionOf(c.statusOf(kind), 'message');
       expect(exception.kind, kind);
       expect(exception.message, 'message');
@@ -180,6 +181,12 @@ void main() {
     }
     expect(c.exceptionOf(-1000, 'unknown'), isA<FailedException>());
     expect(c.errorKindOf(c.statusOk), isNull);
+  });
+
+  test("a stream's overflow is a failure of its own kind", () {
+    const FailedException overflow = StreamOverflowException('message');
+    expect(overflow.kind, ErrorKind.streamOverflow);
+    expect(c.statusOf(ErrorKind.streamOverflow), c.statusOf(ErrorKind.failed));
   });
 
   test('flags hold a bit for each value past their offset', () {

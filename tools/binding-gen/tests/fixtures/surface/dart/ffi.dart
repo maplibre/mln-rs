@@ -605,6 +605,7 @@ ErrorKind? errorKindOf(int status) => switch (status) {
   0 => null,
   -1 => ErrorKind.invalidArgument,
   -2 => ErrorKind.invalidState,
+  -3 => ErrorKind.wrongThread,
   -4 => ErrorKind.unsupported,
   -5 => ErrorKind.failed,
   -6 => ErrorKind.cancelled,
@@ -615,11 +616,13 @@ ErrorKind? errorKindOf(int status) => switch (status) {
   _ => ErrorKind.failed,
 };
 
-/// The status of `kind`, or `MLN_STATUS_OK` for null.
+/// The status of `kind`, or `MLN_STATUS_OK` for null. A stream's overflow
+/// is a failure.
 int statusOf(ErrorKind? kind) => switch (kind) {
   null => 0,
   ErrorKind.invalidArgument => -1,
   ErrorKind.invalidState => -2,
+  ErrorKind.wrongThread => -3,
   ErrorKind.unsupported => -4,
   ErrorKind.failed => -5,
   ErrorKind.cancelled => -6,
@@ -627,4 +630,5 @@ int statusOf(ErrorKind? kind) => switch (kind) {
   ErrorKind.targetLost => -8,
   ErrorKind.notFound => -10,
   ErrorKind.alreadyExists => -11,
+  ErrorKind.streamOverflow => -5,
 };

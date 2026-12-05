@@ -385,3 +385,12 @@ one, which tools/binding-gen keeps in one table for every emitter: Python's
 overflow ends with the binding's error of its own for it, such as Python's
 `StreamOverflowError`, which isn't a kind of the surface but is a failure, a
 `FailedError`.
+
+A binding whose errors carry their kind as a value, as an enum to switch on,
+has one kind for each of C's failing statuses, wrong thread among them, so
+every error of the library's has a kind, and one for a stream's overflow, which
+is also the binding's failure: .NET's `ErrorKind.WrongThread` and
+`ErrorKind.StreamOverflow`, whose `StreamOverflowException` is a
+`FailedException`, Dart's alike, Swift's `MapLibreError.Kind` cases of the
+`failure` category, Go's `ErrWrongThread` and `ErrStreamOverflow`, which wraps
+`ErrFailed`, and C++'s `Errc::wrong_thread`, which has no streams.

@@ -20,6 +20,7 @@ public sealed class EventStream<T> : IAsyncEnumerable<T>, IAsyncDisposable, IDis
     public ValueTask DisposeAsync();
 public sealed class StreamOverflowException : FailedException
     public StreamOverflowException(int capacity);
+    public override ErrorKind Kind { get; }
 
 // Signal.cs
 
@@ -40,6 +41,7 @@ public sealed class Started<T> where T : class, IDisposable
 public enum ErrorKind
     InvalidArgument,
     InvalidState,
+    WrongThread,
     Unsupported,
     Failed,
     Cancelled,
@@ -47,37 +49,38 @@ public enum ErrorKind
     TargetLost,
     NotFound,
     AlreadyExists,
+    StreamOverflow,
 public interface IMapLibreException
 public sealed class InvalidArgumentException : ArgumentException, IMapLibreException
     public InvalidArgumentException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class InvalidStateException : InvalidOperationException, IMapLibreException
     public InvalidStateException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class WrongThreadException : InvalidOperationException, IMapLibreException
     public WrongThreadException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class UnsupportedException : NotSupportedException, IMapLibreException
     public UnsupportedException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public class FailedException : Exception, IMapLibreException
     public FailedException(string message);
-    public ErrorKind? Kind { get; }
+    public virtual ErrorKind Kind { get; }
 public sealed class CancelledException : OperationCanceledException, IMapLibreException
     public CancelledException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class BusyException : InvalidOperationException, IMapLibreException
     public BusyException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class TargetLostException : Exception, IMapLibreException
     public TargetLostException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class NotFoundException : KeyNotFoundException, IMapLibreException
     public NotFoundException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 public sealed class AlreadyExistsException : ArgumentException, IMapLibreException
     public AlreadyExistsException(string message);
-    public ErrorKind? Kind { get; }
+    public ErrorKind Kind { get; }
 
 // Logging.cs
 

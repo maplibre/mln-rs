@@ -30,7 +30,7 @@ extension type const WebObject(int id) implements Object {}
 sealed class MapLibreException implements Exception {
   const MapLibreException(this.message);
   final String message;
-  ErrorKind? get kind;
+  ErrorKind get kind;
   String toString();
 }
 final class InvalidArgumentException extends MapLibreException {
@@ -43,7 +43,7 @@ final class InvalidStateException extends MapLibreException {
 }
 final class WrongThreadException extends MapLibreException {
   const WrongThreadException(super.message);
-  ErrorKind? get kind;
+  ErrorKind get kind;
 }
 final class UnsupportedException extends MapLibreException {
   const UnsupportedException(super.message);
@@ -75,10 +75,12 @@ final class AlreadyExistsException extends MapLibreException {
 }
 final class StreamOverflowException extends FailedException {
   const StreamOverflowException(super.message);
+  ErrorKind get kind;
 }
 enum ErrorKind {
   invalidArgument,
   invalidState,
+  wrongThread,
   unsupported,
   failed,
   cancelled,
@@ -86,6 +88,7 @@ enum ErrorKind {
   targetLost,
   notFound,
   alreadyExists,
+  streamOverflow,
 }
 
 // The generated surface, api.dart.

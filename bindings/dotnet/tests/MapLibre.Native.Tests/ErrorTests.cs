@@ -11,6 +11,7 @@ public sealed class ErrorTests
     {
         { ErrorKind.InvalidArgument, typeof(InvalidArgumentException), typeof(ArgumentException) },
         { ErrorKind.InvalidState, typeof(InvalidStateException), typeof(InvalidOperationException) },
+        { ErrorKind.WrongThread, typeof(WrongThreadException), typeof(InvalidOperationException) },
         { ErrorKind.Unsupported, typeof(UnsupportedException), typeof(NotSupportedException) },
         { ErrorKind.Failed, typeof(FailedException), typeof(Exception) },
         { ErrorKind.Cancelled, typeof(CancelledException), typeof(OperationCanceledException) },
@@ -33,16 +34,25 @@ public sealed class ErrorTests
     }
 
     [Fact]
-    public void Every_kind_is_in_the_table()
+    public void Every_kind_but_a_streams_overflow_is_a_status_in_the_table()
     {
-        Assert.Equal(Enum.GetValues<ErrorKind>().Order(), Kinds.Select(row => row.Data.Item1).Order());
+        Assert.Equal(
+            Enum.GetValues<ErrorKind>().Where(kind => kind != ErrorKind.StreamOverflow).Order(),
+            Kinds.Select(row => row.Data.Item1).Order());
+    }
+
+    [Fact]
+    public void A_streams_overflow_is_a_failure_of_its_own_kind()
+    {
+        FailedException overflow = new StreamOverflowException(1);
+        Assert.Equal(ErrorKind.StreamOverflow, overflow.Kind);
+        Assert.Equal(Errors.StatusOf(ErrorKind.Failed), Errors.StatusOf(ErrorKind.StreamOverflow));
     }
 
     [Fact]
     public void A_status_without_a_message_has_its_kinds_meaning()
     {
         Assert.Contains("Another call", Errors.Of(Errors.StatusOf(ErrorKind.Busy), "").Message, StringComparison.Ordinal);
-        Assert.Null(Assert.IsType<WrongThreadException>(Errors.Of(-3, "")).Kind);
         Assert.IsType<FailedException>(Errors.Of(-99, ""));
     }
 

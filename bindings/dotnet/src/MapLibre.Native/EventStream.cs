@@ -230,4 +230,7 @@ public sealed class StreamOverflowException : FailedException
         : base($"The stream's consumer fell {capacity} items behind, so the stream dropped one and ended.")
     {
     }
+
+    /// <inheritdoc/>
+    public override ErrorKind Kind => ErrorKind.StreamOverflow;
 }

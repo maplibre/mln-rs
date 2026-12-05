@@ -15,9 +15,8 @@ sealed class MapLibreException implements Exception {
   /// What failed, as the library says.
   final String message;
 
-  /// The failure's kind, or null for [WrongThreadException], which no kind
-  /// names.
-  ErrorKind? get kind;
+  /// The failure's kind.
+  ErrorKind get kind;
 
   @override
   String toString() => '$runtimeType: $message';
@@ -48,7 +47,7 @@ final class WrongThreadException extends MapLibreException {
   const WrongThreadException(super.message);
 
   @override
-  ErrorKind? get kind => null;
+  ErrorKind get kind => ErrorKind.wrongThread;
 }
 
 /// The platform, the build or the render target lacks the feature.
@@ -121,9 +120,13 @@ final class AlreadyExistsException extends MapLibreException {
 final class StreamOverflowException extends FailedException {
   /// An exception with `message`.
   const StreamOverflowException(super.message);
+
+  @override
+  ErrorKind get kind => ErrorKind.streamOverflow;
 }
 
-/// The kind of a failure, as a value.
+/// The kind of a failure, as a value: one for each failing status of the C
+/// API, and [streamOverflow].
 enum ErrorKind {
   /// An argument is invalid, such as malformed JSON or a value out of range.
   invalidArgument,
@@ -131,6 +134,9 @@ enum ErrorKind {
   /// The call doesn't fit the current state, such as adding a layer to a style
   /// that hasn't loaded.
   invalidState,
+
+  /// The call came from a thread that can't make it.
+  wrongThread,
 
   /// The platform, the build or the render target lacks the feature.
   unsupported,
@@ -153,4 +159,9 @@ enum ErrorKind {
 
   /// Something already has the given ID.
   alreadyExists,
+
+  /// A stream that can't drop items held as many as it can, because its
+  /// consumer fell behind, which ended the stream. Its
+  /// [StreamOverflowException] is a [FailedException].
+  streamOverflow,
 }

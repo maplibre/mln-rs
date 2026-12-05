@@ -15,9 +15,9 @@ pub(crate) fn exception(status: Status) -> String {
     format!("{}Exception", status.name())
 }
 
-/// The value of `ErrorKind` that names `kind`: `invalidArgument`.
-pub(crate) fn kind_value(kind: ErrorKind) -> String {
-    names::member(&mln_ffi_model::naming::snake(Status::Error(kind).name()))
+/// The value of `ErrorKind` that names a failing `status`: `wrongThread`.
+fn status_value(status: Status) -> String {
+    names::member(&mln_ffi_model::naming::snake(status.name()))
 }
 
 fn doc(out: &mut String, text: &str, indent: usize) {
@@ -40,8 +40,7 @@ pub(crate) fn file() -> String {
         "\n/// The failure of a call of the library, or of the work that it \
          started.\n///\n/// Each failing status of the C API is a subclass.\nsealed class MapLibreException \
          implements Exception {\n  const MapLibreException(this.message);\n\n  /// What failed, as the library \
-         says.\n  final String message;\n\n  /// The failure's kind, or null for [WrongThreadException], which no \
-         kind\n  /// names.\n  ErrorKind? get kind;\n\n  @override\n  String toString() => '$runtimeType: \
+         says.\n  final String message;\n\n  /// The failure's kind.\n  ErrorKind get kind;\n\n  @override\n  String toString() => '$runtimeType: \
          $message';\n}\n",
     );
     for status in failing() {
@@ -54,31 +53,34 @@ pub(crate) fn file() -> String {
         doc(&mut out, &text, 0);
         // A stream's overflow is a failure of its own.
         let modifier = if status == Status::Error(ErrorKind::Failed) { "base" } else { "final" };
-        let kind = match status {
-            Status::Error(kind) => format!("ErrorKind.{}", kind_value(kind)),
-            _ => "null".to_owned(),
-        };
-        let returns = if matches!(status, Status::Error(_)) { "ErrorKind" } else { "ErrorKind?" };
         let _ = writeln!(
             out,
             "{modifier} class {name} extends MapLibreException {{\n  /// An exception with `message`.\n  const \
-             {name}(super.message);\n\n  @override\n  {returns} get kind => {kind};\n}}"
+             {name}(super.message);\n\n  @override\n  ErrorKind get kind => ErrorKind.{};\n}}",
+            status_value(status)
         );
     }
     out.push_str(
         "\n/// A stream that can't drop items held as many as it can, because its\n/// consumer fell behind, which \
          ended it.\nfinal class StreamOverflowException extends FailedException {\n  /// An exception with \
-         `message`.\n  const StreamOverflowException(super.message);\n}\n",
+         `message`.\n  const StreamOverflowException(super.message);\n\n  @override\n  ErrorKind get kind => \
+         ErrorKind.streamOverflow;\n}\n",
     );
-    out.push_str("\n/// The kind of a failure, as a value.\nenum ErrorKind {\n");
-    for (index, (_, kind)) in ErrorKind::ALL.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        doc(&mut out, kind.summary(), 2);
-        let _ = writeln!(out, "  {},", kind_value(*kind));
+    out.push_str(
+        "\n/// The kind of a failure, as a value: one for each failing status of the C\n/// API, and \
+         [streamOverflow].\nenum ErrorKind {\n",
+    );
+    for status in failing() {
+        doc(&mut out, status.summary(), 2);
+        let _ = writeln!(out, "  {},\n", status_value(status));
     }
-    out.push_str("}\n");
+    doc(
+        &mut out,
+        "A stream that can't drop items held as many as it can, because its consumer fell behind, which ended \
+         the stream. Its [StreamOverflowException] is a [FailedException].",
+        2,
+    );
+    out.push_str("  streamOverflow,\n}\n");
     out
 }
 
@@ -99,17 +101,18 @@ pub(crate) fn conversions() -> String {
         "\n/// The kind of a failing `status`, or null for `MLN_STATUS_OK`. A status\n/// that this binding doesn't \
          know is [ErrorKind.failed].\nErrorKind? errorKindOf(int status) => switch (status) {\n  0 => null,\n",
     );
-    for (_, kind) in ErrorKind::ALL {
-        let _ = writeln!(out, "  {} => ErrorKind.{},", Status::Error(kind).value(), kind_value(kind));
+    for status in failing() {
+        let _ = writeln!(out, "  {} => ErrorKind.{},", status.value(), status_value(status));
     }
     out.push_str("  _ => ErrorKind.failed,\n};\n");
     out.push_str(
-        "\n/// The status of `kind`, or `MLN_STATUS_OK` for null.\nint statusOf(ErrorKind? kind) => switch (kind) \
-         {\n  null => 0,\n",
+        "\n/// The status of `kind`, or `MLN_STATUS_OK` for null. A stream's overflow\n/// is a failure.\nint \
+         statusOf(ErrorKind? kind) => switch (kind) {\n  null => 0,\n",
     );
-    for (_, kind) in ErrorKind::ALL {
-        let _ = writeln!(out, "  ErrorKind.{} => {},", kind_value(kind), Status::Error(kind).value());
+    for status in failing() {
+        let _ = writeln!(out, "  ErrorKind.{} => {},", status_value(status), status.value());
     }
+    let _ = writeln!(out, "  ErrorKind.streamOverflow => {},", Status::Error(ErrorKind::Failed).value());
     out.push_str("};\n");
     out
 }

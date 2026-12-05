@@ -4,7 +4,7 @@ namespace MapLibre.Native;
 
 /// <summary>
 /// What kind of error a call or its task failed with, which each exception of the binding
-/// names.
+/// names: one for each failing status of the C API, and <see cref="StreamOverflow"/>.
 /// </summary>
 public enum ErrorKind
 {
@@ -13,6 +13,9 @@ public enum ErrorKind
 
     /// <summary>The call doesn't fit the current state, such as adding a layer to a style that hasn't loaded.</summary>
     InvalidState,
+
+    /// <summary>The call came from a thread that can't make it.</summary>
+    WrongThread,
 
     /// <summary>The platform, the build or the render target lacks the feature.</summary>
     Unsupported,
@@ -34,18 +37,20 @@ public enum ErrorKind
 
     /// <summary>Something already has the given ID.</summary>
     AlreadyExists,
+
+    /// <summary>
+    /// A stream that can't drop items held as many as it can, because its consumer fell behind,
+    /// which ended the stream. Its <see cref="StreamOverflowException"/> is a
+    /// <see cref="FailedException"/>.
+    /// </summary>
+    StreamOverflow,
 }
 
-/// <summary>
-/// An exception of the library's: the exception of each <see cref="ErrorKind"/>, and
-/// <see cref="WrongThreadException"/>.
-/// </summary>
+/// <summary>An exception of the library's: the exception of each <see cref="ErrorKind"/>.</summary>
 public interface IMapLibreException
 {
-    /// <summary>
-    /// The kind of error, or none for a call from a thread that can't make it.
-    /// </summary>
-    ErrorKind? Kind { get; }
+    /// <summary>The kind of error.</summary>
+    ErrorKind Kind { get; }
 }
 
 /// <summary>An argument is invalid, such as malformed JSON or a value out of range.</summary>
@@ -58,7 +63,7 @@ public sealed class InvalidArgumentException : ArgumentException, IMapLibreExcep
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.InvalidArgument;
+    public ErrorKind Kind => ErrorKind.InvalidArgument;
 }
 
 /// <summary>The call doesn't fit the current state, such as adding a layer to a style that hasn't loaded.</summary>
@@ -71,7 +76,7 @@ public sealed class InvalidStateException : InvalidOperationException, IMapLibre
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.InvalidState;
+    public ErrorKind Kind => ErrorKind.InvalidState;
 }
 
 /// <summary>The call came from a thread that can't make it.</summary>
@@ -84,7 +89,7 @@ public sealed class WrongThreadException : InvalidOperationException, IMapLibreE
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => null;
+    public ErrorKind Kind => ErrorKind.WrongThread;
 }
 
 /// <summary>The platform, the build or the render target lacks the feature.</summary>
@@ -97,7 +102,7 @@ public sealed class UnsupportedException : NotSupportedException, IMapLibreExcep
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.Unsupported;
+    public ErrorKind Kind => ErrorKind.Unsupported;
 }
 
 /// <summary>The library or the platform hit an error, such as a malformed tile or a failed graphics driver call.</summary>
@@ -110,7 +115,7 @@ public class FailedException : Exception, IMapLibreException
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.Failed;
+    public virtual ErrorKind Kind => ErrorKind.Failed;
 }
 
 /// <summary>The work stopped before it finished, such as when its owner went away.</summary>
@@ -123,7 +128,7 @@ public sealed class CancelledException : OperationCanceledException, IMapLibreEx
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.Cancelled;
+    public ErrorKind Kind => ErrorKind.Cancelled;
 }
 
 /// <summary>Another call is still using the same object.</summary>
@@ -136,7 +141,7 @@ public sealed class BusyException : InvalidOperationException, IMapLibreExceptio
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.Busy;
+    public ErrorKind Kind => ErrorKind.Busy;
 }
 
 /// <summary>The render target can't be drawn to anymore.</summary>
@@ -149,7 +154,7 @@ public sealed class TargetLostException : Exception, IMapLibreException
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.TargetLost;
+    public ErrorKind Kind => ErrorKind.TargetLost;
 }
 
 /// <summary>Nothing has the given ID.</summary>
@@ -162,7 +167,7 @@ public sealed class NotFoundException : KeyNotFoundException, IMapLibreException
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.NotFound;
+    public ErrorKind Kind => ErrorKind.NotFound;
 }
 
 /// <summary>Something already has the given ID.</summary>
@@ -175,7 +180,7 @@ public sealed class AlreadyExistsException : ArgumentException, IMapLibreExcepti
     }
 
     /// <inheritdoc/>
-    public ErrorKind? Kind => ErrorKind.AlreadyExists;
+    public ErrorKind Kind => ErrorKind.AlreadyExists;
 }
 
 /// <summary>The conversions between C's statuses and the binding's errors.</summary>
@@ -206,6 +211,7 @@ internal static class Errors
         0 => null,
         -1 => ErrorKind.InvalidArgument,
         -2 => ErrorKind.InvalidState,
+        -3 => ErrorKind.WrongThread,
         -4 => ErrorKind.Unsupported,
         -5 => ErrorKind.Failed,
         -6 => ErrorKind.Cancelled,
@@ -216,12 +222,15 @@ internal static class Errors
         _ => ErrorKind.Failed,
     };
 
-    /// <summary>The status of <paramref name="kind"/>, success for none.</summary>
+    /// <summary>
+    /// The status of <paramref name="kind"/>, success for none. A stream's overflow is a failure.
+    /// </summary>
     internal static int StatusOf(ErrorKind? kind) => kind switch
     {
         null => 0,
         ErrorKind.InvalidArgument => -1,
         ErrorKind.InvalidState => -2,
+        ErrorKind.WrongThread => -3,
         ErrorKind.Unsupported => -4,
         ErrorKind.Failed => -5,
         ErrorKind.Cancelled => -6,

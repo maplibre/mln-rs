@@ -746,39 +746,42 @@ fn prim(prim: Prim) -> &'static str {
     }
 }
 
-/// `Errors.cs`: `ErrorKind`, the interface that the binding's exceptions
-/// share, an exception of each kind and of the wrong thread, each also the
+/// `Errors.cs`: `ErrorKind`, a kind for each failing status of the C API
+/// (`c::Status`) and for a stream's overflow, the interface that the
+/// binding's exceptions share, an exception of each status, each also the
 /// .NET exception of its category, and the conversions between them and C's
-/// statuses (`c::Status`).
+/// statuses.
 fn errors() -> String {
     let mut out = format!("{HEADER}\nnamespace {NAMESPACE};\n");
     out.push_str(
-        "\n/// <summary>\n/// What kind of error a call or its task failed with, which each exception of the binding\n/// names.\n/// </summary>\npublic enum ErrorKind\n{\n",
+        "\n/// <summary>\n/// What kind of error a call or its task failed with, which each exception of the binding\n/// names: one for each failing status of the C API, and <see cref=\"StreamOverflow\"/>.\n/// </summary>\npublic enum ErrorKind\n{\n",
     );
-    for (index, (name, kind)) in ErrorKind::ALL.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-        }
-        let _ = writeln!(out, "    /// <summary>{}</summary>\n    {name},", kind.summary());
+    let failing = || c::Status::ALL.into_iter().filter(|status| *status != c::Status::Ok);
+    for status in failing() {
+        let _ = writeln!(out, "    /// <summary>{}</summary>\n    {},\n", status.summary(), status.name());
     }
-    out.push_str("}\n");
     out.push_str(
-        "\n/// <summary>\n/// An exception of the library's: the exception of each <see cref=\"ErrorKind\"/>, and\n/// <see cref=\"WrongThreadException\"/>.\n/// </summary>\npublic interface IMapLibreException\n{\n    /// <summary>\n    /// The kind of error, or none for a call from a thread that can't make it.\n    /// </summary>\n    ErrorKind? Kind { get; }\n}\n",
+        "    /// <summary>\n    /// A stream that can't drop items held as many as it can, because its consumer fell behind,\n    /// which ended the stream. Its <see cref=\"StreamOverflowException\"/> is a\n    /// <see cref=\"FailedException\"/>.\n    /// </summary>\n    StreamOverflow,\n}\n",
     );
-    for status in c::Status::ALL.iter().filter(|status| **status != c::Status::Ok) {
+    out.push_str(
+        "\n/// <summary>An exception of the library's: the exception of each <see cref=\"ErrorKind\"/>.</summary>\npublic interface IMapLibreException\n{\n    /// <summary>The kind of error.</summary>\n    ErrorKind Kind { get; }\n}\n",
+    );
+    for status in failing() {
         let name = status.name();
-        let (kind, base) = match status {
-            c::Status::Error(kind) => {
-                (format!("ErrorKind.{name}"), error_bases(kind.category()).dotnet.unwrap_or("Exception"))
-            }
-            _ => ("null".to_owned(), "InvalidOperationException"),
+        let base = match status {
+            c::Status::Error(kind) => error_bases(kind.category()).dotnet.unwrap_or("Exception"),
+            _ => "InvalidOperationException",
         };
         let base = base.strip_prefix("System.").unwrap_or(base).replace("Collections.Generic.", "");
-        // Other exceptions derive from a failure, as a stream's overflow does.
-        let sealed = if *status == c::Status::Error(ErrorKind::Failed) { "" } else { "sealed " };
+        // A stream's overflow is a failure of its own.
+        let (sealed, kind) = if status == c::Status::Error(ErrorKind::Failed) {
+            ("", "virtual ErrorKind Kind")
+        } else {
+            ("sealed ", "ErrorKind Kind")
+        };
         let _ = write!(
             out,
-            "\n/// <summary>{}</summary>\npublic {sealed}class {name}Exception : {base}, IMapLibreException\n{{\n    /// <summary>Creates the exception with a message that says what failed.</summary>\n    public {name}Exception(string message)\n        : base(message)\n    {{\n    }}\n\n    /// <inheritdoc/>\n    public ErrorKind? Kind => {kind};\n}}\n",
+            "\n/// <summary>{}</summary>\npublic {sealed}class {name}Exception : {base}, IMapLibreException\n{{\n    /// <summary>Creates the exception with a message that says what failed.</summary>\n    public {name}Exception(string message)\n        : base(message)\n    {{\n    }}\n\n    /// <inheritdoc/>\n    public {kind} => ErrorKind.{name};\n}}\n",
             status.summary()
         );
     }
@@ -795,16 +798,12 @@ fn errors() -> String {
         );
     }
     out.push_str("        _ => new FailedException(Message(message, $\"The library failed with status {status}.\")),\n    };\n\n    /// <summary>The kind of status <paramref name=\"status\"/>, or none for success.</summary>\n    internal static ErrorKind? KindOf(int status) => status switch\n    {\n        0 => null,\n");
-    for status in c::Status::ALL {
-        if let c::Status::Error(_) = status {
-            let _ = writeln!(out, "        {} => ErrorKind.{},", status.value(), status.name());
-        }
+    for status in failing() {
+        let _ = writeln!(out, "        {} => ErrorKind.{},", status.value(), status.name());
     }
-    out.push_str("        _ => ErrorKind.Failed,\n    };\n\n    /// <summary>The status of <paramref name=\"kind\"/>, success for none.</summary>\n    internal static int StatusOf(ErrorKind? kind) => kind switch\n    {\n        null => 0,\n");
-    for status in c::Status::ALL {
-        if let c::Status::Error(_) = status {
-            let _ = writeln!(out, "        ErrorKind.{} => {},", status.name(), status.value());
-        }
+    out.push_str("        _ => ErrorKind.Failed,\n    };\n\n    /// <summary>\n    /// The status of <paramref name=\"kind\"/>, success for none. A stream's overflow is a failure.\n    /// </summary>\n    internal static int StatusOf(ErrorKind? kind) => kind switch\n    {\n        null => 0,\n");
+    for status in failing() {
+        let _ = writeln!(out, "        ErrorKind.{} => {},", status.name(), status.value());
     }
     let failed = c::Status::Error(ErrorKind::Failed).value();
     let _ = write!(
