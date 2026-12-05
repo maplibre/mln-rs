@@ -439,10 +439,12 @@ ci:
         its tests in a Web Worker of headless Chromium with each (`mise run
         typescript:web-test`): its promises, async iterators, objects, values,
         errors, the web objects that a host lends, rendering into canvases and
-        WebGL2 textures, and a Web Worker that ends with the library live.
-        Catches breakage in the binding's wasm-bindgen backend, the browser
-        entry and tile workers' script, the FFI runtime's web support, and
-        binding surface changes in the browser.
+        WebGL2 textures, and a Web Worker that ends with the library live. Then
+        builds the browser example over the package (examples/browser) and
+        checks that it draws a map in headless Chromium with each (`mise run
+        browser:check`). Catches breakage in the binding's wasm-bindgen backend,
+        the browser entry and tile workers' script, the FFI runtime's web
+        support, binding surface changes in the browser, and the example.
       rules:
         - if:
             files:
@@ -454,6 +456,9 @@ ci:
               - crates/core/runtime/src/web/**
               - tools/web-build.sh
               - .config/mise/tasks/typescript/**
+              - examples/browser/**
+              - examples/styles.json
+              - .config/mise/tasks/browser/**
           then: apply
     kotlin:
       covers: >-

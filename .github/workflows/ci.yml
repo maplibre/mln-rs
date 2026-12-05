@@ -777,7 +777,9 @@ jobs:
   # builds over wasm-bindgen, and its tests in a Web Worker of headless
   # Chromium, once per build, after a Web Worker that the page terminates with
   # the library live. The Chromium is Playwright's build that examples/web
-  # pins, which draws both on the SwiftShader it bundles.
+  # pins, which draws both on the SwiftShader it bundles. Then the browser
+  # example over the package (examples/browser), built and opened offline in
+  # the same Chromium, which checks that it draws a map with each.
   typescript-web:
     name: typescript-web
     needs: plan
@@ -807,6 +809,9 @@ jobs:
 
       - name: Test
         run: mise run typescript:web-test
+
+      - name: Check the browser example
+        run: mise run browser:check
 
   # The Kotlin binding (`mise run kotlin:test`, bindings/kotlin/README.md): its
   # common API, JVM calls and Kotlin/Native calls generated from the binding
