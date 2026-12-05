@@ -11,9 +11,9 @@ use mln_plugin::{
     LightInfo, MapMode, MetalEncoder, MetalPass, OpenGlEncoder, OpenGlPass, OverlapMode, PlacementParams, PointI16,
     ProjectedPoint, ProjectionMode, ProjectionUbo, ProjectionVariant, PropertyScope, RasterDemSourceOptions,
     RasterEncoding, RenderBackend, Result, SamplerState, ScreenPoint, ShaderStages, SourceKindOptions,
-    SourceTypeOptions, Status, TargetScale, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureRead,
-    TextureWrap, TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform, Variants, Vec2,
-    ViewInfo, VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
+    SourceTypeOptions, Status, TerrainMode, TextureChannelType, TextureFilter, TextureFormat, TextureRead, TextureWrap,
+    TileId, TileNecessity, TileOrder, TileResponse, TileScheme, TileTimes, TileTransform, Variants, Vec2, ViewInfo,
+    VulkanContextDescriptor, VulkanEncoder, VulkanPass, WebGpuEncoder,
 };
 
 use crate::sys;
@@ -516,15 +516,6 @@ pub(crate) const fn texture_channel_type_from_raw(v: sys::mln_plugin_texture_cha
         sys::MLN_PLUGIN_TEXTURE_CHANNEL_HALF_FLOAT => TextureChannelType::HalfFloat,
         sys::MLN_PLUGIN_TEXTURE_CHANNEL_FLOAT => TextureChannelType::Float,
         _ => TextureChannelType::UnsignedByte,
-    }
-}
-
-pub(crate) const fn target_scale_to_raw(scale: TargetScale) -> sys::mln_plugin_target_scale {
-    match scale {
-        TargetScale::Logical(factor) => {
-            sys::mln_plugin_target_scale { kind: sys::MLN_PLUGIN_TARGET_SCALE_LOGICAL, factor }
-        }
-        TargetScale::Device => sys::mln_plugin_target_scale { kind: sys::MLN_PLUGIN_TARGET_SCALE_DEVICE, factor: 1.0 },
     }
 }
 

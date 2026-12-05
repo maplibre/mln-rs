@@ -142,7 +142,7 @@ pub use crate::layer::render_layer::{
 pub use crate::layer::tile_input::{Features, ImageId, LayerBucket, NoTiles, RasterTile, TileData, TileInput};
 pub use crate::query::feature_index::{Hit, QueryRegion};
 #[doc(hidden)]
-pub use crate::render::shared_targets::{Router, Routes, TargetScale};
+pub use crate::render::shared_targets::{Router, Routes};
 pub use crate::render::terrain::SurfaceLight;
 pub use crate::render::tile::{FrameTile, TileFade};
 pub use crate::source::render_image_source::{ImageQuad, RasterLayoutVertex};

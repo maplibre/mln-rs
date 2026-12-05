@@ -52,14 +52,14 @@ impl ImageEffectsProbe {
         let coast_hi = (spread * 0.82).max(4.0);
 
         let mut targets = vec![
-            json!({ "id": "lights", "scale": 0.5 }),
-            json!({ "id": "water", "scale": 1 }),
-            json!({ "id": "water-in", "scale": 1 }),
-            json!({ "id": "coast", "scale": 1 }),
+            json!({ "id": "lights", "max-scale": 0.5 }),
+            json!({ "id": "water", "max-scale": 1 }),
+            json!({ "id": "water-in", "max-scale": 1 }),
+            json!({ "id": "coast", "max-scale": 1 }),
         ];
         if self.atmosphere {
-            targets.push(json!({ "id": "blocks", "scale": 1 }));
-            targets.push(json!({ "id": "outlines", "scale": 1 }));
+            targets.push(json!({ "id": "blocks", "max-scale": 1 }));
+            targets.push(json!({ "id": "outlines", "max-scale": 1 }));
         }
 
         let road_layer = |id: &str,
@@ -227,7 +227,7 @@ impl ImageEffectsProbe {
             ]);
         }
 
-        // Multi-color neon streets & railways routed into `lights` (scale: 0.5).
+        // Multi-color neon streets & railways routed into `lights` (max-scale: 0.5).
         layers.extend([
             road_layer(
                 "paint-minor",
@@ -470,16 +470,16 @@ impl ImageEffectsProbe {
         };
 
         let mut targets = vec![
-            json!({ "id": "roads", "scale": 1 }),
-            json!({ "id": "reserve", "scale": 1 }),
-            json!({ "id": "water-raw", "scale": 1 }),
-            json!({ "id": "water", "scale": 1, "precision": "high" }),
-            json!({ "id": "water-blur", "scale": 0.5, "precision": "high" }),
-            json!({ "id": "green-raw", "scale": 1 }),
-            json!({ "id": "green", "scale": 1 }),
+            json!({ "id": "roads", "max-scale": 1 }),
+            json!({ "id": "reserve", "max-scale": 1 }),
+            json!({ "id": "water-raw", "max-scale": 1 }),
+            json!({ "id": "water", "max-scale": 1, "precision": "high" }),
+            json!({ "id": "water-blur", "max-scale": 0.5, "precision": "high" }),
+            json!({ "id": "green-raw", "max-scale": 1 }),
+            json!({ "id": "green", "max-scale": 1 }),
         ];
         if self.atmosphere {
-            targets.push(json!({ "id": "blocks", "scale": 1 }));
+            targets.push(json!({ "id": "blocks", "max-scale": 1 }));
         }
 
         let mut layers: Vec<Value> = vec![

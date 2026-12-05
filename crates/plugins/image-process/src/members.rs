@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use mln_plugin::{
     Color, CompiledExpr, Error, ExprCompileCx, MemberPlace, Result, Routes, StyleMember, StyleView, TargetRouter,
-    TargetScale, TextureChannelType, Vec2,
+    TextureChannelType, Vec2,
 };
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ pub(crate) const MAX_RAMP_STOPS: usize = 8;
 pub(crate) struct TargetDecl {
     pub(crate) id: Arc<str>,
     pub(crate) precision: TextureChannelType,
-    pub(crate) scale: TargetScale,
+    pub(crate) max_scale: Option<f32>,
 }
 
 /// The shared targets the style declares, in its order.
@@ -226,7 +226,7 @@ impl TargetRouter for ImageProcessRouter {
     fn route(&self, style: &StyleView<'_>, routes: &mut Routes<'_>) {
         if let Some(targets) = style.root_member::<Targets>(TARGETS_MEMBER) {
             for target in &targets.0 {
-                let _ = routes.target_scaled(&target.id, target.precision, target.scale);
+                let _ = routes.target_with_max_scale(&target.id, target.precision, target.max_scale);
             }
         }
         for index in 0..style.layer_count() {
@@ -273,7 +273,7 @@ fn parse_targets(value: &Value) -> Result<Targets> {
         let Some(object) = target.as_object() else {
             return Err(Error::invalid_argument("expected a target"));
         };
-        only(object, &["id", "precision", "scale"])?;
+        only(object, &["id", "precision", "max-scale"])?;
         let id = object.get("id").ok_or_else(|| Error::invalid_argument("expected an id"))?;
         let id = name(id)?;
         if names.contains(&id) {
@@ -286,23 +286,20 @@ fn parse_targets(value: &Value) -> Result<Targets> {
             Some(Value::String(precision)) if precision == "high" => TextureChannelType::HalfFloat,
             Some(_) => return Err(Error::invalid_argument("expected a precision of \"standard\" or \"high\"")),
         };
-        let scale = match object.get("scale") {
-            None | Some(Value::Null) => TargetScale::Logical(1.0),
-            Some(Value::String(s)) if s == "device" => TargetScale::Device,
+        let max_scale = match object.get("max-scale") {
+            None | Some(Value::Null) => None,
             Some(Value::Number(n)) => {
-                let factor = n.as_f64().unwrap_or(f64::NAN) as f32;
-                if !factor.is_finite() || !(0.125..=4.0).contains(&factor) {
-                    return Err(Error::invalid_argument(
-                        "expected a scale of \"device\" or a number between 0.125 and 4",
-                    ));
+                let cap = n.as_f64().unwrap_or(f64::NAN) as f32;
+                if !cap.is_finite() || cap < 0.125 {
+                    return Err(Error::invalid_argument("expected a max-scale number of at least 0.125"));
                 }
-                TargetScale::Logical(factor)
+                Some(cap)
             }
             Some(_) => {
-                return Err(Error::invalid_argument("expected a scale of \"device\" or a number between 0.125 and 4"));
+                return Err(Error::invalid_argument("expected a max-scale number of at least 0.125"));
             }
         };
-        Ok(TargetDecl { id, precision, scale })
+        Ok(TargetDecl { id, precision, max_scale })
     })?;
     Ok(Targets(targets))
 }
@@ -641,12 +638,18 @@ mod tests {
         assert_refused(&root_refusal(targets, r#"[{"id":"a"},{"id":"a"}]"#), r#"[1]: a second target "a""#);
         let precision = root_refusal(targets, r#"[{"id":"a","precision":"low"}]"#);
         assert_refused(&precision, r#"[0]: expected a precision of "standard" or "high""#);
-        let bad_scale_str = root_refusal(targets, r#"[{"id":"a","scale":"full"}]"#);
-        assert_refused(&bad_scale_str, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
-        let bad_scale_low = root_refusal(targets, r#"[{"id":"a","scale":0.1}]"#);
-        assert_refused(&bad_scale_low, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
-        let bad_scale_high = root_refusal(targets, r#"[{"id":"a","scale":8}]"#);
-        assert_refused(&bad_scale_high, r#"[0]: expected a scale of "device" or a number between 0.125 and 4"#);
+        let bad_scale_member = root_refusal(targets, r#"[{"id":"a","scale":1}]"#);
+        assert_refused(&bad_scale_member, r#"[0]: no member "scale""#);
+        let bad_scale_str = root_refusal(targets, r#"[{"id":"a","max-scale":"device"}]"#);
+        assert_refused(&bad_scale_str, r"[0]: expected a max-scale number of at least 0.125");
+        let bad_scale_low = root_refusal(targets, r#"[{"id":"a","max-scale":0.1}]"#);
+        assert_refused(&bad_scale_low, r"[0]: expected a max-scale number of at least 0.125");
+        let bad_scale_zero = root_refusal(targets, r#"[{"id":"a","max-scale":0}]"#);
+        assert_refused(&bad_scale_zero, r"[0]: expected a max-scale number of at least 0.125");
+        let bad_scale_neg = root_refusal(targets, r#"[{"id":"a","max-scale":-1}]"#);
+        assert_refused(&bad_scale_neg, r"[0]: expected a max-scale number of at least 0.125");
+        let bad_scale_inf = root_refusal(targets, r#"[{"id":"a","max-scale":1e40}]"#);
+        assert_refused(&bad_scale_inf, r"[0]: expected a max-scale number of at least 0.125");
     }
 
     #[test]
@@ -758,7 +761,7 @@ mod tests {
     #[test]
     fn a_style_writes_back_the_members_it_parsed() {
         let targets =
-            r#"[{"id":"shapes"},{"id":"soft","precision":"high","scale":0.5},{"id":"crisp","scale":"device"}]"#;
+            r#"[{"id":"shapes"},{"id":"soft","max-scale":0.5,"precision":"high"},{"id":"capped","max-scale":1}]"#;
         // In the order the style writes members out: by name.
         let operations = r##"[{"size":{"stops":[[0,1],[10,4]]},"type":"blur"},{"type":"threshold"},{"color":"#108880","type":"color"},{"type":"opacity","value":0.5},{"mode":"over","target":"shapes","type":"combine"}]"##;
         let process = format!(
@@ -772,17 +775,9 @@ mod tests {
 
         let members = style.members();
         let declared = [
-            TargetDecl {
-                id: "shapes".into(),
-                precision: TextureChannelType::UnsignedByte,
-                scale: TargetScale::Logical(1.0),
-            },
-            TargetDecl {
-                id: "soft".into(),
-                precision: TextureChannelType::HalfFloat,
-                scale: TargetScale::Logical(0.5),
-            },
-            TargetDecl { id: "crisp".into(), precision: TextureChannelType::UnsignedByte, scale: TargetScale::Device },
+            TargetDecl { id: "shapes".into(), precision: TextureChannelType::UnsignedByte, max_scale: None },
+            TargetDecl { id: "soft".into(), precision: TextureChannelType::HalfFloat, max_scale: Some(0.5) },
+            TargetDecl { id: "capped".into(), precision: TextureChannelType::UnsignedByte, max_scale: Some(1.0) },
         ];
         assert_eq!(Some(&Targets(declared.into())), members.get_by_name::<Targets>(TARGETS_MEMBER));
         // A layer's JSON adds back as the same layer.

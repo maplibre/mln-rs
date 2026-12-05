@@ -46,12 +46,12 @@ and a style draws a glow under its roads:
 
 ## Members
 
-| member                            | where                  | value                                                                                                                                                                                            |
-| --------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `org.maplibre:targets`            | the style's root       | `[{"id": <name>, "precision": "standard" \| "high", "scale": <0.125–4> \| "device"}, ...]`: offscreen targets (default `standard` 8-bit, `scale: 1` logical pixel clamped to device pixel ratio) |
-| `org.maplibre:destination-target` | any layer              | the target it draws into instead of the map                                                                                                                                                      |
-| `org.maplibre:source-target`      | an image-process layer | the target it reads (optional when `org.maplibre:operations` begins with `gradient`)                                                                                                             |
-| `org.maplibre:operations`         | an image-process layer | what it does to what it reads, in order                                                                                                                                                          |
+| member                            | where                  | value                                                                                                                                                                                                                                                      |
+| --------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.maplibre:targets`            | the style's root       | `[{"id": <name>, "precision": "standard" \| "high", "max-scale": <number >= 0.125>}, ...]`: offscreen targets (default `standard` 8-bit, uncapped at native device resolution; `max-scale` caps texels per logical pixel to `min(pixel_ratio, max-scale)`) |
+| `org.maplibre:destination-target` | any layer              | the target it draws into instead of the map                                                                                                                                                                                                                |
+| `org.maplibre:source-target`      | an image-process layer | the target it reads (optional when `org.maplibre:operations` begins with `gradient`)                                                                                                                                                                       |
+| `org.maplibre:operations`         | an image-process layer | what it does to what it reads, in order                                                                                                                                                                                                                    |
 
 A target holds what the layers drawn into it draw in the frame, wherever they
 are among the layers. A layer of 3D geometry, one whose blend reads what is

@@ -60,37 +60,28 @@ impl Router for &'static dyn Router {
     }
 }
 
-/// How a shared render target's pixel dimensions scale with the map view.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TargetScale {
-    /// Texels per logical pixel (clamped to the map's `pixel_ratio`).
-    Logical(f32),
-    /// Exact device pixel dimensions of the map framebuffer (`pixel_ratio`).
-    Device,
-}
-
-impl TargetScale {
-    /// Computes a shared target's pixel size from the frame's device pixel
-    /// `frame_size` and `pixel_ratio`, clamped to at least `1×1` and never
-    /// supersampling above `frame_size` for `Logical` scales.
-    #[must_use]
-    pub(crate) fn resolve(self, frame_size: Size, pixel_ratio: f32) -> Size {
-        let ratio = if pixel_ratio.is_finite() && pixel_ratio > 0.0 { pixel_ratio } else { 1.0 };
-        match self {
-            Self::Device => Size::new(frame_size.width.max(1), frame_size.height.max(1)),
-            Self::Logical(factor) => {
-                let factor = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
-                let effective = factor.min(ratio);
-                let rel = effective / ratio;
-                if (rel - 1.0).abs() <= 1e-6 {
-                    Size::new(frame_size.width.max(1), frame_size.height.max(1))
-                } else {
-                    let w = ((frame_size.width as f32 * rel).round() as u32).max(1);
-                    let h = ((frame_size.height as f32 * rel).round() as u32).max(1);
-                    Size::new(w, h)
-                }
-            }
-        }
+/// Computes a shared target's pixel size from the frame's device pixel
+/// `frame_size`, `pixel_ratio`, and optional `max_scale` cap (texels per
+/// logical pixel).
+///
+/// `None` (or a non-positive/non-finite cap) uses the full device framebuffer
+/// size; a positive cap clamps the effective scale to `pixel_ratio.min(cap)`
+/// and clamps width and height to at least `1`.
+#[must_use]
+pub(crate) fn resolve_target_size(frame_size: Size, pixel_ratio: f32, max_scale: Option<f32>) -> Size {
+    let full = Size::new(frame_size.width.max(1), frame_size.height.max(1));
+    let Some(cap) = max_scale.filter(|s| s.is_finite() && *s > 0.0) else {
+        return full;
+    };
+    let ratio = if pixel_ratio.is_finite() && pixel_ratio > 0.0 { pixel_ratio } else { 1.0 };
+    let effective = ratio.min(cap);
+    let rel = effective / ratio;
+    if (rel - 1.0).abs() <= 1e-6 {
+        full
+    } else {
+        let w = ((frame_size.width as f32 * rel).round() as u32).max(1);
+        let h = ((frame_size.height as f32 * rel).round() as u32).max(1);
+        Size::new(w, h)
     }
 }
 
@@ -98,7 +89,7 @@ impl TargetScale {
 /// and the layers routed into them.
 #[derive(Default)]
 pub struct Routes {
-    targets: Vec<(Arc<str>, TextureChannelDataType, TargetScale)>,
+    targets: Vec<(Arc<str>, TextureChannelDataType, Option<f32>)>,
     /// Each route by layer id, the last given for a layer.
     routes: VecMap<Box<str>, Arc<str>>,
 }
@@ -108,15 +99,17 @@ impl Routes {
     /// `kind`, at full device resolution. A second declaration of a name
     /// changes nothing.
     pub fn target(&mut self, name: &str, kind: TextureChannelDataType) {
-        self.target_scaled(name, kind, TargetScale::Device);
+        self.target_with_max_scale(name, kind, None);
     }
 
     /// Declares the shared target `name`, whose texture's channels are of
-    /// `kind` and whose pixel dimensions follow `scale`. A second declaration
-    /// of a name changes nothing.
-    pub fn target_scaled(&mut self, name: &str, kind: TextureChannelDataType, scale: TargetScale) {
+    /// `kind` and whose effective scale is optionally capped to `max_scale`
+    /// texels per logical pixel (`None` leaves it uncapped at native device
+    /// resolution). A second declaration of a name changes nothing.
+    pub fn target_with_max_scale(&mut self, name: &str, kind: TextureChannelDataType, max_scale: Option<f32>) {
+        let max_scale = max_scale.filter(|s| s.is_finite() && *s > 0.0);
         if !self.targets.iter().any(|(declared, _, _)| **declared == *name) {
-            self.targets.push((Arc::from(name), kind, scale));
+            self.targets.push((Arc::from(name), kind, max_scale));
         }
     }
 
@@ -130,7 +123,7 @@ impl Routes {
 /// The routers' routes of a version of the style, by layer index.
 #[derive(Default)]
 pub(crate) struct Routing {
-    targets: Vec<(Arc<str>, TextureChannelDataType, TargetScale)>,
+    targets: Vec<(Arc<str>, TextureChannelDataType, Option<f32>)>,
     /// Each routed layer's index, with its target's index, or the name of a
     /// target the routers didn't declare; in index order.
     routes: Vec<(usize, Result<usize, Arc<str>>)>,
@@ -282,7 +275,7 @@ struct FrameLayer {
 struct SharedTargetEntry {
     name: Arc<str>,
     kind: TextureChannelDataType,
-    scale: TargetScale,
+    max_scale: Option<f32>,
     size: Size,
     target: Target,
 }
@@ -328,12 +321,12 @@ impl SharedTargets {
         self.active = !routing.is_empty();
         let same = self.targets.len() == routing.targets.len()
             && self.targets.iter().zip(&routing.targets).all(|(entry, declared)| {
-                (&entry.name, entry.kind, entry.scale) == (&declared.0, declared.1, declared.2)
+                (&entry.name, entry.kind, entry.max_scale) == (&declared.0, declared.1, declared.2)
             });
         if !same {
             let mut kept = std::mem::take(&mut self.targets);
-            for (name, kind, scale) in &routing.targets {
-                let target_size = scale.resolve(size, pixel_ratio);
+            for (name, kind, max_scale) in &routing.targets {
+                let target_size = resolve_target_size(size, pixel_ratio, *max_scale);
                 let target = match kept.iter().position(|entry| (&entry.name, entry.kind) == (name, *kind)) {
                     Some(index) => kept.swap_remove(index).target,
                     None => res.target(target_size, *kind, Rgba::TRANSPARENT),
@@ -341,14 +334,14 @@ impl SharedTargets {
                 self.targets.push(SharedTargetEntry {
                     name: Arc::clone(name),
                     kind: *kind,
-                    scale: *scale,
+                    max_scale: *max_scale,
                     size: target_size,
                     target,
                 });
             }
         }
         for entry in &mut self.targets {
-            let target_size = entry.scale.resolve(size, pixel_ratio);
+            let target_size = resolve_target_size(size, pixel_ratio, entry.max_scale);
             entry.size = target_size;
             entry.target.set_size(res, target_size);
         }
@@ -567,7 +560,7 @@ mod tests {
             .map(|&name| SharedTargetEntry {
                 name: Arc::from(name),
                 kind,
-                scale: TargetScale::Device,
+                max_scale: None,
                 size,
                 target: Target::new(context, size, kind, Rgba::TRANSPARENT),
             })
@@ -662,15 +655,15 @@ mod tests {
     }
 
     #[test]
-    fn target_scale_resolves_logical_clamped_to_pixel_ratio_and_device() {
+    fn target_max_scale_clamps_to_pixel_ratio_and_none_uses_device() {
         let phone = Size::new(1170, 2532);
-        assert_eq!(TargetScale::Device.resolve(phone, 3.0), Size::new(1170, 2532));
-        assert_eq!(TargetScale::Logical(1.0).resolve(phone, 3.0), Size::new(390, 844));
-        assert_eq!(TargetScale::Logical(0.5).resolve(phone, 3.0), Size::new(195, 422));
-        assert_eq!(TargetScale::Logical(4.0).resolve(phone, 3.0), Size::new(1170, 2532));
+        assert_eq!(resolve_target_size(phone, 3.0, None), Size::new(1170, 2532));
+        assert_eq!(resolve_target_size(phone, 3.0, Some(1.0)), Size::new(390, 844));
+        assert_eq!(resolve_target_size(phone, 3.0, Some(0.5)), Size::new(195, 422));
+        assert_eq!(resolve_target_size(phone, 3.0, Some(4.0)), Size::new(1170, 2532));
         let lo_dpi = Size::new(512, 256);
-        assert_eq!(TargetScale::Logical(2.0).resolve(lo_dpi, 1.0), Size::new(512, 256));
-        assert_eq!(TargetScale::Logical(0.5).resolve(lo_dpi, 1.0), Size::new(256, 128));
+        assert_eq!(resolve_target_size(lo_dpi, 1.0, Some(2.0)), Size::new(512, 256));
+        assert_eq!(resolve_target_size(lo_dpi, 1.0, Some(0.5)), Size::new(256, 128));
     }
 
     #[test]
@@ -680,9 +673,9 @@ mod tests {
         let mut shared = SharedTargets::default();
         let routing = Routing {
             targets: vec![
-                (Arc::from("half"), TextureChannelDataType::UnsignedByte, TargetScale::Logical(0.5)),
-                (Arc::from("logical"), TextureChannelDataType::HalfFloat, TargetScale::Logical(1.0)),
-                (Arc::from("device"), TextureChannelDataType::UnsignedByte, TargetScale::Device),
+                (Arc::from("half"), TextureChannelDataType::UnsignedByte, Some(0.5)),
+                (Arc::from("logical"), TextureChannelDataType::HalfFloat, Some(1.0)),
+                (Arc::from("device"), TextureChannelDataType::UnsignedByte, None),
             ],
             routes: Vec::new(),
         };
@@ -700,7 +693,7 @@ mod tests {
         assert_eq!(shared.depth_stencils.len(), 3);
         // Dropping targets prunes unused depth-stencil sizes.
         let smaller = Routing {
-            targets: vec![(Arc::from("logical"), TextureChannelDataType::HalfFloat, TargetScale::Logical(1.0))],
+            targets: vec![(Arc::from("logical"), TextureChannelDataType::HalfFloat, Some(1.0))],
             routes: Vec::new(),
         };
         shared.begin_frame(&mut Resources::new(&mut gpu, &mut context), &smaller, Size::new(600, 300), 3.0);

@@ -5,7 +5,7 @@ use core::ffi::{CStr, c_void};
 use std::any::Any;
 use std::sync::Arc;
 
-use mln_engine::layer::{Router, Routes, TargetScale};
+use mln_engine::layer::{Router, Routes};
 use mln_style::color::Color;
 use mln_style::conversion::{Convertible, Error as ConversionError, value_to_json};
 use mln_style::error::ErrorKind;
@@ -20,11 +20,10 @@ use crate::abi::read_sized;
 use crate::callback::UserData;
 use crate::error::Error;
 use crate::generated::types::{
-    MLN_PLUGIN_MEMBER_PLACE_LAYER, MLN_PLUGIN_MEMBER_PLACE_ROOT, MLN_PLUGIN_TARGET_SCALE_DEVICE,
-    MLN_PLUGIN_TARGET_SCALE_LOGICAL, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_plugin_color,
-    mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer, mln_plugin_expr_compile_cx,
-    mln_plugin_member_destroy_value_fn, mln_plugin_member_registration, mln_plugin_router_registration,
-    mln_plugin_routes, mln_plugin_style_view, mln_plugin_target_scale, mln_plugin_texture_channel_type,
+    MLN_PLUGIN_MEMBER_PLACE_LAYER, MLN_PLUGIN_MEMBER_PLACE_ROOT, MLN_STATUS_OK, mln_buffer_view, mln_diagnostic,
+    mln_plugin_color, mln_plugin_compiled_expr, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
+    mln_plugin_expr_compile_cx, mln_plugin_member_destroy_value_fn, mln_plugin_member_registration,
+    mln_plugin_router_registration, mln_plugin_routes, mln_plugin_style_view, mln_plugin_texture_channel_type,
     mln_plugin_vec2, mln_registry_builder, mln_status, mln_user_data_release,
 };
 use crate::plugin_layer::context::{CEvaluateCx, CEvaluatedLayer};
@@ -637,17 +636,17 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target(
     })
 }
 
-/// `mln_plugin_routes_declare_target_scaled()`.
+/// `mln_plugin_routes_declare_target_with_max_scale()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target_scaled(
+pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target_with_max_scale(
     routes: *mut mln_plugin_routes,
     name: mln_buffer_view,
     channel_type: mln_plugin_texture_channel_type,
-    scale: mln_plugin_target_scale,
+    max_scale: f32,
 ) -> mln_status {
     status_call(|| {
         // SAFETY: caller's contract.
@@ -655,17 +654,11 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_declare_target_scaled(
         // SAFETY: caller's contract.
         let name = unsafe { buffer::text(name, "name") }?;
         let kind = to_channel_type(channel_type)?;
-        let scale = match scale.kind {
-            MLN_PLUGIN_TARGET_SCALE_LOGICAL => {
-                if !scale.factor.is_finite() || scale.factor <= 0.0 {
-                    return Err(Error::invalid_argument("scale.factor must be finite and positive"));
-                }
-                TargetScale::Logical(scale.factor)
-            }
-            MLN_PLUGIN_TARGET_SCALE_DEVICE => TargetScale::Device,
-            other => return Err(Error::invalid_argument(format!("unknown mln_plugin_target_scale_kind {other}"))),
-        };
-        routes.routes.target_scaled(name, kind, scale);
+        if !max_scale.is_finite() {
+            return Err(Error::invalid_argument("max_scale must be finite"));
+        }
+        let max_scale = if max_scale <= 0.0 { None } else { Some(max_scale) };
+        routes.routes.target_with_max_scale(name, kind, max_scale);
         Ok(())
     })
 }
@@ -691,4 +684,67 @@ pub(crate) unsafe extern "C" fn mln_plugin_routes_route_layer(
         routes.routes.route(layer_id, target_name);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generated::types::{MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE, MLN_STATUS_INVALID_ARGUMENT};
+
+    #[test]
+    fn declare_target_with_max_scale_accepts_non_positive_and_positive_and_rejects_non_finite() {
+        let mut routes = Routes::default();
+        let mut c_routes = CRoutes { routes: &mut routes };
+        let ptr = (&raw mut c_routes).cast::<mln_plugin_routes>();
+        let view = |s: &str| mln_buffer_view { data: s.as_ptr().cast(), size: s.len() };
+
+        // SAFETY: `ptr` and byte views stay valid for each call.
+        unsafe {
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("device-zero"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    0.0,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("device-neg"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    -1.0,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("half"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    0.5,
+                ),
+                MLN_STATUS_OK,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("nan"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    f32::NAN,
+                ),
+                MLN_STATUS_INVALID_ARGUMENT,
+            );
+            assert_eq!(
+                mln_plugin_routes_declare_target_with_max_scale(
+                    ptr,
+                    view("inf"),
+                    MLN_PLUGIN_TEXTURE_CHANNEL_UNSIGNED_BYTE,
+                    f32::INFINITY,
+                ),
+                MLN_STATUS_INVALID_ARGUMENT,
+            );
+        }
+    }
 }

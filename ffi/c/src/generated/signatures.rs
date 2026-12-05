@@ -1267,8 +1267,8 @@ const _: unsafe extern "C" fn(
     *mut mln_plugin_routes,
     mln_buffer_view,
     mln_plugin_texture_channel_type,
-    mln_plugin_target_scale,
-) -> mln_status = crate::plugin_layer::extension::mln_plugin_routes_declare_target_scaled;
+    f32,
+) -> mln_status = crate::plugin_layer::extension::mln_plugin_routes_declare_target_with_max_scale;
 const _: unsafe extern "C" fn(
     *mut mln_plugin_routes,
     mln_buffer_view,

@@ -1,10 +1,14 @@
-//! Verifies per-target `scale` invariants at `pixel_ratio = 2.0`:
-//! - `scale: 0.5`, `scale: 1`, and `scale: "device"` render the same physical
-//!   feature and blur size in logical pixels (`blur.size = 10` looks 10 logical
-//!   px wide regardless of target scale).
-//! - Chaining an `image-process` layer into a scaled destination target
-//!   (`scale: 0.5` / `scale: 1`) uses the destination target's pixel size so the
-//!   image covers the full viewport without cropping or offset drift.
+//! Verifies per-target `max-scale` invariants:
+//! - At `pixel_ratio = 2.0`, `max-scale: 0.5`, `max-scale: 1`, and omitted
+//!   `max-scale` (native device resolution) render the same physical feature
+//!   and blur size in logical pixels (`blur.size = 10` looks 10 logical px wide
+//!   regardless of target scale).
+//! - Chaining an `image-process` layer into a capped destination target
+//!   (`max-scale: 0.5` / `max-scale: 1`) uses the destination target's pixel
+//!   size so the image covers the full viewport without cropping or offset
+//!   drift.
+//! - At `pixel_ratio = 1.0`, `max-scale: 2` stays at `1.0` without
+//!   supersampling (matching omitted `max-scale`).
 
 use mln_engine::RegistryBuilder;
 use mln_engine::map::MapMode;
@@ -42,14 +46,22 @@ fn render_still(style: &str, logical: Size, pixel_ratio: f32) -> PremultipliedIm
     session.read_texture().unwrap().wait().unwrap()
 }
 
-fn blur_style(scale_json: &str) -> String {
+fn target_entry(id: &str, max_scale: Option<&str>) -> String {
+    match max_scale {
+        Some(cap) => format!(r#"{{ "id": "{id}", "max-scale": {cap} }}"#),
+        None => format!(r#"{{ "id": "{id}" }}"#),
+    }
+}
+
+fn blur_style(max_scale: Option<&str>) -> String {
+    let target = target_entry("shapes", max_scale);
     format!(
         r##"{{
   "version": 8,
   "center": [20.0, 20.0],
   "zoom": 3,
   "org.maplibre:targets": [
-    {{ "id": "shapes", "scale": {scale_json} }}
+    {target}
   ],
   "sources": {{
     "disc": {{
@@ -84,15 +96,17 @@ fn blur_style(scale_json: &str) -> String {
     )
 }
 
-fn chained_style(scale_json: &str) -> String {
+fn chained_style(max_scale: Option<&str>) -> String {
+    let src = target_entry("src", max_scale);
+    let mid = target_entry("mid", max_scale);
     format!(
         r##"{{
   "version": 8,
   "center": [20.0, 20.0],
   "zoom": 3,
   "org.maplibre:targets": [
-    {{ "id": "src", "scale": {scale_json} }},
-    {{ "id": "mid", "scale": {scale_json} }}
+    {src},
+    {mid}
   ],
   "sources": {{
     "disc": {{
@@ -146,32 +160,46 @@ fn non_black_pixels(img: &PremultipliedImage) -> usize {
 }
 
 #[test]
-fn target_scales_preserve_physical_blur_size_and_chained_destination_coverage_at_2x() {
+fn target_max_scales_preserve_physical_blur_size_and_chained_destination_coverage_at_2x() {
     let logical = Size::new(160, 96);
-    let device = render_still(&blur_style(r#""device""#), logical, 2.0);
-    let one = render_still(&blur_style("1"), logical, 2.0);
-    let half = render_still(&blur_style("0.5"), logical, 2.0);
+    let device = render_still(&blur_style(None), logical, 2.0);
+    let one = render_still(&blur_style(Some("1")), logical, 2.0);
+    let half = render_still(&blur_style(Some("0.5")), logical, 2.0);
 
     let lit = non_black_pixels(&device);
     assert!(lit > 4000, "expected a visible blurred disc, got only {lit} lit pixels");
 
     let diff_one = mean_abs_diff(&device, &one);
     let diff_half = mean_abs_diff(&device, &half);
-    assert!(diff_one < 1.5, "scale=1 drifted too far from scale=device (mean abs diff {diff_one:.3})");
-    assert!(diff_half < 2.5, "scale=0.5 drifted too far from scale=device (mean abs diff {diff_half:.3})");
+    assert!(diff_one < 1.5, "max-scale=1 drifted too far from uncapped device (mean abs diff {diff_one:.3})");
+    assert!(diff_half < 2.5, "max-scale=0.5 drifted too far from uncapped device (mean abs diff {diff_half:.3})");
 
-    // Chained into a scaled intermediate target (`src -> mid -> map`) must match
+    // Chained into a capped intermediate target (`src -> mid -> map`) must match
     // direct rendering (verifying `destination_size` covers the whole target).
-    let chained_one = render_still(&chained_style("1"), logical, 2.0);
-    let chained_half = render_still(&chained_style("0.5"), logical, 2.0);
+    let chained_one = render_still(&chained_style(Some("1")), logical, 2.0);
+    let chained_half = render_still(&chained_style(Some("0.5")), logical, 2.0);
     let diff_chained_one = mean_abs_diff(&one, &chained_one);
     let diff_chained_half = mean_abs_diff(&half, &chained_half);
     assert!(
         diff_chained_one < 1.0,
-        "chained scale=1 destination drifted from direct render (mean abs diff {diff_chained_one:.3})"
+        "chained max-scale=1 destination drifted from direct render (mean abs diff {diff_chained_one:.3})"
     );
     assert!(
         diff_chained_half < 1.5,
-        "chained scale=0.5 destination drifted from direct render (mean abs diff {diff_chained_half:.3})"
+        "chained max-scale=0.5 destination drifted from direct render (mean abs diff {diff_chained_half:.3})"
+    );
+}
+
+#[test]
+fn target_max_scale_above_pixel_ratio_does_not_supersample_at_1x() {
+    let logical = Size::new(160, 96);
+    let uncapped = render_still(&blur_style(None), logical, 1.0);
+    let capped_2x = render_still(&blur_style(Some("2")), logical, 1.0);
+    assert_eq!(uncapped.size, Size::new(160, 96));
+    assert_eq!(capped_2x.size, uncapped.size);
+    let diff = mean_abs_diff(&uncapped, &capped_2x);
+    assert!(
+        diff < 1e-6,
+        "max-scale=2 at pixel_ratio=1.0 should clamp to 1.0 and match uncapped (mean abs diff {diff:.6})"
     );
 }

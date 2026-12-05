@@ -21,7 +21,7 @@ use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
     LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
-    ScreenPoint, SharedTargetInfo, StyleImageInfo, TargetScale, TextureChannelType, TextureFormat, TileChanges, TileId,
+    ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId,
     TileTransform, Vec2, ViewInfo,
 };
 
@@ -122,7 +122,12 @@ pub trait StyleViewBackend {
 
 pub trait RoutesBackend {
     fn target(&mut self, name: &str, channel_type: TextureChannelType) -> Result<()>;
-    fn target_scaled(&mut self, name: &str, channel_type: TextureChannelType, scale: TargetScale) -> Result<()>;
+    fn target_with_max_scale(
+        &mut self,
+        name: &str,
+        channel_type: TextureChannelType,
+        max_scale: Option<f32>,
+    ) -> Result<()>;
     fn route(&mut self, layer_id: &str, target_name: &str) -> Result<()>;
 }
 
