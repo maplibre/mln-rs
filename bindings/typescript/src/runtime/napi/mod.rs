@@ -48,6 +48,16 @@ pub(crate) struct Throw(Value);
 /// A result whose error is a JavaScript exception.
 pub(crate) type JsResult<T> = Result<T, Throw>;
 
+/// The class of a new error that the runtime throws. An enum rather than
+/// Node-API's functions themselves, which are Rust functions where Windows
+/// loads them from the process (napi-sys's `dyn-symbols`).
+#[derive(Clone, Copy)]
+enum ErrorClass {
+    Error,
+    Type,
+    Range,
+}
+
 /// What `typeof` says of a value, as the conversions tell them apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -126,24 +136,20 @@ impl Cx {
 
     /// A new `Error` of `message`, to throw.
     pub(crate) fn plain_error(&mut self, message: &str) -> Throw {
-        self.error_of(message, napi_sys::napi_create_error)
+        self.error_of(message, ErrorClass::Error)
     }
 
     /// A new `TypeError` of `message`, to throw.
     pub(crate) fn type_error(&mut self, message: &str) -> Throw {
-        self.error_of(message, napi_sys::napi_create_type_error)
+        self.error_of(message, ErrorClass::Type)
     }
 
     /// A new `RangeError` of `message`, to throw.
     pub(crate) fn range_error(&mut self, message: &str) -> Throw {
-        self.error_of(message, napi_sys::napi_create_range_error)
+        self.error_of(message, ErrorClass::Range)
     }
 
-    fn error_of(
-        &mut self,
-        message: &str,
-        create: unsafe extern "C" fn(napi_env, napi_value, napi_value, *mut napi_value) -> napi_status,
-    ) -> Throw {
+    fn error_of(&mut self, message: &str, class: ErrorClass) -> Throw {
         let mut text = ptr::null_mut();
         let mut error = ptr::null_mut();
         // SAFETY: `self.env` is the current callback's environment, and the
@@ -155,7 +161,11 @@ impl Cx {
                 message.len() as isize,
                 &raw mut text,
             );
-            create(self.env, ptr::null_mut(), text, &raw mut error);
+            match class {
+                ErrorClass::Error => napi_sys::napi_create_error(self.env, ptr::null_mut(), text, &raw mut error),
+                ErrorClass::Type => napi_sys::napi_create_type_error(self.env, ptr::null_mut(), text, &raw mut error),
+                ErrorClass::Range => napi_sys::napi_create_range_error(self.env, ptr::null_mut(), text, &raw mut error),
+            };
         }
         Throw(Value(error))
     }
