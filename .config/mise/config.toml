@@ -238,14 +238,14 @@ run = "mise run zig:build test --summary all"
 
 # The Swift binding's format check, binding-gen's fixture binding and the
 # binding's tests (bindings/swift/README.md), which CI's swift job runs. The
-# generated sources stay as binding-gen writes them, which swift-format
-# doesn't check.
+# generated sources must read as handwritten ones would: swift:build formats
+# them, and swift-format lints them with the rest once the tests have built.
 [tasks."swift:test"]
 description = "Check the Swift binding's format, type-check binding-gen's fixture binding, and run the binding's tests against this checkout's C library"
 run = [
-  "swift format lint --strict --recursive --configuration bindings/swift/.swift-format bindings/swift/Package.swift bindings/swift/Sources/MapLibreNative/Runtime bindings/swift/Tests",
   "mise run swift:fixture",
   "mise run swift:build test",
+  "swift format lint --strict --recursive --configuration bindings/swift/.swift-format bindings/swift/Package.swift bindings/swift/Sources/MapLibreNative bindings/swift/Tests",
 ]
 
 [tasks.docs]

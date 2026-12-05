@@ -88,20 +88,20 @@ closure runs there.
 
 ## Building and testing
 
-`mise run swift:test` checks the handwritten sources' format with swift-format
-(`.swift-format`), type-checks binding-gen's fixture binding against the
-fixture's headers with the runtime, and runs the Swift Testing suite
-(`Tests/MapLibreNativeTests`) against this checkout's C library.
+`mise run swift:test` type-checks binding-gen's fixture binding against the
+fixture's headers with the runtime, runs the Swift Testing suite
+(`Tests/MapLibreNativeTests`) against this checkout's C library, and lints every
+source, the generated ones included, with swift-format (`.swift-format`).
 `mise run swift:build` builds the binding, with `swift build`'s arguments, or
 `swift test`'s after `test`, such as
 `mise run swift:build test --filter Streams`.
 
 Both pack the C library with Cargo's dev profile into `target/swift-native`,
-write the generated sources, and build with the extracted archive's pkg-config
-file on `PKG_CONFIG_PATH`, which `CMapLibreNative` reads; `MLN_NATIVE` names the
-archive, whose library the tests load. On macOS, Xcode's Swift builds it; on
-Linux, the Swift that mise pins, Ubuntu 24.04's build, with the libxml2 it loads
-(`tools/swift-env.sh`).
+write the generated sources and format them with swift-format, and build with
+the extracted archive's pkg-config file on `PKG_CONFIG_PATH`, which
+`CMapLibreNative` reads; `MLN_NATIVE` names the archive, whose library the tests
+load. On macOS, Xcode's Swift builds it; on Linux, the Swift that mise pins,
+Ubuntu 24.04's build, with the libxml2 it loads (`tools/swift-env.sh`).
 
 Part of [mln-rs](https://github.com/maplibre/mln-rs), a MapLibre map renderer
 written in Rust.

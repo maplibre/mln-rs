@@ -24,7 +24,8 @@ from that model:
 - .NET: the binding's public API dump (`bindings/dotnet/api.txt`), committed,
   and its C# (`emit dotnet --out <dir>`), which each build writes.
 - Swift: the binding's public API dump (`bindings/swift/api.txt`), committed,
-  and its sources (`emit swift --out <dir>`), which each build writes.
+  and its sources (`emit swift --out <dir>`), which each build writes and
+  formats with swift-format.
 - Dart: the `maplibre_native` package's public API dump
   (`bindings/dart/api.txt`), committed, and its surface, `@Native` declarations
   and exceptions (`emit dart --out <dir>`), which each build writes.
