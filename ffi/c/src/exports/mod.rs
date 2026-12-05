@@ -6,6 +6,7 @@ pub(crate) mod camera;
 pub(crate) mod gpu_device;
 pub(crate) mod logging;
 pub(crate) mod map;
+pub(crate) mod plugin_source;
 pub(crate) mod projection;
 pub(crate) mod registry;
 pub(crate) mod render_session;

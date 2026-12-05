@@ -18,6 +18,7 @@ from mln import (
     gpu_device,
     log,
     maps,
+    plugin_source,
     projection,
     registry,
     render_session,
@@ -103,6 +104,7 @@ __all__ = [
     "gpu_device",
     "log",
     "maps",
+    "plugin_source",
     "projection",
     "registry",
     "render_session",
@@ -406,6 +408,7 @@ from mln import Json
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
 from mln.runtime import RuntimeEvents
 from mln.style import (
+    CanonicalTileId,
     ImageContent,
     ImageStretch,
     PremultipliedRgba8Image,
@@ -1655,6 +1658,59 @@ class Map:
         :raises ~mln.errors.StateError: when the map was released.
         """
 
+    def invalidate_source_tile(
+        self,
+        source_id: str,
+        tile_id: CanonicalTileId,
+    ) -> Awaitable[MapUpdate]:
+        """Makes a plugin source ask for a tile again when the map needs it.
+
+        ``tile_id`` uses the source's configured ``scheme``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when ``tile_id`` is out of range
+            or the source named ``source_id`` isn't a plugin source.
+        """
+
+    def invalidate_source_region(
+        self,
+        source_id: str,
+        bounds: LatLngBounds,
+    ) -> Awaitable[MapUpdate]:
+        """Makes a plugin source ask again for the tiles intersecting ``bounds`` that
+        the map still needs.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when ``bounds`` is invalid or
+            the source named ``source_id`` isn't a plugin source.
+        """
+
+    def clear_source_tiles(self, source_id: str) -> Awaitable[MapUpdate]:
+        """Clears all live and cached tiles of a plugin source so they load anew.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't a plugin source.
+        """
+
     def set_global_state_property(
         self,
         property_name: str,
@@ -2405,6 +2461,12 @@ class FeatureStateSelector:
     needs a :attr:`feature ID <mln.maps.FeatureStateSelector.feature_id>`. Without
     it, it removes every key.
     """
+
+# ---- mln.plugin_source ----
+
+"""Reload the tiles of sources whose tiles a host's plugin supplies."""
+
+__all__ = []
 
 # ---- mln.projection ----
 

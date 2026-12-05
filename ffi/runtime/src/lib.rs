@@ -23,6 +23,8 @@
 //! - `geojson_source`: the cluster properties of a GeoJSON source;
 //! - `custom_source`: the options of custom sources, whose tiles a host
 //!   supplies, and the GeoJSON it answers a tile with;
+//! - `plugin_source`: the plugin sources of maps' styles, as the commands
+//!   that reload their tiles reach them;
 //! - `offline`: the checks on an offline region's definition;
 //! - `render_target`: the checks of the render targets that callers
 //!   describe, and their conversions that need no platform's objects;
@@ -60,6 +62,7 @@ pub mod offline;
 pub mod parse_thread;
 #[expect(unsafe_code, reason = "Android's setup takes the JNI pointers of the app's Java VM")]
 pub mod platform;
+pub mod plugin_source;
 #[cfg_attr(not(target_family = "wasm"), expect(unsafe_code, reason = "registers an atexit handler"))]
 pub mod process_exit;
 mod projection;

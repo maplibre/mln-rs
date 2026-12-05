@@ -16,6 +16,7 @@ pub mod camera;
 pub mod gpu_device;
 pub mod logging;
 pub mod map;
+pub mod plugin_source;
 pub mod projection;
 pub mod registry;
 pub mod render_session;

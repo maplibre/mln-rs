@@ -2623,6 +2623,87 @@ impl PyMap {
         runtime::completion::sent(py, started, encode_map_update)
     }
 
+    /// Makes a plugin source ask for a tile again when the map needs it.
+    ///
+    /// ``tile_id`` uses the source's configured ``scheme``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``tile_id`` is out of range or the source named
+    ///     ``source_id`` isn't a plugin source.
+    #[pyo3(signature = (source_id, tile_id))]
+    fn invalidate_source_tile<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        tile_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let tile_id = crate::generated::style::decode_canonical_tile_id(
+            tile_id,
+            Name::Arg("tile_id"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.invalidate_source_tile(&source_id, tile_id),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Makes a plugin source ask again for the tiles intersecting ``bounds`` that the map still needs.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``bounds`` is invalid or the source named
+    ///     ``source_id`` isn't a plugin source.
+    #[pyo3(signature = (source_id, bounds))]
+    fn invalidate_source_region<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        bounds: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let bounds = decode_lat_lng_bounds(bounds, Name::Arg("bounds"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.invalidate_source_region(&source_id, bounds),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Clears all live and cached tiles of a plugin source so they load anew.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a plugin
+    ///     source.
+    #[pyo3(signature = (source_id))]
+    fn clear_source_tiles<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_source_tiles(&source_id))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
     /// Sets a value that the style's ``global-state``
     /// `expressions <https://maplibre.org/maplibre-style-spec/expressions/>`_ read.
     ///

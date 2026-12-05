@@ -463,6 +463,9 @@ pub const Map = struct {
     pub fn setBounds(self: Map, options: BoundOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setFreeCameraOptions(self: Map, options: FreeCameraOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setProjectionMode(self: Map, options: ProjectionModeOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateSourceTile(self: Map, source_id: []const u8, tile_id: CanonicalTileId, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateSourceRegion(self: Map, source_id: []const u8, bounds: LatLngBounds, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearSourceTiles(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setGlobalStateProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn getGlobalState(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn addStyleSourceJson(self: Map, source_id: []const u8, source_json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

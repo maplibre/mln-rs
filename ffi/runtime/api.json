@@ -27,6 +27,12 @@
       }
     },
     {
+      "name": "plugin_source",
+      "doc": {
+        "summary": "Reload the tiles of sources whose tiles a host's plugin supplies."
+      }
+    },
+    {
       "name": "projection",
       "doc": {
         "summary": "Convert between coordinates, screen points, and projected meters."
@@ -8420,6 +8426,157 @@
       ],
       "doc": {
         "summary": "Selects the events that the map reports."
+      }
+    },
+    {
+      "id": "map.invalidate_source_tile",
+      "name": "invalidate_source_tile",
+      "module": "plugin_source",
+      "owner": "map",
+      "rust": "map::Map::invalidate_source_tile",
+      "c": "mln_map_invalidate_source_tile",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "tile_id",
+          "type": {
+            "ref": "canonical_tile_id"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when `tile_id` is out of range or the source named `source_id` isn't a plugin source."
+        }
+      ],
+      "doc": {
+        "summary": "Makes a plugin source ask for a tile again when the map needs it.",
+        "body": "`tile_id` uses the source's configured `scheme`."
+      }
+    },
+    {
+      "id": "map.invalidate_source_region",
+      "name": "invalidate_source_region",
+      "module": "plugin_source",
+      "owner": "map",
+      "rust": "map::Map::invalidate_source_region",
+      "c": "mln_map_invalidate_source_region",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "bounds",
+          "type": {
+            "ref": "lat_lng_bounds"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when `bounds` is invalid or the source named `source_id` isn't a plugin source."
+        }
+      ],
+      "doc": {
+        "summary": "Makes a plugin source ask again for the tiles intersecting `bounds` that the map still needs."
+      }
+    },
+    {
+      "id": "map.clear_source_tiles",
+      "name": "clear_source_tiles",
+      "module": "plugin_source",
+      "owner": "map",
+      "rust": "map::Map::clear_source_tiles",
+      "c": "mln_map_clear_source_tiles",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't a plugin source."
+        }
+      ],
+      "doc": {
+        "summary": "Clears all live and cached tiles of a plugin source so they load anew."
       }
     },
     {
