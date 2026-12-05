@@ -718,7 +718,7 @@ fn decode_unit_bezier(value: mln_unit_bezier) -> UnitBezier {
 
 /// Encodes a `mln_gesture_result` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_gesture_result(value: GestureResult) -> mln_gesture_result {
+pub(crate) fn encode_gesture_result(value: GestureResult) -> mln_gesture_result {
     let (events, event_count) = {
         let mut items = [{
             // SAFETY: zero is a valid value of a header struct.
@@ -750,12 +750,12 @@ fn encode_gesture_result(value: GestureResult) -> mln_gesture_result {
 }
 
 /// Encodes a `mln_screen_box` for the caller.
-fn encode_screen_box(value: ScreenBox) -> mln_screen_box {
+pub(crate) fn encode_screen_box(value: ScreenBox) -> mln_screen_box {
     mln_screen_box { min: encode_screen_point(value.min), max: encode_screen_point(value.max) }
 }
 
 /// Encodes a `mln_gesture_event` for the caller.
-fn encode_gesture_event(value: GestureEvent) -> mln_gesture_event {
+pub(crate) fn encode_gesture_event(value: GestureEvent) -> mln_gesture_event {
     match value {
         GestureEvent::Tap(payload) => {
             mln_gesture_event {
@@ -838,22 +838,22 @@ fn encode_gesture_event(value: GestureEvent) -> mln_gesture_event {
 }
 
 /// Encodes a `mln_screen_point` for the caller.
-fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
+pub(crate) fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
     mln_screen_point { x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_gesture_tap` for the caller.
-fn encode_gesture_tap(value: GestureTap) -> mln_gesture_tap {
+pub(crate) fn encode_gesture_tap(value: GestureTap) -> mln_gesture_tap {
     mln_gesture_tap { id: value.id, position: encode_screen_point(value.position) }
 }
 
 /// Encodes a `mln_gesture_notch_event` for the caller.
-fn encode_gesture_notch_event(value: GestureNotchEvent) -> mln_gesture_notch_event {
+pub(crate) fn encode_gesture_notch_event(value: GestureNotchEvent) -> mln_gesture_notch_event {
     mln_gesture_notch_event { axis: value.axis.value(), kind: value.kind, value: value.value }
 }
 
 /// Encodes a `mln_gesture_drag_pending` for the caller.
-fn encode_gesture_drag_pending(value: GestureDragPending) -> mln_gesture_drag_pending {
+pub(crate) fn encode_gesture_drag_pending(value: GestureDragPending) -> mln_gesture_drag_pending {
     mln_gesture_drag_pending {
         id: value.id,
         origin: encode_screen_point(value.origin),

@@ -732,7 +732,7 @@ fn decode_web_gl_borrowed_texture(value: mln_web_gl_borrowed_texture) -> Result<
 }
 
 /// Encodes a `mln_physical_size` for the caller.
-fn encode_physical_size(value: PhysicalSize) -> mln_physical_size {
+pub(crate) fn encode_physical_size(value: PhysicalSize) -> mln_physical_size {
     mln_physical_size { width: value.width, height: value.height }
 }
 

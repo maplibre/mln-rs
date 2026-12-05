@@ -382,13 +382,16 @@ fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
 }
 
 /// Encodes a `mln_map_update` for the caller.
-fn encode_map_update(value: MapUpdate) -> mln_map_update {
+pub(crate) fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_plugin_tile_fetch_info` for the caller, copying what it points to into `memory`.
 /// Its `size` stays the caller's, as `abi::write_sized` writes it.
-fn encode_plugin_tile_fetch_info(value: PluginTileFetchInfo, memory: &mut Memory) -> mln_plugin_tile_fetch_info {
+pub(crate) fn encode_plugin_tile_fetch_info(
+    value: PluginTileFetchInfo,
+    memory: &mut Memory,
+) -> mln_plugin_tile_fetch_info {
     let PluginTileFetchInfo { source_id, options_json, tile_id, necessity, projection_name, tile_bounds } = value;
     mln_plugin_tile_fetch_info {
         size: 0,
@@ -402,17 +405,17 @@ fn encode_plugin_tile_fetch_info(value: PluginTileFetchInfo, memory: &mut Memory
 }
 
 /// Encodes a `mln_canonical_tile_id` for the caller.
-fn encode_canonical_tile_id(value: CanonicalTileId) -> mln_canonical_tile_id {
+pub(crate) fn encode_canonical_tile_id(value: CanonicalTileId) -> mln_canonical_tile_id {
     mln_canonical_tile_id { z: value.z, x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_crs_bounds` for the caller.
-fn encode_crs_bounds(value: CrsBounds) -> mln_crs_bounds {
+pub(crate) fn encode_crs_bounds(value: CrsBounds) -> mln_crs_bounds {
     mln_crs_bounds { min: encode_crs_point(value.min), max: encode_crs_point(value.max) }
 }
 
 /// Encodes a `mln_crs_point` for the caller.
-fn encode_crs_point(value: CrsPoint) -> mln_crs_point {
+pub(crate) fn encode_crs_point(value: CrsPoint) -> mln_crs_point {
     mln_crs_point { x: value.x, y: value.y }
 }
 

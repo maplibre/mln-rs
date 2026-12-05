@@ -269,7 +269,7 @@ fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
 }
 
 /// Encodes a `mln_offline_region_info` for the caller, copying what it points to into `memory`.
-fn encode_offline_region_info(value: OfflineRegionInfo, memory: &mut Memory) -> mln_offline_region_info {
+pub(crate) fn encode_offline_region_info(value: OfflineRegionInfo, memory: &mut Memory) -> mln_offline_region_info {
     let OfflineRegionInfo { id, definition, metadata } = value;
     let (metadata, metadata_size) = memory.items(metadata);
     mln_offline_region_info {
@@ -281,7 +281,7 @@ fn encode_offline_region_info(value: OfflineRegionInfo, memory: &mut Memory) -> 
 }
 
 /// Encodes a `mln_offline_region_status` for the caller.
-fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_region_status {
+pub(crate) fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_region_status {
     mln_offline_region_status {
         download_state: value.download_state.value(),
         completed_resource_count: value.completed_resource_count,
@@ -296,7 +296,7 @@ fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_regio
 }
 
 /// Encodes a `mln_offline_region_expiry` for the caller.
-fn encode_offline_region_expiry(value: OfflineRegionExpiry) -> mln_offline_region_expiry {
+pub(crate) fn encode_offline_region_expiry(value: OfflineRegionExpiry) -> mln_offline_region_expiry {
     mln_offline_region_expiry {
         fields: if value.stale_after_unix_ms.is_some() { MLN_OFFLINE_REGION_EXPIRY_STALE_AFTER_UNIX_MS } else { 0 }
             | if value.usable_offline_until_unix_ms.is_some() {
@@ -313,7 +313,7 @@ fn encode_offline_region_expiry(value: OfflineRegionExpiry) -> mln_offline_regio
 
 /// Encodes a `mln_map_snapshot` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
+pub(crate) fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
     mln_map_snapshot {
         size: 0,
         generation: value.generation,
@@ -331,13 +331,13 @@ fn encode_map_snapshot(value: MapSnapshot) -> mln_map_snapshot {
 }
 
 /// Encodes a `mln_map_update` for the caller.
-fn encode_map_update(value: MapUpdate) -> mln_map_update {
+pub(crate) fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_offline_region_definition` for the caller, copying what it points to into
 /// `memory`.
-fn encode_offline_region_definition(
+pub(crate) fn encode_offline_region_definition(
     value: OfflineRegionDefinition,
     memory: &mut Memory,
 ) -> mln_offline_region_definition {
@@ -368,7 +368,7 @@ fn encode_offline_region_definition(
 }
 
 /// Encodes a `mln_map_tile_settings` for the caller.
-fn encode_map_tile_settings(value: MapTileSettings) -> mln_map_tile_settings {
+pub(crate) fn encode_map_tile_settings(value: MapTileSettings) -> mln_map_tile_settings {
     mln_map_tile_settings {
         prefetch_zoom_delta: value.prefetch_zoom_delta,
         lod_min_radius: value.lod_min_radius,
@@ -380,7 +380,7 @@ fn encode_map_tile_settings(value: MapTileSettings) -> mln_map_tile_settings {
 }
 
 /// Encodes a `mln_camera_bounds` for the caller.
-fn encode_camera_bounds(value: CameraBounds) -> mln_camera_bounds {
+pub(crate) fn encode_camera_bounds(value: CameraBounds) -> mln_camera_bounds {
     mln_camera_bounds {
         bounds: encode_lat_lng_bounds(value.bounds),
         unbounded: value.unbounded,
@@ -392,12 +392,12 @@ fn encode_camera_bounds(value: CameraBounds) -> mln_camera_bounds {
 }
 
 /// Encodes a `mln_free_camera` for the caller.
-fn encode_free_camera(value: FreeCamera) -> mln_free_camera {
+pub(crate) fn encode_free_camera(value: FreeCamera) -> mln_free_camera {
     mln_free_camera { position: encode_vec3(value.position), orientation: encode_quaternion(value.orientation) }
 }
 
 /// Encodes a `mln_map_view` for the caller.
-fn encode_map_view(value: MapView) -> mln_map_view {
+pub(crate) fn encode_map_view(value: MapView) -> mln_map_view {
     mln_map_view {
         camera: encode_camera(value.camera),
         extent: encode_logical_extent(value.extent),
@@ -409,7 +409,7 @@ fn encode_map_view(value: MapView) -> mln_map_view {
 
 /// Encodes a `mln_offline_tile_pyramid_region_definition` for the caller, copying what it points to
 /// into `memory`.
-fn encode_offline_tile_pyramid_region_definition(
+pub(crate) fn encode_offline_tile_pyramid_region_definition(
     value: OfflineTilePyramidRegionDefinition,
     memory: &mut Memory,
 ) -> mln_offline_tile_pyramid_region_definition {
@@ -427,7 +427,7 @@ fn encode_offline_tile_pyramid_region_definition(
 
 /// Encodes a `mln_offline_geometry_region_definition` for the caller, copying what it points to
 /// into `memory`.
-fn encode_offline_geometry_region_definition(
+pub(crate) fn encode_offline_geometry_region_definition(
     value: OfflineGeometryRegionDefinition,
     memory: &mut Memory,
 ) -> mln_offline_geometry_region_definition {
@@ -444,22 +444,22 @@ fn encode_offline_geometry_region_definition(
 }
 
 /// Encodes a `mln_lat_lng_bounds` for the caller.
-fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
+pub(crate) fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
     mln_lat_lng_bounds { southwest: encode_lat_lng(value.southwest), northeast: encode_lat_lng(value.northeast) }
 }
 
 /// Encodes a `mln_vec3` for the caller.
-fn encode_vec3(value: Vec3) -> mln_vec3 {
+pub(crate) fn encode_vec3(value: Vec3) -> mln_vec3 {
     mln_vec3 { x: value.x, y: value.y, z: value.z }
 }
 
 /// Encodes a `mln_quaternion` for the caller.
-fn encode_quaternion(value: Quaternion) -> mln_quaternion {
+pub(crate) fn encode_quaternion(value: Quaternion) -> mln_quaternion {
     mln_quaternion { x: value.x, y: value.y, z: value.z, w: value.w }
 }
 
 /// Encodes a `mln_camera` for the caller.
-fn encode_camera(value: Camera) -> mln_camera {
+pub(crate) fn encode_camera(value: Camera) -> mln_camera {
     mln_camera {
         center: encode_lat_lng(value.center),
         center_altitude: value.center_altitude,
@@ -473,17 +473,17 @@ fn encode_camera(value: Camera) -> mln_camera {
 }
 
 /// Encodes a `mln_logical_extent` for the caller.
-fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
+pub(crate) fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
     mln_logical_extent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Encodes a `mln_projection_mode` for the caller.
-fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
+pub(crate) fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
     mln_projection_mode { axonometric: value.axonometric, x_skew: value.x_skew, y_skew: value.y_skew }
 }
 
 /// Encodes a `mln_map_viewport` for the caller.
-fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
+pub(crate) fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
     mln_map_viewport {
         north_orientation: value.north_orientation.value(),
         constrain_mode: value.constrain_mode.value(),
@@ -494,17 +494,17 @@ fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
 }
 
 /// Encodes a `mln_projection_definition` for the caller.
-fn encode_projection_definition(value: ProjectionDefinition) -> mln_projection_definition {
+pub(crate) fn encode_projection_definition(value: ProjectionDefinition) -> mln_projection_definition {
     mln_projection_definition { from: value.from.value(), to: value.to.value(), transition: value.transition }
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
-fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+pub(crate) fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
     mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 

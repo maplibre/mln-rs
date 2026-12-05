@@ -2271,7 +2271,7 @@ impl<'a> Generator<'a> {
         };
         Ok(quote! {
             #doc
-            fn #encode(value: #rust_type #memory) -> #c_type {
+            pub(crate) fn #encode(value: #rust_type #memory) -> #c_type {
                 match value {
                     #(#arms)*
                 }
@@ -2384,7 +2384,7 @@ impl<'a> Generator<'a> {
         };
         Ok(quote! {
             #doc
-            fn #encode(value: #rust_type #memory) -> #c_type {
+            pub(crate) fn #encode(value: #rust_type #memory) -> #c_type {
                 #(#statements)*
                 #c_type { #(#values),* }
             }

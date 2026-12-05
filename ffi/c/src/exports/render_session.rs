@@ -129,13 +129,13 @@ fn decode_logical_extent(value: mln_logical_extent) -> LogicalExtent {
 
 /// Encodes a `mln_gpu_sync` for the caller. Its `size` stays the caller's, as `abi::write_sized`
 /// writes it.
-fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
+pub(crate) fn encode_gpu_sync(value: GpuSync) -> mln_gpu_sync {
     mln_gpu_sync { size: 0, kind: value.kind.value(), handle: value.handle, value: value.value }
 }
 
 /// Encodes a `mln_render_abandon_result` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_abandon_result(value: RenderAbandonResult) -> mln_render_abandon_result {
+pub(crate) fn encode_render_abandon_result(value: RenderAbandonResult) -> mln_render_abandon_result {
     mln_render_abandon_result {
         size: 0,
         disposition: value.disposition.value(),
@@ -145,7 +145,7 @@ fn encode_render_abandon_result(value: RenderAbandonResult) -> mln_render_abando
 
 /// Encodes a `mln_render_session_capabilities` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_session_capabilities(value: RenderSessionCapabilities) -> mln_render_session_capabilities {
+pub(crate) fn encode_render_session_capabilities(value: RenderSessionCapabilities) -> mln_render_session_capabilities {
     mln_render_session_capabilities {
         size: 0,
         driver: value.driver.value(),
@@ -159,7 +159,7 @@ fn encode_render_session_capabilities(value: RenderSessionCapabilities) -> mln_r
 
 /// Encodes a `mln_render_session_snapshot` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_session_snapshot(value: RenderSessionSnapshot) -> mln_render_session_snapshot {
+pub(crate) fn encode_render_session_snapshot(value: RenderSessionSnapshot) -> mln_render_session_snapshot {
     mln_render_session_snapshot {
         size: 0,
         state: value.state.value(),
@@ -174,7 +174,7 @@ fn encode_render_session_snapshot(value: RenderSessionSnapshot) -> mln_render_se
 
 /// Encodes a `mln_render_frame_result` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_result {
+pub(crate) fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_result {
     mln_render_frame_result {
         size: 0,
         fields: if value.view.is_some() { MLN_RENDER_FRAME_RESULT_VIEW } else { 0 }
@@ -202,17 +202,17 @@ fn encode_render_frame_result(value: RenderFrameResult) -> mln_render_frame_resu
 }
 
 /// Encodes a `mln_map_update` for the caller.
-fn encode_map_update(value: MapUpdate) -> mln_map_update {
+pub(crate) fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_logical_extent` for the caller.
-fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
+pub(crate) fn encode_logical_extent(value: LogicalExtent) -> mln_logical_extent {
     mln_logical_extent { width: value.width, height: value.height, scale_factor: value.scale_factor }
 }
 
 /// Encodes a `mln_map_view` for the caller.
-fn encode_map_view(value: MapView) -> mln_map_view {
+pub(crate) fn encode_map_view(value: MapView) -> mln_map_view {
     mln_map_view {
         camera: encode_camera(value.camera),
         extent: encode_logical_extent(value.extent),
@@ -223,7 +223,7 @@ fn encode_map_view(value: MapView) -> mln_map_view {
 }
 
 /// Encodes a `mln_frame_projection` for the caller.
-fn encode_frame_projection(value: FrameProjection) -> mln_frame_projection {
+pub(crate) fn encode_frame_projection(value: FrameProjection) -> mln_frame_projection {
     mln_frame_projection {
         matrix: encode_mat4(value.matrix),
         clip_depth_range: value.clip_depth_range.value(),
@@ -235,7 +235,7 @@ fn encode_frame_projection(value: FrameProjection) -> mln_frame_projection {
 }
 
 /// Encodes a `mln_camera` for the caller.
-fn encode_camera(value: Camera) -> mln_camera {
+pub(crate) fn encode_camera(value: Camera) -> mln_camera {
     mln_camera {
         center: encode_lat_lng(value.center),
         center_altitude: value.center_altitude,
@@ -249,12 +249,12 @@ fn encode_camera(value: Camera) -> mln_camera {
 }
 
 /// Encodes a `mln_projection_mode` for the caller.
-fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
+pub(crate) fn encode_projection_mode(value: ProjectionMode) -> mln_projection_mode {
     mln_projection_mode { axonometric: value.axonometric, x_skew: value.x_skew, y_skew: value.y_skew }
 }
 
 /// Encodes a `mln_map_viewport` for the caller.
-fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
+pub(crate) fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
     mln_map_viewport {
         north_orientation: value.north_orientation.value(),
         constrain_mode: value.constrain_mode.value(),
@@ -265,27 +265,27 @@ fn encode_map_viewport(value: MapViewport) -> mln_map_viewport {
 }
 
 /// Encodes a `mln_projection_definition` for the caller.
-fn encode_projection_definition(value: ProjectionDefinition) -> mln_projection_definition {
+pub(crate) fn encode_projection_definition(value: ProjectionDefinition) -> mln_projection_definition {
     mln_projection_definition { from: value.from.value(), to: value.to.value(), transition: value.transition }
 }
 
 /// Encodes a `mln_mat4` for the caller.
-fn encode_mat4(value: Mat4) -> mln_mat4 {
+pub(crate) fn encode_mat4(value: Mat4) -> mln_mat4 {
     mln_mat4 { x: encode_vec4(value.x), y: encode_vec4(value.y), z: encode_vec4(value.z), w: encode_vec4(value.w) }
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
-fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+pub(crate) fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
     mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Encodes a `mln_vec4` for the caller.
-fn encode_vec4(value: Vec4) -> mln_vec4 {
+pub(crate) fn encode_vec4(value: Vec4) -> mln_vec4 {
     mln_vec4 { x: value.x, y: value.y, z: value.z, w: value.w }
 }
 

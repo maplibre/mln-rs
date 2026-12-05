@@ -156,7 +156,7 @@ fn decode_edge_insets(value: mln_edge_insets) -> EdgeInsets {
 }
 
 /// Encodes a `mln_camera` for the caller.
-fn encode_camera(value: Camera) -> mln_camera {
+pub(crate) fn encode_camera(value: Camera) -> mln_camera {
     mln_camera {
         center: encode_lat_lng(value.center),
         center_altitude: value.center_altitude,
@@ -170,22 +170,22 @@ fn encode_camera(value: Camera) -> mln_camera {
 }
 
 /// Encodes a `mln_screen_point` for the caller.
-fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
+pub(crate) fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
     mln_screen_point { x: value.x, y: value.y }
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_projected_meters` for the caller.
-fn encode_projected_meters(value: ProjectedMeters) -> mln_projected_meters {
+pub(crate) fn encode_projected_meters(value: ProjectedMeters) -> mln_projected_meters {
     mln_projected_meters { northing: value.northing, easting: value.easting }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
-fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+pub(crate) fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
     mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 

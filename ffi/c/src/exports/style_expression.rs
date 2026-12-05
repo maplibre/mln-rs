@@ -172,7 +172,7 @@ fn decode_lat_lng(value: mln_lat_lng) -> LatLng {
 
 /// Encodes a `mln_style_expression_info` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_style_expression_info(value: StyleExpressionInfo) -> mln_style_expression_info {
+pub(crate) fn encode_style_expression_info(value: StyleExpressionInfo) -> mln_style_expression_info {
     mln_style_expression_info {
         size: 0,
         is_feature_constant: value.is_feature_constant,

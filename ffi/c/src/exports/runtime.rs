@@ -556,7 +556,7 @@ unsafe fn decode_url_query_parameter(value: mln_url_query_parameter) -> Result<U
 }
 
 /// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
+pub(crate) fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
     let RuntimeEvent { event_type, source, generation, message, payload } = value;
     mln_runtime_event {
         event_type: event_type.value(),
@@ -569,7 +569,10 @@ fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime
 
 /// Encodes a `mln_resource_request_info` for the caller, copying what it points to into `memory`.
 /// Its `size` stays the caller's, as `abi::write_sized` writes it.
-fn encode_resource_request_info(value: ResourceRequestInfo, memory: &mut Memory) -> mln_resource_request_info {
+pub(crate) fn encode_resource_request_info(
+    value: ResourceRequestInfo,
+    memory: &mut Memory,
+) -> mln_resource_request_info {
     let ResourceRequestInfo {
         requested_url,
         resolved_url,
@@ -612,7 +615,10 @@ fn encode_resource_request_info(value: ResourceRequestInfo, memory: &mut Memory)
 }
 
 /// Encodes a `mln_runtime_event_payload` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_payload(value: RuntimeEventPayload, memory: &mut Memory) -> mln_runtime_event_payload {
+pub(crate) fn encode_runtime_event_payload(
+    value: RuntimeEventPayload,
+    memory: &mut Memory,
+) -> mln_runtime_event_payload {
     match value {
         RuntimeEventPayload::None => {
             mln_runtime_event_payload {
@@ -737,12 +743,12 @@ fn encode_runtime_event_payload(value: RuntimeEventPayload, memory: &mut Memory)
 }
 
 /// Encodes a `mln_resource_range` for the caller.
-fn encode_resource_range(value: ResourceRange) -> mln_resource_range {
+pub(crate) fn encode_resource_range(value: ResourceRange) -> mln_resource_range {
     mln_resource_range { start: value.start, end: value.end }
 }
 
 /// Encodes a `mln_runtime_event_camera_change` for the caller.
-fn encode_runtime_event_camera_change(value: RuntimeEventCameraChange) -> mln_runtime_event_camera_change {
+pub(crate) fn encode_runtime_event_camera_change(value: RuntimeEventCameraChange) -> mln_runtime_event_camera_change {
     mln_runtime_event_camera_change {
         mode: value.mode.value(),
         source: value.source.value(),
@@ -751,12 +757,14 @@ fn encode_runtime_event_camera_change(value: RuntimeEventCameraChange) -> mln_ru
 }
 
 /// Encodes a `mln_runtime_event_loading_failed` for the caller.
-fn encode_runtime_event_loading_failed(value: RuntimeEventLoadingFailed) -> mln_runtime_event_loading_failed {
+pub(crate) fn encode_runtime_event_loading_failed(
+    value: RuntimeEventLoadingFailed,
+) -> mln_runtime_event_loading_failed {
     mln_runtime_event_loading_failed { error: value.error.value() }
 }
 
 /// Encodes a `mln_runtime_event_render_frame` for the caller.
-fn encode_runtime_event_render_frame(value: RuntimeEventRenderFrame) -> mln_runtime_event_render_frame {
+pub(crate) fn encode_runtime_event_render_frame(value: RuntimeEventRenderFrame) -> mln_runtime_event_render_frame {
     mln_runtime_event_render_frame {
         mode: value.mode.value(),
         needs_repaint: value.needs_repaint,
@@ -767,7 +775,7 @@ fn encode_runtime_event_render_frame(value: RuntimeEventRenderFrame) -> mln_runt
 
 /// Encodes a `mln_runtime_event_style_image` for the caller, copying what it points to into
 /// `memory`.
-fn encode_runtime_event_style_image(
+pub(crate) fn encode_runtime_event_style_image(
     value: RuntimeEventStyleImage,
     memory: &mut Memory,
 ) -> mln_runtime_event_style_image {
@@ -777,7 +785,7 @@ fn encode_runtime_event_style_image(
 
 /// Encodes a `mln_runtime_event_tile_action` for the caller, copying what it points to into
 /// `memory`.
-fn encode_runtime_event_tile_action(
+pub(crate) fn encode_runtime_event_tile_action(
     value: RuntimeEventTileAction,
     memory: &mut Memory,
 ) -> mln_runtime_event_tile_action {
@@ -791,7 +799,7 @@ fn encode_runtime_event_tile_action(
 
 /// Encodes a `mln_runtime_event_source_changed` for the caller, copying what it points to into
 /// `memory`.
-fn encode_runtime_event_source_changed(
+pub(crate) fn encode_runtime_event_source_changed(
     value: RuntimeEventSourceChanged,
     memory: &mut Memory,
 ) -> mln_runtime_event_source_changed {
@@ -800,7 +808,7 @@ fn encode_runtime_event_source_changed(
 }
 
 /// Encodes a `mln_runtime_event_offline_region_status` for the caller.
-fn encode_runtime_event_offline_region_status(
+pub(crate) fn encode_runtime_event_offline_region_status(
     value: RuntimeEventOfflineRegionStatus,
 ) -> mln_runtime_event_offline_region_status {
     mln_runtime_event_offline_region_status {
@@ -810,27 +818,27 @@ fn encode_runtime_event_offline_region_status(
 }
 
 /// Encodes a `mln_runtime_event_offline_region_response_error` for the caller.
-fn encode_runtime_event_offline_region_response_error(
+pub(crate) fn encode_runtime_event_offline_region_response_error(
     value: RuntimeEventOfflineRegionResponseError,
 ) -> mln_runtime_event_offline_region_response_error {
     mln_runtime_event_offline_region_response_error { region_id: value.region_id.0, reason: value.reason.value() }
 }
 
 /// Encodes a `mln_runtime_event_glyphs` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_glyphs(value: RuntimeEventGlyphs, memory: &mut Memory) -> mln_runtime_event_glyphs {
+pub(crate) fn encode_runtime_event_glyphs(value: RuntimeEventGlyphs, memory: &mut Memory) -> mln_runtime_event_glyphs {
     let RuntimeEventGlyphs { font_stack, first, last, font_face } = value;
     let (font_stack, font_count) = memory.list(font_stack, |value, memory| memory.text(&value));
     mln_runtime_event_glyphs { font_stack, font_count, first, last, font_face }
 }
 
 /// Encodes a `mln_runtime_event_sprite` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event_sprite(value: RuntimeEventSprite, memory: &mut Memory) -> mln_runtime_event_sprite {
+pub(crate) fn encode_runtime_event_sprite(value: RuntimeEventSprite, memory: &mut Memory) -> mln_runtime_event_sprite {
     let RuntimeEventSprite { id, url } = value;
     mln_runtime_event_sprite { id: memory.text(&id), url: memory.text(&url) }
 }
 
 /// Encodes a `mln_rendering_stats` for the caller.
-fn encode_rendering_stats(value: RenderingStats) -> mln_rendering_stats {
+pub(crate) fn encode_rendering_stats(value: RenderingStats) -> mln_rendering_stats {
     mln_rendering_stats {
         encoding_time_ms: value.encoding_time_ms,
         rendering_time_ms: value.rendering_time_ms,
@@ -841,7 +849,7 @@ fn encode_rendering_stats(value: RenderingStats) -> mln_rendering_stats {
 }
 
 /// Encodes a `mln_tile_id` for the caller.
-fn encode_tile_id(value: TileId) -> mln_tile_id {
+pub(crate) fn encode_tile_id(value: TileId) -> mln_tile_id {
     mln_tile_id {
         overscaled_z: value.overscaled_z,
         wrap: value.wrap,
@@ -852,7 +860,7 @@ fn encode_tile_id(value: TileId) -> mln_tile_id {
 }
 
 /// Encodes a `mln_offline_region_status` for the caller.
-fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_region_status {
+pub(crate) fn encode_offline_region_status(value: OfflineRegionStatus) -> mln_offline_region_status {
     mln_offline_region_status {
         download_state: value.download_state.value(),
         completed_resource_count: value.completed_resource_count,

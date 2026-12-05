@@ -284,12 +284,12 @@ fn decode_unit_bezier(value: mln_unit_bezier) -> UnitBezier {
 }
 
 /// Encodes a `mln_map_update` for the caller.
-fn encode_map_update(value: MapUpdate) -> mln_map_update {
+pub(crate) fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_style_source_info` for the caller, copying what it points to into `memory`.
-fn encode_style_source_info(value: StyleSourceInfo, memory: &mut Memory) -> mln_style_source_info {
+pub(crate) fn encode_style_source_info(value: StyleSourceInfo, memory: &mut Memory) -> mln_style_source_info {
     let StyleSourceInfo {
         id,
         source_type,
@@ -340,7 +340,7 @@ fn encode_style_source_info(value: StyleSourceInfo, memory: &mut Memory) -> mln_
 }
 
 /// Encodes a `mln_style_image_info` for the caller, copying what it points to into `memory`.
-fn encode_style_image_info(value: StyleImageInfo, memory: &mut Memory) -> mln_style_image_info {
+pub(crate) fn encode_style_image_info(value: StyleImageInfo, memory: &mut Memory) -> mln_style_image_info {
     let StyleImageInfo {
         width,
         height,
@@ -384,12 +384,12 @@ fn encode_style_image_info(value: StyleImageInfo, memory: &mut Memory) -> mln_st
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_style_layer_info` for the caller, copying what it points to into `memory`.
-fn encode_style_layer_info(value: StyleLayerInfo, memory: &mut Memory) -> mln_style_layer_info {
+pub(crate) fn encode_style_layer_info(value: StyleLayerInfo, memory: &mut Memory) -> mln_style_layer_info {
     let StyleLayerInfo { id, layer_type, source_id, source_layer, min_zoom, max_zoom, visibility } = value;
     mln_style_layer_info {
         id: memory.text(&id),
@@ -404,7 +404,7 @@ fn encode_style_layer_info(value: StyleLayerInfo, memory: &mut Memory) -> mln_st
 
 /// Encodes a `mln_style_transition_options` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_style_transition_options(value: StyleTransitionOptions) -> mln_style_transition_options {
+pub(crate) fn encode_style_transition_options(value: StyleTransitionOptions) -> mln_style_transition_options {
     mln_style_transition_options {
         size: 0,
         fields: if value.duration_ms.is_some() { MLN_STYLE_TRANSITION_OPTION_DURATION_MS } else { 0 }
@@ -428,19 +428,22 @@ fn encode_style_transition_options(value: StyleTransitionOptions) -> mln_style_t
 }
 
 /// Encodes a `mln_style_source_tile_info` for the caller, copying what it points to into `memory`.
-fn encode_style_source_tile_info(value: StyleSourceTileInfo, memory: &mut Memory) -> mln_style_source_tile_info {
+pub(crate) fn encode_style_source_tile_info(
+    value: StyleSourceTileInfo,
+    memory: &mut Memory,
+) -> mln_style_source_tile_info {
     let StyleSourceTileInfo { tile_urls, min_zoom, max_zoom, scheme } = value;
     let (tile_urls, tile_url_count) = memory.list(tile_urls, |value, memory| memory.text(&value));
     mln_style_source_tile_info { tile_urls, tile_url_count, min_zoom, max_zoom, scheme: scheme.value() }
 }
 
 /// Encodes a `mln_lat_lng_bounds` for the caller.
-fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
+pub(crate) fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
     mln_lat_lng_bounds { southwest: encode_lat_lng(value.southwest), northeast: encode_lat_lng(value.northeast) }
 }
 
 /// Encodes a `mln_geo_json_source_info` for the caller, copying what it points to into `memory`.
-fn encode_geo_json_source_info(value: GeoJsonSourceInfo, memory: &mut Memory) -> mln_geo_json_source_info {
+pub(crate) fn encode_geo_json_source_info(value: GeoJsonSourceInfo, memory: &mut Memory) -> mln_geo_json_source_info {
     let GeoJsonSourceInfo {
         min_zoom,
         max_zoom,
@@ -468,17 +471,17 @@ fn encode_geo_json_source_info(value: GeoJsonSourceInfo, memory: &mut Memory) ->
 }
 
 /// Encodes a `mln_image_stretch` for the caller.
-fn encode_image_stretch(value: ImageStretch) -> mln_image_stretch {
+pub(crate) fn encode_image_stretch(value: ImageStretch) -> mln_image_stretch {
     mln_image_stretch { from: value.from, to: value.to }
 }
 
 /// Encodes a `mln_image_content` for the caller.
-fn encode_image_content(value: ImageContent) -> mln_image_content {
+pub(crate) fn encode_image_content(value: ImageContent) -> mln_image_content {
     mln_image_content { left: value.left, top: value.top, right: value.right, bottom: value.bottom }
 }
 
 /// Encodes a `mln_unit_bezier` for the caller.
-fn encode_unit_bezier(value: UnitBezier) -> mln_unit_bezier {
+pub(crate) fn encode_unit_bezier(value: UnitBezier) -> mln_unit_bezier {
     mln_unit_bezier { x1: value.x1, y1: value.y1, x2: value.x2, y2: value.y2 }
 }
 

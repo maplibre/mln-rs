@@ -170,7 +170,7 @@ unsafe fn decode_screen_line_string(value: mln_screen_line_string) -> Result<Scr
 }
 
 /// Encodes a `mln_rendered_feature` for the caller, copying what it points to into `memory`.
-fn encode_rendered_feature(value: RenderedFeature, memory: &mut Memory) -> mln_rendered_feature {
+pub(crate) fn encode_rendered_feature(value: RenderedFeature, memory: &mut Memory) -> mln_rendered_feature {
     let RenderedFeature { feature, layer_id, source_id, source_layer_id, state } = value;
     mln_rendered_feature {
         feature: memory.text(&feature.0),
@@ -182,7 +182,7 @@ fn encode_rendered_feature(value: RenderedFeature, memory: &mut Memory) -> mln_r
 }
 
 /// Encodes a `mln_source_feature` for the caller, copying what it points to into `memory`.
-fn encode_source_feature(value: SourceFeature, memory: &mut Memory) -> mln_source_feature {
+pub(crate) fn encode_source_feature(value: SourceFeature, memory: &mut Memory) -> mln_source_feature {
     let SourceFeature { feature, source_layer_id } = value;
     mln_source_feature {
         feature: memory.text(&feature.0),

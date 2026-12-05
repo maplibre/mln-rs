@@ -676,7 +676,7 @@ unsafe fn decode_query_parameter(value: mln_query_parameter) -> Result<QueryPara
 
 /// Encodes a `mln_runtime_info` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
-fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_info {
+pub(crate) fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_info {
     let RuntimeInfo { map_count, cache_path, snapshot } = value;
     let (snapshot, snapshot_size) = memory.items(snapshot);
     mln_runtime_info {
@@ -690,13 +690,13 @@ fn encode_runtime_info(value: RuntimeInfo, memory: &mut Memory) -> mln_runtime_i
 
 /// Encodes a `mln_region` for the caller, copying what it points to into `memory`. Its `size` stays
 /// the caller's, as `abi::write_sized` writes it.
-fn encode_region(value: Region, memory: &mut Memory) -> mln_region {
+pub(crate) fn encode_region(value: Region, memory: &mut Memory) -> mln_region {
     let Region { id, name } = value;
     mln_region { size: 0, id, name: memory.text(&name) }
 }
 
 /// Encodes a `mln_region_batch` for the caller, copying what it points to into `memory`.
-fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_batch {
+pub(crate) fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_batch {
     let RegionBatch { regions } = value;
     let (regions, region_count) = memory.list(regions, |value, memory| {
         let mut encoded = encode_region(value, memory);
@@ -707,7 +707,7 @@ fn encode_region_batch(value: RegionBatch, memory: &mut Memory) -> mln_region_ba
 }
 
 /// Encodes a `mln_zoom_levels` for the caller.
-fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
+pub(crate) fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
     let (levels, level_count) = {
         let mut items = [0; MLN_MAX_ZOOM_LEVELS as usize];
         let mut count = 0;
@@ -722,13 +722,13 @@ fn encode_zoom_levels(value: ZoomLevels) -> mln_zoom_levels {
 
 /// Encodes a `mln_request_info` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
-fn encode_request_info(value: RequestInfo, memory: &mut Memory) -> mln_request_info {
+pub(crate) fn encode_request_info(value: RequestInfo, memory: &mut Memory) -> mln_request_info {
     let RequestInfo { url, levels } = value;
     mln_request_info { size: 0, url: memory.text(&url), levels: encode_zoom_levels(levels) }
 }
 
 /// Encodes a `mln_runtime_event` for the caller, copying what it points to into `memory`.
-fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
+pub(crate) fn encode_runtime_event(value: RuntimeEvent, memory: &mut Memory) -> mln_runtime_event {
     let RuntimeEvent { region, message, levels } = value;
     mln_runtime_event { region, message: memory.text(&message), levels: encode_zoom_levels(levels) }
 }

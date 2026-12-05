@@ -241,7 +241,7 @@ fn decode_web_gpu_device_descriptor(value: mln_web_gpu_device_descriptor) -> Res
 
 /// Encodes a `mln_gpu_device_capabilities` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_gpu_device_capabilities(value: GpuDeviceCapabilities) -> mln_gpu_device_capabilities {
+pub(crate) fn encode_gpu_device_capabilities(value: GpuDeviceCapabilities) -> mln_gpu_device_capabilities {
     mln_gpu_device_capabilities {
         size: 0,
         backend: value.backend.value(),
@@ -255,7 +255,7 @@ fn encode_gpu_device_capabilities(value: GpuDeviceCapabilities) -> mln_gpu_devic
 
 /// Encodes a `mln_vulkan_device_descriptor` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_vulkan_device_descriptor(value: VulkanDeviceDescriptor) -> mln_vulkan_device_descriptor {
+pub(crate) fn encode_vulkan_device_descriptor(value: VulkanDeviceDescriptor) -> mln_vulkan_device_descriptor {
     mln_vulkan_device_descriptor {
         size: 0,
         instance: value.instance.as_ptr(),
@@ -274,7 +274,7 @@ fn encode_vulkan_device_descriptor(value: VulkanDeviceDescriptor) -> mln_vulkan_
 
 /// Encodes a `mln_d3d12_device_descriptor` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_d3d12_device_descriptor(value: D3d12DeviceDescriptor) -> mln_d3d12_device_descriptor {
+pub(crate) fn encode_d3d12_device_descriptor(value: D3d12DeviceDescriptor) -> mln_d3d12_device_descriptor {
     mln_d3d12_device_descriptor { size: 0, device: value.device.as_ptr(), command_queue: value.command_queue.as_ptr() }
 }
 

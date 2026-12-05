@@ -480,24 +480,24 @@ fn decode_quaternion(value: mln_quaternion) -> Quaternion {
 }
 
 /// Encodes a `mln_map_update` for the caller.
-fn encode_map_update(value: MapUpdate) -> mln_map_update {
+pub(crate) fn encode_map_update(value: MapUpdate) -> mln_map_update {
     mln_map_update { generation: value.generation, render_update_generation: value.render_update_generation }
 }
 
 /// Encodes a `mln_camera_transition_end` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_camera_transition_end(value: CameraTransitionEnd) -> mln_camera_transition_end {
+pub(crate) fn encode_camera_transition_end(value: CameraTransitionEnd) -> mln_camera_transition_end {
     mln_camera_transition_end { size: 0, outcome: value.outcome.value(), generation: value.generation }
 }
 
 /// Encodes a `mln_camera_query_result` for the caller.
-fn encode_camera_query_result(value: CameraQueryResult) -> mln_camera_query_result {
+pub(crate) fn encode_camera_query_result(value: CameraQueryResult) -> mln_camera_query_result {
     mln_camera_query_result { generation: value.generation, camera: encode_camera(value.camera) }
 }
 
 /// Encodes a `mln_camera_options` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
+pub(crate) fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
     mln_camera_options {
         size: 0,
         fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 }
@@ -537,12 +537,12 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
 }
 
 /// Encodes a `mln_lat_lng_bounds` for the caller.
-fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
+pub(crate) fn encode_lat_lng_bounds(value: LatLngBounds) -> mln_lat_lng_bounds {
     mln_lat_lng_bounds { southwest: encode_lat_lng(value.southwest), northeast: encode_lat_lng(value.northeast) }
 }
 
 /// Encodes a `mln_camera` for the caller.
-fn encode_camera(value: Camera) -> mln_camera {
+pub(crate) fn encode_camera(value: Camera) -> mln_camera {
     mln_camera {
         center: encode_lat_lng(value.center),
         center_altitude: value.center_altitude,
@@ -556,17 +556,17 @@ fn encode_camera(value: Camera) -> mln_camera {
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_edge_insets` for the caller.
-fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
+pub(crate) fn encode_edge_insets(value: EdgeInsets) -> mln_edge_insets {
     mln_edge_insets { top: value.top, left: value.left, bottom: value.bottom, right: value.right }
 }
 
 /// Encodes a `mln_screen_point` for the caller.
-fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
+pub(crate) fn encode_screen_point(value: ScreenPoint) -> mln_screen_point {
     mln_screen_point { x: value.x, y: value.y }
 }
 

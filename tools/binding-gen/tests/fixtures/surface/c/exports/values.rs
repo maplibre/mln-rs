@@ -175,7 +175,7 @@ fn decode_image_id(value: mln_image_id, name: &str) -> Result<ImageId, Error> {
 
 /// Encodes a `mln_frame_images` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_frame_images(value: FrameImages) -> mln_frame_images {
+pub(crate) fn encode_frame_images(value: FrameImages) -> mln_frame_images {
     mln_frame_images {
         size: 0,
         color: value.color.0.get(),
@@ -184,12 +184,12 @@ fn encode_frame_images(value: FrameImages) -> mln_frame_images {
 }
 
 /// Encodes a `mln_lat_lng` for the caller.
-fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
+pub(crate) fn encode_lat_lng(value: LatLng) -> mln_lat_lng {
     mln_lat_lng { latitude: value.latitude, longitude: value.longitude }
 }
 
 /// Encodes a `mln_source_state` for the caller.
-fn encode_source_state(value: SourceState) -> mln_source_state {
+pub(crate) fn encode_source_state(value: SourceState) -> mln_source_state {
     mln_source_state {
         fields: if value.zoom.is_some() { MLN_SOURCE_STATE_ZOOM } else { 0 },
         zoom: value.zoom.unwrap_or_default(),
@@ -198,7 +198,7 @@ fn encode_source_state(value: SourceState) -> mln_source_state {
 }
 
 /// Encodes a `mln_surface` for the caller.
-fn encode_surface(value: Surface) -> mln_surface {
+pub(crate) fn encode_surface(value: Surface) -> mln_surface {
     match value {
         Surface::Detached => {
             mln_surface {
@@ -225,7 +225,7 @@ fn encode_surface(value: Surface) -> mln_surface {
 
 /// Encodes a `mln_camera_options` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
+pub(crate) fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
     mln_camera_options {
         size: 0,
         fields: if value.center.is_some() { MLN_CAMERA_OPTION_CENTER } else { 0 }
@@ -248,7 +248,7 @@ fn encode_camera_options(value: CameraOptions) -> mln_camera_options {
 
 /// Encodes a `mln_map_status` for the caller, copying what it points to into `memory`. Its `size`
 /// stays the caller's, as `abi::write_sized` writes it.
-fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
+pub(crate) fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
     let MapStatus { surface, leader } = value;
     mln_map_status {
         size: 0,
@@ -259,7 +259,7 @@ fn encode_map_status(value: MapStatus, memory: &mut Memory) -> mln_map_status {
 
 /// Encodes a `mln_native_window` for the caller. Its `size` stays the caller's, as
 /// `abi::write_sized` writes it.
-fn encode_native_window(value: NativeWindow) -> mln_native_window {
+pub(crate) fn encode_native_window(value: NativeWindow) -> mln_native_window {
     mln_native_window {
         size: 0,
         window: value.window.as_ptr(),
@@ -270,7 +270,7 @@ fn encode_native_window(value: NativeWindow) -> mln_native_window {
 }
 
 /// Encodes a `mln_edges` for the caller.
-fn encode_edges(value: Edges) -> mln_edges {
+pub(crate) fn encode_edges(value: Edges) -> mln_edges {
     mln_edges {
         fields: if value.top.is_some() { MLN_EDGE_TOP } else { 0 }
             | if value.bottom.is_some() { MLN_EDGE_BOTTOM } else { 0 },

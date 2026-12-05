@@ -15,7 +15,7 @@ use crate::lend::Memory;
 
 /// Encodes a `mln_premultiplied_rgba8_image` for the caller, copying what it points to into
 /// `memory`. Its `size` stays the caller's, as `abi::write_sized` writes it.
-fn encode_premultiplied_rgba8_image(
+pub(crate) fn encode_premultiplied_rgba8_image(
     value: PremultipliedRgba8Image,
     memory: &mut Memory,
 ) -> mln_premultiplied_rgba8_image {
