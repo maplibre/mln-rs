@@ -885,7 +885,7 @@ pub(crate) fn lend_frame_from_raw(raw: &sys::mln_plugin_lend_frame) -> LendFrame
     }
 }
 
-const fn vulkan_context_from_raw(raw: sys::mln_vulkan_context_descriptor) -> VulkanContextDescriptor {
+const fn vulkan_context_from_raw(raw: sys::mln_plugin_vulkan_device) -> VulkanContextDescriptor {
     VulkanContextDescriptor {
         instance: raw.instance,
         physical_device: raw.physical_device,

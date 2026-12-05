@@ -1099,8 +1099,6 @@ from mln.render_target import (
     OpenGlContextDescriptor,
     RenderBackend,
     RenderTargetKinds,
-    VulkanContextDescriptor,
-    WebGpuContextDescriptor,
 )
 
 __all__ = [
@@ -1108,6 +1106,8 @@ __all__ = [
     "GpuDevice",
     "GpuDeviceCapabilities",
     "MetalDeviceDescriptor",
+    "VulkanDeviceDescriptor",
+    "WebGpuDeviceDescriptor",
 ]
 
 @final
@@ -1186,7 +1186,7 @@ class GpuDevice:
 
     @staticmethod
     def wrap_vulkan(
-        descriptor: VulkanContextDescriptor,
+        descriptor: VulkanDeviceDescriptor,
         *,
         enabled_extensions: Sequence[str] = (),
     ) -> GpuDevice:
@@ -1302,7 +1302,7 @@ class GpuDevice:
         """
 
     @staticmethod
-    def wrap_web_gpu(descriptor: WebGpuContextDescriptor) -> GpuDevice:
+    def wrap_web_gpu(descriptor: WebGpuDeviceDescriptor) -> GpuDevice:
         """Wraps your WebGPU device, so that sessions render on it, into your
         textures and your canvases.
 
@@ -1323,7 +1323,7 @@ class GpuDevice:
         own to show the map.
         """
 
-    def get_vulkan_context(self) -> VulkanContextDescriptor:
+    def get_vulkan_context(self) -> VulkanDeviceDescriptor:
         """Gets the Vulkan instance, device, and graphics queue of a Vulkan device.
 
         Use them to make the images of a borrowed ring, or a surface, that
@@ -1354,6 +1354,36 @@ class GpuDevice:
         :raises ~mln.errors.UnsupportedError: when the device doesn't render with
             D3D12.
         """
+
+@dataclass(frozen=True, slots=True)
+class VulkanDeviceDescriptor:
+    """Your Vulkan instance, device, and graphics queue, as
+    :meth:`~mln.gpu_device.GpuDevice.wrap_vulkan` takes them and
+    :meth:`~mln.gpu_device.GpuDevice.get_vulkan_context` reports them.
+    """
+
+    instance: int
+    """A ``VkInstance``."""
+    physical_device: int
+    """A ``VkPhysicalDevice``."""
+    device: int
+    """A ``VkDevice``."""
+    graphics_queue: int
+    """A ``VkQueue`` from ``graphics_queue_family_index`` that supports graphics. If
+    you submit to it too, give the device your ``QueueLock``.
+    """
+    graphics_queue_family_index: int
+    get_instance_proc_addr: int | None
+    """Your ``vkGetInstanceProcAddr``, or none to use the Vulkan loader's."""
+    get_device_proc_addr: int | None
+    """Your ``vkGetDeviceProcAddr``, or none to look it up from the instance."""
+
+@dataclass(frozen=True, slots=True)
+class WebGpuDeviceDescriptor:
+    """Your WebGPU device, for :meth:`~mln.gpu_device.GpuDevice.wrap_web_gpu`."""
+
+    device: int
+    """Your ``GPUDevice``. Sessions submit to its ``queue``."""
 
 @dataclass(frozen=True, slots=True)
 class MetalDeviceDescriptor:
@@ -4842,7 +4872,6 @@ __all__ = [
     "TEXTURE_RING_MAX_DEPTH",
     "VulkanBorrowedTexture",
     "VulkanBorrowedTexturesTarget",
-    "VulkanContextDescriptor",
     "VulkanImageOwner",
     "VulkanNonDispatchableHandle",
     "VulkanSurfaceTarget",
@@ -4853,7 +4882,6 @@ __all__ = [
     "WebGlContextDescriptor",
     "WebGpuBorrowedTexture",
     "WebGpuBorrowedTexturesTarget",
-    "WebGpuContextDescriptor",
     "WglContextDescriptor",
     "Win32WindowTarget",
     "XlibWindowTarget",
@@ -5075,37 +5103,6 @@ class OpenGlContextProviders(enum.IntFlag):
     WGL = 1
     EGL = 2
     WEB_GL = 4
-
-@dataclass(frozen=True, slots=True)
-class VulkanContextDescriptor:
-    """The Vulkan device and queue that a render session uses.
-
-    Keep these objects alive until a detach or release of the session completes,
-    or an abandon of it returns.
-    """
-
-    instance: int
-    """A ``VkInstance``."""
-    physical_device: int
-    """A ``VkPhysicalDevice``."""
-    device: int
-    """A ``VkDevice``."""
-    graphics_queue: int
-    """A ``VkQueue`` from ``graphics_queue_family_index`` that supports graphics. If
-    you submit to it too, give the device your ``QueueLock``.
-    """
-    graphics_queue_family_index: int
-    get_instance_proc_addr: int | None
-    """Your ``vkGetInstanceProcAddr``, or none to use the Vulkan loader's."""
-    get_device_proc_addr: int | None
-    """Your ``vkGetDeviceProcAddr``, or none to look it up from the instance."""
-
-@dataclass(frozen=True, slots=True)
-class WebGpuContextDescriptor:
-    """The WebGPU device that a render session uses."""
-
-    device: int
-    """Your ``GPUDevice``. Sessions submit to its ``queue``."""
 
 @dataclass(frozen=True, slots=True)
 class WglContextDescriptor:

@@ -8,14 +8,14 @@ use mln_style::error::ErrorKind;
 
 use crate::api::render_target::{
     DepthStencilFormats, GpuExportKinds, GpuSyncKinds, OpenGlClientApi, OpenGlContextDescriptor, QueueLock,
-    RenderBackend, RenderTargetKinds, VulkanContextDescriptor, WebGpuContextDescriptor,
+    RenderBackend, RenderTargetKinds,
 };
 #[cfg(doc)]
 use crate::api::render_target::{
     GpuExportKind, GpuSyncKind, open_gl_supported_context_providers, supported_render_backends,
 };
 use crate::ffi;
-use crate::vocab::NativePointer;
+use crate::vocab::{NativePointer, WebObject};
 
 /// A GPU, and the backend that render sessions render on it with.
 ///
@@ -89,6 +89,37 @@ pub struct VulkanDeviceOptions {
     /// Your lock on the context's graphics queue, when you submit to it
     /// yourself.
     pub queue_lock: Option<QueueLock>,
+}
+
+/// Your Vulkan instance, device, and graphics queue, as
+/// [`GpuDevice::wrap_vulkan`] takes them and
+/// [`GpuDevice::get_vulkan_context`] reports them.
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VulkanDeviceDescriptor {
+    /// A `VkInstance`.
+    pub instance: NativePointer,
+    /// A `VkPhysicalDevice`.
+    pub physical_device: NativePointer,
+    /// A `VkDevice`.
+    pub device: NativePointer,
+    /// A `VkQueue` from `graphics_queue_family_index`
+    /// that supports graphics. If you submit to it too, give the device your
+    /// [`QueueLock`].
+    pub graphics_queue: NativePointer,
+    pub graphics_queue_family_index: u32,
+    /// Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
+    pub get_instance_proc_addr: Option<NativePointer>,
+    /// Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
+    pub get_device_proc_addr: Option<NativePointer>,
+}
+
+/// Your WebGPU device, for [`GpuDevice::wrap_web_gpu`].
+#[ffi::record(sized)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebGpuDeviceDescriptor {
+    /// Your `GPUDevice`. Sessions submit to its `queue`.
+    pub device: WebObject,
 }
 
 /// Your Metal device and command queue, for [`GpuDevice::wrap_metal`].
@@ -212,7 +243,7 @@ impl GpuDevice {
     /// - [`ErrorKind::Failed`] when the library can't load the device's
     ///   functions.
     #[ffi(platforms(android, freebsd, linux, macos, ohos, windows))]
-    pub fn wrap_vulkan(descriptor: VulkanContextDescriptor, options: VulkanDeviceOptions) -> Result<Self, Error> {
+    pub fn wrap_vulkan(descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions) -> Result<Self, Error> {
         crate::gpu_device::wrap_vulkan(descriptor, options).map(Self::new)
     }
 
@@ -292,7 +323,7 @@ impl GpuDevice {
     ///   canvas target without a device, and the session asks the browser for
     ///   one.
     #[ffi(platforms(web))]
-    pub fn wrap_web_gpu(descriptor: WebGpuContextDescriptor) -> Result<Self, Error> {
+    pub fn wrap_web_gpu(descriptor: WebGpuDeviceDescriptor) -> Result<Self, Error> {
         let _ = descriptor;
         Err(Error::unsupported(
             "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
@@ -323,7 +354,7 @@ impl GpuDevice {
     /// - [`ErrorKind::Unsupported`] when the device doesn't render with
     ///   Vulkan.
     #[ffi(platforms(android, freebsd, linux, macos, ohos, windows))]
-    pub fn get_vulkan_context(&self) -> Result<VulkanContextDescriptor, Error> {
+    pub fn get_vulkan_context(&self) -> Result<VulkanDeviceDescriptor, Error> {
         crate::gpu_device::vulkan_context(&self.0)
     }
 

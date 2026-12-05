@@ -222,17 +222,12 @@ pub(crate) fn value(model: &Model<'_>, ty: &TypeRef, place: Place) -> Result<CTy
             let def = model.ty(id)?;
             let name = || CType::named(def.c.name.clone());
             match (&def.kind, place) {
-                (
-                    TypeKind::Record { sized: false, .. }
-                    | TypeKind::Enum { .. }
-                    | TypeKind::Flags { .. }
-                    | TypeKind::Newtype { .. }
-                    | TypeKind::Object { .. },
-                    _,
-                )
-                | (TypeKind::Record { .. } | TypeKind::Union { .. }, Place::Field)
-                | (TypeKind::Union { sized: false, .. }, Place::CallbackParam)
-                | (TypeKind::Options { sized: false, .. }, Place::Field) => Ok(name()),
+                (TypeKind::Record { sized: false, .. } | TypeKind::Enum { .. } |
+TypeKind::Flags { .. } | TypeKind::Newtype { .. } | TypeKind::Object { .. },
+_) |
+(TypeKind::Record { .. } | TypeKind::Union { .. } | TypeKind::Options {
+sized: false, .. }, Place::Field) |
+(TypeKind::Union { sized: false, .. }, Place::CallbackParam) => Ok(name()),
                 (
                     TypeKind::Record { .. }
                     | TypeKind::Union { .. }

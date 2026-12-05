@@ -1036,6 +1036,29 @@ typedef struct mln_plugin_metal_encoder {
 } mln_plugin_metal_encoder MLN_BINDING("native_only=true");
 
 /**
+ * The Vulkan instance, device, and graphics queue that a session renders on,
+ * as mln_vulkan_device_descriptor holds them.
+ *
+ * It never grows: a later release adds what a plugin needs to the struct that
+ * holds it.
+ */
+typedef struct mln_plugin_vulkan_device {
+  /** The `VkInstance`. */
+  void* instance;
+  /** The `VkPhysicalDevice`. */
+  void* physical_device;
+  /** The `VkDevice`. */
+  void* device;
+  /** The `VkQueue`, from `graphics_queue_family_index`. */
+  void* graphics_queue;
+  uint32_t graphics_queue_family_index;
+  /** The `vkGetInstanceProcAddr` that the session uses. */
+  void* get_instance_proc_addr;
+  /** The `vkGetDeviceProcAddr` that the session uses. */
+  void* get_device_proc_addr;
+} mln_plugin_vulkan_device MLN_BINDING("native_only=true");
+
+/**
  * The frame's Vulkan command buffer, outside the map's render pass.
  *
  * Record work such as copies, compute dispatches, and render passes of your
@@ -1050,7 +1073,7 @@ typedef struct mln_plugin_vulkan_encoder {
    * commands use on `context.device`. Don't submit to `context.graphics_queue`
    * from a callback.
    */
-  mln_vulkan_context_descriptor context;
+  mln_plugin_vulkan_device context;
   /** The frame's `VkCommandBuffer`, recording outside a render pass. */
   void* command_buffer;
 } mln_plugin_vulkan_encoder MLN_BINDING("native_only=true");
@@ -1166,7 +1189,7 @@ typedef struct mln_plugin_vulkan_pass {
    * commands use on `context.device`. Don't submit to `context.graphics_queue`
    * from a callback.
    */
-  mln_vulkan_context_descriptor context;
+  mln_plugin_vulkan_device context;
   /** The frame's `VkCommandBuffer`, recording inside `render_pass`. */
   void* command_buffer;
   /** The `VkRenderPass` that `command_buffer` records in. */

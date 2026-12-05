@@ -66,7 +66,8 @@ static mln_status attach(
   mln_render_session* out_session, const mln_completion* completion
 ) {
   // Each session's device wraps the host's with the lock.
-  const mln_vulkan_context_descriptor host = {
+  const mln_vulkan_device_descriptor host = {
+    .size = sizeof(mln_vulkan_device_descriptor),
     .instance = context->vulkan_instance,
     .physical_device = context->vulkan_physical_device,
     .device = context->vulkan_device,
@@ -86,7 +87,7 @@ static mln_status attach(
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
   const mln_status wrapped =
-    mln_gpu_device_wrap_vulkan(host, &device_options, &device, NULL);
+    mln_gpu_device_wrap_vulkan(&host, &device_options, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
   const mln_vulkan_borrowed_texture entry = {
     .image = texture->vulkan_image,

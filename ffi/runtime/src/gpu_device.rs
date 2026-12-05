@@ -11,12 +11,13 @@ use mln_runtime::{
 use mln_style::error::{Error, ErrorKind};
 
 use crate::api::gpu_device::{
-    D3d12DeviceDescriptor, GpuDeviceCapabilities, GpuDeviceOptions, MetalDeviceDescriptor, VulkanDeviceOptions,
+    D3d12DeviceDescriptor, GpuDeviceCapabilities, GpuDeviceOptions, MetalDeviceDescriptor, VulkanDeviceDescriptor,
+    VulkanDeviceOptions,
 };
 use crate::api::render_target::{
     DepthStencilFormats, GpuExportKind, GpuExportKinds, GpuSyncKind, GpuSyncKinds, OpenGlClientApi,
     OpenGlContextDescriptor, OpenGlContextProviders, QueueLockCallback, RenderBackend, RenderBackends,
-    RenderTargetKinds, VulkanContextDescriptor,
+    RenderTargetKinds,
 };
 use crate::vocab::Enumeration as _;
 #[cfg_attr(
@@ -206,7 +207,7 @@ fn gfx_error(error: mln_gfx::Error) -> Error {
 }
 
 /// The device that wraps the host's Vulkan device and queue.
-pub(crate) fn wrap_vulkan(context: VulkanContextDescriptor, options: VulkanDeviceOptions) -> Result<Device, Error> {
+pub(crate) fn wrap_vulkan(context: VulkanDeviceDescriptor, options: VulkanDeviceOptions) -> Result<Device, Error> {
     let enabled_extensions = options
         .enabled_extensions
         .iter()
@@ -463,7 +464,7 @@ pub(crate) fn capabilities(device: &Device) -> GpuDeviceCapabilities {
 }
 
 /// The Vulkan objects of `device`.
-pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanContextDescriptor, Error> {
+pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanDeviceDescriptor, Error> {
     match device {
         #[cfg(backend_vulkan)]
         Device::Vulkan(vulkan) => {
@@ -473,7 +474,7 @@ pub(crate) fn vulkan_context(device: &Device) -> Result<VulkanContextDescriptor,
                 NativePointer::new(raw as *mut core::ffi::c_void)
                     .ok_or_else(|| Error::failed(format!("the device has no {name}")))
             };
-            Ok(VulkanContextDescriptor {
+            Ok(VulkanDeviceDescriptor {
                 instance: pointer(raw.instance.as_raw(), "instance")?,
                 physical_device: pointer(raw.physical_device.as_raw(), "physical device")?,
                 device: pointer(raw.device.as_raw(), "device")?,

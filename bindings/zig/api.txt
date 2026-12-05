@@ -476,14 +476,14 @@ pub const GestureRecognizer = struct {
 pub const GpuDevice = struct {
     handle: c.mln_gpu_device,
     pub fn create(options: GpuDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
-    pub fn wrapVulkan(allocator: Allocator, descriptor: VulkanContextDescriptor, options: VulkanDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
+    pub fn wrapVulkan(allocator: Allocator, descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!GpuDevice;
     pub fn wrapMetal(descriptor: MetalDeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
     pub fn wrapD3d12(descriptor: D3d12DeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
     pub fn wrapOpenGl(descriptor: OpenGlContextDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
-    pub fn wrapWebGpu(descriptor: WebGpuContextDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
+    pub fn wrapWebGpu(descriptor: WebGpuDeviceDescriptor, diagnostic: ?*Diagnostic) Error!GpuDevice;
     pub fn deinit(self: GpuDevice) void;
     pub fn getCapabilities(self: GpuDevice) GpuDeviceCapabilities;
-    pub fn getVulkanContext(self: GpuDevice, diagnostic: ?*Diagnostic) Error!VulkanContextDescriptor;
+    pub fn getVulkanContext(self: GpuDevice, diagnostic: ?*Diagnostic) Error!VulkanDeviceDescriptor;
     pub fn getD3d12Context(self: GpuDevice, diagnostic: ?*Diagnostic) Error!D3d12DeviceDescriptor;
 };
 pub const GpuDeviceOptions = struct {
@@ -500,6 +500,21 @@ pub const VulkanDeviceOptions = struct {
     enabled_extensions: []const []const u8 = &.{},
     queue_lock: ?QueueLock = null,
     pub fn toC(self: VulkanDeviceOptions, arena: Allocator) Allocator.Error!c.mln_vulkan_device_options;
+};
+pub const VulkanDeviceDescriptor = struct {
+    instance: *anyopaque,
+    physical_device: *anyopaque,
+    device: *anyopaque,
+    graphics_queue: *anyopaque,
+    graphics_queue_family_index: u32,
+    get_instance_proc_addr: ?*anyopaque = null,
+    get_device_proc_addr: ?*anyopaque = null,
+    pub fn toC(self: VulkanDeviceDescriptor) c.mln_vulkan_device_descriptor;
+    pub fn fromC(raw: c.mln_vulkan_device_descriptor) VulkanDeviceDescriptor;
+};
+pub const WebGpuDeviceDescriptor = struct {
+    device: WebObject,
+    pub fn toC(self: WebGpuDeviceDescriptor) c.mln_web_gpu_device_descriptor;
 };
 pub const MetalDeviceDescriptor = struct {
     device: *anyopaque,
@@ -1358,21 +1373,6 @@ pub const QueueLockCallback = struct {
 pub const QueueLock = struct {
     callback: QueueLockCallback,
     pub fn intoC(self: QueueLock) Allocator.Error!c.mln_queue_lock;
-};
-pub const VulkanContextDescriptor = struct {
-    instance: *anyopaque,
-    physical_device: *anyopaque,
-    device: *anyopaque,
-    graphics_queue: *anyopaque,
-    graphics_queue_family_index: u32,
-    get_instance_proc_addr: ?*anyopaque = null,
-    get_device_proc_addr: ?*anyopaque = null,
-    pub fn toC(self: VulkanContextDescriptor) c.mln_vulkan_context_descriptor;
-    pub fn fromC(raw: c.mln_vulkan_context_descriptor) VulkanContextDescriptor;
-};
-pub const WebGpuContextDescriptor = struct {
-    device: WebObject,
-    pub fn toC(self: WebGpuContextDescriptor) c.mln_web_gpu_context_descriptor;
 };
 pub const WglContextDescriptor = struct {
     device_context: *anyopaque,

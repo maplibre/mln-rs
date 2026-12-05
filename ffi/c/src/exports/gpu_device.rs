@@ -8,11 +8,10 @@ use std::sync::Arc;
 
 use mln_ffi_runtime::api::gpu_device::{
     D3d12DeviceDescriptor, GpuDevice, GpuDeviceCapabilities, GpuDeviceOptions,
-    MetalDeviceDescriptor, VulkanDeviceOptions,
+    MetalDeviceDescriptor, VulkanDeviceDescriptor, VulkanDeviceOptions,
+    WebGpuDeviceDescriptor,
 };
-use mln_ffi_runtime::api::render_target::{
-    QueueLock, QueueLockCallback, VulkanContextDescriptor, WebGpuContextDescriptor,
-};
+use mln_ffi_runtime::api::render_target::{QueueLock, QueueLockCallback};
 use mln_ffi_runtime::vocab::{Enumeration, NativePointer};
 
 use crate::abi::{self, Fields};
@@ -28,8 +27,8 @@ use crate::generated::types::{
     mln_diagnostic, mln_gpu_device, mln_gpu_device_capabilities,
     mln_gpu_device_option_fields, mln_gpu_device_options, mln_metal_device_descriptor,
     mln_open_gl_context_descriptor, mln_queue_lock, mln_status,
-    mln_vulkan_context_descriptor, mln_vulkan_device_options,
-    mln_web_gpu_context_descriptor,
+    mln_vulkan_device_descriptor, mln_vulkan_device_options,
+    mln_web_gpu_device_descriptor,
 };
 use crate::handles;
 
@@ -260,27 +259,27 @@ unsafe fn read_vulkan_device_options(
     ))
 }
 
-/// Decodes a caller's `mln_vulkan_context_descriptor`.
-fn decode_vulkan_context_descriptor(
-    value: mln_vulkan_context_descriptor,
-) -> Result<VulkanContextDescriptor, Error> {
+/// Decodes a caller's `mln_vulkan_device_descriptor`.
+fn decode_vulkan_device_descriptor(
+    value: mln_vulkan_device_descriptor,
+) -> Result<VulkanDeviceDescriptor, Error> {
     let instance = abi::native_pointer(
         value.instance,
-        "mln_vulkan_context_descriptor.instance",
+        "mln_vulkan_device_descriptor.instance",
     )?;
     let physical_device = abi::native_pointer(
         value.physical_device,
-        "mln_vulkan_context_descriptor.physical_device",
+        "mln_vulkan_device_descriptor.physical_device",
     )?;
     let device = abi::native_pointer(
         value.device,
-        "mln_vulkan_context_descriptor.device",
+        "mln_vulkan_device_descriptor.device",
     )?;
     let graphics_queue = abi::native_pointer(
         value.graphics_queue,
-        "mln_vulkan_context_descriptor.graphics_queue",
+        "mln_vulkan_device_descriptor.graphics_queue",
     )?;
-    Ok(VulkanContextDescriptor {
+    Ok(VulkanDeviceDescriptor {
         instance,
         physical_device,
         device,
@@ -323,12 +322,12 @@ fn decode_d3d12_device_descriptor(
     })
 }
 
-/// Decodes a caller's `mln_web_gpu_context_descriptor`.
-fn decode_web_gpu_context_descriptor(
-    value: mln_web_gpu_context_descriptor,
-) -> Result<WebGpuContextDescriptor, Error> {
-    let device = abi::web_object(value.device, "mln_web_gpu_context_descriptor.device")?;
-    Ok(WebGpuContextDescriptor { device })
+/// Decodes a caller's `mln_web_gpu_device_descriptor`.
+fn decode_web_gpu_device_descriptor(
+    value: mln_web_gpu_device_descriptor,
+) -> Result<WebGpuDeviceDescriptor, Error> {
+    let device = abi::web_object(value.device, "mln_web_gpu_device_descriptor.device")?;
+    Ok(WebGpuDeviceDescriptor { device })
 }
 
 /// Encodes a `mln_gpu_device_capabilities` for the caller. Its `size` stays the caller's, as
@@ -347,11 +346,13 @@ fn encode_gpu_device_capabilities(
     }
 }
 
-/// Encodes a `mln_vulkan_context_descriptor` for the caller.
-fn encode_vulkan_context_descriptor(
-    value: VulkanContextDescriptor,
-) -> mln_vulkan_context_descriptor {
-    mln_vulkan_context_descriptor {
+/// Encodes a `mln_vulkan_device_descriptor` for the caller. Its `size` stays the caller's, as
+/// `abi::write_sized` writes it.
+fn encode_vulkan_device_descriptor(
+    value: VulkanDeviceDescriptor,
+) -> mln_vulkan_device_descriptor {
+    mln_vulkan_device_descriptor {
+        size: 0,
         instance: value.instance.as_ptr(),
         physical_device: value.physical_device.as_ptr(),
         device: value.device.as_ptr(),
@@ -438,10 +439,11 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_create(
 ///
 /// # Safety
 ///
-/// `options`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+/// `descriptor`, `options`, `out_device` and `out_diagnostic` are null or valid for the header's
+/// use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
-    descriptor: mln_vulkan_context_descriptor,
+    descriptor: *const mln_vulkan_device_descriptor,
     options: *const mln_vulkan_device_options,
     out_device: *mut mln_gpu_device,
     out_diagnostic: *mut mln_diagnostic,
@@ -449,7 +451,9 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        let descriptor = decode_vulkan_context_descriptor(descriptor)?;
+        // SAFETY: the caller's contract.
+        let descriptor = unsafe { abi::read_sized(descriptor) }?;
+        let descriptor = decode_vulkan_device_descriptor(descriptor)?;
         // SAFETY: the caller's contract.
         let (options, options_held) = unsafe { read_vulkan_device_options(options) }?;
         // The library owns the user data from before the call, which may drop the registration
@@ -556,17 +560,19 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
 ///
 /// # Safety
 ///
-/// `out_device` and `out_diagnostic` are null or valid for the header's use of them.
+/// `descriptor`, `out_device` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_web_gpu(
-    descriptor: mln_web_gpu_context_descriptor,
+    descriptor: *const mln_web_gpu_device_descriptor,
     out_device: *mut mln_gpu_device,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        let descriptor = decode_web_gpu_context_descriptor(descriptor)?;
+        // SAFETY: the caller's contract.
+        let descriptor = unsafe { abi::read_sized(descriptor) }?;
+        let descriptor = decode_web_gpu_device_descriptor(descriptor)?;
         let device = GpuDevice::wrap_web_gpu(descriptor)?;
         *out_device = handles::insert(device)?;
         Ok(())
@@ -617,21 +623,25 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_capabilities(
 ///
 /// # Safety
 ///
-/// `out_context` and `out_diagnostic` are null or valid for the header's use of them.
+/// `out_descriptor` and `out_diagnostic` are null or valid for the header's use of them.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn mln_gpu_device_get_vulkan_context(
     device: mln_gpu_device,
-    out_context: *mut mln_vulkan_context_descriptor,
+    out_descriptor: *mut mln_vulkan_device_descriptor,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        if out_context.is_null() {
-            return Err(Error::invalid_argument("out_context must not be null"));
-        }
-        let device = handles::resolve::<GpuDevice>(device)?;
-        let context = device.get_vulkan_context()?;
         // SAFETY: the caller's contract.
-        unsafe { out_context.write(encode_vulkan_context_descriptor(context)) };
+        unsafe { abi::check_out_size(out_descriptor) }?;
+        let device = handles::resolve::<GpuDevice>(device)?;
+        let descriptor = device.get_vulkan_context()?;
+        // SAFETY: the caller's contract.
+        unsafe {
+            abi::write_sized(
+                out_descriptor,
+                &encode_vulkan_device_descriptor(descriptor),
+            )
+        }?;
         Ok(())
     })
 }

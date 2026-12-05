@@ -66,7 +66,7 @@ use crate::generated::types::{
     mln_logical_size, mln_map, mln_plugin_draws, mln_plugin_evaluate_cx, mln_plugin_evaluated_layer,
     mln_plugin_evaluation_result, mln_plugin_layer_type_desc, mln_plugin_layer_vtable, mln_plugin_lend_parameters,
     mln_plugin_prepare_cx, mln_render_target, mln_render_target_data, mln_runtime_options,
-    mln_vulkan_context_descriptor, mln_vulkan_texture_frame,
+    mln_vulkan_device_descriptor, mln_vulkan_texture_frame,
 };
 use crate::map::tests::{create_map, options, release_map, view};
 use crate::plugin_layer::layer::mln_registry_builder_register_layer_type;
@@ -300,8 +300,9 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
     // SAFETY: a plain query of the device's queue.
     assert_eq!(D3D12_COMMAND_LIST_TYPE_DIRECT, unsafe { queue.GetDesc() }.Type);
     drop(d3d);
-    // SAFETY: zeros are a valid `mln_vulkan_context_descriptor`.
-    let mut vulkan: mln_vulkan_context_descriptor = unsafe { core::mem::zeroed() };
+    // SAFETY: zeros are a valid `mln_vulkan_device_descriptor`.
+    let mut vulkan: mln_vulkan_device_descriptor = unsafe { core::mem::zeroed() };
+    vulkan.size = size_of::<mln_vulkan_device_descriptor>() as u32;
     // SAFETY: local arguments.
     let status = unsafe { mln_gpu_device_get_vulkan_context(device, &raw mut vulkan, NO_DIAGNOSTIC) };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);

@@ -175,7 +175,7 @@ impl PyGpuDevice {
         descriptor: &Bound<'py, PyAny>,
         enabled_extensions: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = crate::generated::render_target::decode_vulkan_context_descriptor(
+        let descriptor = decode_vulkan_device_descriptor(
             descriptor,
             Name::Arg("descriptor"),
         )?;
@@ -304,7 +304,7 @@ impl PyGpuDevice {
         py: Python<'py>,
         descriptor: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let descriptor = crate::generated::render_target::decode_web_gpu_context_descriptor(
+        let descriptor = decode_web_gpu_device_descriptor(
             descriptor,
             Name::Arg("descriptor"),
         )?;
@@ -341,7 +341,7 @@ impl PyGpuDevice {
     fn get_vulkan_context<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.get_vulkan_context())?;
-        crate::generated::render_target::encode_vulkan_context_descriptor(py, result)
+        encode_vulkan_device_descriptor(py, result)
     }
 
     /// Gets the D3D12 device and direct command queue of a D3D12 device.
@@ -359,6 +359,105 @@ impl PyGpuDevice {
         let result = runtime::call(py, move || object.get_d3d12_context())?;
         encode_d3d12_device_descriptor(py, result)
     }
+}
+
+/// The class `mln.gpu_device.VulkanDeviceDescriptor`.
+pub(crate) fn vulkan_device_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gpu_device", "VulkanDeviceDescriptor")
+}
+
+/// `value`, an instance of `VulkanDeviceDescriptor`.
+pub(crate) fn decode_vulkan_device_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::gpu_device::VulkanDeviceDescriptor> {
+    runtime::value::instance(value, vulkan_device_descriptor_class(value.py())?, name)?;
+    Ok(api::gpu_device::VulkanDeviceDescriptor {
+        instance: runtime::value::native_pointer(
+            &runtime::value::field(value, "instance")?,
+            name.field("instance"),
+        )?,
+        physical_device: runtime::value::native_pointer(
+            &runtime::value::field(value, "physical_device")?,
+            name.field("physical_device"),
+        )?,
+        device: runtime::value::native_pointer(
+            &runtime::value::field(value, "device")?,
+            name.field("device"),
+        )?,
+        graphics_queue: runtime::value::native_pointer(
+            &runtime::value::field(value, "graphics_queue")?,
+            name.field("graphics_queue"),
+        )?,
+        graphics_queue_family_index: runtime::value::extract(
+            &runtime::value::field(value, "graphics_queue_family_index")?,
+            name.field("graphics_queue_family_index"),
+        )?,
+        get_instance_proc_addr: runtime::value::optional(
+            &runtime::value::field(value, "get_instance_proc_addr")?,
+            |value| runtime::value::native_pointer(
+                value,
+                name.field("get_instance_proc_addr"),
+            ),
+        )?,
+        get_device_proc_addr: runtime::value::optional(
+            &runtime::value::field(value, "get_device_proc_addr")?,
+            |value| runtime::value::native_pointer(
+                value,
+                name.field("get_device_proc_addr"),
+            ),
+        )?,
+    })
+}
+
+/// `value` as an instance of `VulkanDeviceDescriptor`.
+pub(crate) fn encode_vulkan_device_descriptor(
+    py: Python<'_>,
+    value: api::gpu_device::VulkanDeviceDescriptor,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode_native_pointer(py, value.instance)?,
+        runtime::value::encode_native_pointer(py, value.physical_device)?,
+        runtime::value::encode_native_pointer(py, value.device)?,
+        runtime::value::encode_native_pointer(py, value.graphics_queue)?,
+        runtime::value::encode(py, value.graphics_queue_family_index)?,
+        runtime::value::encode_optional(
+            py,
+            value.get_instance_proc_addr,
+            runtime::value::encode_native_pointer,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.get_device_proc_addr,
+            runtime::value::encode_native_pointer,
+        )?,
+    ];
+    vulkan_device_descriptor_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.gpu_device.WebGpuDeviceDescriptor`.
+pub(crate) fn web_gpu_device_descriptor_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.gpu_device", "WebGpuDeviceDescriptor")
+}
+
+/// `value`, an instance of `WebGpuDeviceDescriptor`.
+pub(crate) fn decode_web_gpu_device_descriptor(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::gpu_device::WebGpuDeviceDescriptor> {
+    runtime::value::instance(value, web_gpu_device_descriptor_class(value.py())?, name)?;
+    Ok(api::gpu_device::WebGpuDeviceDescriptor {
+        device: runtime::value::web_object(
+            &runtime::value::field(value, "device")?,
+            name.field("device"),
+        )?,
+    })
 }
 
 /// The class `mln.gpu_device.MetalDeviceDescriptor`.

@@ -3320,6 +3320,97 @@
       ]
     },
     {
+      "id": "vulkan_device_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::VulkanDeviceDescriptor",
+      "c": {
+        "name": "mln_vulkan_device_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your Vulkan instance, device, and graphics queue, as [[gpu_device.wrap_vulkan]] takes them and [[gpu_device.get_vulkan_context]] reports them."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "instance",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkInstance`."
+          }
+        },
+        {
+          "name": "physical_device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkPhysicalDevice`."
+          }
+        },
+        {
+          "name": "device",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkDevice`."
+          }
+        },
+        {
+          "name": "graphics_queue",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "A `VkQueue` from `graphics_queue_family_index` that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
+          }
+        },
+        {
+          "name": "graphics_queue_family_index",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "get_instance_proc_addr",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's."
+          }
+        },
+        {
+          "name": "get_device_proc_addr",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "Your `vkGetDeviceProcAddr`, or none to look it up from the instance."
+          }
+        }
+      ]
+    },
+    {
+      "id": "web_gpu_device_descriptor",
+      "module": "gpu_device",
+      "rust": "gpu_device::WebGpuDeviceDescriptor",
+      "c": {
+        "name": "mln_web_gpu_device_descriptor",
+        "receiver": "descriptor"
+      },
+      "doc": {
+        "summary": "Your WebGPU device, for [[gpu_device.wrap_web_gpu]]."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "device",
+          "type": "web_object",
+          "doc": {
+            "summary": "Your `GPUDevice`. Sessions submit to its `queue`."
+          }
+        }
+      ]
+    },
+    {
       "id": "metal_device_descriptor",
       "module": "gpu_device",
       "rust": "gpu_device::MetalDeviceDescriptor",
@@ -7860,98 +7951,6 @@
       "kind": "registration",
       "callback": "queue_lock_callback",
       "fields": []
-    },
-    {
-      "id": "vulkan_context_descriptor",
-      "module": "render_target",
-      "rust": "render_target::VulkanContextDescriptor",
-      "c": {
-        "name": "mln_vulkan_context_descriptor",
-        "receiver": "context"
-      },
-      "doc": {
-        "summary": "The Vulkan device and queue that a render session uses.",
-        "body": "Keep these objects alive until a detach or release of the session\ncompletes, or an abandon of it returns."
-      },
-      "kind": "record",
-      "sized": false,
-      "fields": [
-        {
-          "name": "instance",
-          "type": "native_pointer",
-          "doc": {
-            "summary": "A `VkInstance`."
-          }
-        },
-        {
-          "name": "physical_device",
-          "type": "native_pointer",
-          "doc": {
-            "summary": "A `VkPhysicalDevice`."
-          }
-        },
-        {
-          "name": "device",
-          "type": "native_pointer",
-          "doc": {
-            "summary": "A `VkDevice`."
-          }
-        },
-        {
-          "name": "graphics_queue",
-          "type": "native_pointer",
-          "doc": {
-            "summary": "A `VkQueue` from `graphics_queue_family_index` that supports graphics. If you submit to it too, give the device your [[queue_lock]]."
-          }
-        },
-        {
-          "name": "graphics_queue_family_index",
-          "type": {
-            "prim": "u32"
-          }
-        },
-        {
-          "name": "get_instance_proc_addr",
-          "type": {
-            "optional": "native_pointer"
-          },
-          "doc": {
-            "summary": "Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's."
-          }
-        },
-        {
-          "name": "get_device_proc_addr",
-          "type": {
-            "optional": "native_pointer"
-          },
-          "doc": {
-            "summary": "Your `vkGetDeviceProcAddr`, or none to look it up from the instance."
-          }
-        }
-      ]
-    },
-    {
-      "id": "web_gpu_context_descriptor",
-      "module": "render_target",
-      "rust": "render_target::WebGpuContextDescriptor",
-      "c": {
-        "name": "mln_web_gpu_context_descriptor",
-        "receiver": "descriptor"
-      },
-      "doc": {
-        "summary": "The WebGPU device that a render session uses."
-      },
-      "kind": "record",
-      "sized": false,
-      "fields": [
-        {
-          "name": "device",
-          "type": "web_object",
-          "doc": {
-            "summary": "Your `GPUDevice`. Sessions submit to its `queue`."
-          }
-        }
-      ]
     },
     {
       "id": "wgl_context_descriptor",
@@ -14590,7 +14589,7 @@
         {
           "name": "descriptor",
           "type": {
-            "ref": "vulkan_context_descriptor"
+            "ref": "vulkan_device_descriptor"
           }
         },
         {
@@ -14765,7 +14764,7 @@
         {
           "name": "descriptor",
           "type": {
-            "ref": "web_gpu_context_descriptor"
+            "ref": "web_gpu_device_descriptor"
           }
         }
       ],
@@ -14818,10 +14817,10 @@
       "execution": "immediate",
       "params": [],
       "result": {
-        "ref": "vulkan_context_descriptor"
+        "ref": "vulkan_device_descriptor"
       },
       "fallible": true,
-      "c_result": "context",
+      "c_result": "descriptor",
       "errors": [
         {
           "kind": "unsupported",

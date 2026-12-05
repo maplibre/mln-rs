@@ -29,7 +29,8 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(graphics, mln_test_graphics_last_error());
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(graphics, &context));
-  mln_vulkan_context_descriptor descriptor = {
+  mln_vulkan_device_descriptor descriptor = {
+    .size = sizeof(mln_vulkan_device_descriptor),
     .instance = context.vulkan_instance,
     .physical_device = context.vulkan_physical_device,
     .device = context.vulkan_device,
@@ -41,11 +42,11 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_gpu_device_wrap_vulkan(descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_vulkan(&descriptor, NULL, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
   descriptor.graphics_queue_family_index = context.vulkan_queue_family_index;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(descriptor, NULL, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, NULL, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, capabilities.backend);
@@ -56,7 +57,7 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   // Without the host's extensions, the device offers nothing that needs one.
   TEST_ASSERT_EQUAL_HEX32(0, capabilities.export_kinds);
   TEST_ASSERT_BITS_LOW(MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, capabilities.sync_kinds);
-  mln_vulkan_context_descriptor reported = {0};
+  mln_vulkan_device_descriptor reported = {.size = sizeof(mln_vulkan_device_descriptor)};
   MLN_TEST_OK(mln_gpu_device_get_vulkan_context(device, &reported, NULL));
   TEST_ASSERT_EQUAL_PTR(context.vulkan_device, reported.device);
   TEST_ASSERT_EQUAL_PTR(context.vulkan_queue, reported.graphics_queue);
@@ -73,7 +74,8 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(graphics, &context));
   mln_buffer_view extensions[8];
-  const mln_vulkan_context_descriptor descriptor = {
+  const mln_vulkan_device_descriptor descriptor = {
+    .size = sizeof(mln_vulkan_device_descriptor),
     .instance = context.vulkan_instance,
     .physical_device = context.vulkan_physical_device,
     .device = context.vulkan_device,
@@ -95,7 +97,7 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
       ) == 0;
   }
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(descriptor, &options, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, &options, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   if (!listed) {

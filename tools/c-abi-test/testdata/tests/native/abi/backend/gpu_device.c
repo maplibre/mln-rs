@@ -63,7 +63,7 @@ static void create_rejects_malformed_options(void) {
   MLN_TEST_INVALID(mln_gpu_device_get_capabilities(
     MLN_HANDLE_NULL, &capabilities, MLN_TEST_DIAGNOSTIC
   ));
-  mln_vulkan_context_descriptor context = {0};
+  mln_vulkan_device_descriptor context = {.size = sizeof(mln_vulkan_device_descriptor)};
   MLN_TEST_INVALID(mln_gpu_device_get_vulkan_context(
     MLN_HANDLE_NULL, &context, MLN_TEST_DIAGNOSTIC
   ));
@@ -72,18 +72,18 @@ static void create_rejects_malformed_options(void) {
 
 static void wrap_web_gpu_rejects_malformed_contexts(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
-  mln_web_gpu_context_descriptor context = {0};
+  mln_web_gpu_device_descriptor context = {.size = sizeof(mln_web_gpu_device_descriptor)};
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
   );
   context.device = 1;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(context, NULL, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(&context, NULL, MLN_TEST_DIAGNOSTIC)
   );
   // No build wraps a GPUDevice yet.
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_gpu_device_wrap_web_gpu(context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
 }
@@ -228,8 +228,8 @@ static mln_gpu_device create_vulkan_device(const uint8_t* uuid) {
   return create_device(&options);
 }
 
-static mln_vulkan_context_descriptor device_context(mln_gpu_device device) {
-  mln_vulkan_context_descriptor context = {0};
+static mln_vulkan_device_descriptor device_context(mln_gpu_device device) {
+  mln_vulkan_device_descriptor context = {.size = sizeof(mln_vulkan_device_descriptor)};
   MLN_TEST_OK(
     mln_gpu_device_get_vulkan_context(device, &context, MLN_TEST_DIAGNOSTIC)
   );
@@ -237,7 +237,7 @@ static mln_vulkan_context_descriptor device_context(mln_gpu_device device) {
 }
 
 static PFN_vkVoidFunction instance_function(
-  const mln_vulkan_context_descriptor* context, const char* name
+  const mln_vulkan_device_descriptor* context, const char* name
 ) {
   const PFN_vkGetInstanceProcAddr get_instance_proc_addr =
     (PFN_vkGetInstanceProcAddr)(uintptr_t)context->get_instance_proc_addr;
@@ -246,7 +246,7 @@ static PFN_vkVoidFunction instance_function(
 
 // The deviceUUID of `physical_device` on the context's instance.
 static void physical_device_uuid(
-  const mln_vulkan_context_descriptor* context, void* physical_device,
+  const mln_vulkan_device_descriptor* context, void* physical_device,
   uint8_t out_uuid[VK_UUID_SIZE]
 ) {
   const PFN_vkGetPhysicalDeviceProperties2 get_properties =
@@ -266,7 +266,7 @@ static void physical_device_uuid(
 }
 
 static mln_test_graphics* borrow_graphics(
-  const mln_vulkan_context_descriptor* context
+  const mln_vulkan_device_descriptor* context
 ) {
   const mln_test_graphics_context borrowed = {
     .backend = MLN_TEST_GRAPHICS_BACKEND_VULKAN,
@@ -308,7 +308,7 @@ static void a_session_renders_with_the_device_context(void) {
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_BACKEND_VULKAN, capabilities_of(device).backend
   );
-  const mln_vulkan_context_descriptor context = device_context(device);
+  const mln_vulkan_device_descriptor context = device_context(device);
   TEST_ASSERT_NOT_NULL(context.instance);
   TEST_ASSERT_NOT_NULL(context.physical_device);
   TEST_ASSERT_NOT_NULL(context.device);
@@ -355,7 +355,7 @@ typedef struct gpu_list {
   bool graphics[max_gpus];
 } gpu_list;
 
-static gpu_list list_gpus(const mln_vulkan_context_descriptor* context) {
+static gpu_list list_gpus(const mln_vulkan_device_descriptor* context) {
   const PFN_vkEnumeratePhysicalDevices enumerate =
     (PFN_vkEnumeratePhysicalDevices)instance_function(
       context, "vkEnumeratePhysicalDevices"
@@ -388,13 +388,13 @@ static gpu_list list_gpus(const mln_vulkan_context_descriptor* context) {
 // GPU has.
 static void create_picks_the_gpu_that_adapter_uuid_names(void) {
   const mln_gpu_device first = create_vulkan_device(NULL);
-  const mln_vulkan_context_descriptor context = device_context(first);
+  const mln_vulkan_device_descriptor context = device_context(first);
   const gpu_list list = list_gpus(&context);
   mln_gpu_device_release(first);
   for (uint32_t index = 0; index < list.count; index += 1) {
     if (!list.graphics[index]) continue;
     const mln_gpu_device named = create_vulkan_device(list.uuids[index]);
-    const mln_vulkan_context_descriptor named_context = device_context(named);
+    const mln_vulkan_device_descriptor named_context = device_context(named);
     uint8_t picked[VK_UUID_SIZE];
     physical_device_uuid(&named_context, named_context.physical_device, picked);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(list.uuids[index], picked, VK_UUID_SIZE);
@@ -424,7 +424,7 @@ static void create_picks_the_gpu_that_adapter_uuid_names(void) {
 // objects on the device outlive the release.
 static void a_released_device_lasts_until_its_session_detaches(void) {
   const mln_gpu_device device = create_vulkan_device(NULL);
-  const mln_vulkan_context_descriptor context = device_context(device);
+  const mln_vulkan_device_descriptor context = device_context(device);
   mln_test_graphics* graphics = borrow_graphics(&context);
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);

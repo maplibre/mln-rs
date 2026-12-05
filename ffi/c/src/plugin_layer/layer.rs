@@ -674,12 +674,12 @@ mod native {
         None
     }
 
-    /// The header's descriptor of a Vulkan device, as
+    /// The Vulkan device that a session renders on, as
     /// `mln_gpu_device_get_vulkan_context()` reports it.
     #[cfg(backend_vulkan)]
-    fn vulkan_context(device: &mln_vulkan::RawDevice) -> crate::generated::types::mln_vulkan_context_descriptor {
+    fn vulkan_context(device: &mln_vulkan::RawDevice) -> crate::generated::types::mln_plugin_vulkan_device {
         use mln_vulkan::ash::vk::Handle as _;
-        crate::generated::types::mln_vulkan_context_descriptor {
+        crate::generated::types::mln_plugin_vulkan_device {
             instance: device.instance.as_raw() as *mut c_void,
             physical_device: device.physical_device.as_raw() as *mut c_void,
             device: device.device.as_raw() as *mut c_void,

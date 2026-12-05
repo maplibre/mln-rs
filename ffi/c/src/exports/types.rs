@@ -671,6 +671,32 @@ unsafe impl crate::abi::Versioned for mln_vulkan_device_options {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct mln_vulkan_device_descriptor {
+    pub size: u32,
+    pub instance: *mut c_void,
+    pub physical_device: *mut c_void,
+    pub device: *mut c_void,
+    pub graphics_queue: *mut c_void,
+    pub graphics_queue_family_index: u32,
+    pub get_instance_proc_addr: *mut c_void,
+    pub get_device_proc_addr: *mut c_void,
+}
+const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_descriptor, size) == 0);
+unsafe impl crate::abi::Versioned for mln_vulkan_device_descriptor {
+    const NAME: &'static str = "mln_vulkan_device_descriptor";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gpu_device_descriptor {
+    pub size: u32,
+    pub device: mln_web_object,
+}
+const _: () = assert!(core::mem::offset_of!(mln_web_gpu_device_descriptor, size) == 0);
+unsafe impl crate::abi::Versioned for mln_web_gpu_device_descriptor {
+    const NAME: &'static str = "mln_web_gpu_device_descriptor";
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct mln_metal_device_descriptor {
     pub size: u32,
     pub device: *mut c_void,
@@ -1632,22 +1658,6 @@ pub struct mln_queue_lock {
 const _: () = assert!(core::mem::offset_of!(mln_queue_lock, size) == 0);
 unsafe impl crate::abi::Versioned for mln_queue_lock {
     const NAME: &'static str = "mln_queue_lock";
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_context_descriptor {
-    pub instance: *mut c_void,
-    pub physical_device: *mut c_void,
-    pub device: *mut c_void,
-    pub graphics_queue: *mut c_void,
-    pub graphics_queue_family_index: u32,
-    pub get_instance_proc_addr: *mut c_void,
-    pub get_device_proc_addr: *mut c_void,
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_context_descriptor {
-    pub device: mln_web_object,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

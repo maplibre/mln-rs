@@ -1256,6 +1256,28 @@ pub struct mln_plugin_metal_encoder {
     /// The frame's `MTLCommandBuffer`, with no encoder open.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
+/** The Vulkan instance, device, and graphics queue that a session renders on,
+ as mln_vulkan_device_descriptor holds them.
+
+ It never grows: a later release adds what a plugin needs to the struct that
+ holds it.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vulkan_device {
+    /// The `VkInstance`.
+    pub instance: *mut ::core::ffi::c_void,
+    /// The `VkPhysicalDevice`.
+    pub physical_device: *mut ::core::ffi::c_void,
+    /// The `VkDevice`.
+    pub device: *mut ::core::ffi::c_void,
+    /// The `VkQueue`, from `graphics_queue_family_index`.
+    pub graphics_queue: *mut ::core::ffi::c_void,
+    pub graphics_queue_family_index: u32,
+    /// The `vkGetInstanceProcAddr` that the session uses.
+    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
+    /// The `vkGetDeviceProcAddr` that the session uses.
+    pub get_device_proc_addr: *mut ::core::ffi::c_void,
+}
 /** The frame's Vulkan command buffer, outside the map's render pass.
 
  Record work such as copies, compute dispatches, and render passes of your
@@ -1269,7 +1291,7 @@ pub struct mln_plugin_vulkan_encoder {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording outside a render pass.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
@@ -1363,7 +1385,7 @@ pub struct mln_plugin_vulkan_pass {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording inside `render_pass`.
     pub command_buffer: *mut ::core::ffi::c_void,
     /// The `VkRenderPass` that `command_buffer` records in.

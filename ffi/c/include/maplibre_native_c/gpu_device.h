@@ -15,6 +15,7 @@
 
 #include "base.h"
 #include "render_target.h"
+#include "web.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -130,6 +131,38 @@ typedef struct mln_vulkan_device_options {
   const mln_queue_lock* queue_lock;
 } mln_vulkan_device_options;
 
+/**
+ * Your Vulkan instance, device, and graphics queue, as
+ * mln_gpu_device_wrap_vulkan() takes them and
+ * mln_gpu_device_get_vulkan_context() reports them.
+ */
+typedef struct mln_vulkan_device_descriptor {
+  uint32_t size;
+  /** A `VkInstance`. */
+  void* instance;
+  /** A `VkPhysicalDevice`. */
+  void* physical_device;
+  /** A `VkDevice`. */
+  void* device;
+  /**
+   * A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
+   * you submit to it too, give the device your mln_queue_lock.
+   */
+  void* graphics_queue;
+  uint32_t graphics_queue_family_index;
+  /** Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's. */
+  void* get_instance_proc_addr;
+  /** Your `vkGetDeviceProcAddr`, or none to look it up from the instance. */
+  void* get_device_proc_addr;
+} mln_vulkan_device_descriptor;
+
+/** Your WebGPU device, for mln_gpu_device_wrap_web_gpu(). */
+typedef struct mln_web_gpu_device_descriptor {
+  uint32_t size;
+  /** Your `GPUDevice`. Sessions submit to its `queue`. */
+  mln_web_object device;
+} mln_web_gpu_device_descriptor;
+
 /** Your Metal device and command queue, for mln_gpu_device_wrap_metal(). */
 typedef struct mln_metal_device_descriptor {
   uint32_t size;
@@ -241,7 +274,7 @@ MLN_API mln_status mln_gpu_device_create(
  * - MLN_STATUS_NATIVE_ERROR when the library can't load the device's functions.
  */
 MLN_API mln_status mln_gpu_device_wrap_vulkan(
-  mln_vulkan_context_descriptor descriptor,
+  const mln_vulkan_device_descriptor* descriptor,
   const mln_vulkan_device_options* options, mln_gpu_device* out_device,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
@@ -321,7 +354,7 @@ MLN_API mln_status mln_gpu_device_wrap_open_gl(
  *   browser for one.
  */
 MLN_API mln_status mln_gpu_device_wrap_web_gpu(
-  mln_web_gpu_context_descriptor descriptor, mln_gpu_device* out_device,
+  const mln_web_gpu_device_descriptor* descriptor, mln_gpu_device* out_device,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -351,7 +384,7 @@ MLN_API mln_status mln_gpu_device_get_capabilities(
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with Vulkan.
  */
 MLN_API mln_status mln_gpu_device_get_vulkan_context(
-  mln_gpu_device device, mln_vulkan_context_descriptor* out_context,
+  mln_gpu_device device, mln_vulkan_device_descriptor* out_descriptor,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

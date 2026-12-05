@@ -722,28 +722,6 @@ pub const MLN_RENDER_BACKEND_WEB_GPU: mln_render_backend = 4;
 pub const MLN_RENDER_BACKEND_D3D12: mln_render_backend = 5;
 /// A render backend.
 pub type mln_render_backend = u32;
-/** The Vulkan device and queue that a render session uses.
-
- Keep these objects alive until a detach or release of the session completes,
- or an abandon of it returns.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_context_descriptor {
-    /// A `VkInstance`.
-    pub instance: *mut ::core::ffi::c_void,
-    /// A `VkPhysicalDevice`.
-    pub physical_device: *mut ::core::ffi::c_void,
-    /// A `VkDevice`.
-    pub device: *mut ::core::ffi::c_void,
-    /** A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
- you submit to it too, give the device your mln_queue_lock.*/
-    pub graphics_queue: *mut ::core::ffi::c_void,
-    pub graphics_queue_family_index: u32,
-    /// Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
-    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
-    /// Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
-    pub get_device_proc_addr: *mut ::core::ffi::c_void,
-}
 /// Reads the live camera context (`cx->camera`).
 pub const MLN_PLUGIN_EXPR_CAPABILITY_CAMERA: mln_plugin_expr_capability_flag = 1;
 /** Reads mutable host or platform state invalidated via
@@ -1763,6 +1741,28 @@ pub struct mln_plugin_metal_encoder {
     /// The frame's `MTLCommandBuffer`, with no encoder open.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
+/** The Vulkan instance, device, and graphics queue that a session renders on,
+ as mln_vulkan_device_descriptor holds them.
+
+ It never grows: a later release adds what a plugin needs to the struct that
+ holds it.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_vulkan_device {
+    /// The `VkInstance`.
+    pub instance: *mut ::core::ffi::c_void,
+    /// The `VkPhysicalDevice`.
+    pub physical_device: *mut ::core::ffi::c_void,
+    /// The `VkDevice`.
+    pub device: *mut ::core::ffi::c_void,
+    /// The `VkQueue`, from `graphics_queue_family_index`.
+    pub graphics_queue: *mut ::core::ffi::c_void,
+    pub graphics_queue_family_index: u32,
+    /// The `vkGetInstanceProcAddr` that the session uses.
+    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
+    /// The `vkGetDeviceProcAddr` that the session uses.
+    pub get_device_proc_addr: *mut ::core::ffi::c_void,
+}
 /** The frame's Vulkan command buffer, outside the map's render pass.
 
  Record work such as copies, compute dispatches, and render passes of your
@@ -1776,7 +1776,7 @@ pub struct mln_plugin_vulkan_encoder {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording outside a render pass.
     pub command_buffer: *mut ::core::ffi::c_void,
 }
@@ -1870,7 +1870,7 @@ pub struct mln_plugin_vulkan_pass {
     /** The device that the session renders on. Make the objects that your
  commands use on `context.device`. Don't submit to `context.graphics_queue`
  from a callback.*/
-    pub context: mln_vulkan_context_descriptor,
+    pub context: mln_plugin_vulkan_device,
     /// The frame's `VkCommandBuffer`, recording inside `render_pass`.
     pub command_buffer: *mut ::core::ffi::c_void,
     /// The `VkRenderPass` that `command_buffer` records in.

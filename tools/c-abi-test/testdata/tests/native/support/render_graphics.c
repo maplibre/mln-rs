@@ -260,7 +260,8 @@ static mln_gpu_device host_device(
   (void)state;
   mln_buffer_view extensions[8];
   const size_t extension_count = vulkan_extension_views(context, extensions);
-  const mln_vulkan_context_descriptor descriptor = {
+  const mln_vulkan_device_descriptor descriptor = {
+    .size = sizeof(mln_vulkan_device_descriptor),
     .instance = context->vulkan_instance,
     .physical_device = context->vulkan_physical_device,
     .device = context->vulkan_device,
@@ -279,7 +280,7 @@ static mln_gpu_device host_device(
     .queue_lock = attach_queue_lock,
   };
   status = mln_gpu_device_wrap_vulkan(
-    descriptor, &options, &device, MLN_TEST_DIAGNOSTIC
+    &descriptor, &options, &device, MLN_TEST_DIAGNOSTIC
   );
 #elif defined(MLN_FFI_TEST_OPENGL_WGL)
   (void)state;

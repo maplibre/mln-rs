@@ -154,7 +154,7 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::exports::gpu_device::mln_gpu_device_get_d3d12_context;
 const _: unsafe extern "C" fn(
     mln_gpu_device,
-    *mut mln_vulkan_context_descriptor,
+    *mut mln_vulkan_device_descriptor,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::gpu_device::mln_gpu_device_get_vulkan_context;
 const _: unsafe extern "C" fn(mln_gpu_device) = crate::exports::gpu_device::mln_gpu_device_release;
@@ -174,13 +174,13 @@ const _: unsafe extern "C" fn(
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::gpu_device::mln_gpu_device_wrap_open_gl;
 const _: unsafe extern "C" fn(
-    mln_vulkan_context_descriptor,
+    *const mln_vulkan_device_descriptor,
     *const mln_vulkan_device_options,
     *mut mln_gpu_device,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::gpu_device::mln_gpu_device_wrap_vulkan;
 const _: unsafe extern "C" fn(
-    mln_web_gpu_context_descriptor,
+    *const mln_web_gpu_device_descriptor,
     *mut mln_gpu_device,
     *mut mln_diagnostic,
 ) -> mln_status = crate::exports::gpu_device::mln_gpu_device_wrap_web_gpu;

@@ -260,38 +260,6 @@ pub struct QueueLock {
     pub callback: Box<dyn QueueLockCallback>,
 }
 
-/// The Vulkan device and queue that a render session uses.
-///
-/// Keep these objects alive until a detach or release of the session
-/// completes, or an abandon of it returns.
-#[ffi::record(c_receiver = "context")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VulkanContextDescriptor {
-    /// A `VkInstance`.
-    pub instance: NativePointer,
-    /// A `VkPhysicalDevice`.
-    pub physical_device: NativePointer,
-    /// A `VkDevice`.
-    pub device: NativePointer,
-    /// A `VkQueue` from `graphics_queue_family_index`
-    /// that supports graphics. If you submit to it too, give the device your
-    /// [`QueueLock`].
-    pub graphics_queue: NativePointer,
-    pub graphics_queue_family_index: u32,
-    /// Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's.
-    pub get_instance_proc_addr: Option<NativePointer>,
-    /// Your `vkGetDeviceProcAddr`, or none to look it up from the instance.
-    pub get_device_proc_addr: Option<NativePointer>,
-}
-
-/// The WebGPU device that a render session uses.
-#[ffi::record]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WebGpuContextDescriptor {
-    /// Your `GPUDevice`. Sessions submit to its `queue`.
-    pub device: WebObject,
-}
-
 /// Your WGL context, which each session's context shares objects with.
 #[ffi::record]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

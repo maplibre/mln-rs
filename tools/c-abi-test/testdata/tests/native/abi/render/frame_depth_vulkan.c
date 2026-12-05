@@ -145,7 +145,8 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
     mln_test_graphics_texture_get_info(other_color, &other_info)
   );
   TEST_ASSERT_TRUE(mln_test_graphics_texture_get_info(depth, &depth_info));
-  const mln_vulkan_context_descriptor descriptor = {
+  const mln_vulkan_device_descriptor descriptor = {
+    .size = sizeof(mln_vulkan_device_descriptor),
     .instance = context.vulkan_instance,
     .physical_device = context.vulkan_physical_device,
     .device = context.vulkan_device,
@@ -155,7 +156,7 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
     .get_device_proc_addr = context.vulkan_get_device_proc_addr,
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(descriptor, NULL, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, NULL, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_NOT_EQUAL_UINT32(

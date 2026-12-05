@@ -308,37 +308,6 @@ typedef struct mln_queue_lock {
   mln_user_data_release release_user_data;
 } mln_queue_lock;
 
-/**
- * The Vulkan device and queue that a render session uses.
- *
- * Keep these objects alive until a detach or release of the session completes,
- * or an abandon of it returns.
- */
-typedef struct mln_vulkan_context_descriptor {
-  /** A `VkInstance`. */
-  void* instance;
-  /** A `VkPhysicalDevice`. */
-  void* physical_device;
-  /** A `VkDevice`. */
-  void* device;
-  /**
-   * A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
-   * you submit to it too, give the device your mln_queue_lock.
-   */
-  void* graphics_queue;
-  uint32_t graphics_queue_family_index;
-  /** Your `vkGetInstanceProcAddr`, or none to use the Vulkan loader's. */
-  void* get_instance_proc_addr;
-  /** Your `vkGetDeviceProcAddr`, or none to look it up from the instance. */
-  void* get_device_proc_addr;
-} mln_vulkan_context_descriptor;
-
-/** The WebGPU device that a render session uses. */
-typedef struct mln_web_gpu_context_descriptor {
-  /** Your `GPUDevice`. Sessions submit to its `queue`. */
-  mln_web_object device;
-} mln_web_gpu_context_descriptor;
-
 /** Your WGL context, which each session's context shares objects with. */
 typedef struct mln_wgl_context_descriptor {
   /** An `HDC` with the pixel format of `share_context`. */
