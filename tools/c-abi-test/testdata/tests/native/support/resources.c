@@ -189,7 +189,7 @@ static void copy_text(mln_buffer_view text, char* out, size_t capacity) {
 }
 
 static void scripted_provider(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   mln_test_provider* provider = user_data;
@@ -198,8 +198,8 @@ static void scripted_provider(
   for (size_t index = 0; index < provider->resource_count; index += 1) {
     const char* url = provider->resources[index].url;
     if (
-      strlen(url) == request->requested_url.size &&
-      memcmp(url, request->requested_url.data, request->requested_url.size) == 0
+      strlen(url) == info.requested_url.size &&
+      memcmp(url, info.requested_url.data, info.requested_url.size) == 0
     ) {
       match = &provider->resources[index];
       repeat = atomic_fetch_add(&provider->matches[index], 1) > 0;
@@ -212,27 +212,27 @@ static void scripted_provider(
   if (slot < MLN_TEST_PROVIDER_REQUEST_CAPACITY) {
     mln_test_provider_request* record = &provider->requests[slot];
     copy_text(
-      request->requested_url, record->requested_url,
+      info.requested_url, record->requested_url,
       sizeof(record->requested_url)
     );
     copy_text(
-      request->resolved_url, record->resolved_url, sizeof(record->resolved_url)
+      info.resolved_url, record->resolved_url, sizeof(record->resolved_url)
     );
-    record->kind = request->kind;
-    record->usage = request->usage;
-    record->fields = request->fields;
-    record->range = request->range;
-    record->prior_modified_unix_ms = request->prior_modified_unix_ms;
-    record->prior_expires_unix_ms = request->prior_expires_unix_ms;
-    record->has_prior_etag = request->prior_etag.size != 0;
+    record->kind = info.kind;
+    record->usage = info.usage;
+    record->fields = info.fields;
+    record->range = info.range;
+    record->prior_modified_unix_ms = info.prior_modified_unix_ms;
+    record->prior_expires_unix_ms = info.prior_expires_unix_ms;
+    record->has_prior_etag = info.prior_etag.size != 0;
     record->text_terminated =
-      mln_test_lent_text_is_terminated(request->requested_url) &&
-      mln_test_lent_text_is_terminated(request->resolved_url) &&
-      mln_test_lent_text_is_terminated(request->prior_etag);
+      mln_test_lent_text_is_terminated(info.requested_url) &&
+      mln_test_lent_text_is_terminated(info.resolved_url) &&
+      mln_test_lent_text_is_terminated(info.prior_etag);
     copy_text(
-      request->prior_etag, record->prior_etag, sizeof(record->prior_etag)
+      info.prior_etag, record->prior_etag, sizeof(record->prior_etag)
     );
-    record->prior_data_size = request->prior_data_size;
+    record->prior_data_size = info.prior_data_size;
     record->handle = held ? handle : MLN_HANDLE_NULL;
     atomic_store(&record->recorded, true);
   }

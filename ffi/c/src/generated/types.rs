@@ -860,43 +860,22 @@ pub struct mln_resource_response {
 }
 /** Serves a network request in place of the library.
 
- Answer with mln_resource_request_complete(), or hand the request back to the
+ Answer `request` with mln_resource_request_complete(), or hand it back to the
  library with mln_resource_request_pass_through(). Either can come now or
  later, from any thread. A request released without an answer fails.
 
  Lifetimes:
- `request` and the data it points to stay valid until the callback returns.
- The callback owns `handle`.*/
+ What `info` points to stays valid until the callback returns.
+
+ `request` is a new handle, which the callback owns and releases with
+ mln_resource_request_release().*/
 pub type mln_resource_provider_callback = ::core::option::Option<
     unsafe extern "C" fn(
         user_data: *mut ::core::ffi::c_void,
-        request: *const mln_resource_request_info,
-        handle: mln_resource_request,
+        info: mln_resource_request_info,
+        request: mln_resource_request,
     ),
 >;
-/** Reports that the library no longer needs a resource request.
-
- The request no longer accepts an answer, so stop working on it and release
- it.
-
- Lifetimes:
- The callback borrows `handle` from its owner.*/
-pub type mln_resource_request_cancel_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        handle: mln_resource_request,
-    ),
->;
-/// A cancel callback, for mln_resource_request_set_cancel_callback().
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_resource_request_cancel_handler {
-    pub size: u32,
-    pub callback: mln_resource_request_cancel_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    pub queue: mln_delivery_queue,
-}
 /// A resource provider, for mln_runtime_set_resource_provider().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -910,6 +889,7 @@ pub struct mln_resource_provider {
  network request.*/
     pub routes: *const mln_resource_route,
     pub route_count: usize,
+    pub route_size: u32,
 }
 pub const MLN_CAMERA_OPTION_CENTER: mln_camera_option_field = 1;
 pub const MLN_CAMERA_OPTION_ZOOM: mln_camera_option_field = 2;

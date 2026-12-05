@@ -16,9 +16,11 @@ use crate::{ffi, network, process_exit};
 
 mod network_status;
 mod offline;
+mod resources;
 
 pub use network_status::*;
 pub use offline::*;
+pub use resources::*;
 
 /// The kind of an event.
 ///

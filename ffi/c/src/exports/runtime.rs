@@ -3,20 +3,131 @@
 //! `runtime.h`: create runtimes, control how they load and cache resources, and receive their
 //! events.
 
+use core::ffi::c_void;
+use core::mem::zeroed;
+use std::sync::Arc;
+
 use mln_ffi_runtime::api::registry::Registry;
-use mln_ffi_runtime::api::runtime::{self, Runtime, RuntimeOptions};
+use mln_ffi_runtime::api::runtime::{
+    self, ResourceKinds, ResourceProvider, ResourceProviderCallback, ResourceRange,
+    ResourceRequest, ResourceRequestInfo, ResourceResponse, ResourceRoute, Runtime,
+    RuntimeOptions, UrlMatchFlags,
+};
 use mln_ffi_runtime::vocab::Enumeration;
 
-use crate::abi;
+use crate::abi::{self, Fields};
 use crate::buffer;
-use crate::completion::{self, PendingCompletion};
+use crate::callback::Registration;
+use crate::completion::{self, PendingCompletion, Plain};
 use crate::error::Error;
 use crate::export::catch_and_log;
 use crate::generated::types::{
-    mln_cache_database_operation, mln_completion, mln_diagnostic, mln_network_status,
-    mln_runtime, mln_runtime_options, mln_status,
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS,
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS, MLN_RESOURCE_REQUEST_INFO_RANGE,
+    MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, mln_cache_database_operation,
+    mln_completion, mln_diagnostic, mln_network_status, mln_resource_provider,
+    mln_resource_range, mln_resource_request, mln_resource_request_info,
+    mln_resource_response, mln_resource_response_fields, mln_resource_route, mln_runtime,
+    mln_runtime_options, mln_status,
 };
 use crate::handles;
+use crate::lend::{LentList, Memory};
+
+/// The bits of `mln_resource_response_fields` that name a field.
+const KNOWN_RESOURCE_RESPONSE_FIELDS: mln_resource_response_fields = MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS
+    | MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS | MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS;
+
+/// A host's `mln_resource_provider_callback`, with its user data and queue.
+struct CResourceProviderCallback {
+    callback: unsafe extern "C" fn(
+        *mut c_void,
+        mln_resource_request_info,
+        mln_resource_request,
+    ),
+    registration: Arc<Registration>,
+}
+
+impl ResourceProviderCallback for CResourceProviderCallback {
+    fn request(&self, info: ResourceRequestInfo, request: ResourceRequest) {
+        let registration = &self.registration;
+        let callback = self.callback;
+        let info = LentList::new(
+            vec![info],
+            |value, memory| {
+                let mut encoded = encode_resource_request_info(value, memory);
+                encoded.size = size_of::<mln_resource_request_info>() as u32;
+                encoded
+            },
+        );
+        // A call without a handle for the host drops the object.
+        let Ok(request) = handles::Given::new(request) else { return };
+        // A call that the registration's released queue refuses, or that a released queue drops,
+        // never runs, and drops the objects it would give.
+        let _ = registration
+            .deliver(move |user_data| {
+                // SAFETY: the host's callback, with its user data, and arguments that live until it
+                // returns.
+                unsafe {
+                    callback(user_data.get(), info.items().read(), request.give());
+                }
+            });
+    }
+}
+
+/// Reads a caller's `mln_resource_provider`, and the registration of its user data, which stays the
+/// caller's until the call that takes it accepts it.
+///
+/// # Safety
+///
+/// `provider` is null or points to a readable `mln_resource_provider` of the size it declares.
+unsafe fn read_resource_provider(
+    provider: *const mln_resource_provider,
+) -> Result<(ResourceProvider, Arc<Registration>), Error> {
+    // SAFETY: the caller's contract.
+    let provider = unsafe { abi::read_sized(provider) }?;
+    let Some(callback) = provider.callback else {
+        return Err(Error::invalid_argument("resource provider requires a callback"));
+    };
+    let routes = {
+        // SAFETY: the caller's array.
+        let items = unsafe {
+            abi::read_strided(
+                provider.routes,
+                provider.route_count,
+                provider.route_size,
+                (
+                    "mln_resource_provider.routes",
+                    "mln_resource_provider.route_count",
+                    "mln_resource_provider.route_size",
+                ),
+            )
+        }?;
+        let mut list = Vec::with_capacity(items.len());
+        for item in items {
+            // SAFETY: the caller's contract: its views and arrays are valid.
+            let item = unsafe { decode_resource_route(item) }?;
+            list.push(item);
+        }
+        list
+    };
+    let registration = Arc::new(
+        Registration::new(
+            provider.user_data,
+            provider.release_user_data,
+            provider.queue,
+        )?,
+    );
+    let callback = Box::new(CResourceProviderCallback {
+        callback,
+        registration: Arc::clone(&registration),
+    });
+    let provider = ResourceProvider {
+        callback,
+        routes,
+    };
+    Ok((provider, registration))
+}
 
 /// Reads a caller's `mln_runtime_options`, where null means the defaults.
 ///
@@ -51,6 +162,139 @@ unsafe fn read_runtime_options(
     })
 }
 
+/// Decodes a caller's `mln_resource_response`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_resource_response(
+    value: mln_resource_response,
+) -> Result<ResourceResponse, Error> {
+    let fields = Fields::new(
+        value.fields,
+        KNOWN_RESOURCE_RESPONSE_FIELDS,
+        "mln_resource_response.fields",
+    )?;
+    let status = abi::enumeration(value.status, "mln_resource_response.status")?;
+    let error_reason = abi::enumeration(
+        value.error_reason,
+        "mln_resource_response.error_reason",
+    )?;
+    // SAFETY: the caller's array.
+    let bytes = unsafe {
+        buffer::items(
+            value.bytes,
+            value.byte_count,
+            ("mln_resource_response.bytes", "mln_resource_response.byte_count"),
+        )
+    }?
+        .to_vec();
+    // SAFETY: the caller's view.
+    let error_message = unsafe {
+        buffer::text(value.error_message, "mln_resource_response.error_message")
+    }?;
+    let modified_unix_ms = fields
+        .get(MLN_RESOURCE_RESPONSE_MODIFIED_UNIX_MS, value.modified_unix_ms);
+    let expires_unix_ms = fields
+        .get(MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS, value.expires_unix_ms);
+    // SAFETY: the caller's view.
+    let etag = unsafe { buffer::text(value.etag, "mln_resource_response.etag") }?;
+    let retry_after_unix_ms = fields
+        .get(MLN_RESOURCE_RESPONSE_RETRY_AFTER_UNIX_MS, value.retry_after_unix_ms);
+    Ok(ResourceResponse {
+        status,
+        error_reason,
+        bytes,
+        error_message: (!error_message.is_empty()).then(|| error_message.to_owned()),
+        must_revalidate: value.must_revalidate,
+        modified_unix_ms,
+        expires_unix_ms,
+        etag: (!etag.is_empty()).then(|| etag.to_owned()),
+        retry_after_unix_ms,
+        no_store: value.no_store,
+    })
+}
+
+/// Decodes a caller's `mln_resource_route`.
+///
+/// # Safety
+///
+/// The views and arrays of `value` are valid for the header's use of them.
+unsafe fn decode_resource_route(
+    value: mln_resource_route,
+) -> Result<ResourceRoute, Error> {
+    let kinds = ResourceKinds::from_bits(value.kinds, "mln_resource_route.kinds")?;
+    let flags = UrlMatchFlags::from_bits(value.flags, "mln_resource_route.flags")?;
+    // SAFETY: the caller's view.
+    let url = unsafe { buffer::text(value.url, "mln_resource_route.url") }?.to_owned();
+    Ok(ResourceRoute { kinds, flags, url })
+}
+
+/// Encodes a `mln_resource_request_info` for the caller, copying what it points to into `memory`.
+/// Its `size` stays the caller's, as `abi::write_sized` writes it.
+fn encode_resource_request_info(
+    value: ResourceRequestInfo,
+    memory: &mut Memory,
+) -> mln_resource_request_info {
+    let ResourceRequestInfo {
+        requested_url,
+        resolved_url,
+        kind,
+        loading_method,
+        priority,
+        usage,
+        storage_policy,
+        range,
+        prior_modified_unix_ms,
+        prior_expires_unix_ms,
+        prior_etag,
+        prior_data,
+    } = value;
+    let (prior_data, prior_data_size) = memory.items(prior_data);
+    mln_resource_request_info {
+        size: 0,
+        fields: if range.is_some() { MLN_RESOURCE_REQUEST_INFO_RANGE } else { 0 }
+            | if prior_modified_unix_ms.is_some() {
+                MLN_RESOURCE_REQUEST_INFO_PRIOR_MODIFIED_UNIX_MS
+            } else {
+                0
+            }
+            | if prior_expires_unix_ms.is_some() {
+                MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS
+            } else {
+                0
+            },
+        requested_url: memory.text(&requested_url),
+        resolved_url: memory.text(&resolved_url),
+        kind: kind.value(),
+        loading_method: loading_method.value(),
+        priority: priority.value(),
+        usage: usage.value(),
+        storage_policy: storage_policy.value(),
+        range: if let Some(value) = range {
+            encode_resource_range(value)
+        } else {
+            {
+                // SAFETY: zero is a valid value of a header struct.
+                unsafe { zeroed() }
+            }
+        },
+        prior_modified_unix_ms: prior_modified_unix_ms.unwrap_or_default(),
+        prior_expires_unix_ms: prior_expires_unix_ms.unwrap_or_default(),
+        prior_etag: memory.optional_text(prior_etag.as_deref()),
+        prior_data,
+        prior_data_size,
+    }
+}
+
+/// Encodes a `mln_resource_range` for the caller.
+fn encode_resource_range(value: ResourceRange) -> mln_resource_range {
+    mln_resource_range {
+        start: value.start,
+        end: value.end,
+    }
+}
+
 /// Reads whether the library may use the network.
 ///
 /// A panic is logged, and returns zero.
@@ -81,6 +325,172 @@ pub(crate) unsafe extern "C" fn mln_network_set_status(
     export!(out_diagnostic, {
         let status = abi::enumeration(status, "status")?;
         runtime::set_network_status(status);
+        Ok(())
+    })
+}
+
+/// Answers the request.
+///
+/// A failed answer fails the request with `MLN_RESOURCE_ERROR_REASON_OTHER`, as dropping it does.
+///
+/// # Safety
+///
+/// `response` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_resource_request_complete(
+    request: mln_resource_request,
+    response: *const mln_resource_response,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // The call takes these handles: each is retired before anything can fail, whatever the call
+        // returns.
+        let request = handles::take::<ResourceRequest>(request);
+        let request = request?;
+        // SAFETY: the caller's contract.
+        let response = unsafe { abi::read_sized(response) }?;
+        // SAFETY: the caller's contract: its views and arrays are valid.
+        let response = unsafe { decode_resource_response(response) }?;
+        request.complete(response)?;
+        Ok(())
+    })
+}
+
+/// Hands the request back to the library to load as usual.
+///
+/// A failed call fails the request with `MLN_RESOURCE_ERROR_REASON_OTHER`, as dropping it does.
+///
+/// # Safety
+///
+/// `out_diagnostic` is null or valid for the header's use of it.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_resource_request_pass_through(
+    request: mln_resource_request,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        // The call takes these handles: each is retired before anything can fail, whatever the call
+        // returns.
+        let request = handles::take::<ResourceRequest>(request);
+        let request = request?;
+        request.pass_through()?;
+        Ok(())
+    })
+}
+
+/// Reads whether the library cancelled the request, which then no longer accepts an answer. An
+/// answered request reads as cancelled.
+///
+/// # Safety
+///
+/// `out_cancelled` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_resource_request_is_cancelled(
+    request: mln_resource_request,
+    out_cancelled: *mut bool,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        if out_cancelled.is_null() {
+            return Err(Error::invalid_argument("out_cancelled must not be null"));
+        }
+        let request = handles::resolve::<ResourceRequest>(request)?;
+        let cancelled = request.is_cancelled();
+        // SAFETY: the caller's contract.
+        unsafe { out_cancelled.write(cancelled) };
+        Ok(())
+    })
+}
+
+/// Waits for the library to cancel the request, so that its provider can stop working on it.
+///
+/// Completes with true once the library cancels the request, at once if it has, and with false once
+/// the request is answered or dropped first.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_resource_request_cancellation(
+    request: mln_resource_request,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let request = handles::resolve::<ResourceRequest>(request)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::new(completion) }?;
+        let started = request.cancellation()?;
+        completion::forward(
+            started,
+            Some(pending.accept()),
+            |result| result.map_err(Error::from).map(Plain),
+        );
+        Ok(())
+    })
+}
+
+/// Serves the runtime's network requests through a callback.
+///
+/// The provider receives the network requests that its routes match, and the library loads the rest
+/// as usual. A provider can serve URL schemes that the library can't load itself. The provider
+/// replaces the one set before.
+///
+/// # Safety
+///
+/// `provider`, `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_set_resource_provider(
+    runtime: mln_runtime,
+    provider: *const mln_resource_provider,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let (provider, registration) = unsafe { read_resource_provider(provider) }?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        // The library owns the user data from before the call, which may drop the registration
+        // before it returns.
+        registration.accept();
+        let result = runtime.set_resource_provider(provider);
+        if result.is_err() {
+            // A call that fails leaves the user data with the caller.
+            registration.revoke();
+        }
+        let started = result?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
+        Ok(())
+    })
+}
+
+/// Removes the runtime's resource provider, so the library loads every request itself.
+///
+/// # Safety
+///
+/// `completion` and `out_diagnostic` are null or valid for the header's use of them.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn mln_runtime_clear_resource_provider(
+    runtime: mln_runtime,
+    completion: *const mln_completion,
+    out_diagnostic: *mut mln_diagnostic,
+) -> mln_status {
+    export!(out_diagnostic, {
+        let runtime = handles::resolve::<Runtime>(runtime)?;
+        // SAFETY: the caller's contract.
+        let pending = unsafe { PendingCompletion::optional(completion) }?;
+        let started = runtime.clear_resource_provider()?;
+        completion::forward(
+            started,
+            pending.map(PendingCompletion::accept),
+            |result| result.map_err(Error::from),
+        );
         Ok(())
     })
 }
@@ -243,4 +653,10 @@ pub(crate) unsafe extern "C" fn mln_runtime_dispose(
         }
         Ok(())
     })
+}
+
+/// Releases a `mln_resource_request`.
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn mln_resource_request_release(request: mln_resource_request) {
+    catch_and_log(|| drop(handles::remove::<ResourceRequest>(request)));
 }

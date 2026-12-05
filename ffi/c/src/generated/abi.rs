@@ -410,12 +410,6 @@ const _: () = assert!(core::mem::offset_of!(mln_resource_provider, size) == 0);
 unsafe impl crate::abi::Versioned for mln_resource_provider {
     const NAME: &'static str = "mln_resource_provider";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_resource_request_cancel_handler, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_resource_request_cancel_handler {
-    const NAME: &'static str = "mln_resource_request_cancel_handler";
-}
 const _: () = assert!(core::mem::offset_of!(mln_resource_request_info, size) == 0);
 unsafe impl crate::abi::Versioned for mln_resource_request_info {
     const NAME: &'static str = "mln_resource_request_info";

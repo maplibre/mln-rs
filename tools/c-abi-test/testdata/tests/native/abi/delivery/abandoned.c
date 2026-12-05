@@ -33,10 +33,10 @@ static void record_transform(
 }
 
 static void record_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   (void)handle;
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }

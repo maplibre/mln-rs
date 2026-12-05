@@ -190,26 +190,26 @@ static void a_plugin_source_runs_its_fetches_and_cancels_then_its_release(
 }
 
 static void keep_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   if (mln_test_calls.count < mln_test_max_calls) {
     seen_requests[mln_test_calls.count] = handle;
   }
   mln_test_record_call('p', user_data, MLN_STATUS_OK, 0);
 }
 
-static void record_request_cancel(
-  void* user_data, mln_resource_request handle
+// Records a request's cancellation, with whether the library cancelled it.
+static void record_cancellation(
+  void* user_data, const mln_completion_result* result
 ) {
-  if (mln_test_calls.count < mln_test_max_calls) {
-    seen_requests[mln_test_calls.count] = handle;
-  }
-  mln_test_record_call('k', user_data, MLN_STATUS_OK, 0);
+  const bool cancelled =
+    result->status == MLN_STATUS_OK && *(const bool*)result->value;
+  mln_test_record_call('k', user_data, result->status, cancelled ? 1 : 0);
 }
 
-static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
+static void a_request_cancellation_runs_its_completion_then_its_release(void) {
   mln_test_calls_reset();
   mln_test_delivery_queue queue;
   mln_test_delivery_queue_create(&queue);
@@ -228,28 +228,25 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
   const mln_resource_request handle = seen_requests[0];
 
   int token = 0;
-  mln_resource_request_cancel_handler handler = {
-    .size = sizeof(mln_resource_request_cancel_handler),
+  mln_completion completion = {
+    .size = sizeof(mln_completion),
     .user_data = &token,
     .release_user_data = mln_test_record_release,
     .queue = queue.handle,
   };
-  bool cancelled = false;
   MLN_TEST_INVALID(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
+    mln_resource_request_cancellation(handle, &completion, NULL)
   );
-  handler.callback = record_request_cancel;
-  MLN_TEST_OK(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
-  );
-  TEST_ASSERT_FALSE(cancelled);
+  completion.callback = record_cancellation;
+  MLN_TEST_OK(mln_resource_request_cancellation(handle, &completion, NULL));
 
   // A new style discards the pending style request.
   MLN_TEST_OK(mln_test_map_set_style_json(map, mln_test_empty_style_json));
   mln_test_dispatch_until_calls(queue.handle, 3);
   TEST_ASSERT_EQUAL_CHAR('k', mln_test_call_at(1)->kind);
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(1)->user_data);
-  TEST_ASSERT_EQUAL_UINT64(handle, seen_requests[1]);
+  MLN_TEST_OK(mln_test_call_at(1)->status);
+  TEST_ASSERT_EQUAL_UINT64(1, mln_test_call_at(1)->generation);
   TEST_ASSERT_EQUAL_CHAR('r', mln_test_call_at(2)->kind);
   TEST_ASSERT_EQUAL_PTR(&token, mln_test_call_at(2)->user_data);
   mln_resource_request_release(handle);
@@ -262,5 +259,5 @@ static void a_request_cancel_handler_runs_its_cancel_then_its_release(void) {
 
 MLN_TEST_GROUP {
   RUN_TEST(a_plugin_source_runs_its_fetches_and_cancels_then_its_release);
-  RUN_TEST(a_request_cancel_handler_runs_its_cancel_then_its_release);
+  RUN_TEST(a_request_cancellation_runs_its_completion_then_its_release);
 }

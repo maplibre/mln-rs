@@ -3735,7 +3735,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import NewType, Self, final
 
-from mln import Json
+from mln import Json, Stream
 from mln.maps import (
     LogicalExtent,
     Map,
@@ -3754,9 +3754,24 @@ __all__ = [
     "OfflineRegionId",
     "OfflineRegionStatus",
     "RenderMode",
+    "ResourceErrorReason",
+    "ResourceKind",
+    "ResourceKinds",
+    "ResourceLoadingMethod",
+    "ResourcePriority",
+    "ResourceRange",
+    "ResourceRequest",
+    "ResourceRequestInfo",
+    "ResourceRequested",
+    "ResourceResponse",
+    "ResourceResponseStatus",
+    "ResourceRoute",
+    "ResourceStoragePolicy",
+    "ResourceUsage",
     "Runtime",
     "RuntimeEventType",
     "RuntimeEvents",
+    "UrlMatchFlags",
     "get_network_status",
     "set_network_status",
 ]
@@ -3797,6 +3812,238 @@ class OfflineRegionStatus:
     required_resource_count_is_precise: bool
     complete: bool
     """Whether the region has downloaded every resource it needs."""
+
+class ResourceKind(enum.IntEnum):
+    """The kind of a resource that the library loads."""
+
+    UNKNOWN = 0
+    STYLE = 1
+    SOURCE = 2
+    TILE = 3
+    GLYPHS = 4
+    SPRITE_IMAGE = 5
+    SPRITE_JSON = 6
+    IMAGE = 7
+    PLUGIN = 8
+    """A file that a plugin layer type's resource property names."""
+
+class ResourceKinds(enum.IntFlag):
+    """A set of resource kinds."""
+
+    UNKNOWN = 1
+    STYLE = 2
+    SOURCE = 4
+    TILE = 8
+    GLYPHS = 16
+    SPRITE_IMAGE = 32
+    SPRITE_JSON = 64
+    IMAGE = 128
+    PLUGIN = 256
+    """A file that a plugin layer type's resource property names."""
+    ALL = 511
+
+class UrlMatchFlags(enum.IntFlag):
+    """How a URL pattern matches a request's URL.
+
+    A pattern matches the whole URL, query included. Without flags, it matches
+    only the URL that equals it exactly.
+    """
+
+    GLOB = 1
+    """The URL matches the pattern as a glob. ``*`` matches any characters except
+    ``/``, ``**`` matches any characters, and ``?`` matches one character except
+    ``/``. ``\\`` makes the next character match only itself. For example,
+    ``https://*.example.com/tiles/**`` matches every URL under ``/tiles/`` on each
+    subdomain of ``example.com``.
+    """
+
+class ResourceLoadingMethod(enum.IntEnum):
+    """Where a request may load its resource from."""
+
+    ALL = 0
+    """The cache or the network."""
+    CACHE_ONLY = 1
+    NETWORK_ONLY = 2
+
+class ResourcePriority(enum.IntEnum):
+    """The priority of a resource request."""
+
+    REGULAR = 0
+    LOW = 1
+
+class ResourceUsage(enum.IntEnum):
+    """Whether a request loads a resource for a map or an offline region."""
+
+    ONLINE = 0
+    OFFLINE = 1
+
+class ResourceStoragePolicy(enum.IntEnum):
+    """Whether the library keeps a loaded resource in its cache."""
+
+    PERMANENT = 0
+    VOLATILE = 1
+
+class ResourceResponseStatus(enum.IntEnum):
+    """The outcome of a resource request."""
+
+    OK = 0
+    ERROR = 1
+    NO_CONTENT = 2
+    """The resource exists and is empty."""
+    NOT_MODIFIED = 3
+    """The earlier copy that the request's ``prior_`` fields describe is current."""
+
+class ResourceErrorReason(enum.IntEnum):
+    """Why a resource request failed."""
+
+    OTHER = 0
+    """A reason that no other value names."""
+    NOT_FOUND = 1
+    SERVER = 2
+    """The server reported an error."""
+    CONNECTION = 3
+    """The server couldn't be reached."""
+    RATE_LIMIT = 4
+
+@dataclass(frozen=True, slots=True)
+class ResourceRange:
+    """The bytes from :attr:``start` <mln.runtime.ResourceRange.start>` to
+    :attr:``end` <mln.runtime.ResourceRange.end>` of a resource, both included.
+    """
+
+    start: int
+    end: int
+
+@dataclass(frozen=True, slots=True)
+class ResourceRequestInfo:
+    """A request that a resource provider serves.
+
+    When the cache holds an earlier copy of the resource, the ``prior_`` fields
+    describe it.
+    """
+
+    requested_url: str
+    """The URL as the style names it."""
+    resolved_url: str
+    """The URL to load, after the library expands any shorthand in
+    :attr:`~mln.runtime.ResourceRequestInfo.requested_url` and before any resource
+    transform. Routes match this URL.
+    """
+    kind: ResourceKind
+    loading_method: ResourceLoadingMethod
+    priority: ResourcePriority
+    usage: ResourceUsage
+    storage_policy: ResourceStoragePolicy
+    range: ResourceRange | None
+    """The only bytes of the resource that the request wants, or none for all of it."""
+    prior_modified_unix_ms: int | None
+    prior_expires_unix_ms: int | None
+    prior_etag: str | None
+    """The earlier copy's entity tag, or none when it has none."""
+    prior_data: bytes
+
+@dataclass(frozen=True, slots=True)
+class ResourceResponse:
+    """The answer to a resource request."""
+
+    status: ResourceResponseStatus
+    error_reason: ResourceErrorReason
+    """Why the request failed, for :attr:`~mln.runtime.ResourceResponseStatus.ERROR`."""
+    bytes: bytes
+    """The resource, for :attr:`~mln.runtime.ResourceResponseStatus.OK`."""
+    error_message: str | None
+    """A description of the error, for
+    :attr:`~mln.runtime.ResourceResponseStatus.ERROR`, or none for a generic one.
+    """
+    must_revalidate: bool
+    """Whether the library must not use this copy once it expires until it requests
+    the resource again, not even while the server can't be reached, as
+    ``Cache-Control: must-revalidate`` or ``no-cache`` says.
+    """
+    modified_unix_ms: int | None
+    expires_unix_ms: int | None
+    """When this copy stops being fresh. Without it, the copy never expires."""
+    etag: str | None
+    """The resource's entity tag, or none when it has none."""
+    retry_after_unix_ms: int | None
+    """When to retry, for :attr:`~mln.runtime.ResourceResponseStatus.ERROR`."""
+    no_store: bool
+    """Whether the library must not store this copy, as ``Cache-Control: no-store``
+    says.
+    """
+
+@final
+class ResourceRequest:
+    """A network request that a resource provider serves.
+
+    Answer it once, with :meth:``complete` <mln.runtime.ResourceRequest.complete>`
+    or :meth:``pass_through` <mln.runtime.ResourceRequest.pass_through>`, now or
+    later. Dropping it without an answer fails the request with
+    :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
+    """
+
+    def complete(self, response: ResourceResponse) -> None:
+        """Answers the request.
+
+        A failed answer fails the request with
+        :attr:`~mln.runtime.ResourceErrorReason.OTHER`, as dropping it does.
+
+        The call consumes the resource request: a later call on it raises
+        :class:`~mln.errors.StateError`.
+
+        :raises ~mln.errors.StateError: when the library cancelled the request, or
+            it was answered.
+        """
+
+    def pass_through(self) -> None:
+        """Hands the request back to the library to load as usual.
+
+        A failed call fails the request with
+        :attr:`~mln.runtime.ResourceErrorReason.OTHER`, as dropping it does.
+
+        The call consumes the resource request: a later call on it raises
+        :class:`~mln.errors.StateError`.
+
+        :raises ~mln.errors.StateError: when the library cancelled the request, or
+            it was answered.
+        """
+
+    def is_cancelled(self) -> bool:
+        """Reads whether the library cancelled the request, which then no longer
+        accepts an answer. An answered request reads as cancelled.
+        """
+
+    async def cancellation(self) -> bool:
+        """Waits for the library to cancel the request, so that its provider can stop
+        working on it.
+
+        Completes with true once the library cancels the request, at once if it
+        has, and with false once the request is answered or dropped first.
+
+        :raises ~mln.errors.StateError: when the request was answered, or an
+            earlier cancellation of it is pending.
+        """
+
+@dataclass(frozen=True, slots=True)
+class ResourceRoute:
+    """The requests that a resource provider serves."""
+
+    kinds: ResourceKinds
+    """The kinds of resource that the route covers. None covers every kind."""
+    flags: UrlMatchFlags
+    url: str
+
+@dataclass(frozen=True, slots=True)
+class ResourceRequested:
+    """A request that a
+    :meth:`ResourceProviderCallback <mln.runtime.Runtime.resource_requests>`
+    serves.
+    """
+
+    info: ResourceRequestInfo
+    """What the request asks for."""
+    request: ResourceRequest
+    """The request, which its answer takes and dropping fails."""
 
 class RuntimeEventType(enum.IntEnum):
     """The kind of an event.
@@ -3938,6 +4185,48 @@ class Runtime:
     """A runtime: maps, and the resource loading, cache, and offline regions that
     they share.
     """
+
+    def resource_requests(
+        self,
+        *,
+        routes: Sequence[ResourceRoute] = (),
+    ) -> Stream[ResourceRequested]:
+        """Serves the runtime's network requests through a callback.
+
+        The provider receives the network requests that its routes match, and the
+        library loads the rest as usual. A provider can serve URL schemes that the
+        library can't load itself. The provider replaces the one set before.
+
+        Returns a :class:`~mln.Stream` of :class:`~mln.runtime.ResourceRequested`
+        items, which ends when the library stops sending them, as when another
+        call takes its place.
+
+        Sends the command that registers the stream before it returns: when the
+        command fails, the stream raises its error after the items that wait.
+
+        Closing the stream, or dropping it, ends it too, and calls
+        :meth:`~mln.runtime.Runtime.clear_resource_provider` unless it ended
+        already.
+
+        At most 256 items wait: a full stream drops the newest, and counts it in
+        :attr:`~mln.Stream.dropped`.
+
+        :param routes: The requests that the provider serves. Without routes, it
+            serves every network request.
+        :raises ~mln.errors.InvalidArgumentError: when a route's URL holds a NUL,
+            or is a glob of more than 4096 tokens.
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
+
+    def clear_resource_provider(self) -> Awaitable[None]:
+        """Removes the runtime's resource provider, so the library loads every
+        request itself.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the runtime was released.
+        """
 
     def __init__(
         self,

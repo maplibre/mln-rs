@@ -69,6 +69,349 @@ pub(crate) fn encode_offline_region_status(
     offline_region_status_class(py)?.call1(PyTuple::new(py, fields)?)
 }
 
+/// The class `mln.runtime.ResourceKind`.
+pub(crate) fn resource_kind_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceKind")
+}
+
+/// `value`, an integer of `ResourceKinds`'s bits.
+pub(crate) fn decode_resource_kinds(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ResourceKinds> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::runtime::ResourceKinds::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name)
+        .map(api::runtime::ResourceKinds::from_bits_truncate)
+}
+
+/// `value`, an integer of `UrlMatchFlags`'s bits.
+pub(crate) fn decode_url_match_flags(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::UrlMatchFlags> {
+    let bits = runtime::value::extract::<u32>(value, name)?;
+    let known = api::runtime::UrlMatchFlags::from_bits_truncate(u32::MAX).bits();
+    runtime::value::flags(value.py(), bits, known, name)
+        .map(api::runtime::UrlMatchFlags::from_bits_truncate)
+}
+
+/// The class `mln.runtime.ResourceLoadingMethod`.
+pub(crate) fn resource_loading_method_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceLoadingMethod")
+}
+
+/// The class `mln.runtime.ResourcePriority`.
+pub(crate) fn resource_priority_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourcePriority")
+}
+
+/// The class `mln.runtime.ResourceUsage`.
+pub(crate) fn resource_usage_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceUsage")
+}
+
+/// The class `mln.runtime.ResourceStoragePolicy`.
+pub(crate) fn resource_storage_policy_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceStoragePolicy")
+}
+
+/// The class `mln.runtime.ResourceRange`.
+pub(crate) fn resource_range_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceRange")
+}
+
+/// `value` as an instance of `ResourceRange`.
+pub(crate) fn encode_resource_range(
+    py: Python<'_>,
+    value: api::runtime::ResourceRange,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.start)?,
+        runtime::value::encode(py, value.end)?,
+    ];
+    resource_range_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.ResourceRequestInfo`.
+pub(crate) fn resource_request_info_class(
+    py: Python<'_>,
+) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceRequestInfo")
+}
+
+/// `value` as an instance of `ResourceRequestInfo`.
+pub(crate) fn encode_resource_request_info(
+    py: Python<'_>,
+    value: api::runtime::ResourceRequestInfo,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.requested_url)?,
+        runtime::value::encode(py, value.resolved_url)?,
+        runtime::value::encode_enumeration(resource_kind_class(py)?, value.kind)?,
+        runtime::value::encode_enumeration(
+            resource_loading_method_class(py)?,
+            value.loading_method,
+        )?,
+        runtime::value::encode_enumeration(
+            resource_priority_class(py)?,
+            value.priority,
+        )?,
+        runtime::value::encode_enumeration(resource_usage_class(py)?, value.usage)?,
+        runtime::value::encode_enumeration(
+            resource_storage_policy_class(py)?,
+            value.storage_policy,
+        )?,
+        runtime::value::encode_optional(py, value.range, encode_resource_range)?,
+        runtime::value::encode_optional(
+            py,
+            value.prior_modified_unix_ms,
+            runtime::value::encode,
+        )?,
+        runtime::value::encode_optional(
+            py,
+            value.prior_expires_unix_ms,
+            runtime::value::encode,
+        )?,
+        runtime::value::encode_optional(py, value.prior_etag, runtime::value::encode)?,
+        runtime::value::encode_bytes(py, &value.prior_data)?,
+    ];
+    resource_request_info_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
+/// The class `mln.runtime.ResourceResponse`.
+pub(crate) fn resource_response_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceResponse")
+}
+
+/// `value`, an instance of `ResourceResponse`.
+pub(crate) fn decode_resource_response(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ResourceResponse> {
+    runtime::value::instance(value, resource_response_class(value.py())?, name)?;
+    Ok(api::runtime::ResourceResponse {
+        status: runtime::value::enumeration(
+            &runtime::value::field(value, "status")?,
+            name.field("status"),
+        )?,
+        error_reason: runtime::value::enumeration(
+            &runtime::value::field(value, "error_reason")?,
+            name.field("error_reason"),
+        )?,
+        bytes: runtime::value::bytes(
+            &runtime::value::field(value, "bytes")?,
+            name.field("bytes"),
+        )?,
+        error_message: runtime::value::optional(
+            &runtime::value::field(value, "error_message")?,
+            |value| runtime::value::text(value, name.field("error_message")),
+        )?,
+        must_revalidate: runtime::value::extract(
+            &runtime::value::field(value, "must_revalidate")?,
+            name.field("must_revalidate"),
+        )?,
+        modified_unix_ms: runtime::value::optional(
+            &runtime::value::field(value, "modified_unix_ms")?,
+            |value| runtime::value::extract(value, name.field("modified_unix_ms")),
+        )?,
+        expires_unix_ms: runtime::value::optional(
+            &runtime::value::field(value, "expires_unix_ms")?,
+            |value| runtime::value::extract(value, name.field("expires_unix_ms")),
+        )?,
+        etag: runtime::value::optional(
+            &runtime::value::field(value, "etag")?,
+            |value| runtime::value::text(value, name.field("etag")),
+        )?,
+        retry_after_unix_ms: runtime::value::optional(
+            &runtime::value::field(value, "retry_after_unix_ms")?,
+            |value| runtime::value::extract(value, name.field("retry_after_unix_ms")),
+        )?,
+        no_store: runtime::value::extract(
+            &runtime::value::field(value, "no_store")?,
+            name.field("no_store"),
+        )?,
+    })
+}
+
+/// A network request that a resource provider serves.
+///
+/// Answer it once, with :meth:``complete` <mln.runtime.ResourceRequest.complete>` or
+/// :meth:``pass_through` <mln.runtime.ResourceRequest.pass_through>`, now or later. Dropping it
+/// without an answer fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`.
+#[pyclass(frozen, weakref, module = "mln.runtime", name = "ResourceRequest")]
+pub(crate) struct PyResourceRequest(
+    runtime::object::Handle<api::runtime::ResourceRequest>,
+);
+
+/// The Python object of each resource request.
+static RESOURCE_REQUEST_OBJECTS: runtime::object::Identity<
+    api::runtime::ResourceRequest,
+> = runtime::object::Identity::new();
+
+/// The Python object of `object`: the `ResourceRequest` that holds it, or a new one.
+pub(crate) fn encode_resource_request(
+    py: Python<'_>,
+    object: api::runtime::ResourceRequest,
+) -> PyResult<Bound<'_, PyAny>> {
+    let python = RESOURCE_REQUEST_OBJECTS
+        .wrap(
+            py,
+            object,
+            |object| PyResourceRequest(
+                runtime::object::Handle::new(object, "resource request"),
+            ),
+        )?;
+    Ok(python.into_any())
+}
+
+#[pymethods]
+impl PyResourceRequest {
+    /// Answers the request.
+    ///
+    /// A failed answer fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`, as
+    /// dropping it does.
+    ///
+    /// The call consumes the resource request: a later call on it raises
+    /// :class:`~mln.errors.StateError`.
+    ///
+    /// :raises ~mln.errors.StateError: when the library cancelled the request, or it was answered.
+    #[pyo3(signature = (response))]
+    fn complete<'py>(
+        &self,
+        py: Python<'py>,
+        response: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
+        let response = decode_resource_response(response, Name::Arg("response"))?;
+        let object = self.0.take(py)?;
+        runtime::call(py, move || object.complete(response))
+    }
+
+    /// Hands the request back to the library to load as usual.
+    ///
+    /// A failed call fails the request with :attr:`~mln.runtime.ResourceErrorReason.OTHER`, as dropping
+    /// it does.
+    ///
+    /// The call consumes the resource request: a later call on it raises
+    /// :class:`~mln.errors.StateError`.
+    ///
+    /// :raises ~mln.errors.StateError: when the library cancelled the request, or it was answered.
+    #[pyo3(signature = ())]
+    fn pass_through(&self, py: Python<'_>) -> PyResult<()> {
+        let object = self.0.take(py)?;
+        runtime::call(py, move || object.pass_through())
+    }
+
+    /// Reads whether the library cancelled the request, which then no longer accepts an answer. An
+    /// answered request reads as cancelled.
+    #[pyo3(signature = ())]
+    fn is_cancelled<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let result = runtime::call(py, move || Ok(object.is_cancelled()))?;
+        runtime::value::encode(py, result)
+    }
+
+    /// Waits for the library to cancel the request, so that its provider can stop working on it.
+    ///
+    /// Completes with true once the library cancels the request, at once if it has, and with false once
+    /// the request is answered or dropped first.
+    ///
+    /// :raises ~mln.errors.StateError: when the request was answered, or an earlier cancellation of it
+    ///     is pending.
+    #[pyo3(signature = ())]
+    async fn cancellation(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.cancellation())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode(py, value)?.unbind())
+        })
+    }
+}
+
+/// The class `mln.runtime.ResourceRoute`.
+pub(crate) fn resource_route_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceRoute")
+}
+
+/// `value`, an instance of `ResourceRoute`.
+pub(crate) fn decode_resource_route(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::runtime::ResourceRoute> {
+    runtime::value::instance(value, resource_route_class(value.py())?, name)?;
+    Ok(api::runtime::ResourceRoute {
+        kinds: decode_resource_kinds(
+            &runtime::value::field(value, "kinds")?,
+            name.field("kinds"),
+        )?,
+        flags: decode_url_match_flags(
+            &runtime::value::field(value, "flags")?,
+            name.field("flags"),
+        )?,
+        url: runtime::value::text(
+            &runtime::value::field(value, "url")?,
+            name.field("url"),
+        )?,
+    })
+}
+
+/// A `ResourceProviderCallback` that queues each call as a `ResourceRequested` of its stream.
+pub(crate) struct ResourceProviderCallbackStream(runtime::stream::Sender);
+
+impl api::runtime::ResourceProviderCallback for ResourceProviderCallbackStream {
+    fn request(
+        &self,
+        info: api::runtime::ResourceRequestInfo,
+        request: api::runtime::ResourceRequest,
+    ) {
+        if self.0.is_open() {
+            self.0
+                .send(
+                    api::runtime::ResourceRequested {
+                        info,
+                        request,
+                    },
+                    encode_resource_requested,
+                );
+        }
+    }
+}
+
+/// The class `mln.runtime.ResourceRequested`.
+pub(crate) fn resource_requested_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.runtime", "ResourceRequested")
+}
+
+/// `value` as an instance of `ResourceRequested`.
+pub(crate) fn encode_resource_requested(
+    py: Python<'_>,
+    value: api::runtime::ResourceRequested,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        encode_resource_request_info(py, value.info)?,
+        encode_resource_request(py, value.request)?,
+    ];
+    resource_requested_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.runtime.RuntimeEvents`.
 pub(crate) fn runtime_events_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -111,6 +454,80 @@ static RUNTIME_OBJECTS: runtime::object::Identity<api::runtime::Runtime> = runti
 
 #[pymethods]
 impl PyRuntime {
+    /// Serves the runtime's network requests through a callback.
+    ///
+    /// The provider receives the network requests that its routes match, and the library loads the rest
+    /// as usual. A provider can serve URL schemes that the library can't load itself. The provider
+    /// replaces the one set before.
+    ///
+    /// Returns a :class:`~mln.Stream` of :class:`~mln.runtime.ResourceRequested` items, which ends when
+    /// the library stops sending them, as when another call takes its place.
+    ///
+    /// Sends the command that registers the stream before it returns: when the command fails, the
+    /// stream raises its error after the items that wait.
+    ///
+    /// Closing the stream, or dropping it, ends it too, and calls
+    /// :meth:`~mln.runtime.Runtime.clear_resource_provider` unless it ended already.
+    ///
+    /// At most 256 items wait: a full stream drops the newest, and counts it in
+    /// :attr:`~mln.Stream.dropped`.
+    ///
+    /// :param routes: The requests that the provider serves. Without routes, it serves every network
+    ///     request.
+    /// :raises ~mln.errors.InvalidArgumentError: when a route's URL holds a NUL, or is a glob of more
+    ///     than 4096 tokens.
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = (*, routes = None))]
+    fn resource_requests<'py>(
+        &self,
+        py: Python<'py>,
+        routes: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let routes = routes
+            .map(|value| runtime::value::list(
+                value,
+                Name::Arg("routes"),
+                decode_resource_route,
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let (sender, stream) = runtime::stream::channel(
+            256,
+            runtime::stream::Overflow::DropNewest,
+        );
+        let param_provider = api::runtime::ResourceProvider {
+            callback: Box::new(ResourceProviderCallbackStream(sender)),
+            routes,
+        };
+        let object = self.0.get(py)?;
+        let revoked = object.clone();
+        let sent = runtime::call(
+            py,
+            move || runtime::stream::register(|| {
+                object.set_resource_provider(param_provider)
+            }),
+        )?;
+        let stream = stream.registered_by(sent);
+        let stream = stream.revoked_by(move || drop(revoked.clear_resource_provider()));
+        Ok(Bound::new(py, stream)?.into_any())
+    }
+
+    /// Removes the runtime's resource provider, so the library loads every request itself.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the runtime was released.
+    #[pyo3(signature = ())]
+    fn clear_resource_provider<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.clear_resource_provider())?;
+        runtime::completion::sent(py, started, |py, ()| Ok(py.None().into_bound(py)))
+    }
+
     #[new]
     #[pyo3(signature = (*, asset_path = None, cache_path = None, registry = None))]
     fn new<'py>(
@@ -797,6 +1214,7 @@ fn set_network_status<'py>(py: Python<'py>, status: &Bound<'py, PyAny>) -> PyRes
 /// Adds the module's classes and functions to the extension module.
 pub(crate) fn register(parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let module = PyModule::new(parent.py(), "mln.runtime")?;
+    module.add_class::<PyResourceRequest>()?;
     module.add_class::<PyRuntime>()?;
     module.add_function(wrap_pyfunction!(get_network_status, &module)?)?;
     module.add_function(wrap_pyfunction!(set_network_status, &module)?)?;

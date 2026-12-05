@@ -936,43 +936,20 @@ typedef struct mln_resource_response {
 /**
  * Serves a network request in place of the library.
  *
- * Answer with mln_resource_request_complete(), or hand the request back to the
+ * Answer `request` with mln_resource_request_complete(), or hand it back to the
  * library with mln_resource_request_pass_through(). Either can come now or
  * later, from any thread. A request released without an answer fails.
  *
  * Lifetimes:
- * `request` and the data it points to stay valid until the callback returns.
- * The callback owns `handle`.
+ * What `info` points to stays valid until the callback returns.
+ *
+ * `request` is a new handle, which the callback owns and releases with
+ * mln_resource_request_release().
  */
 typedef void (*mln_resource_provider_callback)(
-  void* user_data, const mln_resource_request_info* request,
-  mln_resource_request handle MLN_BINDING("ownership=owned")
+  void* user_data, mln_resource_request_info info,
+  mln_resource_request request MLN_BINDING("ownership=owned")
 );
-/**
- * Reports that the library no longer needs a resource request.
- *
- * The request no longer accepts an answer, so stop working on it and release
- * it.
- *
- * Lifetimes:
- * The callback borrows `handle` from its owner.
- */
-MLN_BINDING("borrowed_owner=handle")
-typedef void (*mln_resource_request_cancel_callback)(
-  void* user_data, mln_resource_request handle
-);
-
-/** A cancel callback, for mln_resource_request_set_cancel_callback(). */
-typedef struct mln_resource_request_cancel_handler {
-  uint32_t size;
-  mln_resource_request_cancel_callback callback;
-  void* user_data MLN_BINDING("kind=context");
-  mln_user_data_release release_user_data;
-  mln_delivery_queue queue MLN_BINDING("kind=delivery_queue");
-} mln_resource_request_cancel_handler MLN_BINDING(
-  "kind=callback_registration;release=release_user_data"
-);
-
 /** A resource provider, for mln_runtime_set_resource_provider(). */
 typedef struct mln_resource_provider {
   uint32_t size;
@@ -984,8 +961,10 @@ typedef struct mln_resource_provider {
    * The requests that the provider serves. Without routes, it serves every
    * network request.
    */
-  const mln_resource_route* routes MLN_BINDING("length=route_count");
+  const mln_resource_route* routes
+    MLN_BINDING("length=route_count;stride=route_size");
   size_t route_count;
+  uint32_t route_size;
 } mln_resource_provider MLN_BINDING(
   "kind=callback_registration;release=release_user_data"
 );
@@ -1022,6 +1001,10 @@ MLN_API mln_status mln_runtime_create(
  * The provider receives the network requests that its routes match, and the
  * library loads the rest as usual. A provider can serve URL schemes that the
  * library can't load itself. The provider replaces the one set before.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_ARGUMENT when a route's URL holds a NUL, or is a glob of
+ *   more than 4096 tokens.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_runtime_set_resource_provider(
@@ -1046,14 +1029,15 @@ MLN_API mln_status mln_runtime_clear_resource_provider(
  * mln_resource_request_release() does.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the library cancelled the request.
+ * - MLN_STATUS_INVALID_STATE when the library cancelled the request, or it was
+ *   answered.
  *
  * Lifetimes:
- * The call ends `handle` whatever it returns.
+ * The call ends `request` whatever it returns.
  */
 MLN_BINDING("consumes=always")
 MLN_API mln_status mln_resource_request_complete(
-  mln_resource_request handle, const mln_resource_response* response,
+  mln_resource_request request, const mln_resource_response* response,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -1064,38 +1048,45 @@ MLN_API mln_status mln_resource_request_complete(
  * mln_resource_request_release() does.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the library cancelled the request.
+ * - MLN_STATUS_INVALID_STATE when the library cancelled the request, or it was
+ *   answered.
  *
  * Lifetimes:
- * The call ends `handle` whatever it returns.
+ * The call ends `request` whatever it returns.
  */
 MLN_BINDING("consumes=always")
 MLN_API mln_status mln_resource_request_pass_through(
-  mln_resource_request handle, mln_diagnostic* out_diagnostic
+  mln_resource_request request, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
-/** Reads whether the library cancelled a resource request. */
+/**
+ * Reads whether the library cancelled a resource request, which then no longer
+ * accepts an answer. An answered request reads as cancelled.
+ */
 MLN_API mln_status mln_resource_request_is_cancelled(
-  mln_resource_request handle, bool* out_cancelled MLN_BINDING("direction=out"),
+  mln_resource_request request,
+  bool* out_cancelled MLN_BINDING("direction=out"),
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
 /**
- * Calls a callback when the library cancels a resource request.
+ * Waits for the library to cancel a resource request, so that its provider can
+ * stop working on it.
  *
- * The callback never runs after the request is answered. A request takes one
- * cancel callback. When the library has already cancelled the request, the
- * call reports that instead and the callback never runs.
+ * Completes with true once the library cancels the request, at once if it has,
+ * and with false once the request is answered or released first.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE when the request was answered, or an earlier
+ *   cancellation of it is pending.
  *
  * Lifetimes:
- * When `out_cancelled` is true, the library never calls the handler's
- * `release_user_data`, and the caller still owns its `user_data`.
+ * On success, the completion result's `value` points to one `bool`, which stays
+ * valid until the callback returns.
  */
-MLN_BINDING("accepted_unless=out_cancelled")
-MLN_API mln_status mln_resource_request_set_cancel_callback(
-  mln_resource_request handle,
-  const mln_resource_request_cancel_handler* handler,
-  bool* out_cancelled MLN_BINDING("direction=out"),
+MLN_BINDING("execution=operation")
+MLN_API mln_status mln_resource_request_cancellation(
+  mln_resource_request request, const mln_completion* completion,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -1106,7 +1097,7 @@ MLN_API mln_status mln_resource_request_set_cancel_callback(
  * MLN_RESOURCE_ERROR_REASON_OTHER.
  */
 MLN_API void mln_resource_request_release(
-  mln_resource_request handle
+  mln_resource_request request
 ) MLN_NOEXCEPT;
 
 /**

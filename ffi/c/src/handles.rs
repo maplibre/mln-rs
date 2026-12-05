@@ -453,19 +453,11 @@ impl<T: CObject> Drop for LentHandle<T> {
 /// that never runs, such as one in a delivery queue that is released first,
 /// drops the value, which retires the handle, so the object drops and gives
 /// its default answer.
-#[expect(
-    dead_code,
-    reason = "the exports of callbacks that give the host objects call it, and no callback of the surface gives one yet"
-)]
 pub(crate) struct Given<T: CObject> {
     handle: u64,
     object: PhantomData<fn() -> T>,
 }
 
-#[expect(
-    dead_code,
-    reason = "the exports of callbacks that give the host objects call it, and no callback of the surface gives one yet"
-)]
 impl<T: CObject> Given<T> {
     /// A new handle of `object`.
     pub(crate) fn new(object: T) -> Result<Self, Error> {
@@ -506,10 +498,6 @@ pub(crate) fn lend_result<T: CObject>(handle: u64, function: &'static str, memor
 }
 
 /// Retires `handle` and returns the object it named.
-#[expect(
-    dead_code,
-    reason = "the exports of functions that consume an object call it, and none of the surface does yet"
-)]
 pub(crate) fn take<T: CObject>(handle: u64) -> Result<T, Error> {
     remove::<T>(handle).map(|entry| T::object(&entry))
 }

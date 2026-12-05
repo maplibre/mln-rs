@@ -56,11 +56,11 @@ typedef struct mlt_tile {
 } mlt_tile;
 
 static void serve_recorded_tile(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   const mlt_tile* tile = user_data;
-  (void)request;
+  (void)info;
   const mln_resource_response response = {
     .size = sizeof(mln_resource_response),
     .status = MLN_RESOURCE_RESPONSE_STATUS_OK,

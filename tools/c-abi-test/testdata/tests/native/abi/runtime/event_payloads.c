@@ -767,11 +767,11 @@ static mln_status render_still_image(
 // Answers every request with a not-found error, so every resource the library
 // asks for fails without reaching the network.
 static void deny_every_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   (void)user_data;
-  (void)request;
+  (void)info;
   const mln_resource_response response = {
     .size = sizeof(mln_resource_response),
     .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,

@@ -111,7 +111,6 @@ impl<T: Clone> Handle<T> {
 
     /// The object, for a call that consumes it: the handle is retired
     /// whatever the call returns.
-    #[expect(dead_code, reason = "no function of the surface consumes an object yet")]
     pub(crate) fn take(&self, py: Python<'_>) -> PyResult<T> {
         let taken = core::mem::replace(&mut *self.object.lock(), Slot::Consumed);
         match taken {

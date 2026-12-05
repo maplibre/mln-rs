@@ -15,34 +15,17 @@ static const char inline_style_json[] =
   "{\"version\":8,\"sources\":{},\"layers\":[]}";
 
 static void pass_through_provider(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   (void)user_data;
-  (void)request;
+  (void)info;
   mln_test_request_pass_through(handle);
 }
 
 static void count_runtime_callback_release(void* user_data) {
   atomic_fetch_add((atomic_int*)user_data, 1);
   mln_test_pulse();
-}
-
-static void ignore_cancel(void* user_data, mln_resource_request handle) {
-  (void)user_data;
-  (void)handle;
-}
-
-static mln_resource_request_cancel_handler cancel_handler(
-  mln_resource_request_cancel_callback callback, void* user_data,
-  mln_user_data_release release_user_data
-) {
-  return (mln_resource_request_cancel_handler){
-    .size = sizeof(mln_resource_request_cancel_handler),
-    .callback = callback,
-    .user_data = user_data,
-    .release_user_data = release_user_data,
-  };
 }
 
 static mln_status submit_provider(
@@ -131,11 +114,10 @@ static void custom_provider_request_handles_reject_raw_null_handles(void) {
   MLN_TEST_INVALID(
     mln_resource_request_complete(MLN_HANDLE_NULL, &response, NULL)
   );
-  const mln_resource_request_cancel_handler handler =
-    cancel_handler(ignore_cancel, NULL, NULL);
-  MLN_TEST_INVALID(mln_resource_request_set_cancel_callback(
-    MLN_HANDLE_NULL, &handler, &cancelled, NULL
-  ));
+  const mln_completion completion = mln_test_discard_completion();
+  MLN_TEST_INVALID(
+    mln_resource_request_cancellation(MLN_HANDLE_NULL, &completion, NULL)
+  );
 }
 
 typedef struct provider_request_probe {
@@ -158,10 +140,10 @@ static void submit_provider_from_thread(void* user_data) {
 }
 
 static void recording_resource_provider(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   provider_request_probe* probe = user_data;
   mln_test_flag_set(&probe->entered);
   // Releasing the request unanswered fails it, which keeps it off the network.
@@ -211,10 +193,10 @@ typedef struct dropped_request_probe {
 } dropped_request_probe;
 
 static void claim_resource_request(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   dropped_request_probe* probe = user_data;
   atomic_store(&probe->handle, handle);
   mln_test_pulse();
@@ -267,10 +249,10 @@ static const mln_resource_response invalid_etag_response = {
 
 // Answers its request inline with a response that native refuses.
 static void refuse_inline(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   atomic_int* status = user_data;
   atomic_store(
     status, mln_resource_request_complete(handle, &invalid_etag_response, NULL)
@@ -322,11 +304,11 @@ static atomic_int completed_handle_reuse = MLN_STATUS_OK;
 // Completes its request inline, then tries to answer it again through the
 // consumed handle.
 static void complete_inline(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   (void)user_data;
-  (void)request;
+  (void)info;
   const mln_resource_response response =
     mln_test_text_response(inline_style_json);
   if (mln_resource_request_complete(handle, &response, NULL) != MLN_STATUS_OK) {
@@ -469,83 +451,53 @@ static void unsupported_style_url_names_declining_provider(void) {
 
 typedef struct cancel_probe {
   atomic_bool provider_entered;
-  atomic_int cancel_count;
-  atomic_int release_count;
-  atomic_bool released_before_cancel;
-  atomic_bool release_inside_callback;
-  atomic_bool skip_register;
-  atomic_int register_status;
-  atomic_bool register_reported_cancelled;
-  atomic_bool rejected_invalid_handlers;
+  // Whether the provider asks for the request's cancellation, and answers
+  // the request after it does.
+  bool skip_cancellation;
+  bool answer;
+  atomic_bool rejected_invalid_completions;
+  atomic_int cancellation_status;
+  atomic_int second_cancellation_status;
+  mln_test_completion cancellation;
   _Atomic mln_resource_request handle;
 } cancel_probe;
 
-static void count_cancel(void* user_data, mln_resource_request handle) {
-  cancel_probe* probe = user_data;
-  if (atomic_load(&probe->release_count) != 0) {
-    mln_test_flag_set(&probe->released_before_cancel);
-  }
-  if (handle == atomic_load(&probe->handle)) {
-    atomic_fetch_add(&probe->cancel_count, 1);
-  }
-  if (atomic_load(&probe->release_inside_callback)) {
-    mln_resource_request_release(handle);
-  }
-  mln_test_pulse();
-}
-
-static void count_cancel_release(void* user_data) {
-  cancel_probe* probe = user_data;
-  atomic_fetch_add(&probe->release_count, 1);
-  mln_test_pulse();
-}
-
-static bool rejects_invalid_cancel_handlers(
-  mln_resource_request handle, cancel_probe* probe
-) {
-  mln_resource_request_cancel_handler undersized =
-    cancel_handler(count_cancel, probe, count_cancel_release);
+static bool rejects_invalid_completions(mln_resource_request handle) {
+  mln_completion undersized = mln_test_discard_completion();
   undersized.size -= 1;
-  const mln_resource_request_cancel_handler without_callback =
-    cancel_handler(NULL, probe, count_cancel_release);
-  const mln_resource_request_cancel_handler* const handlers[] = {
-    NULL, &undersized, &without_callback
-  };
-  for (size_t index = 0; index < sizeof(handlers) / sizeof(*handlers);
-       ++index) {
-    bool cancelled = false;
-    if (
-      mln_resource_request_set_cancel_callback(
-        handle, handlers[index], &cancelled, NULL
-      ) != MLN_STATUS_INVALID_ARGUMENT
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return mln_resource_request_cancellation(handle, NULL, NULL) ==
+           MLN_STATUS_INVALID_ARGUMENT &&
+         mln_resource_request_cancellation(handle, &undersized, NULL) ==
+           MLN_STATUS_INVALID_ARGUMENT;
 }
 
 static void cancel_probe_resource_provider(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   cancel_probe* probe = user_data;
   atomic_store(&probe->handle, handle);
-  if (!atomic_load(&probe->skip_register)) {
+  if (!probe->skip_cancellation) {
     atomic_store(
-      &probe->rejected_invalid_handlers,
-      rejects_invalid_cancel_handlers(handle, probe)
+      &probe->rejected_invalid_completions,
+      rejects_invalid_completions(handle)
     );
-    bool cancelled = true;
-    const mln_resource_request_cancel_handler handler =
-      cancel_handler(count_cancel, probe, count_cancel_release);
     atomic_store(
-      &probe->register_status, mln_resource_request_set_cancel_callback(
-                                 handle, &handler, &cancelled, NULL
-                               )
+      &probe->cancellation_status,
+      mln_resource_request_cancellation(
+        handle, &probe->cancellation.descriptor, NULL
+      )
     );
-    atomic_store(&probe->register_reported_cancelled, cancelled);
+    // A request takes one pending cancellation.
+    const mln_completion again = mln_test_discard_completion();
+    atomic_store(
+      &probe->second_cancellation_status,
+      mln_resource_request_cancellation(handle, &again, NULL)
+    );
+  }
+  if (probe->answer) {
+    mln_test_request_pass_through(handle);
   }
   mln_test_flag_set(&probe->provider_entered);
 }
@@ -553,6 +505,7 @@ static void cancel_probe_resource_provider(
 static mln_map start_cancel_probe_request(
   mln_runtime runtime, cancel_probe* probe
 ) {
+  probe->cancellation = mln_test_completion_default(sizeof(bool));
   const mln_resource_provider provider = {
     .size = sizeof(mln_resource_provider),
     .callback = cancel_probe_resource_provider,
@@ -562,43 +515,39 @@ static mln_map start_cancel_probe_request(
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_set_style_url(map, "custom://cancel-style.json"));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe->provider_entered));
-  if (!atomic_load(&probe->skip_register)) {
-    TEST_ASSERT_TRUE(atomic_load(&probe->rejected_invalid_handlers));
-    MLN_TEST_OK(atomic_load(&probe->register_status));
-    TEST_ASSERT_FALSE(atomic_load(&probe->register_reported_cancelled));
+  if (!probe->skip_cancellation) {
+    TEST_ASSERT_TRUE(atomic_load(&probe->rejected_invalid_completions));
+    MLN_TEST_OK(atomic_load(&probe->cancellation_status));
+    MLN_TEST_INVALID_STATE(atomic_load(&probe->second_cancellation_status));
   }
   return map;
 }
 
+// The cancellation's completion, once it arrives: whether the library
+// cancelled the request.
+static bool cancellation_result(cancel_probe* probe) {
+  bool cancelled = false;
+  MLN_TEST_OK(mln_test_completion_finish_value(
+    &probe->cancellation, &cancelled, sizeof(cancelled)
+  ));
+  mln_test_completion_destroy(&probe->cancellation);
+  return cancelled;
+}
+
 // Destroying the map discards its pending style request, and MapLibre then
 // cancels the handled request.
-static void cancel_callback_runs_when_map_discards_request(void) {
+static void a_cancellation_completes_when_the_map_discards_its_request(void) {
   cancel_probe probe = {0};
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = start_cancel_probe_request(runtime, &probe);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
+  TEST_ASSERT_FALSE(mln_test_completion_poll(&probe.cancellation));
 
   mln_test_destroy_map(map);
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.cancel_count, 1));
+  TEST_ASSERT_TRUE(cancellation_result(&probe));
   const mln_resource_request handle = atomic_load(&probe.handle);
-  // The context retires as the callback returns, before the request does.
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.release_count, 1));
-  TEST_ASSERT_FALSE(atomic_load(&probe.released_before_cancel));
-
   bool cancelled = false;
   MLN_TEST_OK(mln_resource_request_is_cancelled(handle, &cancelled, NULL));
   TEST_ASSERT_TRUE(cancelled);
-
-  cancelled = false;
-  const mln_resource_request_cancel_handler unreleased =
-    cancel_handler(count_cancel, &probe, NULL);
-  MLN_TEST_STATUS(
-    MLN_STATUS_INVALID_STATE, mln_resource_request_set_cancel_callback(
-                                handle, &unreleased, &cancelled, NULL
-                              )
-  );
-  TEST_ASSERT_FALSE(cancelled);
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
 
   // An answer to a cancelled request fails and still ends the handle.
   const mln_resource_response response =
@@ -609,21 +558,17 @@ static void cancel_callback_runs_when_map_discards_request(void) {
   MLN_TEST_INVALID_STATE(
     mln_resource_request_is_cancelled(handle, &cancelled, NULL)
   );
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.release_count));
   mln_test_destroy_runtime(runtime);
 }
 
-// A registration that arrives after cancellation stores nothing and reports
-// the cancellation through out_cancelled instead of invoking the callback.
+// Cancellation lands on a MapLibre thread with nothing waiting for it, so the
+// wait re-checks the request's cancelled state.
 typedef struct cancelled_poll {
   mln_resource_request handle;
   bool cancelled;
   mln_status status;
 } cancelled_poll;
 
-// Cancellation lands on a MapLibre thread with no callback registered to
-// report it, so the wait re-checks the request's cancelled state.
 static bool request_reports_cancelled(void* context) {
   cancelled_poll* poll = context;
   poll->status =
@@ -631,9 +576,8 @@ static bool request_reports_cancelled(void* context) {
   return poll->status != MLN_STATUS_OK || poll->cancelled;
 }
 
-static void late_cancel_callback_registration_reports_cancelled(void) {
-  cancel_probe probe = {0};
-  mln_test_flag_set(&probe.skip_register);
+static void a_late_cancellation_completes_at_once(void) {
+  cancel_probe probe = {.skip_cancellation = true};
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = start_cancel_probe_request(runtime, &probe);
   mln_test_destroy_map(map);
@@ -647,38 +591,22 @@ static void late_cancel_callback_registration_reports_cancelled(void) {
   MLN_TEST_OK(poll.status);
   TEST_ASSERT_TRUE(poll.cancelled);
 
-  bool cancelled = false;
-  const mln_resource_request_cancel_handler handler =
-    cancel_handler(count_cancel, &probe, count_cancel_release);
-  MLN_TEST_OK(
-    mln_resource_request_set_cancel_callback(handle, &handler, &cancelled, NULL)
-  );
-  TEST_ASSERT_TRUE(cancelled);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
-
-  // A registration the C API did not keep leaves user_data with the caller.
+  MLN_TEST_OK(mln_resource_request_cancellation(
+    handle, &probe.cancellation.descriptor, NULL
+  ));
+  TEST_ASSERT_TRUE(cancellation_result(&probe));
   mln_resource_request_release(handle);
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.cancel_count));
-  TEST_ASSERT_EQUAL_INT(0, atomic_load(&probe.release_count));
   mln_test_destroy_runtime(runtime);
 }
 
-static void cancel_callback_may_release_the_request(void) {
-  cancel_probe probe = {0};
-  mln_test_flag_set(&probe.release_inside_callback);
+static void a_cancellation_completes_with_false_once_the_request_is_answered(
+  void
+) {
+  cancel_probe probe = {.answer = true};
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = start_cancel_probe_request(runtime, &probe);
-
+  TEST_ASSERT_FALSE(cancellation_result(&probe));
   mln_test_destroy_map(map);
-  TEST_ASSERT_TRUE(mln_test_wait_for_count(&probe.release_count, 1));
-  const mln_resource_request handle = atomic_load(&probe.handle);
-  bool cancelled = false;
-  const mln_resource_request_cancel_handler unreleased =
-    cancel_handler(count_cancel, &probe, NULL);
-  MLN_TEST_INVALID_STATE(mln_resource_request_set_cancel_callback(
-    handle, &unreleased, &cancelled, NULL
-  ));
-  TEST_ASSERT_EQUAL_INT(1, atomic_load(&probe.cancel_count));
   mln_test_destroy_runtime(runtime);
 }
 
@@ -796,6 +724,8 @@ static void a_tile_answer_decides_whether_the_map_renders(void) {
   }
 }
 
+// An answer that the library refuses, such as one with unknown fields bits,
+// fails the request as a release without an answer does.
 static void a_style_error_reaches_the_loading_failure(void) {
   static const mln_test_provided_resource resources[] = {
     {.url = "custom://described.json",
@@ -822,7 +752,7 @@ static void a_style_error_reaches_the_loading_failure(void) {
   static const char* const expected[] = {
     "loading style failed: the style server is down",
     "loading style failed: resource provider failed",
-    "loading style failed: mln_resource_response.fields contains unknown bits",
+    "loading style failed: resource request was released without a response",
   };
   const size_t count = sizeof(resources) / sizeof(resources[0]);
   mln_test_provider* provider = mln_test_provider_create(resources, count);
@@ -962,10 +892,10 @@ static void a_usable_cached_style_loads_before_the_provider_answers(void) {
 
 #if MLN_TEST_PLATFORM_HTTP
 static void hand_back_inline(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
-  (void)request;
+  (void)info;
   atomic_int* status = user_data;
   atomic_store(status, mln_resource_request_pass_through(handle, NULL));
 }
@@ -1039,9 +969,9 @@ MLN_TEST_GROUP {
   RUN_TEST(unsupported_style_url_scheme_names_scheme_and_url);
   RUN_TEST(unsupported_style_url_diagnostic_redacts_credentials);
   RUN_TEST(unsupported_style_url_names_declining_provider);
-  RUN_TEST(cancel_callback_runs_when_map_discards_request);
-  RUN_TEST(late_cancel_callback_registration_reports_cancelled);
-  RUN_TEST(cancel_callback_may_release_the_request);
+  RUN_TEST(a_cancellation_completes_when_the_map_discards_its_request);
+  RUN_TEST(a_late_cancellation_completes_at_once);
+  RUN_TEST(a_cancellation_completes_with_false_once_the_request_is_answered);
   RUN_TEST(a_pmtiles_request_carries_its_byte_range);
   RUN_TEST(a_tile_answer_decides_whether_the_map_renders);
   RUN_TEST(a_style_error_reaches_the_loading_failure);

@@ -5,7 +5,7 @@
 
 use mln_engine::storage::resource::Kind;
 use mln_ffi_runtime::url_rules::{
-    self as rules, HeaderRule, HeaderRules, QueryRule, QueryRules, ResourceKinds, Routes, UrlPattern,
+    self as rules, HeaderRule, HeaderRules, QueryRule, QueryRules, ResourceKinds, UrlPattern,
 };
 
 use crate::buffer;
@@ -186,23 +186,6 @@ unsafe fn items<'a, T>(items: *const T, count: usize, error: impl FnOnce() -> Er
     Ok(unsafe { core::slice::from_raw_parts(items, count) })
 }
 
-/// Checks and copies a caller's resource provider routes.
-///
-/// # Safety
-///
-/// As for [`sized_elements`], and each route's `url` is a valid view.
-pub(crate) unsafe fn routes(routes: *const mln_resource_route, count: usize) -> Result<Routes, Error> {
-    // SAFETY: the caller's contract.
-    let routes = unsafe { sized_elements(routes, count, "route", "routes", "route_count") }?;
-    let patterns = routes
-        .iter()
-        .enumerate()
-        // SAFETY: the caller's contract.
-        .map(|(index, route)| unsafe { pattern("route", index, route.kinds, route.flags, route.url) })
-        .collect::<Result<_, _>>()?;
-    Ok(Routes::new(patterns))
-}
-
 /// An HTTP header's name and value, checked as
 /// `mln_http_header_transform_response_set_header()` checks them. A failure's
 /// message names the header but never its value.
@@ -364,33 +347,5 @@ mod tests {
         assert_eq!(error.message(), "HTTP header name has null data with a nonzero size");
         // SAFETY: as above.
         assert_eq!(unsafe { http_header(view(b"X"), view(b"v")) }.unwrap(), ("X".into(), "v".into()));
-    }
-
-    #[test]
-    fn sized_elements_step_by_their_declared_size() {
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct Larger {
-            route: mln_resource_route,
-            extra: u64,
-        }
-        let route = |url: &'static [u8]| mln_resource_route {
-            size: size_of::<Larger>() as u32,
-            kinds: 0,
-            flags: 0,
-            url: view(url),
-        };
-        let larger = [Larger { route: route(b"a"), extra: 0 }, Larger { route: route(b"b"), extra: 0 }];
-        // SAFETY: an array of elements that each declare their size.
-        let routes = unsafe { routes(larger.as_ptr().cast(), larger.len()) }.unwrap();
-        assert!(routes.matches(Kind::Style, "b"));
-        assert!(!routes.matches(Kind::Style, "c"));
-        let small = [mln_resource_route { size: 4, ..route(b"a") }];
-        // SAFETY: as above.
-        let error = unsafe { super::routes(small.as_ptr(), 1) }.unwrap_err();
-        assert_eq!(error.message(), "route 0 has an invalid size");
-        // SAFETY: null with a count.
-        let error = unsafe { super::routes(core::ptr::null(), 1) }.unwrap_err();
-        assert_eq!(error.message(), "routes must not be null with a nonzero route_count");
     }
 }

@@ -295,12 +295,12 @@ typedef struct served_routes {
 } served_routes;
 
 static void serve_route(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, mln_resource_request_info info,
   mln_resource_request handle
 ) {
   const served_routes* served = user_data;
   mln_test_style_route* route =
-    find_route(served->routes, served->count, request->requested_url.data);
+    find_route(served->routes, served->count, info.requested_url.data);
   mln_resource_response response = {
     .size = sizeof(mln_resource_response),
     .status = MLN_RESOURCE_RESPONSE_STATUS_ERROR,

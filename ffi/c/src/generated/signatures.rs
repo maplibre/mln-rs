@@ -1745,22 +1745,21 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::render_target::mln_render_session_set_target;
 const _: unsafe extern "C" fn(
     mln_resource_request,
+    *const mln_completion,
+    *mut mln_diagnostic,
+) -> mln_status = crate::exports::runtime::mln_resource_request_cancellation;
+const _: unsafe extern "C" fn(
+    mln_resource_request,
     *const mln_resource_response,
     *mut mln_diagnostic,
-) -> mln_status = crate::resources::mln_resource_request_complete;
+) -> mln_status = crate::exports::runtime::mln_resource_request_complete;
 const _: unsafe extern "C" fn(
     mln_resource_request,
     *mut bool,
     *mut mln_diagnostic,
-) -> mln_status = crate::resources::mln_resource_request_is_cancelled;
-const _: unsafe extern "C" fn(mln_resource_request, *mut mln_diagnostic) -> mln_status = crate::resources::mln_resource_request_pass_through;
-const _: unsafe extern "C" fn(mln_resource_request) = crate::resources::mln_resource_request_release;
-const _: unsafe extern "C" fn(
-    mln_resource_request,
-    *const mln_resource_request_cancel_handler,
-    *mut bool,
-    *mut mln_diagnostic,
-) -> mln_status = crate::resources::mln_resource_request_set_cancel_callback;
+) -> mln_status = crate::exports::runtime::mln_resource_request_is_cancelled;
+const _: unsafe extern "C" fn(mln_resource_request, *mut mln_diagnostic) -> mln_status = crate::exports::runtime::mln_resource_request_pass_through;
+const _: unsafe extern "C" fn(mln_resource_request) = crate::exports::runtime::mln_resource_request_release;
 const _: unsafe extern "C" fn(
     mln_resource_transform_request,
     mln_buffer_view,
@@ -1786,7 +1785,7 @@ const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::resources::mln_runtime_clear_resource_provider;
+) -> mln_status = crate::exports::runtime::mln_runtime_clear_resource_provider;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_completion,
@@ -1902,7 +1901,7 @@ const _: unsafe extern "C" fn(
     *const mln_resource_provider,
     *const mln_completion,
     *mut mln_diagnostic,
-) -> mln_status = crate::resources::mln_runtime_set_resource_provider;
+) -> mln_status = crate::exports::runtime::mln_runtime_set_resource_provider;
 const _: unsafe extern "C" fn(
     mln_runtime,
     *const mln_resource_transform,

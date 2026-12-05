@@ -129,13 +129,6 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
 /// `items` is null or points to `count` readable structs `stride` bytes
 /// apart, each with its `size` initialized and readable across the size it
 /// declares.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the generated exports of a caller's list of sized records call it, as the surface migrates"
-    )
-)]
 pub(crate) unsafe fn read_strided<T: Versioned>(
     items: *const T,
     count: usize,

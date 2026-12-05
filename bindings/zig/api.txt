@@ -986,6 +986,130 @@ pub const OfflineRegionStatus = struct {
     pub fn toC(self: OfflineRegionStatus) c.mln_offline_region_status;
     pub fn fromC(raw: c.mln_offline_region_status) OfflineRegionStatus;
 };
+pub const ResourceKind = enum(u32) {
+    unknown = 0,
+    style = 1,
+    source = 2,
+    tile = 3,
+    glyphs = 4,
+    sprite_image = 5,
+    sprite_json = 6,
+    image = 7,
+    plugin = 8,
+    _,
+};
+pub const ResourceKinds = packed struct(u32) {
+    unknown: bool = false, // bit 0
+    style: bool = false, // bit 1
+    source: bool = false, // bit 2
+    tile: bool = false, // bit 3
+    glyphs: bool = false, // bit 4
+    sprite_image: bool = false, // bit 5
+    sprite_json: bool = false, // bit 6
+    image: bool = false, // bit 7
+    plugin: bool = false, // bit 8
+    pub const all: ResourceKinds = .{ .unknown = true, .style = true, .source = true, .tile = true, .glyphs = true, .sprite_image = true, .sprite_json = true, .image = true, .plugin = true };
+};
+pub const UrlMatchFlags = packed struct(u32) {
+    glob: bool = false, // bit 0
+};
+pub const ResourceLoadingMethod = enum(u32) {
+    all = 0,
+    cache_only = 1,
+    network_only = 2,
+    _,
+};
+pub const ResourcePriority = enum(u32) {
+    regular = 0,
+    low = 1,
+    _,
+};
+pub const ResourceUsage = enum(u32) {
+    online = 0,
+    offline = 1,
+    _,
+};
+pub const ResourceStoragePolicy = enum(u32) {
+    permanent = 0,
+    @"volatile" = 1,
+    _,
+};
+pub const ResourceResponseStatus = enum(u32) {
+    ok = 0,
+    @"error" = 1,
+    no_content = 2,
+    not_modified = 3,
+    _,
+};
+pub const ResourceErrorReason = enum(u32) {
+    other = 0,
+    not_found = 1,
+    server = 2,
+    connection = 3,
+    rate_limit = 4,
+    _,
+};
+pub const ResourceRange = struct {
+    start: u64,
+    end: u64,
+    pub fn toC(self: ResourceRange) c.mln_resource_range;
+    pub fn fromC(raw: c.mln_resource_range) ResourceRange;
+};
+pub const ResourceRequestInfo = struct {
+    requested_url: []const u8,
+    resolved_url: []const u8,
+    kind: ResourceKind,
+    loading_method: ResourceLoadingMethod,
+    priority: ResourcePriority,
+    usage: ResourceUsage,
+    storage_policy: ResourceStoragePolicy,
+    range: ?ResourceRange = null,
+    prior_modified_unix_ms: ?i64 = null,
+    prior_expires_unix_ms: ?i64 = null,
+    prior_etag: ?[]const u8 = null,
+    prior_data: []const u8,
+    pub fn toC(self: ResourceRequestInfo) c.mln_resource_request_info;
+    pub fn fromC(raw: c.mln_resource_request_info) ResourceRequestInfo;
+};
+pub const ResourceResponse = struct {
+    status: ResourceResponseStatus,
+    error_reason: ResourceErrorReason,
+    bytes: []const u8,
+    error_message: ?[]const u8 = null,
+    must_revalidate: bool,
+    modified_unix_ms: ?i64 = null,
+    expires_unix_ms: ?i64 = null,
+    etag: ?[]const u8 = null,
+    retry_after_unix_ms: ?i64 = null,
+    no_store: bool,
+    pub fn toC(self: ResourceResponse) c.mln_resource_response;
+};
+pub const ResourceRequest = struct {
+    handle: c.mln_resource_request,
+    pub fn complete(self: ResourceRequest, response: ResourceResponse, diagnostic: ?*Diagnostic) Error!void;
+    pub fn passThrough(self: ResourceRequest, diagnostic: ?*Diagnostic) Error!void;
+    pub fn isCancelled(self: ResourceRequest) bool;
+    pub fn cancellation(self: ResourceRequest, completion: Completion(bool), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn deinit(self: ResourceRequest) void;
+};
+pub const ResourceRoute = struct {
+    kinds: ResourceKinds,
+    flags: UrlMatchFlags,
+    url: []const u8,
+    pub fn toC(self: ResourceRoute) c.mln_resource_route;
+};
+pub const ResourceProviderCallback = struct {
+    context: ?*anyopaque,
+    request: *const fn (context: ?*anyopaque, info: ResourceRequestInfo, request: ResourceRequest) void,
+    deinit: ?*const fn (context: ?*anyopaque) void = null,
+    pub fn init(context: anytype, comptime request: fn (@TypeOf(context), ResourceRequestInfo, ResourceRequest) void, comptime deinit: ?fn (@TypeOf(context)) void) ResourceProviderCallback;
+};
+pub const ResourceProvider = struct {
+    callback: ResourceProviderCallback,
+    queue: ?DeliveryQueue = null,
+    routes: []const ResourceRoute,
+    pub fn intoC(self: ResourceProvider, arena: Allocator) Allocator.Error!c.mln_resource_provider;
+};
 pub const RuntimeEventType = enum(u32) {
     map_camera_will_change = 1,
     map_camera_is_changing = 2,
@@ -1062,6 +1186,8 @@ pub const RuntimeOptions = struct {
 };
 pub const Runtime = struct {
     handle: c.mln_runtime,
+    pub fn setResourceProvider(self: Runtime, allocator: Allocator, provider: ResourceProvider, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn clearResourceProvider(self: Runtime, completion: ?Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn create(options: RuntimeOptions, diagnostic: ?*Diagnostic) Error!Runtime;
     pub fn runCacheDatabaseOperation(self: Runtime, operation: CacheDatabaseOperation, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setMaximumAmbientCacheSize(self: Runtime, size: u64, completion: Completion(void), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;

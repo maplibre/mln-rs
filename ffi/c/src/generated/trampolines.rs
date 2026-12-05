@@ -68,26 +68,16 @@ unsafe extern "C" fn mln_http_header_transform_callback(
 /// `mln_resource_provider_callback`, forwarded to the host's dispatcher.
 unsafe extern "C" fn mln_resource_provider_callback(
     user_data: *mut ::core::ffi::c_void,
-    request: *const mln_resource_request_info,
-    handle: mln_resource_request,
+    info: mln_resource_request_info,
+    request: mln_resource_request,
 ) {
     let _ = dispatch(
         "mln_resource_provider_callback",
         &[
             JsValue::from(user_data as usize),
-            JsValue::from(request as usize),
-            JsValue::from(handle),
+            JsValue::from(&raw const info as usize),
+            JsValue::from(request),
         ],
-    );
-}
-/// `mln_resource_request_cancel_callback`, forwarded to the host's dispatcher.
-unsafe extern "C" fn mln_resource_request_cancel_callback(
-    user_data: *mut ::core::ffi::c_void,
-    handle: mln_resource_request,
-) {
-    let _ = dispatch(
-        "mln_resource_request_cancel_callback",
-        &[JsValue::from(user_data as usize), JsValue::from(handle)],
     );
 }
 /// `mln_wake_callback`, forwarded to the host's dispatcher.
@@ -495,9 +485,6 @@ pub(crate) fn pointer(name: &str) -> Option<usize> {
         }
         "mln_resource_provider_callback" => {
             Some(mln_resource_provider_callback as *const () as usize)
-        }
-        "mln_resource_request_cancel_callback" => {
-            Some(mln_resource_request_cancel_callback as *const () as usize)
         }
         "mln_wake_callback" => Some(mln_wake_callback as *const () as usize),
         "mln_queue_lock_callback" => Some(mln_queue_lock_callback as *const () as usize),
