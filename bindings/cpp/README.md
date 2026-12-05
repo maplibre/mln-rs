@@ -106,8 +106,8 @@ the binding, and `MapLibreNative::c`, the C library:
 
 The tests use doctest, which CMake fetches. `-DMLN_CPP_TESTS=OFF` leaves them
 out, as a project that adds this directory does by default. The tests build with
-Clang's warnings as errors, and `-DMLN_CPP_CLANG_TIDY=ON` runs the checks of
-`.clang-tidy` as they build. dprint formats the C++ (`mise run fix`), and
+warnings as errors, and `-DMLN_CPP_CLANG_TIDY=ON`, which `mise run cpp:build`
+sets, runs the checks of `.clang-tidy` as they build. dprint formats the C++ (`mise run fix`), and
 `.clang-format` repeats its settings for editors.
 
 ## Design choices

@@ -781,6 +781,12 @@ url = "https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-arm64.zip"
 checksum = "sha256:ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2"
 url = "https://nodejs.org/dist/v24.22.2/node-v24.22.2-win-x64.zip"
 
+[[tools."pipx:clang-tidy"]]
+version = "23.1.6"
+backend = "pipx:clang-tidy"
+specifiers = ["23.1.6"]
+uv = { path = "locks/pipx-clang-tidy/23.1.6", digest = "sha256:cbf9edb0f146bcf49420cb08c3f90e1cf1eb34b0c3b47004637273c420073994" }
+
 [[tools.python]]
 version = "3.14.10"
 backend = "core:python"

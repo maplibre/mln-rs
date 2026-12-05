@@ -20,7 +20,7 @@ unset(CMAKE_POLICY_VERSION_MINIMUM)
 include("${doctest_SOURCE_DIR}/scripts/cmake/doctest.cmake")
 
 # The warnings that the generated and handwritten headers stay free of, which
-# fail the build with Clang, the compiler that the checks run with.
+# fail the build.
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag(
   -Wmissing-designated-field-initializers
@@ -49,9 +49,7 @@ function(mln_cpp_warnings target)
       ${target} PRIVATE -Wno-missing-designated-field-initializers
     )
   endif()
-  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
-  endif()
+  set_target_properties(${target} PROPERTIES COMPILE_WARNING_AS_ERROR ON)
   if(MLN_CPP_CLANG_TIDY)
     set_target_properties(
       ${target} PROPERTIES CXX_CLANG_TIDY "${MLN_CPP_CLANG_TIDY_COMMAND}"
