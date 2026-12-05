@@ -5444,6 +5444,1109 @@
       ]
     },
     {
+      "id": "style_source_type",
+      "module": "style",
+      "rust": "style::StyleSourceType",
+      "c": {
+        "name": "mln_style_source_type"
+      },
+      "doc": {
+        "summary": "The type of a style source."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "unknown",
+          "value": 0,
+          "c": "MLN_STYLE_SOURCE_TYPE_UNKNOWN",
+          "doc": {
+            "summary": "A type that a registry adds, such as a plugin source's."
+          }
+        },
+        {
+          "name": "vector",
+          "value": 1,
+          "c": "MLN_STYLE_SOURCE_TYPE_VECTOR"
+        },
+        {
+          "name": "raster",
+          "value": 2,
+          "c": "MLN_STYLE_SOURCE_TYPE_RASTER"
+        },
+        {
+          "name": "raster_dem",
+          "value": 3,
+          "c": "MLN_STYLE_SOURCE_TYPE_RASTER_DEM"
+        },
+        {
+          "name": "geo_json",
+          "value": 4,
+          "c": "MLN_STYLE_SOURCE_TYPE_GEO_JSON"
+        },
+        {
+          "name": "image",
+          "value": 5,
+          "c": "MLN_STYLE_SOURCE_TYPE_IMAGE"
+        },
+        {
+          "name": "video",
+          "value": 6,
+          "c": "MLN_STYLE_SOURCE_TYPE_VIDEO"
+        }
+      ]
+    },
+    {
+      "id": "style_tile_scheme",
+      "module": "style",
+      "rust": "style::StyleTileScheme",
+      "c": {
+        "name": "mln_style_tile_scheme"
+      },
+      "doc": {
+        "summary": "Whether a tileset counts tile rows from the north (XYZ) or the south (TMS)."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "xyz",
+          "value": 0,
+          "c": "MLN_STYLE_TILE_SCHEME_XYZ"
+        },
+        {
+          "name": "tms",
+          "value": 1,
+          "c": "MLN_STYLE_TILE_SCHEME_TMS"
+        }
+      ]
+    },
+    {
+      "id": "style_vector_tile_encoding",
+      "module": "style",
+      "rust": "style::StyleVectorTileEncoding",
+      "c": {
+        "name": "mln_style_vector_tile_encoding"
+      },
+      "doc": {
+        "summary": "The format of vector tiles."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "mvt",
+          "value": 0,
+          "c": "MLN_STYLE_VECTOR_TILE_ENCODING_MVT",
+          "doc": {
+            "summary": "Mapbox Vector Tiles."
+          }
+        },
+        {
+          "name": "mlt",
+          "value": 1,
+          "c": "MLN_STYLE_VECTOR_TILE_ENCODING_MLT",
+          "doc": {
+            "summary": "MapLibre Tiles."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_raster_dem_encoding",
+      "module": "style",
+      "rust": "style::StyleRasterDemEncoding",
+      "c": {
+        "name": "mln_style_raster_dem_encoding"
+      },
+      "doc": {
+        "summary": "How a raster DEM tile encodes elevation in its colors."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "mapbox",
+          "value": 0,
+          "c": "MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX"
+        },
+        {
+          "name": "terrarium",
+          "value": 1,
+          "c": "MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM"
+        }
+      ]
+    },
+    {
+      "id": "image_stretch",
+      "module": "style",
+      "rust": "style::ImageStretch",
+      "c": {
+        "name": "mln_image_stretch",
+        "receiver": "stretch"
+      },
+      "doc": {
+        "summary": "A range of image pixels, from `from` to `to`, that stretches to fit text."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "from",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "to",
+          "type": {
+            "prim": "f32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "image_content",
+      "module": "style",
+      "rust": "style::ImageContent",
+      "c": {
+        "name": "mln_image_content",
+        "receiver": "content"
+      },
+      "doc": {
+        "summary": "The area of an image, in image pixels, that text fits inside."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "left",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "top",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "right",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "bottom",
+          "type": {
+            "prim": "f32"
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_image_text_fit",
+      "module": "style",
+      "rust": "style::StyleImageTextFit",
+      "c": {
+        "name": "mln_style_image_text_fit"
+      },
+      "doc": {
+        "summary": "How an image stretches to fit text along one axis."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "stretch_or_shrink",
+          "value": 0,
+          "c": "MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK"
+        },
+        {
+          "name": "stretch_only",
+          "value": 1,
+          "c": "MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY"
+        },
+        {
+          "name": "proportional",
+          "value": 2,
+          "c": "MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL"
+        }
+      ]
+    },
+    {
+      "id": "style_layer_visibility",
+      "module": "style",
+      "rust": "style::StyleLayerVisibility",
+      "c": {
+        "name": "mln_style_layer_visibility"
+      },
+      "doc": {
+        "summary": "Whether a layer shows."
+      },
+      "kind": "enum",
+      "repr": "u32",
+      "values": [
+        {
+          "name": "visible",
+          "value": 0,
+          "c": "MLN_STYLE_LAYER_VISIBILITY_VISIBLE"
+        },
+        {
+          "name": "none",
+          "value": 1,
+          "c": "MLN_STYLE_LAYER_VISIBILITY_NONE"
+        }
+      ]
+    },
+    {
+      "id": "style_source_tile_info",
+      "module": "style",
+      "rust": "style::StyleSourceTileInfo",
+      "c": {
+        "name": "mln_style_source_tile_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "The tiles of a source, as the style lists them."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "tile_urls",
+          "type": {
+            "list": "string"
+          },
+          "c": {
+            "count": "tile_url_count"
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "scheme",
+          "type": {
+            "ref": "style_tile_scheme"
+          }
+        }
+      ]
+    },
+    {
+      "id": "geo_json_source_options",
+      "module": "style",
+      "rust": "style::GeoJsonSourceOptions",
+      "c": {
+        "name": "mln_geo_json_source_options",
+        "receiver": "options",
+        "field": "mln_geo_json_source_option_field",
+        "fields": "mln_geo_json_source_option_fields"
+      },
+      "doc": {
+        "summary": "Options for a GeoJSON [source](https://maplibre.org/maplibre-style-spec/sources/#geojson).",
+        "body": "Zoom levels are whole numbers."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "min_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM"
+          },
+          "doc": {
+            "summary": "The last zoom level that has tiles, at most 24."
+          }
+        },
+        {
+          "name": "tolerance",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE"
+          },
+          "doc": {
+            "summary": "How far geometry simplifies, in tile pixels: finite and not negative."
+          }
+        },
+        {
+          "name": "cluster_max_zoom",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM"
+          },
+          "doc": {
+            "summary": "The last zoom level that has clusters, at most 30."
+          }
+        },
+        {
+          "name": "cluster_properties",
+          "type": {
+            "optional": "json"
+          },
+          "bit": null,
+          "doc": {
+            "summary": "The `clusterProperties` object, or none."
+          }
+        },
+        {
+          "name": "buffer",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_BUFFER"
+          },
+          "doc": {
+            "summary": "How far each tile reaches past its edges, in tile pixels, at most 512."
+          }
+        },
+        {
+          "name": "cluster_radius",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS"
+          },
+          "doc": {
+            "summary": "How far apart points cluster, in pixels, at most 4095."
+          }
+        },
+        {
+          "name": "cluster_min_points",
+          "type": {
+            "optional": {
+              "prim": "u64"
+            }
+          },
+          "bit": 6,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS"
+          },
+          "doc": {
+            "summary": "The fewest points that make a cluster, at most 4294967295 on a 32-bit platform."
+          }
+        },
+        {
+          "name": "line_metrics",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 7,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS"
+          },
+          "doc": {
+            "summary": "Whether line features carry their length, for `line-progress`."
+          }
+        },
+        {
+          "name": "cluster",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 8,
+          "c": {
+            "bit": "MLN_GEO_JSON_SOURCE_OPTION_CLUSTER"
+          },
+          "doc": {
+            "summary": "Whether points gather into clusters."
+          }
+        }
+      ]
+    },
+    {
+      "id": "geo_json_source_info",
+      "module": "style",
+      "rust": "style::GeoJsonSourceInfo",
+      "c": {
+        "name": "mln_geo_json_source_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "The options of a GeoJSON source in the map's style, as [[geo_json_source_options]] describes them."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "tolerance",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "cluster_max_zoom",
+          "type": {
+            "prim": "f64"
+          }
+        },
+        {
+          "name": "cluster_properties",
+          "type": {
+            "optional": "json"
+          },
+          "doc": {
+            "summary": "The `clusterProperties` object, or none."
+          }
+        },
+        {
+          "name": "buffer",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "cluster_radius",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "cluster_min_points",
+          "type": {
+            "prim": "u64"
+          }
+        },
+        {
+          "name": "line_metrics",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "cluster",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_source_info",
+      "module": "style",
+      "rust": "style::StyleSourceInfo",
+      "c": {
+        "name": "mln_style_source_info",
+        "receiver": "info",
+        "field": "mln_style_source_info_field",
+        "fields": "mln_style_source_info_fields"
+      },
+      "doc": {
+        "summary": "A source in the map's style."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "source_type",
+          "type": {
+            "ref": "style_source_type"
+          }
+        },
+        {
+          "name": "is_volatile",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "attribution",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The source's attribution, if any."
+          }
+        },
+        {
+          "name": "url",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The URL of the source's TileJSON or data, if any."
+          }
+        },
+        {
+          "name": "tile_json",
+          "type": {
+            "optional": {
+              "ref": "style_source_tile_info"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_TILE_JSON"
+          },
+          "doc": {
+            "summary": "The tiles that the style lists in the source itself, instead of at a URL."
+          }
+        },
+        {
+          "name": "bounds",
+          "type": {
+            "optional": {
+              "ref": "lat_lng_bounds"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_BOUNDS"
+          }
+        },
+        {
+          "name": "tile_size",
+          "type": {
+            "optional": {
+              "prim": "u32"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_TILE_SIZE"
+          }
+        },
+        {
+          "name": "vector_encoding",
+          "type": {
+            "optional": {
+              "ref": "style_vector_tile_encoding"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_VECTOR_ENCODING"
+          }
+        },
+        {
+          "name": "raster_encoding",
+          "type": {
+            "optional": {
+              "ref": "style_raster_dem_encoding"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_RASTER_ENCODING"
+          }
+        },
+        {
+          "name": "geo_json",
+          "type": {
+            "optional": {
+              "ref": "geo_json_source_info"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_STYLE_SOURCE_INFO_GEO_JSON"
+          },
+          "doc": {
+            "summary": "A GeoJSON source's options."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_layer_info",
+      "module": "style",
+      "rust": "style::StyleLayerInfo",
+      "c": {
+        "name": "mln_style_layer_info",
+        "receiver": "info"
+      },
+      "doc": {
+        "summary": "A layer in the map's style."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "layer_type",
+          "type": "string",
+          "doc": {
+            "summary": "The layer's [type](https://maplibre.org/maplibre-style-spec/layers/#type), such as `fill`."
+          }
+        },
+        {
+          "name": "source_id",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The ID of the layer's source, for a layer that has one."
+          }
+        },
+        {
+          "name": "source_layer",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The layer of a vector source that the layer draws, if any."
+          }
+        },
+        {
+          "name": "min_zoom",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The zoom level where the layer starts to show, or negative infinity when the layer doesn't set one."
+          }
+        },
+        {
+          "name": "max_zoom",
+          "type": {
+            "prim": "f64"
+          },
+          "doc": {
+            "summary": "The zoom level where the layer stops showing, or infinity when the layer doesn't set one."
+          }
+        },
+        {
+          "name": "visibility",
+          "type": {
+            "ref": "style_layer_visibility"
+          }
+        }
+      ]
+    },
+    {
+      "id": "premultiplied_rgba8_image",
+      "module": "style",
+      "rust": "style::PremultipliedRgba8Image",
+      "c": {
+        "name": "mln_premultiplied_rgba8_image",
+        "receiver": "image"
+      },
+      "doc": {
+        "summary": "An image of 8-bit RGBA pixels whose colors are multiplied by their alpha."
+      },
+      "kind": "record",
+      "sized": true,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "stride",
+          "type": {
+            "prim": "u32"
+          },
+          "doc": {
+            "summary": "The number of bytes from the start of one row to the start of the next, at least `width` * 4."
+          }
+        },
+        {
+          "name": "pixels",
+          "type": "bytes",
+          "c": {
+            "count": "byte_length"
+          },
+          "doc": {
+            "summary": "The rows of pixels, `stride` bytes apart, from the top row down."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_image_options",
+      "module": "style",
+      "rust": "style::StyleImageOptions",
+      "c": {
+        "name": "mln_style_image_options",
+        "receiver": "options",
+        "field": "mln_style_image_option_field",
+        "fields": "mln_style_image_option_fields"
+      },
+      "doc": {
+        "summary": "Options for a style image, as the [sprite](https://maplibre.org/maplibre-style-spec/sprite/) spec describes them."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "stretch_x",
+          "type": {
+            "list": {
+              "ref": "image_stretch"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "stretch_x_count"
+          },
+          "doc": {
+            "summary": "The ranges of columns that stretch, in increasing order without overlap."
+          }
+        },
+        {
+          "name": "stretch_y",
+          "type": {
+            "list": {
+              "ref": "image_stretch"
+            }
+          },
+          "bit": null,
+          "c": {
+            "count": "stretch_y_count"
+          },
+          "doc": {
+            "summary": "The ranges of rows that stretch, in increasing order without overlap."
+          }
+        },
+        {
+          "name": "content",
+          "type": {
+            "optional": {
+              "ref": "image_content"
+            }
+          },
+          "bit": 4,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_CONTENT"
+          }
+        },
+        {
+          "name": "text_fit_width",
+          "type": {
+            "optional": {
+              "ref": "style_image_text_fit"
+            }
+          },
+          "bit": 5,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_TEXT_FIT_WIDTH"
+          }
+        },
+        {
+          "name": "text_fit_height",
+          "type": {
+            "optional": {
+              "ref": "style_image_text_fit"
+            }
+          },
+          "bit": 6,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_TEXT_FIT_HEIGHT"
+          }
+        },
+        {
+          "name": "pixel_ratio",
+          "type": {
+            "optional": {
+              "prim": "f32"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_PIXEL_RATIO"
+          },
+          "doc": {
+            "summary": "The image's pixels in each logical pixel. Without it, 1."
+          }
+        },
+        {
+          "name": "sdf",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_SDF"
+          },
+          "doc": {
+            "summary": "Whether the image is a signed distance field, which icons can color."
+          }
+        },
+        {
+          "name": "keep_unused",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 7,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_OPTION_KEEP_UNUSED"
+          },
+          "doc": {
+            "summary": "Keeps the image after no layer uses it. Without it, the map can remove an image that it asked for with a [[runtime_event_type.map_style_image_missing|`MapStyleImageMissing`]] event."
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_image_info",
+      "module": "style",
+      "rust": "style::StyleImageInfo",
+      "c": {
+        "name": "mln_style_image_info",
+        "receiver": "info",
+        "field": "mln_style_image_info_field",
+        "fields": "mln_style_image_info_fields"
+      },
+      "doc": {
+        "summary": "An image in the map's style."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "width",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "height",
+          "type": {
+            "prim": "u32"
+          }
+        },
+        {
+          "name": "pixels",
+          "type": "bytes",
+          "c": {
+            "count": "pixels_size"
+          },
+          "doc": {
+            "summary": "The premultiplied RGBA pixels, in rows of `width` * 4 bytes, from the top row down."
+          }
+        },
+        {
+          "name": "stretch_x",
+          "type": {
+            "list": {
+              "ref": "image_stretch"
+            }
+          },
+          "c": {
+            "count": "stretch_x_count"
+          }
+        },
+        {
+          "name": "stretch_y",
+          "type": {
+            "list": {
+              "ref": "image_stretch"
+            }
+          },
+          "c": {
+            "count": "stretch_y_count"
+          }
+        },
+        {
+          "name": "content",
+          "type": {
+            "optional": {
+              "ref": "image_content"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_INFO_CONTENT"
+          }
+        },
+        {
+          "name": "text_fit_width",
+          "type": {
+            "optional": {
+              "ref": "style_image_text_fit"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_INFO_TEXT_FIT_WIDTH"
+          }
+        },
+        {
+          "name": "text_fit_height",
+          "type": {
+            "optional": {
+              "ref": "style_image_text_fit"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_STYLE_IMAGE_INFO_TEXT_FIT_HEIGHT"
+          }
+        },
+        {
+          "name": "pixel_ratio",
+          "type": {
+            "prim": "f32"
+          }
+        },
+        {
+          "name": "sdf",
+          "type": {
+            "prim": "bool"
+          }
+        },
+        {
+          "name": "keep_unused",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ]
+    },
+    {
+      "id": "style_transition_options",
+      "module": "style",
+      "rust": "style::StyleTransitionOptions",
+      "c": {
+        "name": "mln_style_transition_options",
+        "receiver": "options",
+        "field": "mln_style_transition_option_field",
+        "fields": "mln_style_transition_option_fields"
+      },
+      "doc": {
+        "summary": "The default [transition](https://maplibre.org/maplibre-style-spec/transition/) for changes to a style's paint properties."
+      },
+      "kind": "options",
+      "sized": true,
+      "fields": [
+        {
+          "name": "duration_ms",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 0,
+          "c": {
+            "bit": "MLN_STYLE_TRANSITION_OPTION_DURATION_MS"
+          }
+        },
+        {
+          "name": "delay_ms",
+          "type": {
+            "optional": {
+              "prim": "f64"
+            }
+          },
+          "bit": 1,
+          "c": {
+            "bit": "MLN_STYLE_TRANSITION_OPTION_DELAY_MS"
+          }
+        },
+        {
+          "name": "enable_placement_transitions",
+          "type": {
+            "optional": {
+              "prim": "bool"
+            }
+          },
+          "bit": 2,
+          "c": {
+            "bit": "MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS"
+          },
+          "doc": {
+            "summary": "Whether symbols fade in and out as the map places them. Without it, they do."
+          }
+        },
+        {
+          "name": "easing",
+          "type": {
+            "optional": {
+              "ref": "unit_bezier"
+            }
+          },
+          "bit": 3,
+          "c": {
+            "bit": "MLN_STYLE_TRANSITION_OPTION_EASING"
+          },
+          "doc": {
+            "summary": "The share of the change that a transition shows over the share of its duration. Without it, transitions ease in and out with (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears it."
+          }
+        }
+      ]
+    },
+    {
       "id": "style_expression_type_kind",
       "module": "style_expression",
       "rust": "style_expression::StyleExpressionTypeKind",
@@ -8075,6 +9178,1521 @@
       "doc": {
         "summary": "Releases a runtime in any state, without waiting.",
         "body": "The runtime finishes its teardown after its maps are released. A\nruntime that was released or disposed already is left as it is."
+      }
+    },
+    {
+      "id": "map.set_global_state_property",
+      "name": "set_global_state_property",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_global_state_property",
+      "c": "mln_map_set_global_state_property",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "property_name",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "property_value",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets a value that the style's `global-state` [expressions](https://maplibre.org/maplibre-style-spec/expressions/) read."
+      }
+    },
+    {
+      "id": "map.get_global_state",
+      "name": "get_global_state",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_global_state",
+      "c": "mln_map_get_global_state",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": "json"
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the global state of the map's style as a JSON object."
+      }
+    },
+    {
+      "id": "map.add_style_source_json",
+      "name": "add_style_source_json",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::add_style_source_json",
+      "c": "mln_map_add_style_source_json",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "source_json",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "already_exists",
+          "doc": "when the style already has a source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_json` isn't a valid source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Adds a source to the map's style.",
+        "body": "`source_json` is a\n[source](https://maplibre.org/maplibre-style-spec/sources/) object."
+      }
+    },
+    {
+      "id": "map.remove_style_source",
+      "name": "remove_style_source",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::remove_style_source",
+      "c": "mln_map_remove_style_source",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when a layer still uses the source, or while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Removes a source from the map's style."
+      }
+    },
+    {
+      "id": "map.get_style_source",
+      "name": "get_style_source",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_source",
+      "c": "mln_map_get_style_source",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "style_source_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads a source of the map's style, or none when the style has no source named `source_id`.",
+        "body": "A tile source with a URL has no attribution until its TileJSON loads,\nwhich raises a\n[[runtime_event_type.map_source_changed|`MapSourceChanged`]]\nevent."
+      }
+    },
+    {
+      "id": "map.set_style_source_volatile",
+      "name": "set_style_source_volatile",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_style_source_volatile",
+      "c": "mln_map_set_style_source_volatile",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "is_volatile",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets whether a source is volatile.",
+        "body": "The map doesn't store the tiles of a volatile source in the\npersistent cache."
+      }
+    },
+    {
+      "id": "map.list_style_sources",
+      "name": "list_style_sources",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::list_style_sources",
+      "c": "mln_map_list_style_sources",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "style_source_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Lists the sources of the map's style."
+      }
+    },
+    {
+      "id": "map.add_geo_json_source",
+      "name": "add_geo_json_source",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::add_geo_json_source",
+      "c": "mln_map_add_geo_json_source",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "geo_json_source_options"
+          }
+        },
+        {
+          "name": "attribution",
+          "type": {
+            "optional": "string"
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty, or a [[geo_json_source_options|GeoJSON source option]] is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "already_exists",
+          "doc": "when the style already has a source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when an option is out of range."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Adds a GeoJSON source with no data.",
+        "body": "Give it data with\n[[map.set_geo_json_source_data|`set_geo_json_source_data`]] or\n[[map.set_geo_json_source_url|`set_geo_json_source_url`]]. Its\noptions stay fixed for as long as the style holds it.\n\n`attribution` is the source's\n[attribution](https://maplibre.org/maplibre-style-spec/sources/#attribution),\nor none."
+      }
+    },
+    {
+      "id": "map.set_geo_json_source_url",
+      "name": "set_geo_json_source_url",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_geo_json_source_url",
+      "c": "mln_map_set_geo_json_source_url",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` or `url` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't a GeoJSON source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Makes a GeoJSON source load its data from `url`."
+      }
+    },
+    {
+      "id": "map.set_geo_json_source_data",
+      "name": "set_geo_json_source_data",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_geo_json_source_data",
+      "c": "mln_map_set_geo_json_source_data",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "data",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` or `data` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't a GeoJSON source, when `data` isn't valid GeoJSON, or when the source clusters and `data` isn't a feature collection of points. The source keeps its data."
+        },
+        {
+          "kind": "cancelled",
+          "doc": "when newer data for the source replaces `data` while it waits, or when the source's URL, its removal, a style load, or the map's release replaces the source's data before `data` is ready."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Replaces the data of a GeoJSON source.",
+        "body": "`data` is a GeoJSON feature collection, feature, or geometry. The\nlibrary prepares it for the source with the source's options, off the\nthreads that the caller and the runtime use, and the command\ncompletes once the source holds it. Later commands don't wait for it.\nWhile the source is still preparing earlier data, only the newest\ndata waits to follow it.\n\nWith [[map.set_geo_json_source_synchronous_tiling|synchronous tiling]]\non, the command prepares `data` before later commands run, so the data\nshows in the next frame."
+      }
+    },
+    {
+      "id": "map.set_geo_json_source_synchronous_tiling",
+      "name": "set_geo_json_source_synchronous_tiling",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_geo_json_source_synchronous_tiling",
+      "c": "mln_map_set_geo_json_source_synchronous_tiling",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "enabled",
+          "type": {
+            "prim": "bool"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't a GeoJSON source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets whether a GeoJSON source builds its tiles while the map renders.",
+        "body": "Building tiles while the map renders, instead of in the background,\nmakes new data show in the next frame. The setting replaces the\n`synchronousUpdate` member of the source's JSON, which defaults to\nfalse."
+      }
+    },
+    {
+      "id": "map.set_style_image",
+      "name": "set_style_image",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_style_image",
+      "c": "mln_map_set_style_image",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "image",
+          "type": {
+            "ref": "premultiplied_rgba8_image"
+          }
+        },
+        {
+          "name": "options",
+          "type": {
+            "ref": "style_image_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `image_id` is empty, the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need, or an [[style_image_options|option]] is invalid: a pixel ratio that isn't finite and positive, stretches that aren't finite, increasing and apart, or content insets that aren't finite or run backwards."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Adds an image to the map's style, or replaces the image named `image_id`."
+      }
+    },
+    {
+      "id": "map.remove_style_image",
+      "name": "remove_style_image",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::remove_style_image",
+      "c": "mln_map_remove_style_image",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `image_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no image named `image_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Removes an image from the map's style."
+      }
+    },
+    {
+      "id": "map.get_style_image",
+      "name": "get_style_image",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_image",
+      "c": "mln_map_get_style_image",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "image_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "style_image_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `image_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads an image of the map's style, or none when the style has no image named `image_id`."
+      }
+    },
+    {
+      "id": "map.add_image_source_image",
+      "name": "add_image_source_image",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::add_image_source_image",
+      "c": "mln_map_add_image_source_image",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "coordinates",
+          "type": {
+            "list": {
+              "ref": "lat_lng"
+            }
+          },
+          "pass": "lent",
+          "c_count": "coordinate_count"
+        },
+        {
+          "name": "image",
+          "type": {
+            "ref": "premultiplied_rgba8_image"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty, there aren't four coordinates, a coordinate is off the globe, they all match, or the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "already_exists",
+          "doc": "when the style already has a source named `source_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Adds an image source that shows `image`.",
+        "body": "`coordinates` are the image's four corners, clockwise from the top\nleft."
+      }
+    },
+    {
+      "id": "map.set_image_source_url",
+      "name": "set_image_source_url",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_image_source_url",
+      "c": "mln_map_set_image_source_url",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` or `url` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't an image source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Makes an image source load its image from `url`."
+      }
+    },
+    {
+      "id": "map.set_image_source_image",
+      "name": "set_image_source_image",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_image_source_image",
+      "c": "mln_map_set_image_source_image",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "image",
+          "type": {
+            "ref": "premultiplied_rgba8_image"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty, or the image has no pixels, a stride shorter than its rows or fewer pixels than its rows need."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't an image source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Replaces the image of an image source."
+      }
+    },
+    {
+      "id": "map.set_image_source_coordinates",
+      "name": "set_image_source_coordinates",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_image_source_coordinates",
+      "c": "mln_map_set_image_source_coordinates",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "coordinates",
+          "type": {
+            "list": {
+              "ref": "lat_lng"
+            }
+          },
+          "pass": "lent",
+          "c_count": "coordinate_count"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty, there aren't four coordinates, a coordinate is off the globe, or they all match."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't an image source."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Moves the image of an image source.",
+        "body": "`coordinates` are the image's four corners, clockwise from the top\nleft."
+      }
+    },
+    {
+      "id": "map.get_image_source_coordinates",
+      "name": "get_image_source_coordinates",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_image_source_coordinates",
+      "c": "mln_map_get_image_source_coordinates",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "source_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "lat_lng"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `source_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no source named `source_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when the source named `source_id` isn't an image source."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the corners of an image source's image, clockwise from the top left."
+      }
+    },
+    {
+      "id": "map.add_style_layer_json",
+      "name": "add_style_layer_json",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::add_style_layer_json",
+      "c": "mln_map_add_style_layer_json",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "layer_json",
+          "type": "json"
+        },
+        {
+          "name": "before_layer_id",
+          "type": {
+            "optional": "string"
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no layer named `before_layer_id`, or no source with the ID that the layer uses."
+        },
+        {
+          "kind": "already_exists",
+          "doc": "when the style already has a layer with the new layer's ID."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_json` isn't a valid layer."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Adds a layer to the map's style.",
+        "body": "`layer_json` is a\n[layer](https://maplibre.org/maplibre-style-spec/layers/) object. The\nlayer goes below the layer named `before_layer_id`, or above every\nlayer without one."
+      }
+    },
+    {
+      "id": "map.remove_style_layer",
+      "name": "remove_style_layer",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::remove_style_layer",
+      "c": "mln_map_remove_style_layer",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no layer named `layer_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Removes a layer from the map's style."
+      }
+    },
+    {
+      "id": "map.get_style_layer",
+      "name": "get_style_layer",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_layer",
+      "c": "mln_map_get_style_layer",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": {
+            "ref": "style_layer_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads a layer of the map's style, or none when the style has no layer named `layer_id`."
+      }
+    },
+    {
+      "id": "map.list_style_layers",
+      "name": "list_style_layers",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::list_style_layers",
+      "c": "mln_map_list_style_layers",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "list": {
+            "ref": "style_layer_info"
+          }
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Lists the layers of the map's style, from bottom to top."
+      }
+    },
+    {
+      "id": "map.move_style_layer",
+      "name": "move_style_layer",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::move_style_layer",
+      "c": "mln_map_move_style_layer",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "before_layer_id",
+          "type": {
+            "optional": "string"
+          },
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no layer named `layer_id` or `before_layer_id`."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Moves a layer of the map's style below the layer named `before_layer_id`, or above every layer without one."
+      }
+    },
+    {
+      "id": "map.get_style_layer_json",
+      "name": "get_style_layer_json",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_layer_json",
+      "c": "mln_map_get_style_layer_json",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": "json"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads a layer of the map's style as a [layer](https://maplibre.org/maplibre-style-spec/layers/) object, or none when the style has no layer named `layer_id`."
+      }
+    },
+    {
+      "id": "map.set_style_root_property",
+      "name": "set_style_root_property",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_style_root_property",
+      "c": "mln_map_set_style_root_property",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "property_name",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "property_value",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `property_name` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `property_name` isn't a root property, is `sources` or `layers`, or when `property_value` isn't a valid value for it."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when the library can't change the property while the style is loaded. Load a style that sets it instead."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets a [root property](https://maplibre.org/maplibre-style-spec/root/) of the map's style, such as `light`, `sky`, `projection`, or `terrain`, without reloading the style.",
+        "body": "`property_name` is a root property other than `sources` and `layers`,\nwhich the source and layer methods change, or an extension's member,\nnamed `<namespace>:<name>`. A `null` `property_value` resets the property to its\ndefault, as if the style didn't set it."
+      }
+    },
+    {
+      "id": "map.get_style_root_property",
+      "name": "get_style_root_property",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_root_property",
+      "c": "mln_map_get_style_root_property",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "property_name",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": "json"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `property_name` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `property_name` isn't a root property, or is `sources` or `layers`."
+        }
+      ],
+      "doc": {
+        "summary": "Reads a [root property](https://maplibre.org/maplibre-style-spec/root/) of the map's style, or none when neither the style nor the library sets it. The library can give a property a value of its own, such as a default `transition`.",
+        "body": "The value can differ in form from the value that was set: a color set\nas `\"#ff0000\"` reads back as `\"rgba(255,0,0,1)\"`."
+      }
+    },
+    {
+      "id": "map.set_style_transition_options",
+      "name": "set_style_transition_options",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_style_transition_options",
+      "c": "mln_map_set_style_transition_options",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "options",
+          "type": {
+            "ref": "style_transition_options"
+          }
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the [[style_transition_options.duration_ms|duration]] or [[style_transition_options.delay_ms|delay]] is negative or not finite, or the [[style_transition_options.easing|easing]] has a value that isn't finite or an x outside [0, 1]."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets the default transition of the map's style."
+      }
+    },
+    {
+      "id": "map.get_style_transition_options",
+      "name": "get_style_transition_options",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_transition_options",
+      "c": "mln_map_get_style_transition_options",
+      "role": "method",
+      "execution": "query",
+      "params": [],
+      "result": {
+        "completion": {
+          "ref": "style_transition_options"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Reads the default transition of the map's style."
+      }
+    },
+    {
+      "id": "map.set_style_layer_property",
+      "name": "set_style_layer_property",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::set_style_layer_property",
+      "c": "mln_map_set_style_layer_property",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "property_value",
+          "type": "json"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` or `property_name` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no layer named `layer_id`."
+        },
+        {
+          "kind": "invalid_argument",
+          "doc": "when `property_value` isn't a valid value of the property."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "while the map's style isn't loaded."
+        }
+      ],
+      "doc": {
+        "summary": "Sets a property of a layer in the map's style.",
+        "body": "`property_name` is one of the layer's layout or paint\n[properties](https://maplibre.org/maplibre-style-spec/layers/),\n`filter`, `minzoom`, `maxzoom`, `source`, or `source-layer`, or an\nextension's member, named `<namespace>:<name>`. A `null` `property_value` resets\nany of these but `source` and `source-layer` to its default."
+      }
+    },
+    {
+      "id": "map.get_style_layer_property",
+      "name": "get_style_layer_property",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::get_style_layer_property",
+      "c": "mln_map_get_style_layer_property",
+      "role": "method",
+      "execution": "query",
+      "params": [
+        {
+          "name": "layer_id",
+          "type": "string",
+          "pass": "lent"
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "pass": "lent"
+        }
+      ],
+      "result": {
+        "completion": {
+          "optional": "json"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when `layer_id` or `property_name` is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "completion_errors": [
+        {
+          "kind": "not_found",
+          "doc": "when the style has no layer named `layer_id`."
+        }
+      ],
+      "doc": {
+        "summary": "Reads a property of a layer in the map's style, or none when the layer doesn't set it.",
+        "body": "The value can differ in form from the value that was set: a color set\nas `\"#ff0000\"` reads back as `\"rgba(255,0,0,1)\"`."
+      }
+    },
+    {
+      "id": "map.invalidate_expression_functions",
+      "name": "invalidate_expression_functions",
+      "module": "style",
+      "owner": "map",
+      "rust": "map::Map::invalidate_expression_functions",
+      "c": "mln_map_invalidate_expression_functions",
+      "role": "method",
+      "execution": "command",
+      "params": [
+        {
+          "name": "function_names",
+          "type": {
+            "list": "string"
+          },
+          "pass": "lent",
+          "c_count": "function_count"
+        }
+      ],
+      "result": {
+        "completion": {
+          "ref": "map_update"
+        }
+      },
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when a name is empty."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the map was released."
+        }
+      ],
+      "doc": {
+        "summary": "Makes the style re-evaluate what reads host-dependent expression functions, those that a native plugin registers as reading the host's state, in the next frame: the style properties, color ramps, and tiled layouts that use one of `function_names`, or any of them when `function_names` is empty."
       }
     },
     {

@@ -338,6 +338,20 @@ pub(crate) fn decode_unit_bezier(
     })
 }
 
+/// `value` as an instance of `UnitBezier`.
+pub(crate) fn encode_unit_bezier(
+    py: Python<'_>,
+    value: api::map::UnitBezier,
+) -> PyResult<Bound<'_, PyAny>> {
+    let fields = [
+        runtime::value::encode(py, value.x1)?,
+        runtime::value::encode(py, value.y1)?,
+        runtime::value::encode(py, value.x2)?,
+        runtime::value::encode(py, value.y2)?,
+    ];
+    unit_bezier_class(py)?.call1(PyTuple::new(py, fields)?)
+}
+
 /// The class `mln.maps.Camera`.
 pub(crate) fn camera_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
@@ -2605,6 +2619,1198 @@ impl PyMap {
         let started = runtime::call(
             py,
             move || object.set_projection_mode(param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Sets a value that the style's ``global-state``
+    /// `expressions <https://maplibre.org/maplibre-style-spec/expressions/>`_ read.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (property_name, property_value))]
+    fn set_global_state_property<'py>(
+        &self,
+        py: Python<'py>,
+        property_name: &Bound<'py, PyAny>,
+        property_value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let property_name = runtime::value::lent_text(
+            property_name,
+            Name::Arg("property_name"),
+        )?;
+        let property_value = runtime::value::json(
+            property_value,
+            Name::Arg("property_value"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_global_state_property(&property_name, property_value),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the global state of the map's style as a JSON object.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn get_global_state(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_global_state())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_json(py, &value)?.unbind())
+        })
+    }
+
+    /// Adds a source to the map's style.
+    ///
+    /// ``source_json`` is a `source <https://maplibre.org/maplibre-style-spec/sources/>`_ object.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_json`` isn't a valid source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, source_json))]
+    fn add_style_source_json<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        source_json: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let source_json = runtime::value::json(source_json, Name::Arg("source_json"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.add_style_source_json(&source_id, source_json),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Removes a source from the map's style.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.StateError: when a layer still uses the source, or while the map's style
+    ///     isn't loaded.
+    #[pyo3(signature = (source_id))]
+    fn remove_style_source<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.remove_style_source(&source_id))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads a source of the map's style, or none when the style has no source named ``source_id``.
+    ///
+    /// A tile source with a URL has no attribution until its TileJSON loads, which raises a
+    /// :attr:``MapSourceChanged` <mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED>` event.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (source_id))]
+    async fn get_style_source(&self, source_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_source(&source_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        crate::generated::style::encode_style_source_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Sets whether a source is volatile.
+    ///
+    /// The map doesn't store the tiles of a volatile source in the persistent cache.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, is_volatile))]
+    fn set_style_source_volatile<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        is_volatile: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let is_volatile = runtime::value::extract(
+            is_volatile,
+            Name::Arg("is_volatile"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_style_source_volatile(&source_id, is_volatile),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Lists the sources of the map's style.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn list_style_sources(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.list_style_sources())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::style::encode_style_source_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Adds a GeoJSON source with no data.
+    ///
+    /// Give it data with :meth:``set_geo_json_source_data` <mln.maps.Map.set_geo_json_source_data>` or
+    /// :meth:``set_geo_json_source_url` <mln.maps.Map.set_geo_json_source_url>`. Its options stay fixed
+    /// for as long as the style holds it.
+    ///
+    /// ``attribution`` is the source's
+    /// `attribution <https://maplibre.org/maplibre-style-spec/sources/#attribution>`_, or none.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param max_zoom: The last zoom level that has tiles, at most 24.
+    /// :param tolerance: How far geometry simplifies, in tile pixels: finite and not negative.
+    /// :param cluster_max_zoom: The last zoom level that has clusters, at most 30.
+    /// :param cluster_properties: The ``clusterProperties`` object, or none.
+    /// :param buffer: How far each tile reaches past its edges, in tile pixels, at most 512.
+    /// :param cluster_radius: How far apart points cluster, in pixels, at most 4095.
+    /// :param cluster_min_points: The fewest points that make a cluster, at most 4294967295 on a 32-bit
+    ///     platform.
+    /// :param line_metrics: Whether line features carry their length, for ``line-progress``.
+    /// :param cluster: Whether points gather into clusters.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or a GeoJSON source
+    ///     option is out of range.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(
+        signature = (
+            source_id,
+            *,
+            min_zoom = None,
+            max_zoom = None,
+            tolerance = None,
+            cluster_max_zoom = None,
+            cluster_properties = None,
+            buffer = None,
+            cluster_radius = None,
+            cluster_min_points = None,
+            line_metrics = None,
+            cluster = None,
+            attribution = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn add_geo_json_source<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        min_zoom: Option<&Bound<'py, PyAny>>,
+        max_zoom: Option<&Bound<'py, PyAny>>,
+        tolerance: Option<&Bound<'py, PyAny>>,
+        cluster_max_zoom: Option<&Bound<'py, PyAny>>,
+        cluster_properties: Option<&Bound<'py, PyAny>>,
+        buffer: Option<&Bound<'py, PyAny>>,
+        cluster_radius: Option<&Bound<'py, PyAny>>,
+        cluster_min_points: Option<&Bound<'py, PyAny>>,
+        line_metrics: Option<&Bound<'py, PyAny>>,
+        cluster: Option<&Bound<'py, PyAny>>,
+        attribution: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let min_zoom = runtime::value::optional_arg(
+            min_zoom,
+            |value| runtime::value::extract(value, Name::Arg("min_zoom")),
+        )?;
+        let max_zoom = runtime::value::optional_arg(
+            max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("max_zoom")),
+        )?;
+        let tolerance = runtime::value::optional_arg(
+            tolerance,
+            |value| runtime::value::extract(value, Name::Arg("tolerance")),
+        )?;
+        let cluster_max_zoom = runtime::value::optional_arg(
+            cluster_max_zoom,
+            |value| runtime::value::extract(value, Name::Arg("cluster_max_zoom")),
+        )?;
+        let cluster_properties = runtime::value::optional_arg(
+            cluster_properties,
+            |value| runtime::value::json(value, Name::Arg("cluster_properties")),
+        )?;
+        let buffer = runtime::value::optional_arg(
+            buffer,
+            |value| runtime::value::extract(value, Name::Arg("buffer")),
+        )?;
+        let cluster_radius = runtime::value::optional_arg(
+            cluster_radius,
+            |value| runtime::value::extract(value, Name::Arg("cluster_radius")),
+        )?;
+        let cluster_min_points = runtime::value::optional_arg(
+            cluster_min_points,
+            |value| runtime::value::extract(value, Name::Arg("cluster_min_points")),
+        )?;
+        let line_metrics = runtime::value::optional_arg(
+            line_metrics,
+            |value| runtime::value::extract(value, Name::Arg("line_metrics")),
+        )?;
+        let cluster = runtime::value::optional_arg(
+            cluster,
+            |value| runtime::value::extract(value, Name::Arg("cluster")),
+        )?;
+        let param_options = api::style::GeoJsonSourceOptions {
+            min_zoom,
+            max_zoom,
+            tolerance,
+            cluster_max_zoom,
+            cluster_properties,
+            buffer,
+            cluster_radius,
+            cluster_min_points,
+            line_metrics,
+            cluster,
+        };
+        let attribution = runtime::value::optional_arg(
+            attribution,
+            |value| runtime::value::lent_text(value, Name::Arg("attribution")),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || {
+                object
+                    .add_geo_json_source(
+                        &source_id,
+                        param_options,
+                        attribution.as_deref(),
+                    )
+            },
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Makes a GeoJSON source load its data from ``url``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
+    ///     source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, url))]
+    fn set_geo_json_source_url<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        url: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let url = runtime::value::lent_text(url, Name::Arg("url"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_geo_json_source_url(&source_id, &url),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Replaces the data of a GeoJSON source.
+    ///
+    /// ``data`` is a GeoJSON feature collection, feature, or geometry. The library prepares it for the
+    /// source with the source's options, off the threads that the caller and the runtime use, and the
+    /// command completes once the source holds it. Later commands don't wait for it. While the source
+    /// is still preparing earlier data, only the newest data waits to follow it.
+    ///
+    /// With :meth:`synchronous tiling <mln.maps.Map.set_geo_json_source_synchronous_tiling>` on, the
+    /// command prepares ``data`` before later commands run, so the data shows in the next frame.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``data`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
+    ///     source, when ``data`` isn't valid GeoJSON, or when the source clusters and ``data`` isn't a
+    ///     feature collection of points. The source keeps its data.
+    /// :raises ~mln.errors.OperationCancelledError: when newer data for the source replaces ``data``
+    ///     while it waits, or when the source's URL, its removal, a style load, or the map's release
+    ///     replaces the source's data before ``data`` is ready.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, data))]
+    fn set_geo_json_source_data<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        data: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let data = runtime::value::json(data, Name::Arg("data"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_geo_json_source_data(&source_id, data),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Sets whether a GeoJSON source builds its tiles while the map renders.
+    ///
+    /// Building tiles while the map renders, instead of in the background, makes new data show in the
+    /// next frame. The setting replaces the ``synchronousUpdate`` member of the source's JSON, which
+    /// defaults to false.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't a GeoJSON
+    ///     source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, enabled))]
+    fn set_geo_json_source_synchronous_tiling<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        enabled: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let enabled = runtime::value::extract(enabled, Name::Arg("enabled"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_geo_json_source_synchronous_tiling(&source_id, enabled),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Adds an image to the map's style, or replaces the image named ``image_id``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param stretch_x: The ranges of columns that stretch, in increasing order without overlap.
+    /// :param stretch_y: The ranges of rows that stretch, in increasing order without overlap.
+    /// :param pixel_ratio: The image's pixels in each logical pixel. Without it, 1.
+    /// :param sdf: Whether the image is a signed distance field, which icons can color.
+    /// :param keep_unused: Keeps the image after no layer uses it. Without it, the map can remove an
+    ///     image that it asked for with a :attr:``MapStyleImageMissing`
+    ///     <mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING>` event.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty, the image has no pixels, a
+    ///     stride shorter than its rows or fewer pixels than its rows need, or an option is invalid: a
+    ///     pixel ratio that isn't finite and positive, stretches that aren't finite, increasing and
+    ///     apart, or content insets that aren't finite or run backwards.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(
+        signature = (
+            image_id,
+            image,
+            *,
+            stretch_x = None,
+            stretch_y = None,
+            content = None,
+            text_fit_width = None,
+            text_fit_height = None,
+            pixel_ratio = None,
+            sdf = None,
+            keep_unused = None
+        )
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is an argument of the Python function"
+    )]
+    fn set_style_image<'py>(
+        &self,
+        py: Python<'py>,
+        image_id: &Bound<'py, PyAny>,
+        image: &Bound<'py, PyAny>,
+        stretch_x: Option<&Bound<'py, PyAny>>,
+        stretch_y: Option<&Bound<'py, PyAny>>,
+        content: Option<&Bound<'py, PyAny>>,
+        text_fit_width: Option<&Bound<'py, PyAny>>,
+        text_fit_height: Option<&Bound<'py, PyAny>>,
+        pixel_ratio: Option<&Bound<'py, PyAny>>,
+        sdf: Option<&Bound<'py, PyAny>>,
+        keep_unused: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let image_id = runtime::value::lent_text(image_id, Name::Arg("image_id"))?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(
+            image,
+            Name::Arg("image"),
+        )?;
+        let stretch_x = stretch_x
+            .map(|value| runtime::value::list(
+                value,
+                Name::Arg("stretch_x"),
+                crate::generated::style::decode_image_stretch,
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let stretch_y = stretch_y
+            .map(|value| runtime::value::list(
+                value,
+                Name::Arg("stretch_y"),
+                crate::generated::style::decode_image_stretch,
+            ))
+            .transpose()
+            .map(Option::unwrap_or_default)?;
+        let content = runtime::value::optional_arg(
+            content,
+            |value| crate::generated::style::decode_image_content(
+                value,
+                Name::Arg("content"),
+            ),
+        )?;
+        let text_fit_width = runtime::value::optional_arg(
+            text_fit_width,
+            |value| runtime::value::enumeration(value, Name::Arg("text_fit_width")),
+        )?;
+        let text_fit_height = runtime::value::optional_arg(
+            text_fit_height,
+            |value| runtime::value::enumeration(value, Name::Arg("text_fit_height")),
+        )?;
+        let pixel_ratio = runtime::value::optional_arg(
+            pixel_ratio,
+            |value| runtime::value::extract(value, Name::Arg("pixel_ratio")),
+        )?;
+        let sdf = runtime::value::optional_arg(
+            sdf,
+            |value| runtime::value::extract(value, Name::Arg("sdf")),
+        )?;
+        let keep_unused = runtime::value::optional_arg(
+            keep_unused,
+            |value| runtime::value::extract(value, Name::Arg("keep_unused")),
+        )?;
+        let param_options = api::style::StyleImageOptions {
+            stretch_x,
+            stretch_y,
+            content,
+            text_fit_width,
+            text_fit_height,
+            pixel_ratio,
+            sdf,
+            keep_unused,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_style_image(&image_id, image, param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Removes an image from the map's style.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no image named ``image_id``.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (image_id))]
+    fn remove_style_image<'py>(
+        &self,
+        py: Python<'py>,
+        image_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let image_id = runtime::value::lent_text(image_id, Name::Arg("image_id"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.remove_style_image(&image_id))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads an image of the map's style, or none when the style has no image named ``image_id``.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (image_id))]
+    async fn get_style_image(&self, image_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let image_id = image_id.bind(py);
+            let image_id = runtime::value::lent_text(image_id, Name::Arg("image_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_image(&image_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        crate::generated::style::encode_style_image_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Adds an image source that shows ``image``.
+    ///
+    /// ``coordinates`` are the image's four corners, clockwise from the top left.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, there aren't four
+    ///     coordinates, a coordinate is off the globe, they all match, or the image has no pixels, a
+    ///     stride shorter than its rows or fewer pixels than its rows need.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.AlreadyExistsError: when the style already has a source named ``source_id``.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, coordinates, image))]
+    fn add_image_source_image<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        coordinates: &Bound<'py, PyAny>,
+        image: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let coordinates = runtime::value::list(
+            coordinates,
+            Name::Arg("coordinates"),
+            decode_lat_lng,
+        )?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(
+            image,
+            Name::Arg("image"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.add_image_source_image(&source_id, &coordinates, image),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Makes an image source load its image from ``url``.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
+    ///     source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, url))]
+    fn set_image_source_url<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        url: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let url = runtime::value::lent_text(url, Name::Arg("url"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_image_source_url(&source_id, &url),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Replaces the image of an image source.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or the image has no
+    ///     pixels, a stride shorter than its rows or fewer pixels than its rows need.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
+    ///     source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, image))]
+    fn set_image_source_image<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        image: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let image = crate::generated::style::decode_premultiplied_rgba8_image(
+            image,
+            Name::Arg("image"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_image_source_image(&source_id, image),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Moves the image of an image source.
+    ///
+    /// ``coordinates`` are the image's four corners, clockwise from the top left.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, there aren't four
+    ///     coordinates, a coordinate is off the globe, or they all match.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
+    ///     source.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (source_id, coordinates))]
+    fn set_image_source_coordinates<'py>(
+        &self,
+        py: Python<'py>,
+        source_id: &Bound<'py, PyAny>,
+        coordinates: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let source_id = runtime::value::lent_text(source_id, Name::Arg("source_id"))?;
+        let coordinates = runtime::value::list(
+            coordinates,
+            Name::Arg("coordinates"),
+            decode_lat_lng,
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_image_source_coordinates(&source_id, &coordinates),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the corners of an image source's image, clockwise from the top left.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no source named ``source_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when the source named ``source_id`` isn't an image
+    ///     source.
+    #[pyo3(signature = (source_id))]
+    async fn get_image_source_coordinates(
+        &self,
+        source_id: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let source_id = source_id.bind(py);
+            let source_id = runtime::value::lent_text(
+                source_id,
+                Name::Arg("source_id"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_image_source_coordinates(&source_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(runtime::value::encode_list(py, value, encode_lat_lng)?.unbind())
+        })
+    }
+
+    /// Adds a layer to the map's style.
+    ///
+    /// ``layer_json`` is a `layer <https://maplibre.org/maplibre-style-spec/layers/>`_ object. The
+    /// layer goes below the layer named ``before_layer_id``, or above every layer without one.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``before_layer_id``, or no
+    ///     source with the ID that the layer uses.
+    /// :raises ~mln.errors.AlreadyExistsError: when the style already has a layer with the new layer's
+    ///     ID.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_json`` isn't a valid layer.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (layer_json, *, before_layer_id = None))]
+    fn add_style_layer_json<'py>(
+        &self,
+        py: Python<'py>,
+        layer_json: &Bound<'py, PyAny>,
+        before_layer_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let layer_json = runtime::value::json(layer_json, Name::Arg("layer_json"))?;
+        let before_layer_id = runtime::value::optional_arg(
+            before_layer_id,
+            |value| runtime::value::lent_text(value, Name::Arg("before_layer_id")),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.add_style_layer_json(layer_json, before_layer_id.as_deref()),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Removes a layer from the map's style.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (layer_id))]
+    fn remove_style_layer<'py>(
+        &self,
+        py: Python<'py>,
+        layer_id: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(py, move || object.remove_style_layer(&layer_id))?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads a layer of the map's style, or none when the style has no layer named ``layer_id``.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (layer_id))]
+    async fn get_style_layer(&self, layer_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let layer_id = layer_id.bind(py);
+            let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_layer(&layer_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        crate::generated::style::encode_style_layer_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Lists the layers of the map's style, from bottom to top.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn list_style_layers(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.list_style_layers())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_list(
+                        py,
+                        value,
+                        crate::generated::style::encode_style_layer_info,
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Moves a layer of the map's style below the layer named ``before_layer_id``, or above every layer
+    /// without one.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id`` or
+    ///     ``before_layer_id``.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (layer_id, *, before_layer_id = None))]
+    fn move_style_layer<'py>(
+        &self,
+        py: Python<'py>,
+        layer_id: &Bound<'py, PyAny>,
+        before_layer_id: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+        let before_layer_id = runtime::value::optional_arg(
+            before_layer_id,
+            |value| runtime::value::lent_text(value, Name::Arg("before_layer_id")),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.move_style_layer(&layer_id, before_layer_id.as_deref()),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads a layer of the map's style as a
+    /// `layer <https://maplibre.org/maplibre-style-spec/layers/>`_ object, or none when the style has
+    /// no layer named ``layer_id``.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (layer_id))]
+    async fn get_style_layer_json(&self, layer_id: Py<PyAny>) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let layer_id = layer_id.bind(py);
+            let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_layer_json(&layer_id))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        |py, value| runtime::value::encode_json(py, &value),
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Sets a `root property <https://maplibre.org/maplibre-style-spec/root/>`_ of the map's style,
+    /// such as ``light``, ``sky``, ``projection``, or ``terrain``, without reloading the style.
+    ///
+    /// ``property_name`` is a root property other than ``sources`` and ``layers``, which the source and
+    /// layer methods change, or an extension's member, named ``<namespace>:<name>``. A ``null``
+    /// ``property_value`` resets the property to its default, as if the style didn't set it.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a root property, is
+    ///     ``sources`` or ``layers``, or when ``property_value`` isn't a valid value for it.
+    /// :raises ~mln.errors.UnsupportedError: when the library can't change the property while the style
+    ///     is loaded. Load a style that sets it instead.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (property_name, property_value))]
+    fn set_style_root_property<'py>(
+        &self,
+        py: Python<'py>,
+        property_name: &Bound<'py, PyAny>,
+        property_value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let property_name = runtime::value::lent_text(
+            property_name,
+            Name::Arg("property_name"),
+        )?;
+        let property_value = runtime::value::json(
+            property_value,
+            Name::Arg("property_value"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_style_root_property(&property_name, property_value),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads a `root property <https://maplibre.org/maplibre-style-spec/root/>`_ of the map's style, or
+    /// none when neither the style nor the library sets it. The library can give a property a value of
+    /// its own, such as a default ``transition``.
+    ///
+    /// The value can differ in form from the value that was set: a color set as ``"#ff0000"`` reads
+    /// back as ``"rgba(255,0,0,1)"``.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a root property, or is
+    ///     ``sources`` or ``layers``.
+    #[pyo3(signature = (property_name))]
+    async fn get_style_root_property(
+        &self,
+        property_name: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let property_name = property_name.bind(py);
+            let property_name = runtime::value::lent_text(
+                property_name,
+                Name::Arg("property_name"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_root_property(&property_name))
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        |py, value| runtime::value::encode_json(py, &value),
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Sets the default transition of the map's style.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :param enable_placement_transitions: Whether symbols fade in and out as the map places them.
+    ///     Without it, they do.
+    /// :param easing: The share of the change that a transition shows over the share of its duration.
+    ///     Without it, transitions ease in and out with (0.65, 0, 0.35, 1). A style can't set it, so
+    ///     loading a style clears it.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.InvalidArgumentError: when the :meth:`duration
+    ///     <mln.maps.Map.set_style_transition_options>` or :meth:`delay
+    ///     <mln.maps.Map.set_style_transition_options>` is negative or not finite, or the :meth:`easing
+    ///     <mln.maps.Map.set_style_transition_options>` has a value that isn't finite or an x outside
+    ///     [0, 1].
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(
+        signature = (
+            *,
+            duration_ms = None,
+            delay_ms = None,
+            enable_placement_transitions = None,
+            easing = None
+        )
+    )]
+    fn set_style_transition_options<'py>(
+        &self,
+        py: Python<'py>,
+        duration_ms: Option<&Bound<'py, PyAny>>,
+        delay_ms: Option<&Bound<'py, PyAny>>,
+        enable_placement_transitions: Option<&Bound<'py, PyAny>>,
+        easing: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let duration_ms = runtime::value::optional_arg(
+            duration_ms,
+            |value| runtime::value::extract(value, Name::Arg("duration_ms")),
+        )?;
+        let delay_ms = runtime::value::optional_arg(
+            delay_ms,
+            |value| runtime::value::extract(value, Name::Arg("delay_ms")),
+        )?;
+        let enable_placement_transitions = runtime::value::optional_arg(
+            enable_placement_transitions,
+            |value| runtime::value::extract(
+                value,
+                Name::Arg("enable_placement_transitions"),
+            ),
+        )?;
+        let easing = runtime::value::optional_arg(
+            easing,
+            |value| decode_unit_bezier(value, Name::Arg("easing")),
+        )?;
+        let param_options = api::style::StyleTransitionOptions {
+            duration_ms,
+            delay_ms,
+            enable_placement_transitions,
+            easing,
+        };
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.set_style_transition_options(param_options),
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads the default transition of the map's style.
+    ///
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = ())]
+    async fn get_style_transition_options(&self) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let object = self.0.get(py)?;
+            runtime::call(py, move || object.get_style_transition_options())
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                crate::generated::style::encode_style_transition_options(py, value)?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Sets a property of a layer in the map's style.
+    ///
+    /// ``property_name`` is one of the layer's layout or paint
+    /// `properties <https://maplibre.org/maplibre-style-spec/layers/>`_, ``filter``, ``minzoom``,
+    /// ``maxzoom``, ``source``, or ``source-layer``, or an extension's member, named
+    /// ``<namespace>:<name>``. A ``null`` ``property_value`` resets any of these but ``source`` and
+    /// ``source-layer`` to its default.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or ``property_name`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
+    /// :raises ~mln.errors.InvalidArgumentError: when ``property_value`` isn't a valid value of the
+    ///     property.
+    /// :raises ~mln.errors.StateError: while the map's style isn't loaded.
+    #[pyo3(signature = (layer_id, property_name, property_value))]
+    fn set_style_layer_property<'py>(
+        &self,
+        py: Python<'py>,
+        layer_id: &Bound<'py, PyAny>,
+        property_name: &Bound<'py, PyAny>,
+        property_value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+        let property_name = runtime::value::lent_text(
+            property_name,
+            Name::Arg("property_name"),
+        )?;
+        let property_value = runtime::value::json(
+            property_value,
+            Name::Arg("property_value"),
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || {
+                object
+                    .set_style_layer_property(&layer_id, &property_name, property_value)
+            },
+        )?;
+        runtime::completion::sent(py, started, encode_map_update)
+    }
+
+    /// Reads a property of a layer in the map's style, or none when the layer doesn't set it.
+    ///
+    /// The value can differ in form from the value that was set: a color set as ``"#ff0000"`` reads
+    /// back as ``"rgba(255,0,0,1)"``.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or ``property_name`` is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    /// :raises ~mln.errors.NotFoundError: when the style has no layer named ``layer_id``.
+    #[pyo3(signature = (layer_id, property_name))]
+    async fn get_style_layer_property(
+        &self,
+        layer_id: Py<PyAny>,
+        property_name: Py<PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        let started = Python::attach(|py| -> PyResult<_> {
+            let layer_id = layer_id.bind(py);
+            let property_name = property_name.bind(py);
+            let layer_id = runtime::value::lent_text(layer_id, Name::Arg("layer_id"))?;
+            let property_name = runtime::value::lent_text(
+                property_name,
+                Name::Arg("property_name"),
+            )?;
+            let object = self.0.get(py)?;
+            runtime::call(
+                py,
+                move || object.get_style_layer_property(&layer_id, &property_name),
+            )
+        })?;
+        let result = runtime::completion::settle(started).await;
+        Python::attach(|py| {
+            let value = result.map_err(|error| runtime::raise(py, error))?;
+            Ok(
+                runtime::value::encode_optional(
+                        py,
+                        value,
+                        |py, value| runtime::value::encode_json(py, &value),
+                    )?
+                    .unbind(),
+            )
+        })
+    }
+
+    /// Makes the style re-evaluate what reads host-dependent expression functions, those that a native
+    /// plugin registers as reading the host's state, in the next frame: the style properties, color
+    /// ramps, and tiled layouts that use one of ``function_names``, or any of them when
+    /// ``function_names`` is empty.
+    ///
+    /// Sends the command before it returns. Await the result to learn when the command finishes, and
+    /// whether it failed.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when a name is empty.
+    /// :raises ~mln.errors.StateError: when the map was released.
+    #[pyo3(signature = (function_names))]
+    fn invalidate_expression_functions<'py>(
+        &self,
+        py: Python<'py>,
+        function_names: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let function_names = runtime::value::list(
+            function_names,
+            Name::Arg("function_names"),
+            runtime::value::text,
+        )?;
+        let object = self.0.get(py)?;
+        let started = runtime::call(
+            py,
+            move || object.invalidate_expression_functions(&function_names),
         )?;
         runtime::completion::sent(py, started, encode_map_update)
     }

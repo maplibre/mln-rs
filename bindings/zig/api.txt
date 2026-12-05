@@ -317,6 +317,7 @@ pub const UnitBezier = struct {
     x2: f64,
     y2: f64,
     pub fn toC(self: UnitBezier) c.mln_unit_bezier;
+    pub fn fromC(raw: c.mln_unit_bezier) UnitBezier;
 };
 pub const Camera = struct {
     center: LatLng,
@@ -462,6 +463,36 @@ pub const Map = struct {
     pub fn setBounds(self: Map, options: BoundOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setFreeCameraOptions(self: Map, options: FreeCameraOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
     pub fn setProjectionMode(self: Map, options: ProjectionModeOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGlobalStateProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getGlobalState(self: Map, completion: Completion([]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addStyleSourceJson(self: Map, source_id: []const u8, source_json: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleSource(self: Map, source_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleSourceVolatile(self: Map, source_id: []const u8, is_volatile: bool, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addGeoJsonSource(self: Map, source_id: []const u8, options: GeoJsonSourceOptions, attribution: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceUrl(self: Map, source_id: []const u8, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceData(self: Map, source_id: []const u8, data: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setGeoJsonSourceSynchronousTiling(self: Map, source_id: []const u8, enabled: bool, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleImage(self: Map, allocator: Allocator, image_id: []const u8, image: PremultipliedRgba8Image, options: StyleImageOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleImage(self: Map, image_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleImage(self: Map, image_id: []const u8, completion: Completion(?StyleImageInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addImageSourceImage(self: Map, allocator: Allocator, source_id: []const u8, coordinates: []const LatLng, image: PremultipliedRgba8Image, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceUrl(self: Map, source_id: []const u8, url: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceImage(self: Map, source_id: []const u8, image: PremultipliedRgba8Image, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setImageSourceCoordinates(self: Map, allocator: Allocator, source_id: []const u8, coordinates: []const LatLng, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getImageSourceCoordinates(self: Map, source_id: []const u8, completion: Completion([]const LatLng), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn addStyleLayerJson(self: Map, layer_json: []const u8, before_layer_id: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn removeStyleLayer(self: Map, layer_id: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayer(self: Map, layer_id: []const u8, completion: Completion(?StyleLayerInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn listStyleLayers(self: Map, completion: Completion([]const StyleLayerInfo), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn moveStyleLayer(self: Map, layer_id: []const u8, before_layer_id: ?[]const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayerJson(self: Map, layer_id: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleRootProperty(self: Map, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleRootProperty(self: Map, property_name: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleTransitionOptions(self: Map, options: StyleTransitionOptions, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleTransitionOptions(self: Map, completion: Completion(StyleTransitionOptions), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn setStyleLayerProperty(self: Map, layer_id: []const u8, property_name: []const u8, property_value: []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn getStyleLayerProperty(self: Map, layer_id: []const u8, property_name: []const u8, completion: Completion(?[]const u8), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+    pub fn invalidateExpressionFunctions(self: Map, allocator: Allocator, function_names: []const []const u8, completion: ?Completion(MapUpdate), diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
 };
 pub const TileLodMode = enum(u32) {
     default = 0,
@@ -971,6 +1002,141 @@ pub const CanonicalTileId = struct {
     y: u32,
     pub fn toC(self: CanonicalTileId) c.mln_canonical_tile_id;
 };
+pub const StyleSourceType = enum(u32) {
+    unknown = 0,
+    vector = 1,
+    raster = 2,
+    raster_dem = 3,
+    geo_json = 4,
+    image = 5,
+    video = 6,
+    _,
+};
+pub const StyleTileScheme = enum(u32) {
+    xyz = 0,
+    tms = 1,
+    _,
+};
+pub const StyleVectorTileEncoding = enum(u32) {
+    mvt = 0,
+    mlt = 1,
+    _,
+};
+pub const StyleRasterDemEncoding = enum(u32) {
+    mapbox = 0,
+    terrarium = 1,
+    _,
+};
+pub const ImageStretch = struct {
+    from: f32,
+    to: f32,
+    pub fn toC(self: ImageStretch) c.mln_image_stretch;
+    pub fn fromC(raw: c.mln_image_stretch) ImageStretch;
+};
+pub const ImageContent = struct {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    pub fn toC(self: ImageContent) c.mln_image_content;
+    pub fn fromC(raw: c.mln_image_content) ImageContent;
+};
+pub const StyleImageTextFit = enum(u32) {
+    stretch_or_shrink = 0,
+    stretch_only = 1,
+    proportional = 2,
+    _,
+};
+pub const StyleLayerVisibility = enum(u32) {
+    visible = 0,
+    none = 1,
+    _,
+};
+pub const StyleSourceTileInfo = struct {
+    tile_urls: support.Strided([]const u8),
+    min_zoom: f64,
+    max_zoom: f64,
+    scheme: StyleTileScheme,
+    pub fn fromC(raw: c.mln_style_source_tile_info) StyleSourceTileInfo;
+};
+pub const GeoJsonSourceOptions = struct {
+    min_zoom: ?f64 = null,
+    max_zoom: ?f64 = null,
+    tolerance: ?f64 = null,
+    cluster_max_zoom: ?f64 = null,
+    cluster_properties: ?[]const u8 = null,
+    buffer: ?u32 = null,
+    cluster_radius: ?u32 = null,
+    cluster_min_points: ?u64 = null,
+    line_metrics: ?bool = null,
+    cluster: ?bool = null,
+    pub fn toC(self: GeoJsonSourceOptions) c.mln_geo_json_source_options;
+};
+pub const GeoJsonSourceInfo = struct {
+    min_zoom: f64,
+    max_zoom: f64,
+    tolerance: f64,
+    cluster_max_zoom: f64,
+    cluster_properties: ?[]const u8 = null,
+    buffer: u32,
+    cluster_radius: u32,
+    cluster_min_points: u64,
+    line_metrics: bool,
+    cluster: bool,
+    pub fn toC(self: GeoJsonSourceInfo) c.mln_geo_json_source_info;
+    pub fn fromC(raw: c.mln_geo_json_source_info) GeoJsonSourceInfo;
+};
+pub const StyleLayerInfo = struct {
+    id: []const u8,
+    layer_type: []const u8,
+    source_id: ?[]const u8 = null,
+    source_layer: ?[]const u8 = null,
+    min_zoom: f64,
+    max_zoom: f64,
+    visibility: StyleLayerVisibility,
+    pub fn toC(self: StyleLayerInfo) c.mln_style_layer_info;
+    pub fn fromC(raw: c.mln_style_layer_info) StyleLayerInfo;
+};
+pub const PremultipliedRgba8Image = struct {
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: []const u8,
+    pub fn toC(self: PremultipliedRgba8Image) c.mln_premultiplied_rgba8_image;
+};
+pub const StyleImageOptions = struct {
+    stretch_x: []const ImageStretch = &.{},
+    stretch_y: []const ImageStretch = &.{},
+    content: ?ImageContent = null,
+    text_fit_width: ?StyleImageTextFit = null,
+    text_fit_height: ?StyleImageTextFit = null,
+    pixel_ratio: ?f32 = null,
+    sdf: ?bool = null,
+    keep_unused: ?bool = null,
+    pub fn toC(self: StyleImageOptions, arena: Allocator) Allocator.Error!c.mln_style_image_options;
+};
+pub const StyleImageInfo = struct {
+    width: u32,
+    height: u32,
+    pixels: []const u8,
+    stretch_x: support.Strided(ImageStretch),
+    stretch_y: support.Strided(ImageStretch),
+    content: ?ImageContent = null,
+    text_fit_width: ?StyleImageTextFit = null,
+    text_fit_height: ?StyleImageTextFit = null,
+    pixel_ratio: f32,
+    sdf: bool,
+    keep_unused: bool,
+    pub fn fromC(raw: c.mln_style_image_info) StyleImageInfo;
+};
+pub const StyleTransitionOptions = struct {
+    duration_ms: ?f64 = null,
+    delay_ms: ?f64 = null,
+    enable_placement_transitions: ?bool = null,
+    easing: ?UnitBezier = null,
+    pub fn toC(self: StyleTransitionOptions) c.mln_style_transition_options;
+    pub fn fromC(raw: c.mln_style_transition_options) StyleTransitionOptions;
+};
 pub const StyleExpressionTypeKind = enum(u32) {
     value = 0,
     number = 1,
@@ -1037,6 +1203,9 @@ pub const StyleExpression = struct {
 
 // Left out: the model's items that this binding has no form for yet, and why.
 // map_options: the Zig emitter has no default for an options field of Ref("logical_extent")
+// style_source_info: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
+// map.get_style_source: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
+// map.list_style_sources: `style_source_info` is left out: the Zig emitter passes no `style_source_tile_info`, which it decodes with views of the library's lists
 // map_projection.lat_lngs_for_pixels: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.lat_lngs_for_pixels_unwrapped: the Zig emitter writes no list of Ref("lat_lng") to the caller's array yet
 // map_projection.pixels_for_lat_lngs: the Zig emitter writes no list of Ref("screen_point") to the caller's array yet

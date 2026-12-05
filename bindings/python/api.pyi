@@ -405,6 +405,7 @@ from typing import Self, final
 from mln import Json
 from mln.camera import CameraQueryResult, CameraTransitionEnd, CameraUpdateMode
 from mln.runtime import RuntimeEvents
+from mln.style import ImageContent, ImageStretch, PremultipliedRgba8Image, StyleImageInfo, StyleImageTextFit, StyleLayerInfo, StyleSourceInfo, StyleTransitionOptions
 
 __all__ = [
     "Camera",
@@ -1642,6 +1643,613 @@ class Map:
 
         :param axonometric: Whether the map draws without perspective.
         :raises ~mln.errors.InvalidArgumentError: when a skew isn't finite.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_global_state_property(
+        self,
+        property_name: str,
+        property_value: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Sets a value that the style's ``global-state``
+        `expressions <https://maplibre.org/maplibre-style-spec/expressions/>`_
+        read.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_global_state(self) -> Json:
+        """Reads the global state of the map's style as a JSON object.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def add_style_source_json(
+        self,
+        source_id: str,
+        source_json: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Adds a source to the map's style.
+
+        ``source_json`` is a
+        `source <https://maplibre.org/maplibre-style-spec/sources/>`_ object.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.AlreadyExistsError: when the style already has a
+            source named ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when ``source_json`` isn't a
+            valid source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def remove_style_source(self, source_id: str) -> Awaitable[MapUpdate]:
+        """Removes a source from the map's style.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.StateError: when a layer still uses the source, or
+            while the map's style isn't loaded.
+        """
+
+    async def get_style_source(self, source_id: str) -> StyleSourceInfo | None:
+        """Reads a source of the map's style, or none when the style has no source
+        named ``source_id``.
+
+        A tile source with a URL has no attribution until its TileJSON loads,
+        which raises a
+        :attr:``MapSourceChanged` <mln.runtime.RuntimeEventType.MAP_SOURCE_CHANGED>`
+        event.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_style_source_volatile(
+        self,
+        source_id: str,
+        is_volatile: bool,
+    ) -> Awaitable[MapUpdate]:
+        """Sets whether a source is volatile.
+
+        The map doesn't store the tiles of a volatile source in the persistent
+        cache.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def list_style_sources(self) -> Sequence[StyleSourceInfo]:
+        """Lists the sources of the map's style.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def add_geo_json_source(
+        self,
+        source_id: str,
+        *,
+        min_zoom: float | None = None,
+        max_zoom: float | None = None,
+        tolerance: float | None = None,
+        cluster_max_zoom: float | None = None,
+        cluster_properties: Json | None = None,
+        buffer: int | None = None,
+        cluster_radius: int | None = None,
+        cluster_min_points: int | None = None,
+        line_metrics: bool | None = None,
+        cluster: bool | None = None,
+        attribution: str | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Adds a GeoJSON source with no data.
+
+        Give it data with
+        :meth:``set_geo_json_source_data` <mln.maps.Map.set_geo_json_source_data>`
+        or
+        :meth:``set_geo_json_source_url` <mln.maps.Map.set_geo_json_source_url>`.
+        Its options stay fixed for as long as the style holds it.
+
+        ``attribution`` is the source's
+        `attribution <https://maplibre.org/maplibre-style-spec/sources/#attribution>`_,
+        or none.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param max_zoom: The last zoom level that has tiles, at most 24.
+        :param tolerance: How far geometry simplifies, in tile pixels: finite and
+            not negative.
+        :param cluster_max_zoom: The last zoom level that has clusters, at most
+            30.
+        :param cluster_properties: The ``clusterProperties`` object, or none.
+        :param buffer: How far each tile reaches past its edges, in tile pixels,
+            at most 512.
+        :param cluster_radius: How far apart points cluster, in pixels, at most
+            4095.
+        :param cluster_min_points: The fewest points that make a cluster, at most
+            4294967295 on a 32-bit platform.
+        :param line_metrics: Whether line features carry their length, for
+            ``line-progress``.
+        :param cluster: Whether points gather into clusters.
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or
+            a GeoJSON source option is out of range.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.AlreadyExistsError: when the style already has a
+            source named ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when an option is out of range.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_geo_json_source_url(self, source_id: str, url: str) -> Awaitable[MapUpdate]:
+        """Makes a GeoJSON source load its data from ``url``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is
+            empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't a GeoJSON source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_geo_json_source_data(
+        self,
+        source_id: str,
+        data: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Replaces the data of a GeoJSON source.
+
+        ``data`` is a GeoJSON feature collection, feature, or geometry. The
+        library prepares it for the source with the source's options, off the
+        threads that the caller and the runtime use, and the command completes
+        once the source holds it. Later commands don't wait for it. While the
+        source is still preparing earlier data, only the newest data waits to
+        follow it.
+
+        With
+        :meth:`synchronous tiling <mln.maps.Map.set_geo_json_source_synchronous_tiling>`
+        on, the command prepares ``data`` before later commands run, so the data
+        shows in the next frame.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``data``
+            is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't a GeoJSON source, when ``data`` isn't valid
+            GeoJSON, or when the source clusters and ``data`` isn't a feature
+            collection of points. The source keeps its data.
+        :raises ~mln.errors.OperationCancelledError: when newer data for the
+            source replaces ``data`` while it waits, or when the source's URL, its
+            removal, a style load, or the map's release replaces the source's data
+            before ``data`` is ready.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_geo_json_source_synchronous_tiling(
+        self,
+        source_id: str,
+        enabled: bool,
+    ) -> Awaitable[MapUpdate]:
+        """Sets whether a GeoJSON source builds its tiles while the map renders.
+
+        Building tiles while the map renders, instead of in the background, makes
+        new data show in the next frame. The setting replaces the
+        ``synchronousUpdate`` member of the source's JSON, which defaults to
+        false.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't a GeoJSON source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_style_image(
+        self,
+        image_id: str,
+        image: PremultipliedRgba8Image,
+        *,
+        stretch_x: Sequence[ImageStretch] = (),
+        stretch_y: Sequence[ImageStretch] = (),
+        content: ImageContent | None = None,
+        text_fit_width: StyleImageTextFit | None = None,
+        text_fit_height: StyleImageTextFit | None = None,
+        pixel_ratio: float | None = None,
+        sdf: bool | None = None,
+        keep_unused: bool | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Adds an image to the map's style, or replaces the image named
+        ``image_id``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param stretch_x: The ranges of columns that stretch, in increasing order
+            without overlap.
+        :param stretch_y: The ranges of rows that stretch, in increasing order
+            without overlap.
+        :param pixel_ratio: The image's pixels in each logical pixel. Without it,
+            1.
+        :param sdf: Whether the image is a signed distance field, which icons can
+            color.
+        :param keep_unused: Keeps the image after no layer uses it. Without it,
+            the map can remove an image that it asked for with a
+            :attr:``MapStyleImageMissing`
+            <mln.runtime.RuntimeEventType.MAP_STYLE_IMAGE_MISSING>` event.
+        :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty, the
+            image has no pixels, a stride shorter than its rows or fewer pixels
+            than its rows need, or an option is invalid: a pixel ratio that isn't
+            finite and positive, stretches that aren't finite, increasing and
+            apart, or content insets that aren't finite or run backwards.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def remove_style_image(self, image_id: str) -> Awaitable[MapUpdate]:
+        """Removes an image from the map's style.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no image named
+            ``image_id``.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_image(self, image_id: str) -> StyleImageInfo | None:
+        """Reads an image of the map's style, or none when the style has no image
+        named ``image_id``.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``image_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def add_image_source_image(
+        self,
+        source_id: str,
+        coordinates: Sequence[LatLng],
+        image: PremultipliedRgba8Image,
+    ) -> Awaitable[MapUpdate]:
+        """Adds an image source that shows ``image``.
+
+        ``coordinates`` are the image's four corners, clockwise from the top left.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty,
+            there aren't four coordinates, a coordinate is off the globe, they all
+            match, or the image has no pixels, a stride shorter than its rows or
+            fewer pixels than its rows need.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.AlreadyExistsError: when the style already has a
+            source named ``source_id``.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_image_source_url(self, source_id: str, url: str) -> Awaitable[MapUpdate]:
+        """Makes an image source load its image from ``url``.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` or ``url`` is
+            empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't an image source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_image_source_image(
+        self,
+        source_id: str,
+        image: PremultipliedRgba8Image,
+    ) -> Awaitable[MapUpdate]:
+        """Replaces the image of an image source.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty, or
+            the image has no pixels, a stride shorter than its rows or fewer
+            pixels than its rows need.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't an image source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def set_image_source_coordinates(
+        self,
+        source_id: str,
+        coordinates: Sequence[LatLng],
+    ) -> Awaitable[MapUpdate]:
+        """Moves the image of an image source.
+
+        ``coordinates`` are the image's four corners, clockwise from the top left.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty,
+            there aren't four coordinates, a coordinate is off the globe, or they
+            all match.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't an image source.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_image_source_coordinates(self, source_id: str) -> Sequence[LatLng]:
+        """Reads the corners of an image source's image, clockwise from the top left.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``source_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no source named
+            ``source_id``.
+        :raises ~mln.errors.InvalidArgumentError: when the source named
+            ``source_id`` isn't an image source.
+        """
+
+    def add_style_layer_json(
+        self,
+        layer_json: Json,
+        *,
+        before_layer_id: str | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Adds a layer to the map's style.
+
+        ``layer_json`` is a
+        `layer <https://maplibre.org/maplibre-style-spec/layers/>`_ object. The
+        layer goes below the layer named ``before_layer_id``, or above every layer
+        without one.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no layer named
+            ``before_layer_id``, or no source with the ID that the layer uses.
+        :raises ~mln.errors.AlreadyExistsError: when the style already has a layer
+            with the new layer's ID.
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_json`` isn't a
+            valid layer.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    def remove_style_layer(self, layer_id: str) -> Awaitable[MapUpdate]:
+        """Removes a layer from the map's style.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no layer named
+            ``layer_id``.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_layer(self, layer_id: str) -> StyleLayerInfo | None:
+        """Reads a layer of the map's style, or none when the style has no layer
+        named ``layer_id``.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    async def list_style_layers(self) -> Sequence[StyleLayerInfo]:
+        """Lists the layers of the map's style, from bottom to top.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def move_style_layer(
+        self,
+        layer_id: str,
+        *,
+        before_layer_id: str | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Moves a layer of the map's style below the layer named
+        ``before_layer_id``, or above every layer without one.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no layer named
+            ``layer_id`` or ``before_layer_id``.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_layer_json(self, layer_id: str) -> Json | None:
+        """Reads a layer of the map's style as a
+        `layer <https://maplibre.org/maplibre-style-spec/layers/>`_ object, or
+        none when the style has no layer named ``layer_id``.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_style_root_property(
+        self,
+        property_name: str,
+        property_value: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Sets a `root property <https://maplibre.org/maplibre-style-spec/root/>`_
+        of the map's style, such as ``light``, ``sky``, ``projection``, or
+        ``terrain``, without reloading the style.
+
+        ``property_name`` is a root property other than ``sources`` and
+        ``layers``, which the source and layer methods change, or an extension's
+        member, named ``<namespace>:<name>``. A ``null`` ``property_value`` resets
+        the property to its default, as if the style didn't set it.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a
+            root property, is ``sources`` or ``layers``, or when
+            ``property_value`` isn't a valid value for it.
+        :raises ~mln.errors.UnsupportedError: when the library can't change the
+            property while the style is loaded. Load a style that sets it instead.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_root_property(self, property_name: str) -> Json | None:
+        """Reads a `root property <https://maplibre.org/maplibre-style-spec/root/>`_
+        of the map's style, or none when neither the style nor the library sets
+        it. The library can give a property a value of its own, such as a default
+        ``transition``.
+
+        The value can differ in form from the value that was set: a color set as
+        ``"#ff0000"`` reads back as ``"rgba(255,0,0,1)"``.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``property_name`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when ``property_name`` isn't a
+            root property, or is ``sources`` or ``layers``.
+        """
+
+    def set_style_transition_options(
+        self,
+        *,
+        duration_ms: float | None = None,
+        delay_ms: float | None = None,
+        enable_placement_transitions: bool | None = None,
+        easing: UnitBezier | None = None,
+    ) -> Awaitable[MapUpdate]:
+        """Sets the default transition of the map's style.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :param enable_placement_transitions: Whether symbols fade in and out as
+            the map places them. Without it, they do.
+        :param easing: The share of the change that a transition shows over the
+            share of its duration. Without it, transitions ease in and out with
+            (0.65, 0, 0.35, 1). A style can't set it, so loading a style clears
+            it.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.InvalidArgumentError: when the :meth:`duration
+            <mln.maps.Map.set_style_transition_options>` or :meth:`delay
+            <mln.maps.Map.set_style_transition_options>` is negative or not
+            finite, or the :meth:`easing
+            <mln.maps.Map.set_style_transition_options>` has a value that isn't
+            finite or an x outside [0, 1].
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_transition_options(self) -> StyleTransitionOptions:
+        """Reads the default transition of the map's style.
+
+        :raises ~mln.errors.StateError: when the map was released.
+        """
+
+    def set_style_layer_property(
+        self,
+        layer_id: str,
+        property_name: str,
+        property_value: Json,
+    ) -> Awaitable[MapUpdate]:
+        """Sets a property of a layer in the map's style.
+
+        ``property_name`` is one of the layer's layout or paint
+        `properties <https://maplibre.org/maplibre-style-spec/layers/>`_,
+        ``filter``, ``minzoom``, ``maxzoom``, ``source``, or ``source-layer``, or
+        an extension's member, named ``<namespace>:<name>``. A ``null``
+        ``property_value`` resets any of these but ``source`` and ``source-layer``
+        to its default.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or
+            ``property_name`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no layer named
+            ``layer_id``.
+        :raises ~mln.errors.InvalidArgumentError: when ``property_value`` isn't a
+            valid value of the property.
+        :raises ~mln.errors.StateError: while the map's style isn't loaded.
+        """
+
+    async def get_style_layer_property(
+        self,
+        layer_id: str,
+        property_name: str,
+    ) -> Json | None:
+        """Reads a property of a layer in the map's style, or none when the layer
+        doesn't set it.
+
+        The value can differ in form from the value that was set: a color set as
+        ``"#ff0000"`` reads back as ``"rgba(255,0,0,1)"``.
+
+        :raises ~mln.errors.InvalidArgumentError: when ``layer_id`` or
+            ``property_name`` is empty.
+        :raises ~mln.errors.StateError: when the map was released.
+        :raises ~mln.errors.NotFoundError: when the style has no layer named
+            ``layer_id``.
+        """
+
+    def invalidate_expression_functions(
+        self,
+        function_names: Sequence[str],
+    ) -> Awaitable[MapUpdate]:
+        """Makes the style re-evaluate what reads host-dependent expression
+        functions, those that a native plugin registers as reading the host's
+        state, in the next frame: the style properties, color ramps, and tiled
+        layouts that use one of ``function_names``, or any of them when
+        ``function_names`` is empty.
+
+        Sends the command before it returns. Await the result to learn when the
+        command finishes, and whether it failed.
+
+        :raises ~mln.errors.InvalidArgumentError: when a name is empty.
         :raises ~mln.errors.StateError: when the map was released.
         """
 
@@ -3274,10 +3882,30 @@ class Runtime:
 
 """Read and change the sources, layers, and images of a map's style."""
 
+import enum
+from collections.abc import Sequence
 from dataclasses import dataclass
+
+from mln import Json
+from mln.maps import LatLngBounds, UnitBezier
 
 __all__ = [
     "CanonicalTileId",
+    "GeoJsonSourceInfo",
+    "ImageContent",
+    "ImageStretch",
+    "PremultipliedRgba8Image",
+    "StyleImageInfo",
+    "StyleImageTextFit",
+    "StyleLayerInfo",
+    "StyleLayerVisibility",
+    "StyleRasterDemEncoding",
+    "StyleSourceInfo",
+    "StyleSourceTileInfo",
+    "StyleSourceType",
+    "StyleTileScheme",
+    "StyleTransitionOptions",
+    "StyleVectorTileEncoding",
 ]
 
 @dataclass(frozen=True, slots=True)
@@ -3289,6 +3917,186 @@ class CanonicalTileId:
     z: int
     x: int
     y: int
+
+class StyleSourceType(enum.IntEnum):
+    """The type of a style source."""
+
+    UNKNOWN = 0
+    """A type that a registry adds, such as a plugin source's."""
+    VECTOR = 1
+    RASTER = 2
+    RASTER_DEM = 3
+    GEO_JSON = 4
+    IMAGE = 5
+    VIDEO = 6
+
+class StyleTileScheme(enum.IntEnum):
+    """Whether a tileset counts tile rows from the north (XYZ) or the south (TMS)."""
+
+    XYZ = 0
+    TMS = 1
+
+class StyleVectorTileEncoding(enum.IntEnum):
+    """The format of vector tiles."""
+
+    MVT = 0
+    """Mapbox Vector Tiles."""
+    MLT = 1
+    """MapLibre Tiles."""
+
+class StyleRasterDemEncoding(enum.IntEnum):
+    """How a raster DEM tile encodes elevation in its colors."""
+
+    MAPBOX = 0
+    TERRARIUM = 1
+
+@dataclass(frozen=True, slots=True)
+class ImageStretch:
+    """A range of image pixels, from ``from`` to ``to``, that stretches to fit text."""
+
+    from_: float
+    to: float
+
+@dataclass(frozen=True, slots=True)
+class ImageContent:
+    """The area of an image, in image pixels, that text fits inside."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+class StyleImageTextFit(enum.IntEnum):
+    """How an image stretches to fit text along one axis."""
+
+    STRETCH_OR_SHRINK = 0
+    STRETCH_ONLY = 1
+    PROPORTIONAL = 2
+
+class StyleLayerVisibility(enum.IntEnum):
+    """Whether a layer shows."""
+
+    VISIBLE = 0
+    NONE = 1
+
+@dataclass(frozen=True, slots=True)
+class StyleSourceTileInfo:
+    """The tiles of a source, as the style lists them."""
+
+    tile_urls: Sequence[str]
+    min_zoom: float
+    max_zoom: float
+    scheme: StyleTileScheme
+
+@dataclass(frozen=True, slots=True)
+class GeoJsonSourceInfo:
+    """The options of a GeoJSON source in the map's style, as the keyword arguments
+    describes them.
+    """
+
+    min_zoom: float
+    max_zoom: float
+    tolerance: float
+    cluster_max_zoom: float
+    cluster_properties: Json | None
+    """The ``clusterProperties`` object, or none."""
+    buffer: int
+    cluster_radius: int
+    cluster_min_points: int
+    line_metrics: bool
+    cluster: bool
+
+@dataclass(frozen=True, slots=True)
+class StyleSourceInfo:
+    """A source in the map's style."""
+
+    id: str
+    source_type: StyleSourceType
+    is_volatile: bool
+    attribution: str | None
+    """The source's attribution, if any."""
+    url: str | None
+    """The URL of the source's TileJSON or data, if any."""
+    tile_json: StyleSourceTileInfo | None
+    """The tiles that the style lists in the source itself, instead of at a URL."""
+    bounds: LatLngBounds | None
+    tile_size: int | None
+    vector_encoding: StyleVectorTileEncoding | None
+    raster_encoding: StyleRasterDemEncoding | None
+    geo_json: GeoJsonSourceInfo | None
+    """A GeoJSON source's options."""
+
+@dataclass(frozen=True, slots=True)
+class StyleLayerInfo:
+    """A layer in the map's style."""
+
+    id: str
+    layer_type: str
+    """The layer's `type <https://maplibre.org/maplibre-style-spec/layers/#type>`_,
+    such as ``fill``.
+    """
+    source_id: str | None
+    """The ID of the layer's source, for a layer that has one."""
+    source_layer: str | None
+    """The layer of a vector source that the layer draws, if any."""
+    min_zoom: float
+    """The zoom level where the layer starts to show, or negative infinity when the
+    layer doesn't set one.
+    """
+    max_zoom: float
+    """The zoom level where the layer stops showing, or infinity when the layer
+    doesn't set one.
+    """
+    visibility: StyleLayerVisibility
+
+@dataclass(frozen=True, slots=True)
+class PremultipliedRgba8Image:
+    """An image of 8-bit RGBA pixels whose colors are multiplied by their alpha."""
+
+    width: int
+    height: int
+    stride: int
+    """The number of bytes from the start of one row to the start of the next, at
+    least ``width`` * 4.
+    """
+    pixels: bytes
+    """The rows of pixels, ``stride`` bytes apart, from the top row down."""
+
+@dataclass(frozen=True, slots=True)
+class StyleImageInfo:
+    """An image in the map's style."""
+
+    width: int
+    height: int
+    pixels: bytes
+    """The premultiplied RGBA pixels, in rows of ``width`` * 4 bytes, from the top
+    row down.
+    """
+    stretch_x: Sequence[ImageStretch]
+    stretch_y: Sequence[ImageStretch]
+    content: ImageContent | None
+    text_fit_width: StyleImageTextFit | None
+    text_fit_height: StyleImageTextFit | None
+    pixel_ratio: float
+    sdf: bool
+    keep_unused: bool
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StyleTransitionOptions:
+    """The default
+    `transition <https://maplibre.org/maplibre-style-spec/transition/>`_ for
+    changes to a style's paint properties.
+    """
+
+    duration_ms: float | None = None
+    delay_ms: float | None = None
+    enable_placement_transitions: bool | None = None
+    """Whether symbols fade in and out as the map places them. Without it, they do."""
+    easing: UnitBezier | None = None
+    """The share of the change that a transition shows over the share of its
+    duration. Without it, transitions ease in and out with (0.65, 0, 0.35, 1). A
+    style can't set it, so loading a style clears it.
+    """
 
 # ---- mln.style_expression ----
 

@@ -17,6 +17,9 @@
 //! - `camera`: the camera's values, checked, and the camera that shows a
 //!   tile;
 //! - `projection`: projections of a map's views;
+//! - `style`: the images, GeoJSON source options and transitions that
+//!   callers give a map's style, and what it reports of its sources, layers
+//!   and images;
 //! - `geojson_source`: the cluster properties of a GeoJSON source;
 //! - `custom_source`: the options of custom sources, whose tiles a host
 //!   supplies, and the GeoJSON it answers a tile with;
@@ -63,6 +66,7 @@ mod projection;
 pub mod query;
 pub mod registry;
 pub mod render_target;
+pub mod style;
 pub mod style_expression;
 pub mod url_rules;
 pub mod vocab;

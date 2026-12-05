@@ -11,4 +11,5 @@ pub(crate) mod registry;
 pub(crate) mod render_session;
 pub(crate) mod render_target;
 pub(crate) mod runtime;
+pub(crate) mod style;
 pub(crate) mod style_expression;
