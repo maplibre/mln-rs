@@ -54,12 +54,12 @@ fn typescript(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension == "ts")
 }
 
-/// Formats each TypeScript file of `outputs` in place, as [`format`] does
+/// Formats each TypeScript file of `outputs` in place, as [`format()`] does
 /// the C++ headers.
 ///
 /// # Errors
 ///
-/// As [`format`]'s.
+/// As [`format()`]'s.
 pub fn format_typescript(repo: &Path, outputs: &mut [Output]) -> Result<(), Error> {
     format_matching(repo, outputs, typescript, "TypeScript")
 }
