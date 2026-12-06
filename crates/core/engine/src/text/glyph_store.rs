@@ -1149,11 +1149,32 @@ impl GlyphStore {
             });
             self.events.push(RendererEvent::ResourceError(error));
         } else {
-            if self.has_failed(font_stack, range) {
-                self.recovered.insert((font_stack.clone(), range));
-                if let Some(entry) = self.entries.get_mut(font_stack) {
-                    for glyph_id in std::mem::take(&mut entry.stand_ins) {
-                        entry.glyphs.remove(&glyph_id);
+            if range.font == GlyphFont::FontPBF {
+                if self.has_failed(font_stack, range) {
+                    self.recovered.insert((font_stack.clone(), range));
+                    if let Some(entry) = self.entries.get_mut(font_stack) {
+                        for glyph_id in std::mem::take(&mut entry.stand_ins) {
+                            entry.glyphs.remove(&glyph_id);
+                        }
+                    }
+                }
+            } else {
+                // Shared font faces satisfy every stack that previously failed
+                // to load `range`, so report recovery and clear stand-ins for
+                // all affected stacks.
+                for (stack, entry) in &mut self.entries {
+                    let failed_before = matches!(
+                        entry.ranges.get(&range),
+                        Some(RangeState::Failed { .. } | RangeState::Loading { retry: true, .. })
+                    );
+                    if failed_before {
+                        self.recovered.insert((stack.clone(), range));
+                        for glyph_id in std::mem::take(&mut entry.stand_ins) {
+                            entry.glyphs.remove(&glyph_id);
+                        }
+                        if stack != font_stack {
+                            entry.ranges.insert(range, RangeState::Loaded(None));
+                        }
                     }
                 }
             }
