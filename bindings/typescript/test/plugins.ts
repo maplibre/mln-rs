@@ -122,6 +122,8 @@ test("a WebAssembly plugin module's layer draws from its tile workers", async ()
 
   // The runtime's tile workers lay its tiles out with a registry that each
   // builds by the same steps, whose failure the library logs as an error.
+  // Were the tiles laid out on the map's own thread instead, the library
+  // would say so, in a warning when the workers didn't start.
   const messages = await logged(async () => {
     await using runtime = new Runtime({ registry });
     await using map = await runtime.createMap({
@@ -135,9 +137,12 @@ test("a WebAssembly plugin module's layer draws from its tile workers", async ()
     const image = await readBack(session, target);
     assert.deepEqual(pixel(image, 32, 16), GREEN);
   });
-  const errors = messages.filter((message) => message.severity === "error");
+  const failures = messages.filter(
+    (message) =>
+      message.severity !== "info" || message.message.includes("on this thread"),
+  );
   assert.deepEqual(
-    errors.map((message) => message.message),
+    failures.map((message) => message.message),
     [],
   );
 });
