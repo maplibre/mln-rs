@@ -16,7 +16,7 @@ use crate::expression::{
     Dependency, EvaluationContext, Expr, Functions, GlobalStateMap, ParsingContext, Type, from_expression_value,
 };
 use crate::feature::{Value, ValueObject};
-use crate::filter::{Filter, convert_filter};
+use crate::filter::{Filter, convert_filter_reading_camera};
 use crate::log_target;
 use crate::member::Members;
 use crate::property::table::{SetPropertyError, StyleProperty};
@@ -216,7 +216,8 @@ impl Layer {
                 return None;
             }
         } else if name == "filter" {
-            if let Some(filter) = convert_filter(value, &self.functions, &mut error) {
+            let reads_camera = self.style.layer_type().filter_reads_camera();
+            if let Some(filter) = convert_filter_reading_camera(value, &self.functions, reads_camera, &mut error) {
                 self.set_filter(&filter);
                 return None;
             }

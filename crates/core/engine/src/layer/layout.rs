@@ -194,9 +194,11 @@ impl<'a, T: StyleLayerType> LayoutCx<'a, T> {
 
     /// The features of `layer`, the tile's source layer, that the leader's
     /// filter selects, evaluated with `context` ([`filter_context`](Self::filter_context)).
+    /// Of a filter that reads the camera, it evaluates the part that doesn't
+    /// ([`Filter::tile_filter`]), and placement the rest.
     pub fn select(&mut self, layer: &TileLayer<'_>, context: EvaluationContext<'a>) -> Selection<'a> {
         let leader = &self.layers[0].style;
-        let filter = &leader.filter;
+        let filter = leader.filter.tile_filter();
         let passes = |feature: &dyn GeometryTileFeature| {
             filter.evaluate(&EvaluationContext { feature: Some(feature), ..context })
         };

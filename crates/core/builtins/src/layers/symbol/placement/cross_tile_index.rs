@@ -507,6 +507,7 @@ mod tests {
                 canonical: CanonicalTileID::new(0, 0, 0),
                 tile_pixel_ratio: 1.0,
                 leader_id: Arc::from("test"),
+                camera_filter: None,
             },
             SymbolLayoutFlags::default(),
             instances,

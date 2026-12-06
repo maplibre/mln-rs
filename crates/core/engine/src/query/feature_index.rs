@@ -508,8 +508,10 @@ fn envelope(points: impl IntoIterator<Item = GeometryCoordinate>) -> Option<(Geo
 }
 
 impl FeatureIndex {
+    /// The tile data the index's features are in; `None` for a tile without
+    /// data.
     #[must_use]
-    pub(crate) fn data(&self) -> Option<&TileData> {
+    pub fn data(&self) -> Option<&TileData> {
         self.tile_data.as_ref()
     }
 

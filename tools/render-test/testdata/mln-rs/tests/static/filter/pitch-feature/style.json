@@ -1,0 +1,120 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 128,
+      "height": 128,
+      "description": "A symbol filter that reads both the pitch and the feature selects each feature at the camera's pitch: at 45 degrees, the stars that show from 0 and 30 degrees show and the one from 60 doesn't, and the circle that fails the part that doesn't read the camera never does."
+    }
+  },
+  "zoom": 2,
+  "pitch": 45,
+  "sprite": "local://sprites/sprite",
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "star",
+              "min-pitch": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -6,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "star",
+              "min-pitch": 30
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -2,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "star",
+              "min-pitch": 60
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                2,
+                0
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "kind": "circle",
+              "min-pitch": 0
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                6,
+                0
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "symbols",
+      "type": "symbol",
+      "source": "points",
+      "filter": [
+        "all",
+        [
+          "==",
+          [
+            "get",
+            "kind"
+          ],
+          "star"
+        ],
+        [
+          ">=",
+          [
+            "pitch"
+          ],
+          [
+            "get",
+            "min-pitch"
+          ]
+        ]
+      ],
+      "layout": {
+        "icon-image": [
+          "concat",
+          "fav-",
+          [
+            "get",
+            "kind"
+          ],
+          "-18"
+        ],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      }
+    }
+  ]
+}

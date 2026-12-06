@@ -14,6 +14,7 @@ use mln_style::types::{
     AlignmentType, IconTextFitType, SymbolPlacementType, SymbolZOrderType, TextRotationAlignmentType,
 };
 
+use super::camera_filter::CameraFilterPass;
 use super::collision::{CollisionBoundaries, PartCollision, icon_overlap, text_overlap};
 use super::{BucketPlacementData, PlacedTile, SymbolTranslate};
 use crate::layers::symbol::bucket::{
@@ -104,6 +105,9 @@ pub(crate) struct PlacementContext<'a> {
     pub(crate) avoid_edges: Option<CollisionBoundaries>,
     /// Whether the placement records the shapes it tests.
     records_shapes: bool,
+    /// Which symbols pass the part of the layers' filter that reads the
+    /// camera.
+    pub(crate) camera_filter: CameraFilterPass<'a>,
 }
 
 impl<'a> PlacementContext<'a> {
@@ -172,6 +176,7 @@ impl<'a> PlacementContext<'a> {
             tile_borders,
             avoid_edges,
             records_shapes,
+            camera_filter: CameraFilterPass::new(bucket, data, view),
         }
     }
 

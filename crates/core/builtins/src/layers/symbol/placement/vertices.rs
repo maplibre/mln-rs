@@ -636,6 +636,7 @@ mod tests {
                 canonical: CanonicalTileID::new(6, 18, 24),
                 tile_pixel_ratio: 1.0,
                 leader_id: Arc::from("test"),
+                camera_filter: None,
             },
             SymbolLayoutFlags { allow_vertical_placement: true, ..SymbolLayoutFlags::default() },
             Vec::new(),

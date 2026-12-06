@@ -217,6 +217,12 @@ impl PaintSet for NoProperties {
 pub trait StyleLayerType: Sized + Send + Sync + 'static {
     const INFO: LayerTypeInfo;
 
+    /// Whether the type's filters may read the camera
+    /// ([`Filter::reads_camera`](crate::filter::Filter::reads_camera)): its
+    /// layers evaluate that part of the filter where they place each
+    /// symbol, as the camera moves.
+    const FILTER_READS_CAMERA: bool = false;
+
     type LayoutProperties: LayoutSet;
     type PaintProperties: PaintSet;
 
@@ -562,6 +568,11 @@ fn layout_difference<T: StyleLayerType>(a: &LayerStyle<T>, b: &LayerStyle<T>) ->
 pub trait ErasedStyleLayerType: Send + Sync + 'static {
     fn info(&self) -> LayerTypeInfo;
 
+    /// [`StyleLayerType::FILTER_READS_CAMERA`] of the type.
+    fn filter_reads_camera(&self) -> bool {
+        false
+    }
+
     /// The style data of a layer of the type named `id` of the source
     /// `source`, with every property undefined.
     fn create(&self, id: &str, source: &str) -> Arc<dyn ErasedLayerStyle>;
@@ -604,6 +615,10 @@ impl<T: 'static> LayerTypeEntry<T> {
 impl<T: StyleLayerType> ErasedStyleLayerType for LayerTypeEntry<T> {
     fn info(&self) -> LayerTypeInfo {
         T::INFO
+    }
+
+    fn filter_reads_camera(&self) -> bool {
+        T::FILTER_READS_CAMERA
     }
 
     fn create(&self, id: &str, source: &str) -> Arc<dyn ErasedLayerStyle> {

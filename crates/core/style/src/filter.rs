@@ -24,6 +24,17 @@ pub struct Filter {
     /// The hash of [`Filter::equality`]'s operand, found on first use.
     #[wire(skip)]
     operand_hash: OnceLock<Option<u64>>,
+    /// [`Filter::tile_filter`] and [`Filter::camera_expression`] of a filter
+    /// that reads the camera, found on first use.
+    #[wire(skip)]
+    camera_split: OnceLock<Option<Box<CameraSplit>>>,
+}
+
+/// A filter that reads the camera, as tiles and placement evaluate it.
+#[derive(Clone, Debug)]
+struct CameraSplit {
+    tile: Filter,
+    camera: Arc<Expr>,
 }
 
 /// A filter that holds where an operand equals a literal
@@ -44,6 +55,7 @@ impl Filter {
             property_keys: OnceLock::new(),
             expression_hash: OnceLock::new(),
             operand_hash: OnceLock::new(),
+            camera_split: OnceLock::new(),
         }
     }
 
@@ -57,6 +69,54 @@ impl Filter {
         };
 
         expression.eval_bool(context).unwrap_or(false)
+    }
+
+    /// Whether the filter reads the camera, as only a symbol layer's can:
+    /// its tiles lay out with [`tile_filter`](Self::tile_filter), and
+    /// placement evaluates [`camera_expression`](Self::camera_expression)
+    /// for each symbol.
+    #[must_use]
+    pub fn reads_camera(&self) -> bool {
+        self.expression.as_ref().is_some_and(|expression| expression.has(Dependency::CAMERA))
+    }
+
+    /// What a tile's layout evaluates of the filter: all of it, unless it
+    /// reads the camera. Then it is the operands of a top-level `all` that
+    /// don't, or nothing, which selects every feature.
+    #[must_use]
+    pub fn tile_filter(&self) -> &Filter {
+        self.camera_split().map_or(self, |split| &split.tile)
+    }
+
+    /// What placement evaluates of a filter that reads the camera: the
+    /// operands of a top-level `all` that do, or all of it. A feature passes
+    /// the filter where it passes both this and
+    /// [`tile_filter`](Self::tile_filter). `None` for a filter that doesn't
+    /// read the camera.
+    #[must_use]
+    pub fn camera_expression(&self) -> Option<&Arc<Expr>> {
+        self.camera_split().map(|split| &split.camera)
+    }
+
+    fn camera_split(&self) -> Option<&CameraSplit> {
+        let split = self.camera_split.get_or_init(|| {
+            let expression = self.expression.as_ref().filter(|expression| expression.has(Dependency::CAMERA))?;
+            let Some(operands) = expression.as_all() else {
+                return Some(Box::new(CameraSplit { tile: Filter::default(), camera: Arc::clone(expression) }));
+            };
+            // `all` evaluates its operands in order, and fails, or is false,
+            // where one is: in any order, as here, it is the same.
+            let (camera, tile): (Vec<&Expr>, Vec<&Expr>) =
+                operands.iter().partition(|operand| operand.has(Dependency::CAMERA));
+            let conjunction = |mut operands: Vec<&Expr>| match operands.len() {
+                1 => operands.pop().cloned(),
+                _ => Some(Expr::all(operands.into_iter().cloned().collect())),
+            };
+            let tile = if tile.is_empty() { None } else { conjunction(tile).map(Arc::new) };
+            let camera = conjunction(camera).map_or_else(|| Arc::clone(expression), Arc::new);
+            Some(Box::new(CameraSplit { tile: Filter::new(tile, None), camera }))
+        });
+        split.as_deref()
     }
 
     /// The property keys the filter reads, sorted, if they and
@@ -123,8 +183,21 @@ impl PartialEq for Filter {
 }
 
 /// Converts a filter: an expression, which parses against `functions`, or a
-/// legacy filter, which becomes the expression it stands for.
+/// legacy filter, which becomes the expression it stands for. It may not
+/// read the camera.
 pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error: &mut Error) -> Option<Filter> {
+    convert_filter_reading_camera(value, functions, false, error)
+}
+
+/// Converts a filter as [`convert_filter`] does, which may read the camera
+/// where `reads_camera`, as a symbol layer's may
+/// ([`Filter::reads_camera`]).
+pub fn convert_filter_reading_camera(
+    value: &Convertible<'_>,
+    functions: &Arc<Functions>,
+    reads_camera: bool,
+    error: &mut Error,
+) -> Option<Filter> {
     let legacy = if is_expression(value) { None } else { Some(legacy_filter_expression(value, error)?) };
     let mut parsing_context = ParsingContext::with_expected(functions, Type::Boolean);
     let parsed = match &legacy {
@@ -136,8 +209,8 @@ pub fn convert_filter(value: &Convertible<'_>, functions: &Arc<Functions>, error
             if legacy.is_some() { conversion_errors(&parsing_context) } else { parsing_context.combined_errors() };
         return None;
     };
-    if parsed.has(Dependency::CAMERA) {
-        error.message = "camera expressions not supported in filters".to_owned();
+    if !reads_camera && parsed.has(Dependency::CAMERA) {
+        error.message = "camera expressions are only supported in symbol layer filters".to_owned();
         return None;
     }
     let legacy_filter = legacy.is_some().then(|| owned(value)).filter(|_| !value.is_undefined());

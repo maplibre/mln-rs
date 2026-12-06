@@ -6,7 +6,7 @@ use std::time::Duration;
 use mln_style::collections::VecSet;
 use mln_style::constants::DEFAULT_TRANSITION_DURATION;
 use mln_style::diff::{ItemChanges, LayerChange, LayerChanges};
-use mln_style::expression::{CameraContext, Dependency, GlobalStateMap, host_function_refs_intersect};
+use mln_style::expression::{Dependency, GlobalStateMap, host_function_refs_intersect};
 use mln_style::hash::{HashMap, HashSet};
 use mln_style::image::StyleImage;
 use mln_style::layer::{ErasedLayerStyle, SourceKind};
@@ -95,24 +95,6 @@ pub(super) struct FrameClock {
     /// where nothing else changed.
     global_state_transition: Option<TransitionParameters>,
     evaluation: PropertyEvaluationParameters,
-}
-
-fn camera_context(view: &crate::camera::View) -> CameraContext {
-    let camera = view.camera();
-    let size = view.size();
-    CameraContext {
-        zoom: camera.zoom,
-        bearing: camera.bearing,
-        pitch: camera.pitch,
-        roll: camera.roll,
-        field_of_view: camera.fov,
-        center: camera.center,
-        center_altitude: camera.center_altitude,
-        viewport_width: f64::from(size.width),
-        viewport_height: f64::from(size.height),
-        meters_per_pixel: view.meters_per_pixel_at(&camera.center),
-        is_globe: view.is_globe(),
-    }
 }
 
 /// Diffs two `HostExpressionEpochs` snapshots.
@@ -249,7 +231,7 @@ impl RenderOrchestrator {
             None => transition_duration,
         };
         self.cross_fade_duration = fade_duration;
-        let camera = camera_context(&update_parameters.view);
+        let camera = update_parameters.view.camera_context();
         let camera_changed = self.last_camera != Some(camera);
         self.last_camera = Some(camera);
 

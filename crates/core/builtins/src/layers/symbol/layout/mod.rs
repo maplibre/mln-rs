@@ -41,7 +41,7 @@ use mln_style::{PropertyEvaluationParameters, StyleValue as _, i18n};
 use self::glyph_table::GlyphTypeTables;
 use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
-use crate::layers::symbol::bucket::{SortKeyRange, SymbolBucket};
+use crate::layers::symbol::bucket::{CameraFilter, SortKeyRange, SymbolBucket};
 use crate::layers::symbol::feature::SymbolFeature;
 use crate::layers::symbol::instance::{LaidOutSymbol, SymbolInstancePools};
 use crate::layers::symbol::merge_lines::merge_joined_lines;
@@ -178,6 +178,9 @@ pub(crate) struct SymbolLayout {
 
     /// The source layer's name, shared like `bucket_leader_id`.
     source_layer_name: Arc<str>,
+    /// The leader's filter, where it reads the camera: placement evaluates
+    /// what layout doesn't of it.
+    camera_filter: Option<Box<CameraFilter>>,
     overscaling: f32,
     zoom: f64,
     canonical_id: CanonicalTileID,
@@ -241,6 +244,7 @@ impl SymbolLayout {
             sort_key_ranges: Vec::new(),
             compare_text: VecMap::new(),
             source_layer_name: Arc::from(cx.source_layer_name()),
+            camera_filter: None,
             overscaling,
             zoom,
             canonical_id: tile_id.canonical,
@@ -271,6 +275,14 @@ impl SymbolLayout {
         capture(&mut this.icon_size, global_state);
         capture(&mut this.text_radial_offset, global_state);
         capture(&mut this.text_variable_anchor_offset, global_state);
+
+        if leader.filter.reads_camera() {
+            this.camera_filter = Some(Box::new(CameraFilter {
+                filter: leader.filter.clone(),
+                source_layer: Arc::clone(&this.source_layer_name),
+                global_state: global_state.cloned(),
+            }));
+        }
 
         let layout = Arc::clone(&this.layout);
         let has_text = has_text_field(&layout) && has_text_font(&layout);

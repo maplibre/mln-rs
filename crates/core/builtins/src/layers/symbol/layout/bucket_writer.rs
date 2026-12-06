@@ -277,6 +277,7 @@ impl SymbolLayout {
             canonical: *canonical,
             tile_pixel_ratio: self.tile_pixel_ratio,
             leader_id: Arc::clone(&self.bucket_leader_id),
+            camera_filter: self.camera_filter.take(),
         };
         let flags = SymbolLayoutFlags {
             icons_need_linear: self.icons_need_linear,

@@ -228,10 +228,10 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
             continue;
         }
         if collect_planned {
-            let fk = if let Some(equality) = base.filter.equality() {
+            let fk = if let Some(equality) = base.filter.tile_filter().equality() {
                 equality.operand.as_property_get().map(FilterKeys::Equality)
             } else {
-                base.filter.property_keys().map(FilterKeys::Group)
+                base.filter.tile_filter().property_keys().map(FilterKeys::Group)
             };
             if let Some(fk) = fk {
                 if let Some((_, first, multi)) = seen.iter_mut().find(|(n, _, _)| *n == base.source_layer.as_str()) {
@@ -252,14 +252,14 @@ pub(crate) fn discover(input: &LayoutInput<'_>) -> Result<Discovered, Error> {
             if !seen.iter().any(|(n, _, multi)| *multi && *n == base.source_layer.as_str()) {
                 continue;
             }
-            if let Some(equality) = base.filter.equality() {
+            if let Some(equality) = base.filter.tile_filter().equality() {
                 if let Some(prop) = equality.operand.as_property_get() {
                     let entry = planned.entry(base.source_layer.clone()).or_default();
                     if !entry.iter().any(|k| k == prop) {
                         entry.push(prop.to_owned());
                     }
                 }
-            } else if let Some(keys) = base.filter.property_keys() {
+            } else if let Some(keys) = base.filter.tile_filter().property_keys() {
                 let entry = planned.entry(base.source_layer.clone()).or_default();
                 for key in keys {
                     if !entry.iter().any(|k| k == key) {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::filter::convert_filter;
 use crate::layers::Line;
 use crate::property::value::PropertyValue;
 use crate::tests::util::{new_layer, parse_json, style_of};
@@ -46,4 +47,16 @@ fn the_floor_width_follows_the_line_width() {
     set(&mut layer, "line-width", "3");
     let transitioning = style_of::<Line>(&layer).paint.untransitioned();
     assert_eq!(PropertyValue::Constant(3.0), *transitioning.line_floor_width.value());
+}
+
+/// Only a symbol layer's filter may read the camera: its placement evaluates
+/// that part as the camera moves.
+#[test]
+fn only_a_symbol_layer_filter_reads_the_camera() {
+    let filter = parse_json(r#"[">", ["pitch"], 30]"#);
+    for (kind, reads_camera) in [("symbol", true), ("circle", false), ("fill", false), ("line", false)] {
+        let mut layer = new_layer(kind, "layer", "source");
+        let error = layer.set_property("filter", &Convertible::from(&filter), None);
+        assert_eq!(error.is_none(), reads_camera, "{kind}: {error:?}");
+    }
 }

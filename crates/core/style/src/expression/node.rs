@@ -245,6 +245,15 @@ impl Expr {
         Expr::new(Node::Any(inputs.into()))
     }
 
+    /// The operands of `["all", ...]`, if the expression is one.
+    #[must_use]
+    pub fn as_all(&self) -> Option<&[Expr]> {
+        match &self.node {
+            Node::All(inputs) => Some(inputs),
+            _ => None,
+        }
+    }
+
     /// Whether the node's static type equals `ty`, without cloning `Type`.
     #[must_use]
     pub(crate) fn has_type(&self, ty: &Type) -> bool {

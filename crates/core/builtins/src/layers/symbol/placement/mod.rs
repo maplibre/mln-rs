@@ -9,9 +9,11 @@
 //! cross tile borders, `tile`), each as its bucket, tile and layer say
 //! (`context`), its shapes projected into the collision index
 //! (`collision`), and commits its results against the placement it
-//! replaces. The buckets' opacity and position vertices then follow it
+//! replaces. A symbol whose layer's filter reads the camera places only
+//! where it passes in the view (`camera_filter`). The buckets' opacity and position vertices then follow it
 //! (`vertices`).
 
+mod camera_filter;
 pub(crate) mod collision;
 pub(crate) mod collision_feature;
 mod context;

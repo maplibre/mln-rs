@@ -8,6 +8,7 @@ use glam::{DMat4, DVec2, DVec3, DVec4};
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
+use mln_style::expression::CameraContext;
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::geometry::Point;
 use mln_style::size::Size;
@@ -373,6 +374,26 @@ impl View {
     #[must_use]
     pub fn meters_per_pixel_at(&self, lat_lng: &LatLng) -> f64 {
         self.meters_per_pixel_at_lng_lat([lat_lng.longitude(), lat_lng.latitude()])
+    }
+
+    /// What expressions that read the camera evaluate in the view.
+    #[must_use]
+    pub fn camera_context(&self) -> CameraContext {
+        let camera = self.camera();
+        let size = self.size();
+        CameraContext {
+            zoom: camera.zoom,
+            bearing: camera.bearing,
+            pitch: camera.pitch,
+            roll: camera.roll,
+            field_of_view: camera.fov,
+            center: camera.center,
+            center_altitude: camera.center_altitude,
+            viewport_width: f64::from(size.width),
+            viewport_height: f64::from(size.height),
+            meters_per_pixel: self.meters_per_pixel_at(&camera.center),
+            is_globe: self.is_globe(),
+        }
     }
 
     /// [`meters_per_pixel_at`](Self::meters_per_pixel_at) a lng/lat in

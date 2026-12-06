@@ -11,8 +11,9 @@ use mln_engine::layer::binders::{PaintBinders as _, PaintPropertyBinder};
 use mln_engine::layer::{Bucket, EvaluatedLayer, GeometryVec, Upload};
 use mln_style::collections::VecMap;
 use mln_style::color::Color;
-use mln_style::expression::EvaluationContext;
+use mln_style::expression::{EvaluationContext, GlobalStateMap};
 use mln_style::feature::{GeometryCoordinate, GeometryCoordinates, GeometryTileFeature};
+use mln_style::filter::Filter;
 use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
@@ -518,6 +519,18 @@ impl SymbolBucketState {
     }
 }
 
+/// The filter of a bucket's layers that reads the camera, which placement
+/// evaluates the rest of ([`Filter::camera_expression`]) on the features of
+/// the bucket's symbols, as layout evaluated its tile part.
+#[derive(Clone, Debug, mln_wire::Wire)]
+pub(crate) struct CameraFilter {
+    pub(crate) filter: Filter,
+    /// The source layer the symbols' features are in.
+    pub(crate) source_layer: Arc<str>,
+    /// The style's global state the layout read.
+    pub(crate) global_state: Option<Arc<GlobalStateMap>>,
+}
+
 /// The style of a bucket's symbol layers at its tile's zoom.
 pub(crate) struct SymbolBucketStyle<'a> {
     pub(crate) layout: Arc<SymbolLayoutProperties<PossiblyEvaluated>>,
@@ -528,6 +541,7 @@ pub(crate) struct SymbolBucketStyle<'a> {
     pub(crate) canonical: CanonicalTileID,
     pub(crate) tile_pixel_ratio: f32,
     pub(crate) leader_id: Arc<str>,
+    pub(crate) camera_filter: Option<Box<CameraFilter>>,
 }
 
 /// What layout found of a bucket's symbols that drawing and placement read.
@@ -567,6 +581,8 @@ pub(crate) struct SymbolBucket {
     pub(crate) bucket_instance_id: u32,
     pub(crate) allow_vertical_placement: bool,
     pub(crate) placement_modes: Vec<TextWritingModeType>,
+    /// The filter of the bucket's layers, where it reads the camera.
+    pub(crate) camera_filter: Option<Box<CameraFilter>>,
 
     /// What placement, cross-tile indexing and sorting change.
     pub(crate) state: SymbolBucketState,
@@ -596,6 +612,7 @@ impl SymbolBucket {
             canonical,
             tile_pixel_ratio,
             leader_id,
+            camera_filter,
         } = style;
         let icon_size_data_driven_or_zoom =
             icon_size.as_expression().is_some_and(|e| !e.is_feature_constant() || !e.is_zoom_constant());
@@ -633,6 +650,7 @@ impl SymbolBucket {
             bucket_instance_id: 0,
             allow_vertical_placement: flags.allow_vertical_placement,
             placement_modes: flags.placement_modes,
+            camera_filter,
             state: SymbolBucketState {
                 sorted_angle: f32::MAX,
                 symbol_instances,

@@ -164,6 +164,7 @@ fn a_filter_is_an_expression_when_any_child_is() {
 fn invalid_filters_fail_with_a_message() {
     for (json, message) in [
         (r#""string""#, "filter value must be a non empty array"),
+        (r#"[">", ["pitch"], 30]"#, "camera expressions are only supported in symbol layer filters"),
         (r#"["none", [1]]"#, "filter operator must be a string"),
         (r#"["!has", 1]"#, "filter property must be a string"),
         (r#"["==", 1, 2]"#, "filter property must be a string"),
@@ -198,5 +199,39 @@ fn serializes_a_legacy_filter_as_written_and_an_expression_as_parsed() {
     ] {
         let filter = convert(json).unwrap_or_else(|e| panic!("{json}: {e}"));
         assert_eq!(stringify(&from_feature_value(&filter.serialize())), serialized, "{json}");
+    }
+}
+
+/// A filter that reads the camera splits at a top-level `all`: a tile
+/// evaluates the operands that don't read it, and placement the rest. One
+/// that reads it otherwise is placement's alone, and the tile selects every
+/// feature.
+#[test]
+fn a_filter_that_reads_the_camera_leaves_tiles_what_doesnt() {
+    let stringify_filter = |filter: &Filter| stringify(&from_feature_value(&filter.serialize()));
+    let stringify_expression = |expression: &Expr| stringify(&from_feature_value(&expression.serialize()));
+    for (json, tile, camera) in [
+        (r#"["has","a"]"#, r#"["has","a"]"#, None),
+        (r#"[">",["pitch"],30]"#, "null", Some(r#"[">",["pitch"],30]"#)),
+        (r#"["any",["has","a"],[">",["pitch"],30]]"#, "null", Some(r#"["any",["has","a"],[">",["pitch"],30]]"#)),
+        (
+            r#"["all",["has","a"],[">",["pitch"],30],["has","b"],["<",["bearing"],90]]"#,
+            r#"["all",["has","a"],["has","b"]]"#,
+            Some(r#"["all",[">",["pitch"],30],["<",["bearing"],90]]"#),
+        ),
+        (
+            r#"["all",["has","a"],[">",["pitch"],["get","p"]]]"#,
+            r#"["has","a"]"#,
+            Some(r#"[">",["pitch"],["number",["get","p"]]]"#),
+        ),
+    ] {
+        let value: serde_json::Value = serde_json::from_str(json).unwrap();
+        let mut error = Error::default();
+        let filter =
+            convert_filter_reading_camera(&Convertible::from(&value), &Functions::with_builtins(), true, &mut error)
+                .unwrap_or_else(|| panic!("{json}: {}", error.message));
+        assert_eq!(filter.reads_camera(), camera.is_some(), "{json}");
+        assert_eq!(stringify_filter(filter.tile_filter()), tile, "{json}");
+        assert_eq!(filter.camera_expression().map(|e| stringify_expression(e)).as_deref(), camera, "{json}");
     }
 }

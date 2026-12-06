@@ -78,6 +78,12 @@ impl Placer<'_> {
         if ctx.tile().hold_for_fade {
             return JointPlacement::UNPLACED;
         }
+        // A symbol its filter hides in this view takes no room, and fades
+        // out as one that doesn't fit does.
+        if !ctx.camera_filter.passes(symbol.data_feature_index) {
+            self.run.next.placements.insert(id, JointPlacement::UNPLACED);
+            return JointPlacement::UNPLACED;
+        }
         self.run.text_boxes.clear();
         self.run.icon_boxes.clear();
 
