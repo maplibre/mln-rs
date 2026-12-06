@@ -50,6 +50,7 @@ categories = ["graphics", "science::geo"]
 
 [workspace.dependencies]
 # In-repo libraries. The exact version keeps a release's packages together.
+mln_building = { package = "mln-rs-building", path = "crates/plugins/building", version = "=0.0.23" }
 mln_builtins = { package = "mln-rs-builtins", path = "crates/core/builtins", version = "=0.0.23" }
 mln_camera_scale = { package = "mln-rs-camera-scale", path = "crates/plugins/camera-scale", version = "=0.0.23" }
 mln_color_expressions = { package = "mln-rs-color-expressions", path = "crates/plugins/color-expressions", version = "=0.0.23" }

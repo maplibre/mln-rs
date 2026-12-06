@@ -1,0 +1,68 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16.6,
+  "pitch": 52,
+  "bearing": 25,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "lines": "{\"vertices\": [[-0.00015, 0.0, 1.0], [0.00015, 0.0, 1.0], [0.0, 0.00018, 0.75]], \"edges\": [[0, 1], [0, 2], [1, 2]]}"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.00035, -0.00025],
+                  [0.00035, -0.00025],
+                  [0.00035, 0.00025],
+                  [-0.00035, 0.00025],
+                  [-0.00035, -0.00025]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#e8edf2"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": "complex",
+        "building-roof-lines": ["get", "lines"]
+      },
+      "paint": {
+        "building-height": 34,
+        "building-roof-height": 14,
+        "building-color": "#e2d9cb",
+        "building-roof-color": "#a85239"
+      }
+    }
+  ]
+}

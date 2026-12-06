@@ -1,0 +1,82 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "queryGeometry": [128, 128]
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16.5,
+  "pitch": 60,
+  "bearing": 0,
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 1,
+            "properties": {
+              "name": "front",
+              "height": 55
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.00028, -0.00031999999999999997],
+                  [0.00028, -0.00031999999999999997],
+                  [0.00028, -4.0000000000000024e-5],
+                  [-0.00028, -4.0000000000000024e-5],
+                  [-0.00028, -0.00031999999999999997]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 2,
+            "properties": {
+              "name": "rear",
+              "height": 55
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.00028, 4.0000000000000024e-5],
+                  [0.00028, 4.0000000000000024e-5],
+                  [0.00028, 0.00031999999999999997],
+                  [-0.00028, 0.00031999999999999997],
+                  [-0.00028, 4.0000000000000024e-5]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": "gabled"
+      },
+      "paint": {
+        "building-height": ["get", "height"],
+        "building-roof-height": 10,
+        "building-color": "#e4dccf",
+        "building-roof-color": "#b55b3c"
+      }
+    }
+  ]
+}

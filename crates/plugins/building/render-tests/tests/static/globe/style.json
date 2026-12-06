@@ -1,0 +1,108 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0, 20],
+  "zoom": 1.2,
+  "pitch": 35,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "gabled",
+              "color": "#b55b3c"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-26.0, 10.5],
+                  [-14.0, 10.5],
+                  [-14.0, 19.5],
+                  [-26.0, 19.5],
+                  [-26.0, 10.5]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "pyramidal",
+              "color": "#5f9384"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [9.5, 19.5],
+                  [20.5, 19.5],
+                  [20.5, 30.5],
+                  [9.5, 30.5],
+                  [9.5, 19.5]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "hipped",
+              "color": "#4f6d8a"
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-6.0, -14.5],
+                  [6.0, -14.5],
+                  [6.0, -5.5],
+                  [-6.0, -5.5],
+                  [-6.0, -14.5]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#d7e3ef"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": ["get", "shape"]
+      },
+      "paint": {
+        "building-height": 650000,
+        "building-roof-height": 280000,
+        "building-color": "#e4dccf",
+        "building-roof-color": ["get", "color"]
+      }
+    }
+  ]
+}

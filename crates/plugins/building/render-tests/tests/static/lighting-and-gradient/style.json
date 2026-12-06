@@ -1,0 +1,104 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "allowed": 0.002
+    }
+  },
+  "center": [0.0, 0.0],
+  "zoom": 16.5,
+  "pitch": 55,
+  "bearing": 15,
+  "light": {
+    "anchor": "map",
+    "position": [1.5, 120, 45],
+    "color": "#fff2de",
+    "intensity": 0.65
+  },
+  "sources": {
+    "buildings": {
+      "type": "geojson",
+      "buffer": 256,
+      "tolerance": 0,
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "gabled",
+              "height": 40,
+              "base": 0,
+              "angle": 35,
+              "grad": true,
+              "dir": -1
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [-0.0005200000000000001, -0.00028],
+                  [-0.00012000000000000002, -0.00028],
+                  [-0.00012000000000000002, 0.00028],
+                  [-0.0005200000000000001, 0.00028],
+                  [-0.0005200000000000001, -0.00028]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "shape": "skillion",
+              "height": 36,
+              "base": 10,
+              "angle": 25,
+              "grad": false,
+              "dir": 90
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [0.00012000000000000002, -0.00028],
+                  [0.0005200000000000001, -0.00028],
+                  [0.0005200000000000001, 0.00028],
+                  [0.00012000000000000002, 0.00028],
+                  [0.00012000000000000002, -0.00028]
+                ]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#e5eaef"
+      }
+    },
+    {
+      "id": "buildings",
+      "type": "org.maplibre.building",
+      "source": "buildings",
+      "layout": {
+        "building-roof-shape": ["get", "shape"],
+        "building-roof-direction": ["get", "dir"]
+      },
+      "paint": {
+        "building-height": ["get", "height"],
+        "building-base": ["get", "base"],
+        "building-roof-angle": ["get", "angle"],
+        "building-color": "#d9cfc1",
+        "building-roof-color": "#9e4b34",
+        "building-vertical-gradient": ["get", "grad"]
+      }
+    }
+  ]
+}
