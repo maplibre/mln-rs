@@ -39,13 +39,7 @@ use crate::descriptor_set::{
     build_pipeline_layout,
 };
 use crate::device::Device;
-use crate::{log_target, pipeline_cache, shaders, vk_state};
-
-/// The submits after the last new pipeline that the pipeline cache is saved
-/// after, about two seconds of frames: once the pipelines a map needs are
-/// made, so that a process that ends without dropping its `VulkanGpu`, as
-/// a mobile app's often does, keeps them too.
-const SAVE_PIPELINES_AFTER_SUBMITS: u64 = 120;
+use crate::{pipeline_cache, shaders, vk_state};
 
 /// The sets each descriptor pool starts with room for.
 const DESCRIPTOR_POOL_SIZE: u32 = 256;
@@ -335,9 +329,11 @@ pub struct VulkanGpu {
     /// last `VulkanGpu` on the same GPU and driver saved, in this process or
     /// an earlier one (`pipeline_cache`).
     pipeline_cache: vk::PipelineCache,
-    /// The serial of the submit after the last pipeline made since the
-    /// pipeline cache was last saved, if one was.
-    unsaved_pipelines: Option<u64>,
+    /// Whether pipelines were made that no save of the pipeline cache,
+    /// done or scheduled, includes yet.
+    unsaved_pipelines: bool,
+    /// The ID of this backend's scheduled saves of the pipeline cache.
+    save_id: u64,
     descriptor_pools: [DescriptorPoolGrowable; DescriptorSetType::COUNT],
     /// The format of `Depth24PlusStencil8` textures.
     depth24_stencil8: vk::Format,
@@ -554,7 +550,8 @@ impl VulkanGpu {
             set_layouts: [vk::DescriptorSetLayout::null(); DescriptorSetType::COUNT],
             pipeline_layout: vk::PipelineLayout::null(),
             pipeline_cache: vk::PipelineCache::null(),
-            unsaved_pipelines: None,
+            unsaved_pipelines: false,
+            save_id: pipeline_cache::next_save_id(),
             descriptor_pools: [
                 pool(DescriptorSetType::Global, 0),
                 pool(DescriptorSetType::Layer, 0),
@@ -1309,7 +1306,7 @@ impl VulkanGpu {
         // the layout and the render pass are this backend's.
         let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
-        self.unsaved_pipelines = Some(self.next_serial);
+        self.unsaved_pipelines = true;
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)
     }
@@ -1725,23 +1722,16 @@ impl VulkanGpu {
         let serial = self.next_serial;
         self.in_flight.push_back(Submission { serial, fence, command_buffers });
         self.next_serial = serial + 1;
-        if self.unsaved_pipelines.is_some_and(|since| serial >= since + SAVE_PIPELINES_AFTER_SUBMITS) {
-            self.save_pipeline_cache();
+        // Saved off this thread once no new pipeline has come for a while,
+        // even if nothing is drawn after.
+        // SAFETY: the cache is this backend's, on its device, and `drop`
+        // cancels the save before it destroys the cache.
+        if self.unsaved_pipelines
+            && unsafe { pipeline_cache::schedule_save(self.save_id, &self.device, self.pipeline_cache) }
+        {
+            self.unsaved_pipelines = false;
         }
         Ok(())
-    }
-
-    /// Saves what the pipeline cache holds for the next `VulkanGpu` on the
-    /// GPU (`pipeline_cache`).
-    fn save_pipeline_cache(&mut self) {
-        self.unsaved_pipelines = None;
-        // SAFETY: the cache is this backend's, and only this thread uses it.
-        match unsafe { self.vk().get_pipeline_cache_data(self.pipeline_cache) } {
-            Ok(data) => pipeline_cache::save(self.device.shared.properties(), data),
-            Err(error) => {
-                tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
-            }
-        }
     }
 
     /// Blocks until the submit of `serial` has finished.
@@ -2773,7 +2763,9 @@ impl Drop for VulkanGpu {
             for fence in self.in_flight.drain(..).map(|submission| submission.fence).chain(self.free_fences.drain(..)) {
                 device.destroy_fence(fence, None);
             }
-            if self.unsaved_pipelines.is_some()
+            // A save still scheduled is made now, before the cache goes.
+            let pending_save = pipeline_cache::cancel_save(self.save_id);
+            if (pending_save || self.unsaved_pipelines)
                 && let Ok(data) = device.get_pipeline_cache_data(self.pipeline_cache)
             {
                 pipeline_cache::save(self.device.shared.properties(), data);

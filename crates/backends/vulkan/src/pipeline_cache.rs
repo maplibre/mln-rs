@@ -9,19 +9,45 @@
 // driver checks that header again when it reads the data, and ignores data of
 // another GPU or driver.
 
+mod saver;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
 use ash::vk;
 use mln_gfx::disk_cache::{self, DiskCache};
 use mln_gfx::util_hash::HashMap;
 use parking_lot::Mutex;
 
+use self::saver::Saver;
+use crate::device::Device;
 use crate::log_target;
+
+/// How long after a renderer's last new pipeline its pipeline cache is
+/// saved, so that a process that ends without dropping the renderer, as a
+/// mobile app's often does, keeps its pipelines.
+const SAVE_DELAY: Duration = Duration::from_secs(1);
 
 /// A GPU and driver whose pipeline cache data is kept: its vendor ID,
 /// device ID, driver version and pipeline cache UUID.
 type Key = [u8; 12 + vk::UUID_SIZE];
 
-/// The data of each GPU's pipeline cache, as last saved or loaded.
-static PIPELINE_CACHES: Mutex<Option<HashMap<Key, Vec<u8>>>> = Mutex::new(None);
+/// A GPU's pipeline cache data.
+struct Saved {
+    /// The data last saved or loaded.
+    data: Vec<u8>,
+    /// The disk cache's directory that holds data of this length: where it
+    /// was last written to or read from.
+    persisted: Option<(PathBuf, usize)>,
+}
+
+/// The data of each GPU's pipeline cache.
+static PIPELINE_CACHES: Mutex<Option<HashMap<Key, Saved>>> = Mutex::new(None);
+
+/// The saver of the renderers' pipeline caches, if its thread started.
+static SAVER: LazyLock<Option<Saver>> = LazyLock::new(Saver::new);
 
 fn key(properties: &vk::PhysicalDeviceProperties) -> Key {
     let mut key = [0; 12 + vk::UUID_SIZE];
@@ -45,40 +71,84 @@ pub(crate) fn seed(properties: &vk::PhysicalDeviceProperties) -> Vec<u8> {
 }
 
 /// Saves `data` of a pipeline cache on the GPU of `properties` for the next
-/// pipeline cache on it, and writes it to the disk cache if it changed.
+/// pipeline cache on it, and writes it to the disk cache unless the disk
+/// cache holds data of its length already.
 pub(crate) fn save(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>) {
     save_to(properties, data, DiskCache::open("vulkan").as_ref());
+}
+
+/// An ID for a renderer's saves, which [`schedule_save`] and
+/// [`cancel_save`] take.
+pub(crate) fn next_save_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Saves `cache` of `device` on the saver's thread once [`SAVE_DELAY`]
+/// passes without another schedule of `id`. Returns whether it will: not
+/// where the saver's thread couldn't start.
+///
+/// # Safety
+///
+/// `cache` is of `device`, and lives until [`cancel_save`] of `id` returns.
+pub(crate) unsafe fn schedule_save(id: u64, device: &Device, cache: vk::PipelineCache) -> bool {
+    let Some(saver) = &*SAVER else { return false };
+    let device = device.clone();
+    saver.schedule(
+        id,
+        SAVE_DELAY,
+        Arc::new(move || {
+            // SAFETY: the cache lives until its renderer cancels this job,
+            // which waits for it, and Vulkan lets a thread read a pipeline
+            // cache's data while another makes pipelines through it.
+            match unsafe { device.shared.device().get_pipeline_cache_data(cache) } {
+                Ok(data) => save(device.shared.properties(), data),
+                Err(error) => {
+                    tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
+                }
+            }
+        }),
+    );
+    true
+}
+
+/// Drops the save of `id` that [`schedule_save`] scheduled, after it
+/// finishes if it is running. Returns whether one was pending, which the
+/// caller then makes itself.
+pub(crate) fn cancel_save(id: u64) -> bool {
+    SAVER.as_ref().is_some_and(|saver| saver.cancel(id))
 }
 
 fn seed_from(properties: &vk::PhysicalDeviceProperties, disk: Option<&DiskCache>) -> Vec<u8> {
     let key = key(properties);
     let mut caches = PIPELINE_CACHES.lock();
     let caches = caches.get_or_insert_default();
-    if let Some(data) = caches.get(&key) {
-        return data.clone();
+    if let Some(saved) = caches.get(&key) {
+        return saved.data.clone();
     }
-    let Some(data) = disk.and_then(|disk| disk.load(&entry_name(&key), &key)) else { return Vec::new() };
+    let Some(disk) = disk else { return Vec::new() };
+    let Some(data) = disk.load(&entry_name(&key), &key) else { return Vec::new() };
     tracing::debug!(target: log_target::RENDER, len = data.len(), "pipeline cache loaded from disk");
-    caches.insert(key, data.clone());
+    let persisted = Some((disk.path().to_owned(), data.len()));
+    caches.insert(key, Saved { data: data.clone(), persisted });
     data
 }
 
 fn save_to(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>, disk: Option<&DiskCache>) {
     let key = key(properties);
     let mut caches = PIPELINE_CACHES.lock();
-    let caches = caches.get_or_insert_default();
+    let saved = caches.get_or_insert_default().entry(key).or_insert(Saved { data: Vec::new(), persisted: None });
     // The data grows with each pipeline added. Some drivers, such as
     // MoltenVK, write the same pipelines in another order each time, so data
-    // of the length saved is taken to hold the same pipelines.
-    if caches.get(&key).is_some_and(|saved| saved.len() == data.len()) {
-        return;
-    }
-    // Written holding the lock, so that the file ends with the data saved
-    // last.
+    // of the length on disk is taken to hold the same pipelines. Written
+    // holding the lock, so that the file ends with the data saved last.
     if let Some(disk) = disk {
-        disk.store(&entry_name(&key), &key, &data);
+        let target = (disk.path().to_owned(), data.len());
+        if saved.persisted.as_ref() != Some(&target) && disk.store(&entry_name(&key), &key, &data) {
+            saved.persisted = Some(target);
+        }
     }
-    caches.insert(key, data);
+    saved.data = data;
 }
 
 /// The disk cache's data for the GPU of `properties`.
@@ -162,5 +232,41 @@ mod tests {
         let gpu = properties(6);
         save_to(&gpu, b"pipelines".to_vec(), None);
         assert_eq!(seed_from(&gpu, None), b"pipelines");
+    }
+
+    #[test]
+    fn data_saved_while_the_disk_cache_was_off_is_written_once_it_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let gpu = properties(7);
+        disk_cache::set_directory(None);
+        save(&gpu, b"pipelines".to_vec());
+        disk_cache::set_directory(Some(dir.path().to_owned()));
+        save(&gpu, b"pipelines".to_vec());
+        assert_eq!(stored(&gpu).as_deref(), Some(&b"pipelines"[..]));
+    }
+
+    #[test]
+    fn data_is_written_to_each_directory_the_disk_cache_moves_to() {
+        let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let gpu = properties(8);
+        for dir in [&first, &second] {
+            save_to(&gpu, b"pipelines".to_vec(), Some(&DiskCache::at(dir.path().to_owned())));
+        }
+        for dir in [&first, &second] {
+            assert!(dir.path().join(entry_name(&key(&gpu))).exists(), "{}", dir.path().display());
+        }
+    }
+
+    #[test]
+    fn a_failed_write_is_retried_by_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let gpu = properties(9);
+        // A disk cache whose directory is a file, which can't be made.
+        let blocked = dir.path().join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        save_to(&gpu, b"pipelines".to_vec(), Some(&DiskCache::at(blocked.clone())));
+        std::fs::remove_file(&blocked).unwrap();
+        save_to(&gpu, b"pipelines".to_vec(), Some(&DiskCache::at(blocked.clone())));
+        assert!(blocked.join(entry_name(&key(&gpu))).exists());
     }
 }
