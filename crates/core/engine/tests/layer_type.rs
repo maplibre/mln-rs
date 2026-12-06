@@ -1,7 +1,5 @@
-//! A layer type that a crate other than the engine declares and registers
-//! on the public layer contract: a layer without a source, with a paint
-//! and a layout property of its own, that draws with the backend's commands that the
-//! frame lends it.
+//! A layer type that another crate declares, registers and draws through
+//! the public layer contract.
 
 use mln_engine::RegistryBuilder;
 use mln_engine::draw::{Draws, LendAt, Lent};
@@ -11,11 +9,8 @@ use mln_style::expression::functions::{RegisterError, register_builtin_functions
 use mln_style::layer::{LayerStyle, LayerTypeInfo, SourceKind, StyleLayerType};
 use mln_style::property::stage::{PropertySet, Stage, Transitionable, Unevaluated};
 
-/// The style half: a layer type with one paint and one layout property,
-/// which style JSON can name.
 struct Dot;
 
-/// The paint properties of an `org.example.dot` layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint)]
 struct DotPaint<S: Stage = Transitionable> {
@@ -23,7 +18,6 @@ struct DotPaint<S: Stage = Transitionable> {
     dot_radius: S::Of<f32>,
 }
 
-/// The layout properties of an `org.example.dot` layer.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(layout)]
 struct DotLayout<S: Stage = Unevaluated> {
@@ -39,7 +33,6 @@ impl StyleLayerType for Dot {
     type Extra = ();
 }
 
-/// The render half, which asks for the frame's commands in its pass.
 struct DotLayer {
     lent: usize,
 }
