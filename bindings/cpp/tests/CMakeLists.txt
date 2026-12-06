@@ -165,6 +165,7 @@ add_test(NAME "the binding installs" COMMAND "${CMAKE_COMMAND}" --install
 )
 set_tests_properties(
   "the binding installs" PROPERTIES FIXTURES_REQUIRED cpp_empty_install
+                                    FIXTURES_SETUP cpp_install
 )
 add_test(
   NAME "a host's project finds the installed binding"
@@ -175,8 +176,8 @@ add_test(
     "-DCMAKE_PREFIX_PATH=${install_dir}" --test-command consumer
 )
 set_tests_properties(
-  "a host's project finds the installed binding" PROPERTIES DEPENDS
-                                                            "the binding installs"
+  "a host's project finds the installed binding" PROPERTIES FIXTURES_REQUIRED
+                                                            cpp_install
 )
 set_tests_properties(
   "a host's project adds the binding's directory"
