@@ -11,14 +11,14 @@ use crate::types::{LightAnchorType, Position};
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
 pub struct LightProperties<S: Stage = Transitionable> {
-    #[property(name = "anchor", default = LightAnchorType::Viewport)]
-    pub light_anchor: S::Of<LightAnchorType>,
-    #[property(name = "position", default = Position::new([1.15_f32, 210.0_f32, 30.0_f32]))]
-    pub light_position: S::Of<Position>,
-    #[property(name = "color", default = Color::white())]
-    pub light_color: S::Of<Color>,
-    #[property(name = "intensity", default = 0.5_f32)]
-    pub light_intensity: S::Of<f32>,
+    #[property(default = LightAnchorType::Viewport)]
+    pub anchor: S::Of<LightAnchorType>,
+    #[property(default = Position::new([1.15_f32, 210.0_f32, 30.0_f32]))]
+    pub position: S::Of<Position>,
+    #[property(default = Color::white())]
+    pub color: S::Of<Color>,
+    #[property(default = 0.5_f32)]
+    pub intensity: S::Of<f32>,
 }
 
 /// The style's light.
@@ -99,17 +99,17 @@ mod tests {
         )
         .unwrap();
         let properties = &light.properties;
-        assert!(properties.light_anchor.value.is_undefined());
-        assert_eq!(Some(&0.3), properties.light_intensity.value.as_constant());
-        assert_eq!(Some(std::time::Duration::from_millis(1000)), properties.light_intensity.options.duration);
-        assert_eq!(None, properties.light_intensity.options.delay);
-        assert!(!properties.light_color.value.as_expression().unwrap().is_zoom_constant());
-        assert_eq!(Some(&Position::new([3.0, 90.0, 90.0])), properties.light_position.value.as_constant());
+        assert!(properties.anchor.value.is_undefined());
+        assert_eq!(Some(&0.3), properties.intensity.value.as_constant());
+        assert_eq!(Some(std::time::Duration::from_millis(1000)), properties.intensity.options.duration);
+        assert_eq!(None, properties.intensity.options.delay);
+        assert!(!properties.color.value.as_expression().unwrap().is_zoom_constant());
+        assert_eq!(Some(&Position::new([3.0, 90.0, 90.0])), properties.position.value.as_constant());
 
         let mut light = convert("{}").unwrap();
         let blue = serde_json::json!("blue");
         assert!(light.set_property("color", &Convertible::from(&blue), &Functions::with_builtins()).is_none());
-        assert_eq!(Some(&Color::blue()), light.properties.light_color.value.as_constant());
+        assert_eq!(Some(&Color::blue()), light.properties.color.value.as_constant());
         let error = light.set_property("colour", &Convertible::from(&blue), &Functions::with_builtins());
         assert_eq!(Some("light doesn't support this property"), error.as_ref().map(|error| error.message.as_str()));
     }

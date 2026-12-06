@@ -11,10 +11,10 @@ use crate::feature::Value;
 use crate::geo::LatLng;
 use crate::property::convert::convert_property_value;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
-use crate::property::set::Transitionable;
-use crate::property::stage::{self, PropertySet, Stage};
+use crate::property::stage::{PropertySet, Stage};
 use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
+use crate::property::{set, stage};
 
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
@@ -28,7 +28,7 @@ fn lat_lng(lat: f64, lon: f64) -> LatLng {
 }
 
 fn set(position: LatLng, options: PropertyTransition) -> PositionProperties {
-    PositionProperties { position: Transitionable { value: PropertyValue::Constant(position), options } }
+    PositionProperties { position: set::Transitionable { value: PropertyValue::Constant(position), options } }
 }
 
 fn convert(json: &str) -> Result<PropertyValue<LatLng>, Error> {
