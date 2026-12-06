@@ -1234,7 +1234,9 @@ impl Device {
     /// Fails with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) for a
     /// device that renderers or clones hold already.
     pub fn with_queue_lock(mut self, lock: Arc<dyn QueueLock>) -> Result<Device, Error> {
-        if Arc::get_mut(&mut self.shared).is_none() {
+        // `pipeline_cache_guard` holds a `Weak<Shared>`, so `Arc::get_mut` on
+        // `shared` would always fail even on an unshared device.
+        if Arc::strong_count(&self.shared) != 1 || Arc::get_mut(&mut self.pipeline_cache_guard).is_none() {
             return Err(Error::invalid_state("the Vulkan device is shared already"));
         }
         self.host_lock = Some(LockHold::new(lock));
