@@ -39,7 +39,13 @@ use crate::descriptor_set::{
     build_pipeline_layout,
 };
 use crate::device::Device;
-use crate::{shaders, vk_state};
+use crate::{log_target, pipeline_cache, shaders, vk_state};
+
+/// The submits after the last new pipeline that the pipeline cache is saved
+/// after, about two seconds of frames: once the pipelines a map needs are
+/// made, so that a process that ends without dropping its `VulkanGpu`, as
+/// a mobile app's often does, keeps them too.
+const SAVE_PIPELINES_AFTER_SUBMITS: u64 = 120;
 
 /// The sets each descriptor pool starts with room for.
 const DESCRIPTOR_POOL_SIZE: u32 = 256;
@@ -326,8 +332,12 @@ pub struct VulkanGpu {
     set_layouts: [vk::DescriptorSetLayout; DescriptorSetType::COUNT],
     pipeline_layout: vk::PipelineLayout,
     /// The cache that pipelines are made through, seeded with what the
-    /// last `VulkanGpu` on a GPU of the same pipeline cache UUID left.
+    /// last `VulkanGpu` on the same GPU and driver saved, in this process or
+    /// an earlier one (`pipeline_cache`).
     pipeline_cache: vk::PipelineCache,
+    /// The serial of the submit after the last pipeline made since the
+    /// pipeline cache was last saved, if one was.
+    unsaved_pipelines: Option<u64>,
     descriptor_pools: [DescriptorPoolGrowable; DescriptorSetType::COUNT],
     /// The format of `Depth24PlusStencil8` textures.
     depth24_stencil8: vk::Format,
@@ -544,6 +554,7 @@ impl VulkanGpu {
             set_layouts: [vk::DescriptorSetLayout::null(); DescriptorSetType::COUNT],
             pipeline_layout: vk::PipelineLayout::null(),
             pipeline_cache: vk::PipelineCache::null(),
+            unsaved_pipelines: None,
             descriptor_pools: [
                 pool(DescriptorSetType::Global, 0),
                 pool(DescriptorSetType::Layer, 0),
@@ -604,12 +615,7 @@ impl VulkanGpu {
         gpu.pipeline_layout =
             build_pipeline_layout(device, &gpu.set_layouts, UBO_INDEX_PUSH_CONSTANT_SIZE, "Gpu_PipelineLayout")
                 .map_err(GpuError::Invalid)?;
-        let seed = PIPELINE_CACHES
-            .lock()
-            .get_or_insert_default()
-            .get(&properties.pipeline_cache_uuid)
-            .cloned()
-            .unwrap_or_default();
+        let seed = pipeline_cache::seed(properties);
         // SAFETY: the driver checks the seed's header, and ignores data
         // of another GPU or driver.
         gpu.pipeline_cache = unsafe {
@@ -1303,6 +1309,7 @@ impl VulkanGpu {
         // the layout and the render pass are this backend's.
         let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
+        self.unsaved_pipelines = Some(self.next_serial);
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)
     }
@@ -1718,7 +1725,23 @@ impl VulkanGpu {
         let serial = self.next_serial;
         self.in_flight.push_back(Submission { serial, fence, command_buffers });
         self.next_serial = serial + 1;
+        if self.unsaved_pipelines.is_some_and(|since| serial >= since + SAVE_PIPELINES_AFTER_SUBMITS) {
+            self.save_pipeline_cache();
+        }
         Ok(())
+    }
+
+    /// Saves what the pipeline cache holds for the next `VulkanGpu` on the
+    /// GPU (`pipeline_cache`).
+    fn save_pipeline_cache(&mut self) {
+        self.unsaved_pipelines = None;
+        // SAFETY: the cache is this backend's, and only this thread uses it.
+        match unsafe { self.vk().get_pipeline_cache_data(self.pipeline_cache) } {
+            Ok(data) => pipeline_cache::save(self.device.shared.properties(), data),
+            Err(error) => {
+                tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
+            }
+        }
     }
 
     /// Blocks until the submit of `serial` has finished.
@@ -2750,11 +2773,10 @@ impl Drop for VulkanGpu {
             for fence in self.in_flight.drain(..).map(|submission| submission.fence).chain(self.free_fences.drain(..)) {
                 device.destroy_fence(fence, None);
             }
-            if let Ok(data) = device.get_pipeline_cache_data(self.pipeline_cache) {
-                PIPELINE_CACHES
-                    .lock()
-                    .get_or_insert_default()
-                    .insert(self.device.shared.properties().pipeline_cache_uuid, data);
+            if self.unsaved_pipelines.is_some()
+                && let Ok(data) = device.get_pipeline_cache_data(self.pipeline_cache)
+            {
+                pipeline_cache::save(self.device.shared.properties(), data);
             }
             device.destroy_pipeline_cache(self.pipeline_cache, None);
             for (_, pipeline) in self.pipelines.drain() {
@@ -2786,9 +2808,3 @@ impl Drop for VulkanGpu {
         }
     }
 }
-
-/// What each GPU's pipeline cache held when the last `VulkanGpu` on it
-/// dropped, by its pipeline cache UUID: the renderer of each map makes the
-/// same pipelines.
-static PIPELINE_CACHES: parking_lot::Mutex<Option<HashMap<[u8; vk::UUID_SIZE], Vec<u8>>>> =
-    parking_lot::Mutex::new(None);

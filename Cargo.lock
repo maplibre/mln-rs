@@ -2779,6 +2779,7 @@ dependencies = [
  "mln-rs-glsl",
  "naga",
  "parking_lot",
+ "tempfile",
  "tracing",
  "windows",
 ]
@@ -2940,8 +2941,10 @@ dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
  "js-sys",
+ "parking_lot",
  "raw-window-handle",
  "slotmap",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "web-sys",
@@ -3287,6 +3290,7 @@ dependencies = [
  "mln-rs-glsl",
  "naga",
  "parking_lot",
+ "tempfile",
  "tracing",
  "windows",
 ]
