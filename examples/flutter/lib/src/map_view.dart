@@ -31,8 +31,12 @@ class _MapViewState extends State<MapView> {
   final _subscriptions = <StreamSubscription<void>>[];
   RenderSession? _session;
   LogicalExtent? _extent;
+  LogicalExtent? _wanted;
   ui.Image? _image;
+  bool _layoutScheduled = false;
+  bool _frameScheduled = false;
   bool _reading = false;
+  bool _readPending = false;
 
   @override
   void dispose() {
@@ -42,6 +46,18 @@ class _MapViewState extends State<MapView> {
     _session?.dispose();
     _image?.dispose();
     super.dispose();
+  }
+
+  /// Lays the session out at [extent] once the frame that measured it is
+  /// done, rather than in the build.
+  void _scheduleLayout(MapLibreMap map, LogicalExtent extent) {
+    _wanted = extent;
+    if (_layoutScheduled) return;
+    _layoutScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _layoutScheduled = false;
+      if (mounted) _layout(map, _wanted!);
+    });
   }
 
   /// Attaches the session once the map and the widget's size are both there,
@@ -70,16 +86,21 @@ class _MapViewState extends State<MapView> {
     );
     final session = _session = started.object;
     _subscriptions
-      ..add(
-        _redraws.listen((_) {
-          SchedulerBinding.instance.scheduleFrameCallback((_) {
-            if (mounted) session.demandFrame(_redraw);
-          });
-          SchedulerBinding.instance.scheduleFrame();
-        }),
-      )
+      ..add(_redraws.listen((_) => _scheduleRedraw(session)))
       ..add(_frames.listen((_) => _drain(session)));
     unawaited(_report(session.resize(extent)));
+  }
+
+  /// Demands a frame at the widget's next frame, once for the redraws that
+  /// come before it.
+  void _scheduleRedraw(RenderSession session) {
+    if (_frameScheduled) return;
+    _frameScheduled = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _frameScheduled = false;
+      if (mounted) session.demandFrame(_redraw);
+    });
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   void _drain(RenderSession session) {
@@ -90,37 +111,46 @@ class _MapViewState extends State<MapView> {
       );
       return;
     }
-    if (!_reading &&
-        results.any((r) => r.disposition == RenderResult.rendered)) {
-      unawaited(_report(_read(session)));
+    if (!results.any((r) => r.disposition == RenderResult.rendered)) return;
+    if (_reading) {
+      _readPending = true;
+    } else {
+      unawaited(_report(_readLatest(session)));
     }
   }
 
   /// Reads the session's latest frame back into the image that the widget
   /// draws, one at a time: a frame that renders meanwhile is read next.
-  Future<void> _read(RenderSession session) async {
+  Future<void> _readLatest(RenderSession session) async {
     _reading = true;
     try {
-      final PremultipliedRgba8Image frame;
-      try {
-        frame = await session.readTexture();
-      } on InvalidStateException {
-        // The session resized after it rendered the frame, which leaves it
-        // nothing to read until it renders the new size.
-        return;
-      }
-      final image = await _decode(frame);
-      if (!mounted) {
-        image.dispose();
-        return;
-      }
-      setState(() {
-        _image?.dispose();
-        _image = image;
-      });
+      do {
+        _readPending = false;
+        await _read(session);
+      } while (_readPending && mounted);
     } finally {
       _reading = false;
     }
+  }
+
+  Future<void> _read(RenderSession session) async {
+    final PremultipliedRgba8Image frame;
+    try {
+      frame = await session.readTexture();
+    } on InvalidStateException {
+      // The session resized after it rendered the frame, which leaves it
+      // nothing to read until it renders the new size.
+      return;
+    }
+    final image = await _decode(frame);
+    if (!mounted) {
+      image.dispose();
+      return;
+    }
+    setState(() {
+      _image?.dispose();
+      _image = image;
+    });
   }
 
   Future<void> _report(Future<void> work) async {
@@ -138,7 +168,7 @@ class _MapViewState extends State<MapView> {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (map != null) {
-          _layout(
+          _scheduleLayout(
             map,
             LogicalExtent(
               width: constraints.maxWidth.round().clamp(1, 1 << 14),

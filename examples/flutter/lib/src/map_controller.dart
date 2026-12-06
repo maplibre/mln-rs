@@ -74,6 +74,9 @@ final class MapController extends ChangeNotifier {
       map.dispose();
       return;
     }
+    // What the controller makes, it holds before its next wait, so that a
+    // dispose meanwhile ends it.
+    _map = map;
     // Listening registers for the events, before the style loads.
     _events = _runtime.events().listen((event) {
       if (event.source == map) unawaited(_report(_onEvent(map, event)));
@@ -86,8 +89,8 @@ final class MapController extends ChangeNotifier {
       bearing: -30,
       pitch: 55,
     );
-    _map = map;
     final catalog = await StyleCatalog.load();
+    if (_disposed) return;
     _catalog = catalog;
     select(catalog.defaultStyle);
   }
