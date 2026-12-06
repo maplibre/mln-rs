@@ -199,7 +199,7 @@ impl PaintSet for NoProperties {
 pub trait StyleLayerType: Sized + Send + Sync + 'static {
     const INFO: LayerTypeInfo;
 
-    /// The type's property table: its paint set's, then its layout set's.
+    /// The paint properties followed by the layout properties.
     const PROPERTIES: &'static PropertyTable = &PropertyTable::joined(
         &<Self::PaintProperties as PaintSet>::TABLE,
         &<Self::LayoutProperties as LayoutSet>::TABLE,

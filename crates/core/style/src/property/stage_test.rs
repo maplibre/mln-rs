@@ -278,12 +278,10 @@ fn a_layout_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_featur
     assert_eq!(possibly_evaluated.constants_mask(), 0b10);
 }
 
-/// The entries of `P`'s half of a layer type's table, in its slots.
 fn paint_entries<P: PaintSet>() -> Vec<PropertyInfo> {
     PropertyTable::joined(&P::TABLE, &SetTable::EMPTY).iter().copied().collect()
 }
 
-/// The entries of `L`'s half of a layer type's table, in its slots.
 fn layout_entries<L: LayoutSet>() -> Vec<PropertyInfo> {
     PropertyTable::joined(&SetTable::EMPTY, &L::TABLE).iter().copied().collect()
 }
@@ -312,8 +310,6 @@ fn the_name_attribute_gives_a_property_s_name() {
     assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("intensity").interpolated()]);
 }
 
-/// `f32` interpolates and `LineCapType` doesn't, as their
-/// `ValueConverter::INTERPOLATED` say.
 #[test]
 fn a_property_is_interpolated_as_its_value_type_is() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -355,8 +351,6 @@ fn the_tokens_overridable_and_elevation_attributes_set_their_flags() {
     assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("text-opacity").tokens().overridable().elevation()]);
 }
 
-/// Of the kinds that cross-fade, only those that can read the feature are
-/// `cross_faded` in the table: their values are dependencies of the layout.
 #[test]
 fn a_cross_faded_property_that_can_read_the_feature_is_cross_faded_in_the_table() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -394,8 +388,6 @@ fn a_derived_value_has_no_entry_in_the_table() {
     assert_eq!(paint_entries::<Paint>(), [PropertyInfo::paint("line-width").data_driven().interpolated()]);
 }
 
-/// The table's slots are in the fields' order, and it finds each by name
-/// although the names sort otherwise.
 #[test]
 fn a_set_s_table_finds_each_property_by_name_in_its_field_s_slot() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]

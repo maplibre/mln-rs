@@ -23,8 +23,6 @@ fn a_joined_table_finds_a_layout_property_in_its_slot_after_the_paint_ones() {
     assert_eq!(table.find("fill-sort-key", None), Some(2));
 }
 
-/// A lookup in the layout scope searches the layout half first, then the
-/// paint half.
 #[test]
 fn a_lookup_in_the_layout_scope_finds_a_paint_property() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("fill-color")];
@@ -35,8 +33,6 @@ fn a_lookup_in_the_layout_scope_finds_a_paint_property() {
     assert_eq!(table.find("fill-color", Some(PropertyScope::Layout)), Some(0));
 }
 
-/// `by_name` lists the slots sorted by name, whatever order the slots are
-/// in.
 #[test]
 fn a_set_table_finds_a_property_through_its_slots_sorted_by_name() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("fill-opacity"), PropertyInfo::paint("fill-color")];
@@ -46,8 +42,6 @@ fn a_set_table_finds_a_property_through_its_slots_sorted_by_name() {
     assert_eq!(table.find("fill-color", None), Some(1));
 }
 
-/// Before, between and after the table's names: a set table rejects a name
-/// outside its first and last before it searches.
 #[test]
 fn a_name_a_table_lacks_is_not_found() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("line-color"), PropertyInfo::paint("line-width")];
@@ -58,7 +52,6 @@ fn a_name_a_table_lacks_is_not_found() {
     }
 }
 
-/// The light's and the sky's tables are of one set.
 #[test]
 fn a_table_of_one_set_finds_its_properties() {
     const PAINT: &[PropertyInfo] = &[PropertyInfo::paint("light-color"), PropertyInfo::paint("light-intensity")];
@@ -74,8 +67,6 @@ fn the_empty_set_table_has_no_properties() {
     assert!(SetTable::EMPTY.is_empty());
 }
 
-/// In a constant, as `StyleLayerType::PROPERTIES` joins its sets', this
-/// fails the build.
 #[test]
 #[should_panic(expected = "a paint and a layout property have the same name")]
 fn joining_a_paint_and_a_layout_property_of_the_same_name_panics() {

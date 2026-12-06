@@ -227,8 +227,6 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
     )
 }
 
-/// Each layer type's table, the one its sets derive, and the properties
-/// the spec lists for it, as one table that `layers/table_test.rs` checks.
 pub(crate) fn emit_spec_tables(layers: &[LayerSpec]) -> String {
     let mut imports = vec![
         "crate::layer::StyleLayerType".to_owned(),
@@ -248,9 +246,6 @@ pub(crate) fn emit_spec_tables(layers: &[LayerSpec]) -> String {
         .collect();
     let count = Literal::usize_unsuffixed(rows.len());
     let table = quote! {
-        /// Each layer type, its table, and the properties the spec lists for
-        /// it: its paint properties, then its layout properties, each in the
-        /// spec's order.
         pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); #count] = [#(#rows),*];
     };
     file(imports, &table)

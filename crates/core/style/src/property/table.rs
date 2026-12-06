@@ -168,7 +168,7 @@ const fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The properties of one property set, and their slots sorted by name.
+/// The properties of one property set, with their slots in name order.
 #[derive(Clone, Copy, Debug)]
 pub struct SetTable {
     properties: &'static [PropertyInfo],
@@ -225,12 +225,12 @@ impl PropertyTable {
         PropertyTable { paint: SetTable::new(properties, by_name), layout: SetTable::EMPTY }
     }
 
-    /// A layer type's table from its paint set's and its layout set's.
+    /// Joins a layer type's paint table and layout table into one.
     ///
     /// # Panics
     ///
-    /// When a name is in both, which fails the build where the table is a
-    /// constant.
+    /// If a paint and a layout property have the same name. In a constant
+    /// this fails the build.
     #[must_use]
     pub const fn joined(paint: &SetTable, layout: &SetTable) -> Self {
         let mut i = 0;
@@ -258,8 +258,8 @@ impl PropertyTable {
         self.paint.properties.iter().chain(self.layout.properties)
     }
 
-    /// The slot of the property named `name`, searching the half of `scope`
-    /// first.
+    /// The slot of the property named `name`. A `scope` says which half to
+    /// search first.
     pub(crate) fn find(&self, name: &str, scope: Option<PropertyScope>) -> Option<usize> {
         let paint = self.paint.len();
         let in_paint = || self.paint.find(name);

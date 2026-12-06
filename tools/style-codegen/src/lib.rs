@@ -1,11 +1,12 @@
-//! Writes the declarations of `mln-rs-style`'s properties from the style
-//! spec (v8.json): for each layer type, the light and the sky, each
-//! property's name, kind, type and default: for a layer type a struct per
-//! set that `derive(PropertySet)` writes the code and the table for, with a
-//! test of that table against the spec, and for the light and the sky a
-//! property table.
-//! The output is checked in; the `generated_code_test` fails when it differs
-//! from fresh generator output.
+//! Generates the property declarations in `mln-rs-style` from the style
+//! spec in v8.json.
+//!
+//! Each layer type gets a paint struct and a layout struct that derive
+//! `PropertySet`, plus a test that checks the derived table against the
+//! spec. The light and the sky each get a property table.
+//!
+//! The output is checked in, and `generated_code_test` fails when it no
+//! longer matches what the generator writes.
 
 mod defaults;
 mod emit_properties;

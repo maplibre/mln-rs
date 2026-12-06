@@ -1,11 +1,7 @@
-//! Each layer type's property table, as its sets derive it, against the
-//! properties the spec lists, in `spec_table_test.rs`, which
-//! //tools/style-codegen writes, and the fields that its slots visit.
-
 use crate::layer::{PropertyScope, StyleLayerType};
 use crate::layers::{Background, Fill};
 use crate::property::set::Transitionable;
-use crate::property::table::PropertyVisitor;
+use crate::property::table::{PropertyTable, PropertyVisitor};
 use crate::property::value::StyleValue;
 
 #[rustfmt::skip]
@@ -28,10 +24,9 @@ fn each_layer_type_s_table_finds_each_property_by_name_in_its_slot() {
     }
 }
 
-/// Visits a slot's field and says whether it is paint or layout.
-struct Scope;
+struct ScopeOfField;
 
-impl<S> PropertyVisitor<S> for Scope {
+impl<S> PropertyVisitor<S> for ScopeOfField {
     type Output = PropertyScope;
 
     fn paint<V: StyleValue>(
@@ -47,19 +42,19 @@ impl<S> PropertyVisitor<S> for Scope {
     }
 }
 
-/// Fill has 10 paint properties and one layout property, `fill-sort-key`;
-/// background has 3 paint properties and no layout set.
 #[test]
 fn a_slot_visits_the_field_of_its_half_of_the_table_and_a_slot_past_the_last_visits_nothing() {
-    let fill: fn(usize, Scope) -> Option<PropertyScope> = Fill::visit_property;
-    let background: fn(usize, Scope) -> Option<PropertyScope> = Background::visit_property;
+    let fill: fn(usize, ScopeOfField) -> Option<PropertyScope> = Fill::visit_property;
+    let background: fn(usize, ScopeOfField) -> Option<PropertyScope> = Background::visit_property;
+    let slot_of = |table: &PropertyTable, name| table.find(name, None).unwrap();
+    let past_the_last = |table: &PropertyTable| table.iter().count();
     let cases = [
-        ("fill", fill, 0, Some(PropertyScope::Paint)),
-        ("fill", fill, 10, Some(PropertyScope::Layout)),
-        ("fill", fill, 11, None),
-        ("background", background, 3, None),
+        ("fill", fill, slot_of(Fill::PROPERTIES, "fill-color"), Some(PropertyScope::Paint)),
+        ("fill", fill, slot_of(Fill::PROPERTIES, "fill-sort-key"), Some(PropertyScope::Layout)),
+        ("fill", fill, past_the_last(Fill::PROPERTIES), None),
+        ("background", background, past_the_last(Background::PROPERTIES), None),
     ];
     for (layer_type, visit_property, slot, scope) in cases {
-        assert_eq!(visit_property(slot, Scope), scope, "{layer_type}, slot {slot}");
+        assert_eq!(visit_property(slot, ScopeOfField), scope, "{layer_type}, slot {slot}");
     }
 }

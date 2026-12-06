@@ -23,8 +23,6 @@ fn generated_code_is_up_to_date() {
     );
 }
 
-/// A file of property sets for each of the spec's 10 layer types, the light
-/// and the sky, and the test of the layer types' tables.
 #[test]
 fn the_generator_writes_each_layer_type_s_sets_the_light_s_the_sky_s_and_the_table_test() {
     let spec = std::fs::read_to_string(spec_path()).unwrap();

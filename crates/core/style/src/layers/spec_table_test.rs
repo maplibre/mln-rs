@@ -7,9 +7,6 @@ use crate::layers::{
     Raster, Symbol,
 };
 use crate::property::table::{PropertyInfo, PropertyTable};
-/// Each layer type, its table, and the properties the spec lists for
-/// it: its paint properties, then its layout properties, each in the
-/// spec's order.
 pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); 10] = [
     (
         "fill",
