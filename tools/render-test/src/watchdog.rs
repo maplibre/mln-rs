@@ -110,16 +110,3 @@ pub(crate) fn recv<T>(receiver: &Receiver<T>) -> Option<T> {
         }
     }
 }
-
-/// Sleeps for `duration`. Panics with [`TestTimedOut`] when the test's
-/// deadline passes first.
-pub(crate) fn sleep(duration: Duration) {
-    let deadline = DEADLINE.get();
-    match deadline {
-        Some((at, _)) if at.saturating_duration_since(Instant::now()) <= duration => {
-            std::thread::sleep(at.saturating_duration_since(Instant::now()));
-            check(deadline);
-        }
-        _ => std::thread::sleep(duration),
-    }
-}

@@ -575,8 +575,14 @@ impl TestMap for RuntimeMap {
                 self.render().map(drop)
             }
             Operation::Idle => self.render().map(drop),
+            // A still image waits for all it shows, so the sleep changes
+            // nothing in it; a continuous map's time is its held clock,
+            // which the sleep moves on without drawing.
             Operation::Sleep(duration) => {
-                watchdog::sleep(*duration);
+                if let Some(clock) = self.clock {
+                    self.clock = Some(clock + *duration);
+                    mln_runtime::testing::hold_frame_clock(&self.map, clock + *duration);
+                }
                 Ok(())
             }
             Operation::AddImage { name, path, pixel_ratio, sdf } => self.add_image(name, path, *pixel_ratio, *sdf),

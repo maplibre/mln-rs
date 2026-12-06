@@ -67,7 +67,9 @@ pub enum Operation {
         camera: Camera,
         duration: Duration,
     },
-    /// Lets the map run for the duration.
+    /// Lets the map run for the duration: a continuous map's clock moves on
+    /// by it. A still image waits for all it shows, which a sleep doesn't
+    /// change.
     Sleep(Duration),
     /// `addImage`, `updateImage`: adds or replaces a style image from an
     /// image file of the test's assets.
