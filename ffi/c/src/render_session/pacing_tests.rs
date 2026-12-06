@@ -320,6 +320,10 @@ mod display {
         /// Paints the map `color`, and waits for the paced frame that shows
         /// it, refreshing the display at `time` once the session schedules
         /// a refresh.
+        #[cfg_attr(
+            not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
+            expect(clippy::unused_self, reason = "only Apple's platforms refresh the display through the test")
+        )]
         fn refresh_after(&mut self, map: mln_map, color: &str, time: Duration, session: mln_render_session) {
             let generation = paint(map, color);
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
