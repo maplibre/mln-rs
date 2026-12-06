@@ -18,6 +18,7 @@ use crate::property::convert::convert_property_value;
 use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
 use crate::property::set::{Transitionable, Transitioning};
+use crate::property::stage::{self, PossiblyEvaluated, Unevaluated};
 use crate::property::table::layout_properties_differ;
 use crate::property::value::PropertyValue;
 
@@ -81,12 +82,12 @@ fn overrides_differ_by_their_default_and_property() {
 }
 
 /// A `text-field` whose section overrides `text-color`.
-fn overridden_text_field() -> SymbolLayoutProperties::Unevaluated {
+fn overridden_text_field() -> SymbolLayoutProperties<Unevaluated> {
     let mut formatted = Formatted::from_plain("");
     formatted.sections.push(FormattedSection::new("section text".to_owned(), None, None, Some(Color::green())));
-    SymbolLayoutProperties::Unevaluated {
+    SymbolLayoutProperties::<Unevaluated> {
         text_field: PropertyValue::Constant(formatted),
-        ..SymbolLayoutProperties::Unevaluated::default()
+        ..SymbolLayoutProperties::<Unevaluated>::default()
     }
 }
 
@@ -150,13 +151,13 @@ fn an_overridable_text_color_change_is_a_layout_change() {
 /// keeps that dependency, its keys and the state under the override.
 #[test]
 fn an_overridden_global_state_text_color_keeps_its_state() {
-    let mut paint = SymbolPaintProperties::PossiblyEvaluated {
+    let mut paint = SymbolPaintProperties::<PossiblyEvaluated> {
         text_color: Evaluated::Constant(Color::red()),
-        ..SymbolPaintProperties::PossiblyEvaluated::default()
+        ..SymbolPaintProperties::<PossiblyEvaluated>::default()
     };
-    let unevaluated = SymbolPaintProperties::Unevaluated {
+    let unevaluated = SymbolPaintProperties::<stage::Transitioning> {
         text_color: Transitioning::new(PropertyValue::Expression(label_color_expression())),
-        ..SymbolPaintProperties::Unevaluated::default()
+        ..SymbolPaintProperties::<stage::Transitioning>::default()
     };
     set_overrides(&overridden_text_field(), &mut paint, &unevaluated, Some(&label_color_state()));
 

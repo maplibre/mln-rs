@@ -17,8 +17,9 @@ use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMod
 use mln_style::color::Color;
 use mln_style::constants::TILE_SIZE_D;
 use mln_style::expression::Dependency;
+use mln_style::layers::Fill;
 use mln_style::layers::fill_layer_properties::FillPaintProperties;
-use mln_style::layers::{Fill, FillPaint};
+use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::TranslateAnchorType;
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -123,7 +124,7 @@ const OUTLINE_END_ARC: &[VertexAttribute] =
 /// Whether a fill of `paint`, with a `pattern` or not, covers what is under
 /// it: one opaque color, drawn straight onto the frame rather than through
 /// a layer composite, which a layer draws only in the translucent pass.
-fn fills_opaque(pattern: bool, paint: &FillPaintProperties::PossiblyEvaluated) -> bool {
+fn fills_opaque(pattern: bool, paint: &FillPaintProperties<PossiblyEvaluated>) -> bool {
     !pattern
         && paint.fill_color.constant_or(&Color::default()).alpha() >= 1.0
         && paint.fill_opacity.constant_or(&0.0) >= 1.0
@@ -219,7 +220,7 @@ pub(crate) struct FillTile {
 impl FillTile {
     /// Updates whether the fill draws opaque from the frame's `paint` values
     /// when its cached mesh reads `color` and `opacity` from uniforms.
-    fn update_opaque(&mut self, res: &mut Resources<'_>, paint: &FillPaintProperties::PossiblyEvaluated) {
+    fn update_opaque(&mut self, res: &mut Resources<'_>, paint: &FillPaintProperties<PossiblyEvaluated>) {
         self.set_opaque(res, self.uniform_paint && fills_opaque(self.pattern, paint));
     }
 
@@ -311,7 +312,7 @@ impl TileBuilder<'_> {
         res: &mut Resources<'_>,
         tile_bucket: TileData<'_, RenderFillLayer>,
         binders: &FillBinders,
-        evaluated: &FillPaintProperties::PossiblyEvaluated,
+        evaluated: &FillPaintProperties<PossiblyEvaluated>,
     ) -> Option<FillTile> {
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
         let buffer = &binders.interleaved_vertex_buffer;
@@ -606,12 +607,12 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaint::default_fill_color()).to_premultiplied(),
+            color: evaluated.fill_color.constant_or(&FillPaintProperties::default_fill_color()).to_premultiplied(),
             outline_color: evaluated
                 .fill_outline_color
-                .constant_or(&FillPaint::default_fill_outline_color())
+                .constant_or(&FillPaintProperties::default_fill_outline_color())
                 .to_premultiplied(),
-            opacity: evaluated.fill_opacity.constant_or(&FillPaint::default_fill_opacity()),
+            opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::default_fill_opacity()),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,

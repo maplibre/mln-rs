@@ -299,7 +299,7 @@ impl RenderLayerBase {
 /// transition, and their evaluation for the last frame.
 pub struct LayerValues<T: StyleLayerType> {
     pub style: Arc<LayerStyle<T>>,
-    pub unevaluated: <T::PaintProperties as PaintSet>::Unevaluated,
+    pub unevaluated: <T::PaintProperties as PaintSet>::Transitioning,
     pub evaluated: Arc<EvaluatedLayer<T>>,
 }
 
