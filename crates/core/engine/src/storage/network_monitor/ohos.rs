@@ -45,10 +45,15 @@ unsafe extern "C" {
     fn OH_NetConn_UnregisterNetConnCallback(callback_id: u32) -> i32;
 }
 
+struct Listener {
+    has_async_event: Mutex<bool>,
+    callback: MonitorCallback,
+}
+
 struct SharedState {
     callback_id: Option<u32>,
     current_net_id: Option<i32>,
-    listeners: BTreeMap<u64, MonitorCallback>,
+    listeners: BTreeMap<u64, Arc<Listener>>,
 }
 
 static LIFECYCLE: Mutex<()> = Mutex::new(());
@@ -67,7 +72,9 @@ unsafe extern "C" fn on_network_available(net_handle: *mut NetConnNetHandle) {
             (shared.listeners.values().cloned().collect::<Vec<_>>(), changed)
         };
         for listener in listeners {
-            listener(Status::Online, changed);
+            let mut has_async = listener.has_async_event.lock();
+            *has_async = true;
+            (listener.callback)(Status::Online, changed);
         }
     }) {
         tracing::error!(target: log_target::GENERAL, error = %message, "OHOS onNetworkAvailable callback panicked");
@@ -89,7 +96,9 @@ unsafe extern "C" fn on_net_lost(net_handle: *mut NetConnNetHandle) {
             shared.listeners.values().cloned().collect::<Vec<_>>()
         };
         for listener in listeners {
-            listener(Status::Offline, true);
+            let mut has_async = listener.has_async_event.lock();
+            *has_async = true;
+            (listener.callback)(Status::Offline, true);
         }
     }) {
         tracing::error!(target: log_target::GENERAL, error = %message, "OHOS onNetLost callback panicked");
@@ -157,19 +166,25 @@ pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor
         SHARED.lock().callback_id = Some(callback_id);
     }
 
-    let notify = Arc::clone(&callback);
+    let listener = Arc::new(Listener { has_async_event: Mutex::new(false), callback });
     let initial_status = {
         let mut shared = SHARED.lock();
         let initial = query_initial_net();
         if let Some((online, net_id)) = initial {
             shared.current_net_id = if online { net_id } else { None };
         }
-        shared.listeners.insert(id, callback);
+        shared.listeners.insert(id, Arc::clone(&listener));
         initial.map(|(online, _)| if online { Status::Online } else { Status::Offline })
     };
 
     if let Some(status) = initial_status {
-        notify(status, false);
+        // Serialize initial publication with async callbacks so a stale
+        // snapshot cannot overwrite an `on_network_available` / `on_net_lost`
+        // observation that already arrived.
+        let has_async = listener.has_async_event.lock();
+        if !*has_async {
+            (listener.callback)(status, false);
+        }
     }
 
     Some(Box::new(OhosMonitor { id }))
