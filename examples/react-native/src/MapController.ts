@@ -9,6 +9,7 @@ import {
   type Map as MapLibreMap,
   MapLibreError,
   type RenderSession,
+  type RenderTarget,
   Runtime,
   RuntimeEvents,
   surfaces,
@@ -228,30 +229,50 @@ export class MapController {
       const target = surfaces.acquire(surface, size);
       // The view withdrew the surface before the controller got to it.
       if (target === undefined) return;
+      try {
+        if (this.#session === undefined) {
+          await this.#attach(map, target);
+        } else {
+          await this.#session.setTarget(target);
+        }
+      } catch (error) {
+        surfaces.release(surface);
+        throw error;
+      }
+      // The session draws on the surface only once the call that gave it the
+      // surface succeeded.
       const previous = this.#target;
       this.#target = surface;
-      if (this.#session === undefined) {
-        // The session draws on a library thread, which on Android also makes
-        // the window's graphics context.
-        const frames = new Wake();
-        this.#frames = frames;
-        this.#session = await map.attach(target, {
-          driver: "core-worker",
-          producerSyncKinds: 0,
-          keepDepth: false,
-          frameWake: frames,
-        });
-        this.#checkFrames(this.#session, frames).catch((error: unknown) =>
-          this.#fail(error),
-        );
-        // The session demands a frame at the display's next refresh after
-        // the map changes.
-        this.#session.setFramePacing({});
-      } else {
-        await this.#session.setTarget(target);
-      }
       if (previous !== undefined) surfaces.release(previous);
     });
+  }
+
+  /**
+   * Attaches a session that draws on a library thread, which on Android also
+   * makes the window's graphics context.
+   */
+  async #attach(map: MapLibreMap, target: RenderTarget): Promise<void> {
+    const frames = new Wake();
+    let session: RenderSession;
+    try {
+      session = await map.attach(target, {
+        driver: "core-worker",
+        producerSyncKinds: 0,
+        keepDepth: false,
+        frameWake: frames,
+      });
+    } catch (error) {
+      await frames.return();
+      throw error;
+    }
+    this.#session = session;
+    this.#frames = frames;
+    this.#checkFrames(session, frames).catch((error: unknown) =>
+      this.#fail(error),
+    );
+    // The session demands a frame at the display's next refresh after the map
+    // changes.
+    session.setFramePacing({});
   }
 
   #enqueue(change: () => Promise<void>): void {

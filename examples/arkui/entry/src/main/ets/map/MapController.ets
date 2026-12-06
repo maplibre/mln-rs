@@ -78,10 +78,13 @@ export class MapController {
     // After any target change under way, release the session, and only then
     // the objects that it used.
     this.targets = this.targets.then(async () => {
-      await session?.release();
-      await frames?.return();
-      map?.dispose();
-      runtime?.dispose();
+      try {
+        await session?.release();
+      } finally {
+        await frames?.return();
+        map?.dispose();
+        runtime?.dispose();
+      }
     }).catch((error: Error) => console.error(`MapLibre: ${error.message}`));
   }
 
@@ -201,35 +204,46 @@ export class MapController {
       if (map === undefined || size === undefined || surface === undefined || surface === this.target) {
         return;
       }
-      this.target = surface;
       // The session takes its own reference to the window as the call that
       // takes the target runs, so the controller lets go of its own after.
       const window = windowFromSurfaceId(surface);
       const target: RenderTarget = { kind: 'ohos-window', logicalSize: size, window: window };
       try {
         if (this.session === undefined) {
-          // The session draws on a library thread, in a graphics context that
-          // the library makes for the window.
-          const frames = new Wake();
-          this.frames = frames;
-          const session = await map.attach(target, {
-            driver: 'core-worker',
-            producerSyncKinds: 0,
-            keepDepth: false,
-            frameWake: frames,
-          });
-          this.session = session;
-          this.checkFrames(session, frames).catch((error: Error) => this.fail(error));
-          // The session demands a frame at the display's next refresh after
-          // the map changes.
-          session.setFramePacing({});
+          await this.attach(map, target);
         } else {
           await this.session.setTarget(target);
         }
+        // The session draws on the surface only once the call that gave it
+        // the surface succeeded.
+        this.target = surface;
       } finally {
         releaseWindow(window);
       }
     });
+  }
+
+  /**
+   * Attaches a session that draws on a library thread, in a graphics context
+   * that the library makes for the target's window.
+   */
+  private async attach(map: MapLibreMap, target: RenderTarget): Promise<void> {
+    const frames = new Wake();
+    const session = await map.attach(target, {
+      driver: 'core-worker',
+      producerSyncKinds: 0,
+      keepDepth: false,
+      frameWake: frames,
+    }).catch(async (error: Error): Promise<RenderSession> => {
+      await frames.return();
+      throw error;
+    });
+    this.session = session;
+    this.frames = frames;
+    this.checkFrames(session, frames).catch((error: Error) => this.fail(error));
+    // The session demands a frame at the display's next refresh after the map
+    // changes.
+    session.setFramePacing({});
   }
 
   private enqueue(change: () => Promise<void>): void {
