@@ -2229,18 +2229,22 @@ impl PyMap {
     ///     With none, the session picks a kind that names no object to wait on.
     /// :param frame_wake: Called when frame results are waiting for
     ///     :meth:`~mln.render_session.RenderSession.drain_frame_results`. It isn't called again until a
-    ///     drain takes them. The library feeds the :class:`~mln.Signal` once it has work ready for you.
-    ///     ``None`` turns it off.
+    ///     drain takes them. If the wake's call waits in a queue of yours, a drain that takes the
+    ///     results before the queue runs the call skips it. The library feeds the :class:`~mln.Signal`
+    ///     once it has work ready for you. ``None`` turns it off.
     /// :param redraw_wake: Called when the session has something new to draw. Demand a frame at your
     ///     next display refresh. It isn't called again until you demand a frame, or while the session
-    ///     has no target. The library feeds the :class:`~mln.Signal` once it has work ready for you.
-    ///     ``None`` turns it off.
+    ///     has no target. If the wake's call waits in a queue of yours, a demand before the queue runs
+    ///     the call skips it. The library feeds the :class:`~mln.Signal` once it has work ready for
+    ///     you. ``None`` turns it off.
     /// :param driver_work_wake: Called when a session driven by
     ///     :attr:`~mln.render_target.RenderDriverKind.CALLER_GRAPHICS_THREAD` has work for
     ///     :meth:`~mln.render_session.RenderSession.service_driver_work`. It isn't called again until a
     ///     service runs. It's never called on your graphics thread during a service: the service runs
-    ///     the work that comes while it runs, so you can service the session from the wake. The library
-    ///     feeds the :class:`~mln.Signal` once it has work ready for you. ``None`` turns it off.
+    ///     the work that comes while it runs, so you can service the session from the wake. If the
+    ///     wake's call waits in a queue of yours, a service before the queue runs the call skips it.
+    ///     The library feeds the :class:`~mln.Signal` once it has work ready for you. ``None`` turns it
+    ///     off.
     /// :param keep_depth: Whether an exported ring keeps the depth and stencil of each frame for you,
     ///     so that you can draw into the frame depth-tested against the map, as its
     ///     :class:`~mln.maps.FrameProjection` says. An acquired frame's getter of the device's API,

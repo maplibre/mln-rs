@@ -12,7 +12,7 @@ use mln_style::hash::HashMap;
 
 use crate::api::gpu_device::GpuDevice;
 use crate::api::map::{LogicalExtent, Map};
-use crate::api::render_session::{FramePacingOptions, RenderSession, RenderSessionAttachOptions};
+use crate::api::render_session::{FramePacingOptions, RenderSession, RenderSessionAttachOptions, SessionWakes};
 use crate::api::render_target::{D3d12CompositionKind, GpuSync, RenderDriverKind, RenderTarget};
 use crate::render_target::{Realized, realize, window_kind};
 use crate::vocab::{Completion, Started};
@@ -94,7 +94,8 @@ pub(crate) fn attach(
     let (session, ready) = map.inner().attach(target, attach)?;
     // The session holds the wakes, so that the host's user data lives as long
     // as the session: a core worker never runs the driver work's.
-    let wakes = Box::new([options.frame_wake, options.redraw_wake, options.driver_work_wake]);
+    let wakes =
+        SessionWakes { frame: options.frame_wake, redraw: options.redraw_wake, driver_work: options.driver_work_wake };
     Ok(Started { object: RenderSession::new(session, map.clone(), wakes), ready })
 }
 
@@ -256,7 +257,7 @@ fn serviced(session: &RenderSession) -> Result<(), Error> {
     };
     // The service may run the host's callbacks, which may service sessions
     // of this thread: nothing here is borrowed meanwhile.
-    let serviced = work.service();
+    let serviced = session.wakes().driver_work.answer(|| work.service());
     if work.is_finished() {
         DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&id));
     }
@@ -357,7 +358,7 @@ mod tests {
         };
         let target = mln_runtime::RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
         let (session, attached) = map.inner().attach(target, options).unwrap();
-        let session = RenderSession::new(session, map.clone(), Box::new(()));
+        let session = RenderSession::new(session, map.clone(), SessionWakes::default());
         host.hear("attach", attached);
         host.service_until(&session, |host| host.completed("attach"));
         (runtime, map, session, host)

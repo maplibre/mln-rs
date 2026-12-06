@@ -135,38 +135,70 @@ impl WebObject {
 /// A host's wake: what the library calls, from any thread, when it has work
 /// ready for the host, which C calls `mln_wake`. Off by default, when it
 /// calls nothing. One call can stand for several pieces of ready work.
+///
+/// A wake that queues its calls, as C's does on a delivery queue, can let
+/// the library withdraw a call that the queue holds once the host takes the
+/// work it announces ([`Wake::queued`]), so that the host isn't woken for
+/// work it already took.
 #[derive(Clone, Default)]
-pub struct Wake(Option<Arc<dyn Fn() + Send + Sync>>);
+pub struct Wake {
+    notify: Option<mln_runtime::Wake>,
+    withdraw: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+}
 
 impl Wake {
     /// The wake that calls `wake`, which returns quickly and doesn't block.
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self(Some(Arc::new(wake)))
+        Self { notify: Some(Arc::new(wake)), withdraw: None }
+    }
+
+    /// The wake that calls `wake`, which queues a call of the host's, and
+    /// whose `withdraw` withdraws the call that the queue holds and hasn't
+    /// run, so that it runs nothing. `withdraw` returns whether it withdrew
+    /// one; a call to `wake` after it puts the work back.
+    pub fn queued(
+        wake: impl Fn() + Send + Sync + 'static,
+        withdraw: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self { notify: Some(Arc::new(wake)), withdraw: Some(Arc::new(withdraw)) }
     }
 
     /// The wake that calls nothing.
     #[must_use]
     pub const fn off() -> Self {
-        Self(None)
+        Self { notify: None, withdraw: None }
     }
 
     /// Whether the wake calls nothing.
     #[must_use]
     pub const fn is_off(&self) -> bool {
-        self.0.is_none()
+        self.notify.is_none()
     }
 
     /// The runtime's form of the wake, or none for a wake that calls
     /// nothing.
     pub(crate) fn runtime(&self) -> Option<mln_runtime::Wake> {
-        self.0.clone()
+        self.notify.clone()
     }
 
     /// Tells the host that work is ready.
     pub fn notify(&self) {
-        if let Some(wake) = &self.0 {
+        if let Some(wake) = &self.notify {
             wake();
         }
+    }
+
+    /// Runs `take`, which takes the work that the wake announces, with the
+    /// wake's queued call withdrawn first, so that the call doesn't wake the
+    /// host for work it already took: work that comes after the withdraw
+    /// queues it again. A `take` that fails leaves the call as it was.
+    pub(crate) fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let withdrawn = self.withdraw.as_ref().is_some_and(|withdraw| withdraw());
+        let taken = take();
+        if taken.is_err() && withdrawn {
+            self.notify();
+        }
+        taken
     }
 }
 

@@ -175,8 +175,12 @@ pub(crate) fn create(options: GpuDeviceOptions) -> Result<Device, Error> {
             return Err(Error::unsupported("only a Vulkan device takes a queue lock"));
         }
     }
-    let device_options =
-        DeviceOptions { adapter, gl_api, gl_single_context: options.open_gl_single_context.unwrap_or(false) };
+    let device_options = DeviceOptions {
+        adapter,
+        gl_api,
+        gl_single_context: options.open_gl_single_context.unwrap_or(false),
+        ..DeviceOptions::default()
+    };
     let device = match backend {
         Some(backend) => Device::with_backend(backend, device_options)?,
         None => Device::new(device_options)?,

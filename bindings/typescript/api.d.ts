@@ -3980,7 +3980,8 @@ export interface RenderSessionAttachOptions {
   /**
    * Called when frame results are waiting for {@link
    * RenderSession.drainFrameResults}. It isn't called again until a drain takes
-   * them.
+   * them. If the wake's call waits in a queue of yours, a drain that takes the
+   * results before the queue runs the call skips it.
    *
    * The library feeds the {@link Wake} once it has work ready for you. Leave it
    * out to turn it off.
@@ -3989,7 +3990,8 @@ export interface RenderSessionAttachOptions {
   /**
    * Called when the session has something new to draw. Demand a frame at your
    * next display refresh. It isn't called again until you demand a frame, or
-   * while the session has no target.
+   * while the session has no target. If the wake's call waits in a queue of
+   * yours, a demand before the queue runs the call skips it.
    *
    * The library feeds the {@link Wake} once it has work ready for you. Leave it
    * out to turn it off.
@@ -4000,7 +4002,8 @@ export interface RenderSessionAttachOptions {
    * {@link RenderSession.serviceDriverWork}. It isn't called again until a
    * service runs. It's never called on your graphics thread during a service:
    * the service runs the work that comes while it runs, so you can service the
-   * session from the wake.
+   * session from the wake. If the wake's call waits in a queue of yours, a
+   * service before the queue runs the call skips it.
    *
    * The library feeds the {@link Wake} once it has work ready for you. Leave it
    * out to turn it off.

@@ -1,7 +1,6 @@
 //! The life of a render session, its frame demands and results, and the work
 //! it runs on its driver.
 
-use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -48,18 +47,21 @@ pub struct RenderSessionAttachOptions {
     pub producer_sync_kinds: GpuSyncKinds,
     /// Called when frame results are waiting for
     /// [`RenderSession::drain_frame_results`]. It isn't called again until a
-    /// drain takes them.
+    /// drain takes them. If the wake's call waits in a queue of yours, a drain
+    /// that takes the results before the queue runs the call skips it.
     pub frame_wake: Wake,
     /// Called when the session has something new to draw. Demand a frame at
     /// your next display refresh. It isn't called again until you demand a
-    /// frame, or while the session has no target.
+    /// frame, or while the session has no target. If the wake's call waits in
+    /// a queue of yours, a demand before the queue runs the call skips it.
     pub redraw_wake: Wake,
     /// Called when a session driven by
     /// [`RenderDriverKind::CallerGraphicsThread`] has work for
     /// [`RenderSession::service_driver_work`]. It isn't called again until a
     /// service runs. It's never called on your graphics thread during a
     /// service: the service runs the work that comes while it runs, so you can
-    /// service the session from the wake.
+    /// service the session from the wake. If the wake's call waits in a
+    /// queue of yours, a service before the queue runs the call skips it.
     pub driver_work_wake: Wake,
     /// Whether an exported ring keeps the depth and stencil of each frame for
     /// you, so that you can draw into the frame depth-tested against the map,
@@ -135,9 +137,17 @@ struct SessionInner {
     /// The session's map, whose snapshot gives the generations of the
     /// session's queries.
     map: Map,
-    /// What the adapter keeps alive while the session lives, such as the
-    /// host's wakes.
-    _keep_alive: Box<dyn Any + Send + Sync>,
+    /// The host's wakes, which the session keeps alive while it lives, and
+    /// whose queued calls a drain, a demand and a service withdraw.
+    wakes: SessionWakes,
+}
+
+/// A session's wakes, as [`RenderSessionAttachOptions`] gives them.
+#[derive(Default)]
+pub(crate) struct SessionWakes {
+    pub(crate) frame: Wake,
+    pub(crate) redraw: Wake,
+    pub(crate) driver_work: Wake,
 }
 
 /// Disposes of the session unless it was released or disposed, so that
@@ -342,12 +352,17 @@ impl RenderAbandonResult {
 }
 
 impl RenderSession {
-    /// The session of `session` on `map`, which keeps `keep_alive` alive
-    /// while it lives.
-    pub(crate) fn new(session: mln_runtime::RenderSession, map: Map, keep_alive: Box<dyn Any + Send + Sync>) -> Self {
+    /// The session of `session` on `map`, which keeps `wakes` alive while
+    /// it lives.
+    pub(crate) fn new(session: mln_runtime::RenderSession, map: Map, wakes: SessionWakes) -> Self {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        Self(Arc::new(SessionInner { session, id, map, _keep_alive: keep_alive }))
+        Self(Arc::new(SessionInner { session, id, map, wakes }))
+    }
+
+    /// The session's wakes.
+    pub(crate) fn wakes(&self) -> &SessionWakes {
+        &self.0.wakes
     }
 
     /// The session's own number, which no other session of the process has.
@@ -653,7 +668,8 @@ impl RenderSession {
     ///   or disposed the session, or discarded a frame from every texture of
     ///   its ring.
     pub fn demand_frame(&self, demand: FrameDemand) -> Result<(), Error> {
-        self.inner().demand_frame(demand.try_into()?)
+        let demand = demand.try_into()?;
+        self.0.wakes.redraw.answer(|| self.inner().demand_frame(demand))
     }
 
     /// Paces the session's frames to the display.
@@ -721,7 +737,7 @@ impl RenderSession {
     /// when no result is queued.
     pub fn drain_frame_results(&self) -> Result<Vec<RenderFrameResult>, Error> {
         let initial_scale_factor = self.map().initial_scale_factor();
-        let results = self.inner().drain_frame_results()?;
+        let results = self.0.wakes.frame.answer(|| self.inner().drain_frame_results())?;
         Ok(results.iter().map(|result| RenderFrameResult::new(result, initial_scale_factor)).collect())
     }
 

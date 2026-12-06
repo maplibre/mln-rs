@@ -63,13 +63,15 @@ typedef struct mln_render_session_attach_options {
   /**
    * Called when frame results are waiting for
    * mln_render_session_drain_frame_results(). It isn't called again until a
-   * drain takes them.
+   * drain takes them. If the wake's call waits in a queue of yours, a drain
+   * that takes the results before the queue runs the call skips it.
    */
   mln_wake frame_wake;
   /**
    * Called when the session has something new to draw. Demand a frame at your
    * next display refresh. It isn't called again until you demand a frame, or
-   * while the session has no target.
+   * while the session has no target. If the wake's call waits in a queue of
+   * yours, a demand before the queue runs the call skips it.
    */
   mln_wake redraw_wake;
   /**
@@ -78,7 +80,8 @@ typedef struct mln_render_session_attach_options {
    * mln_render_session_service_driver_work(). It isn't called again until a
    * service runs. It's never called on your graphics thread during a service:
    * the service runs the work that comes while it runs, so you can service the
-   * session from the wake.
+   * session from the wake. If the wake's call waits in a queue of yours, a
+   * service before the queue runs the call skips it.
    */
   mln_wake driver_work_wake;
   /**

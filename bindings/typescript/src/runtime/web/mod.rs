@@ -292,13 +292,23 @@ impl Cx {
         Ok(self.js(value).dyn_ref::<Uint8Array>().map(Uint8Array::to_vec))
     }
 
-    /// Calls `function` with `this` and `args`.
+    /// Calls `function` with `this` and `args`, which it passes as they are
+    /// rather than in an array of their own, up to three of them.
     pub(crate) fn call(&mut self, function: Value, this: Value, args: &[Value]) -> JsResult<Value> {
-        let list: Array = args.iter().map(|arg| self.js(*arg).clone()).collect();
-        let Some(function) = self.js(function).dyn_ref::<Function>().cloned() else {
+        let Some(function) = self.js(function).dyn_ref::<Function>() else {
             return Err(self.type_error("the callee isn't a function"));
         };
-        let result = Reflect::apply(&function, self.js(this), &list);
+        let this = self.js(this);
+        let result = match *args {
+            [] => function.call0(this),
+            [a] => function.call1(this, self.js(a)),
+            [a, b] => function.call2(this, self.js(a), self.js(b)),
+            [a, b, c] => function.call3(this, self.js(a), self.js(b), self.js(c)),
+            _ => {
+                let list: Array = args.iter().map(|arg| self.js(*arg).clone()).collect();
+                Reflect::apply(function, this, &list)
+            }
+        };
         self.check(result)
     }
 
