@@ -13,8 +13,9 @@
 // allowed-swiftshader.json), OpenHarmony's what the emulator's Mesa
 // llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
 // manifest what the iOS simulator can't draw (ignores/ios.json). The Vulkan
-// backend on macOS runs on MoltenVK, whose manifest leaves out what it fails
-// to draw on CI's virtual machines (ignores/moltenvk.json).
+// backend on macOS runs on MoltenVK, whose manifest on CI (where `CI` is set)
+// leaves out what it fails to draw on CI's virtual machines
+// (ignores/moltenvk.json); a Mac's own GPU draws it all, with WebGPU's.
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -26,7 +27,8 @@ use std::path::PathBuf;
 use render_test::test_map::MapFactory;
 use render_test::{Arguments, RunResult};
 
-/// The manifest for the OS and the backend that `MLN_RENDER_BACKEND` names.
+/// The manifest for the OS and the backend that `MLN_RENDER_BACKEND` names,
+/// and for Vulkan on macOS whether it runs on CI.
 pub(crate) fn manifest() -> PathBuf {
     let name = match std::env::var("MLN_RENDER_BACKEND").map(|backend| backend.to_ascii_lowercase()).as_deref() {
         Ok("metal") if cfg!(target_os = "ios") => "ios-metal",
@@ -34,7 +36,7 @@ pub(crate) fn manifest() -> PathBuf {
         Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
         Ok("gl" | "gl-desktop") if cfg!(target_os = "android") => "android-opengl",
         Ok("gl" | "gl-desktop") => "linux-opengl",
-        Ok("vulkan") if cfg!(target_vendor = "apple") => "macos-vulkan",
+        Ok("vulkan") if cfg!(target_vendor = "apple") && std::env::var_os("CI").is_some() => "macos-vulkan",
         _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
         Ok("vulkan") => "linux-vulkan",
