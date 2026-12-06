@@ -2910,12 +2910,15 @@ name = "mln-rs-example-common"
 version = "0.0.23"
 dependencies = [
  "geo-types",
+ "mln-rs-building",
  "mln-rs-camera-scale",
  "mln-rs-debug-overlays",
  "mln-rs-engine",
+ "mln-rs-gltf",
  "mln-rs-image-process",
  "mln-rs-location-puck",
  "mln-rs-opening-hours",
+ "mln-rs-particles",
  "mln-rs-plugin",
  "mln-rs-projections",
  "mln-rs-regex",

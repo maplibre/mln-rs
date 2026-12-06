@@ -8,8 +8,10 @@ pub mod theme;
 
 use std::sync::Arc;
 
+use mln_building::BuildingPlugin;
 use mln_camera_scale::CameraScalePlugin;
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
+use mln_gltf::GltfPlugin;
 use mln_location_puck::LocationPuckPlugin;
 use mln_opening_hours::IsOpenNowPlugin;
 pub use mln_opening_hours::{IS_OPEN_NOW_EXPRESSION, OpeningHoursClock};
@@ -56,10 +58,13 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     register_builtins(&mut builder).expect("built-ins register into an empty builder");
 
     // Layer plugins
+    builder.add_layer_plugin(BuildingPlugin::new()).expect("building registers once");
     builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
+    builder.add_layer_plugin(GltfPlugin::new()).expect("gltf registers once");
     builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
     builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
     mln_image_process::register(&mut builder).expect("image-process registers once");
+    mln_particles::register(&mut builder).expect("particles register once");
 
     // Expression plugins
     builder.add_expression_plugin(CameraScalePlugin::new()).expect("camera-scale registers once");
@@ -105,10 +110,14 @@ mod tests {
     fn registry_registers_all_lab_plugins() {
         let (registry, handles) = registry_with_handles();
         let style = registry.style();
+        assert!(style.layer_type(mln_building::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::COLLISION_BOXES_LAYER_TYPE).is_some());
+        assert!(style.layer_type(mln_gltf::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::TILE_BOUNDARIES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_location_puck::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_image_process::LAYER_TYPE).is_some());
+        assert!(style.layer_type(mln_particles::PARTICLES_LAYER_TYPE).is_some());
+        assert!(style.layer_type(mln_particles::PARTICLE_VOLUME_LAYER_TYPE).is_some());
         assert!(style.functions().get(mln_camera_scale::CAMERA_SCALE_EXPRESSION).is_some());
         assert!(style.functions().get(mln_debug_overlays::TILE_DEBUG_COLOR_EXPRESSION).is_some());
         assert!(style.functions().get(mln_regex::REGEX_MATCH_EXPRESSION).is_some());

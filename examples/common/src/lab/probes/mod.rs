@@ -5,6 +5,7 @@ mod floor_plan;
 mod image_effects;
 mod live_location;
 mod open_now;
+mod paris_3d;
 mod street_names;
 mod true_width;
 
@@ -14,6 +15,7 @@ use crate::lab::Probe;
 #[must_use]
 pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
+        Box::new(paris_3d::Paris3dProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
@@ -37,7 +39,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 7);
+        assert_eq!(snapshot.showcases.len(), 8);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
@@ -95,6 +97,51 @@ mod tests {
         // `live-location`: verifies real `puck-*` paint properties parse cleanly.
         let puck = live_location::LiveLocationProbe::default();
         style.add_layer_json(&puck.puck_layer_json(), None).expect("location puck layer parses");
+
+        // `paris-3d`: verifies Overture roofed building, Open Landmarks glTF, and weather layers parse cleanly.
+        let mut paris = paris_3d::Paris3dProbe::default();
+        let mut paris_style = Style::from_json(
+            style_reg,
+            r#"{
+                "version": 8,
+                "sources": {
+                    "lab-paris-3d-overture-buildings": {"type": "vector", "tiles": ["https://example.invalid/{z}/{x}/{y}.pbf"]},
+                    "lab-paris-3d-landmarks": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}}
+                },
+                "layers": []
+            }"#,
+        )
+        .expect("paris base style");
+        let buildings_json = paris.overture_layer_json("lab-paris-3d-overture-buildings", "building");
+        let parts_json = paris.overture_layer_json("lab-paris-3d-overture-building-parts", "building_part");
+        assert!(!buildings_json.contains("facade_color") && !buildings_json.contains("roof_color"));
+        assert!(!parts_json.contains("facade_color") && !parts_json.contains("roof_color"));
+        assert!(!buildings_json.contains("has_parts"));
+        paris_style.add_layer_json(&buildings_json, None).expect("paris overture buildings layer parses");
+        paris_style.add_layer_json(&parts_json, None).expect("paris overture building parts layer parses");
+        paris_style.add_layer_json(&paris.landmarks_layer_json(), None).expect("paris landmarks gltf layer parses");
+        paris.landmarks = false;
+        let filter_off = paris.buildings_filter_expr().to_string();
+        paris_style
+            .set_layer_property_json("lab-paris-3d-overture-buildings", "filter", &filter_off)
+            .expect("paris buildings filter toggles off");
+        paris_style
+            .set_layer_property_json("lab-paris-3d-overture-building-parts", "filter", &filter_off)
+            .expect("paris building parts filter toggles off");
+        paris.landmarks = true;
+        let filter_on = paris.buildings_filter_expr().to_string();
+        paris_style
+            .set_layer_property_json("lab-paris-3d-overture-buildings", "filter", &filter_on)
+            .expect("paris buildings filter toggles back on");
+        paris_style
+            .set_layer_property_json("lab-paris-3d-overture-building-parts", "filter", &filter_on)
+            .expect("paris building parts filter toggles back on");
+        for weather in ["clear", "snow", "rain"] {
+            paris.weather = weather.to_owned();
+            let mut weather_style =
+                Style::from_json(style_reg, r#"{"version":8,"sources":{},"layers":[]}"#).expect("base style");
+            weather_style.add_layer_json(&paris.weather_layer_json(), None).expect("paris weather layer parses");
+        }
     }
 
     #[test]
