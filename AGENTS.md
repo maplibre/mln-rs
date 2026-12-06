@@ -14,7 +14,8 @@ correctness, not another renderer's code.
 - `src/`: the `mln-rs` facade crate.
 - `crates/`: the published Rust libraries (`core/`, including the thread-safe
   runtime, `backends/`, `plugin-sdk/`, `plugins/`).
-- `ffi/`: the C API (`c/`), C plugin adapter (`plugin-c/`), the internal FFI
+- `ffi/`: the C API (`c/`), the plugin ABI that compiled plugins and the library
+  share (`plugin-abi/`), the C plugin adapter (`plugin-c/`), the internal FFI
   runtime and its binding surface (`runtime/`, unpublished), the binding model
   and its attribute macros (`model/`, `macros/`), and browser font-shaper module
   (`web-shaper/`).
@@ -28,10 +29,11 @@ correctness, not another renderer's code.
 `ffi/c` holds the MapLibre Native C API's headers and implements them.
 tools/binding-gen generates most of the headers and their exports, and the
 language bindings in `bindings/`, from the binding surface, ffi/runtime/src/api,
-so change the API there and run `mise run generate:bindings`. The native-only
-plugin headers, C's own primitives and its inline helpers stay handwritten, and
-`mise run generate:c-abi` binds them for ffi/c. Read `ffi/c/README.md` before
-you design, change or review the C API.
+so change the API there and run `mise run generate:bindings`. C's own
+primitives, its inline helpers and the standalone plugin ABI header
+(`maplibre_plugin_abi.h`) stay handwritten, and `mise run generate:c-abi` binds
+the primitives and helpers for ffi/c. Read `ffi/c/README.md` before you design,
+change or review the C API.
 
 ## Library invariants
 
