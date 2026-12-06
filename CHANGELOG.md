@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.0.24](https://github.com/maplibre/mln-rs/compare/v0.0.23...v0.0.24) - 2026-12-06
+
+- feat(ffi)!: split host and memory-isolated plugin ABIs for managed and web hosts ([#1425](https://github.com/maplibre/mln-rs/pull/1425))
+- perf(engine): share decoded vector tile layers and cache shaped text across tiles ([#1432](https://github.com/maplibre/mln-rs/pull/1432))
+- perf(symbol): stop per-frame cross-tile reindexing and dynamic vertex rewrites ([#1431](https://github.com/maplibre/mln-rs/pull/1431))
+- perf(gfx): discard depth and stencil that no later pass reads ([#1430](https://github.com/maplibre/mln-rs/pull/1430))
+- perf(fill): draw opaque fills unblended in the opaque pass ([#1429](https://github.com/maplibre/mln-rs/pull/1429))
+- fix(storage): forward caching validators on PMTiles tile requests ([#1427](https://github.com/maplibre/mln-rs/pull/1427))
+- feat(plugins): add 3D glTF/GLB model layer plugin (mln-rs-gltf) ([#1419](https://github.com/maplibre/mln-rs/pull/1419))
+- feat(image-process): add per-target max-scale, expand operations, and upgrade Neon/Watercolor showcase ([#1418](https://github.com/maplibre/mln-rs/pull/1418))
+- feat(examples): add shared plugin showcases and unified UI to web and desktop demos ([#1412](https://github.com/maplibre/mln-rs/pull/1412))
+- feat(http): allow custom User-Agent via runtime options and header transforms ([#1415](https://github.com/maplibre/mln-rs/pull/1415))
+- test(runtime): skip every display pacing test while the display sleeps ([#1414](https://github.com/maplibre/mln-rs/pull/1414))
+- refactor(c-abi)!: move the plugin clock to plugin_layer.h ([#1413](https://github.com/maplibre/mln-rs/pull/1413))
+- feat(gestures): gate pinch admission on touch slop and report active pointer gestures ([#1411](https://github.com/maplibre/mln-rs/pull/1411))
+- feat(plugins): load, decode, and cache plugin layer resources ([#1389](https://github.com/maplibre/mln-rs/pull/1389))
+- feat(plugins): expand layer plugin API for extensions, style images, and placement ([#1397](https://github.com/maplibre/mln-rs/pull/1397))
+- fix(runtime): destroy OpenHarmony's native VSync when its pacer drops ([#1407](https://github.com/maplibre/mln-rs/pull/1407))
+- fix(gl): fail a readback that GL reports an error for ([#1408](https://github.com/maplibre/mln-rs/pull/1408))
+- fix(fill-extrusion): light walls on the globe from where they stand ([#1402](https://github.com/maplibre/mln-rs/pull/1402))
+- test: stop three flakes in the OpenHarmony, Android and macOS GL CI jobs ([#1404](https://github.com/maplibre/mln-rs/pull/1404))
+- feat!: keep the ambient cache in memory with a `memory-cache` feature, and rename `sqlite` to `sqlite-cache` ([#1396](https://github.com/maplibre/mln-rs/pull/1396))
+- feat(plugins): add custom planar CRS projection plugin API ([#1398](https://github.com/maplibre/mln-rs/pull/1398))
+- fix(storage): confine asset:// opens to the asset directory ([#1388](https://github.com/maplibre/mln-rs/pull/1388))
+
 ## [0.0.23](https://github.com/maplibre/mln-rs/compare/v0.0.22...v0.0.23) - 2026-12-04
 
 - feat(examples): preview every style live in the web demo's style picker ([#843](https://github.com/maplibre/mln-rs/pull/843))
