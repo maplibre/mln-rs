@@ -150,8 +150,21 @@ add_test(
     "-DMLN_CPP_DIR=${PROJECT_SOURCE_DIR}" --test-command consumer
 )
 set(install_dir "${CMAKE_CURRENT_BINARY_DIR}/consumer-install")
+# The C library's package gives its headers one fixed timestamp, which
+# `cmake --install` takes for up to date, so each run installs into an empty
+# directory.
+add_test(NAME "the install directory starts empty"
+         COMMAND "${CMAKE_COMMAND}" -E rm -rf "${install_dir}"
+)
+set_tests_properties(
+  "the install directory starts empty" PROPERTIES FIXTURES_SETUP
+                                                  cpp_empty_install
+)
 add_test(NAME "the binding installs" COMMAND "${CMAKE_COMMAND}" --install
                                              "${PROJECT_BINARY_DIR}" --prefix "${install_dir}"
+)
+set_tests_properties(
+  "the binding installs" PROPERTIES FIXTURES_REQUIRED cpp_empty_install
 )
 add_test(
   NAME "a host's project finds the installed binding"
