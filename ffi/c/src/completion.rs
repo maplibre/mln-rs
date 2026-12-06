@@ -5,7 +5,13 @@
 //! accepts it only once the call succeeds, so a failed call never runs it and
 //! leaves `user_data` with the caller. An accepted [`Completion`] that is
 //! dropped unresolved delivers `MLN_STATUS_CANCELLED`.
+//!
+//! A completion without a delivery queue runs on a library thread, never
+//! inside the call that took it: a result that is there before the call
+//! attaches the completion, such as one that was ready or whose runtime's
+//! thread has ended, runs on the completion thread instead.
 
+use core::cell::Cell;
 use core::ffi::c_void;
 use std::sync::Arc;
 
@@ -163,6 +169,7 @@ impl Sink {
             }
         };
         match queue {
+            None if ATTACHING.get() => run_later(Box::new(run)),
             None => run(),
             // A released queue refuses the call, and reported the user data
             // abandoned when it closed.
@@ -268,7 +275,78 @@ pub(crate) fn forward<T: Send + 'static, V: CompletionValue>(
     sink: Option<Completion>,
     finish: impl FnOnce(Result<T, mln_style::error::Error>) -> Result<V, Error> + Send + 'static,
 ) {
+    let _attaching = Attaching::enter();
     completion.on_complete(move |result| complete_or_log(sink, finish(result)));
+}
+
+thread_local! {
+    /// Whether this thread is attaching a completion to its result, where a
+    /// result that is already there would run the host's callback inside
+    /// the host's call.
+    static ATTACHING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks this thread as attaching a completion until it drops.
+struct Attaching {
+    previous: bool,
+}
+
+impl Attaching {
+    fn enter() -> Self {
+        Self { previous: ATTACHING.replace(true) }
+    }
+}
+
+impl Drop for Attaching {
+    fn drop(&mut self) {
+        ATTACHING.set(self.previous);
+    }
+}
+
+type Later = Box<dyn FnOnce() + Send>;
+
+/// Runs `call` on the completion thread, after the calls sent there before,
+/// or on this thread when that thread can't start. The thread starts with
+/// the first call and never ends, so it outlives every runtime, and nothing
+/// waits for it at exit.
+#[cfg(not(target_family = "wasm"))]
+fn run_later(call: Later) {
+    use std::sync::mpsc;
+
+    static CALLS: parking_lot::Mutex<Option<mpsc::Sender<Later>>> = parking_lot::Mutex::new(None);
+    let sender = {
+        let mut calls = CALLS.lock();
+        if calls.is_none() {
+            let (sender, receiver) = mpsc::channel::<Later>();
+            let started = mln_engine::exec::thread::spawn("mln-completion", move || {
+                for call in receiver {
+                    crate::export::catch_and_log(call);
+                }
+            });
+            match started {
+                Ok(_) => *calls = Some(sender),
+                Err(error) => {
+                    tracing::warn!(target: log_target::GENERAL, error = %error, "the completion thread didn't start");
+                }
+            }
+        }
+        calls.clone()
+    };
+    match sender {
+        // The thread catches its calls' panics, so it never ends.
+        Some(sender) => {
+            if let Err(mpsc::SendError(call)) = sender.send(call) {
+                call();
+            }
+        }
+        None => call(),
+    }
+}
+
+/// Runs `call` now: the browser's instance has one thread, the library's.
+#[cfg(target_family = "wasm")]
+fn run_later(call: Later) {
+    call();
 }
 
 /// Delivers a command's result to `sink`. Without a sink, a failure that
@@ -454,6 +532,53 @@ pub(crate) mod tests {
             [format!("discarded command failed status={MLN_STATUS_INVALID_STATE} error=map has no open command group")],
             warnings.as_slice()
         );
+    }
+
+    unsafe extern "C" fn report_thread(user_data: *mut c_void, _: *const mln_completion_result) {
+        // SAFETY: the test's sender, which `drop_sender` frees after this.
+        let sender = unsafe { &*user_data.cast::<std::sync::mpsc::Sender<std::thread::ThreadId>>() };
+        sender.send(std::thread::current().id()).unwrap();
+    }
+
+    unsafe extern "C" fn drop_sender(user_data: *mut c_void) {
+        // SAFETY: the box that the test leaked into the user data.
+        drop(unsafe { Box::from_raw(user_data.cast::<std::sync::mpsc::Sender<std::thread::ThreadId>>()) });
+    }
+
+    /// The completion of a runtime's release, once the runtime's thread has
+    /// ended.
+    fn released_after_its_thread_ended() -> mln_runtime::Completion<()> {
+        thread_local! {
+            static ENDING: Cell<Option<std::sync::mpsc::Sender<()>>> = const { Cell::new(None) };
+        }
+        let runtime = mln_runtime::Runtime::new(&mln_runtime::RuntimeOptions::default()).unwrap();
+        let (ending, ended) = std::sync::mpsc::channel();
+        // Commands' callbacks run on the runtime's thread, which drops the
+        // sender as it ends.
+        runtime.clear_event_handler().unwrap().on_complete(move |_| ENDING.set(Some(ending)));
+        let released = runtime.release().unwrap();
+        assert!(ended.recv().is_err());
+        released
+    }
+
+    #[test]
+    fn a_result_that_arrives_before_the_call_attaches_its_completion_runs_on_a_library_thread() {
+        let cases = [
+            ("released runtime", released_after_its_thread_ended()),
+            ("ready", mln_runtime::Completion::ready(Ok(()))),
+        ];
+        for (case, started) in cases {
+            let (sender, threads) = std::sync::mpsc::channel();
+            let descriptor = mln_completion {
+                size: size_of::<mln_completion>() as u32,
+                callback: Some(report_thread),
+                user_data: Box::into_raw(Box::new(sender)).cast(),
+                release_user_data: Some(drop_sender),
+                queue: 0,
+            };
+            forward(started, Some(pending(&descriptor).accept()), |result| result.map_err(Error::from));
+            assert_ne!(std::thread::current().id(), threads.recv().unwrap(), "{case}");
+        }
     }
 
     #[test]

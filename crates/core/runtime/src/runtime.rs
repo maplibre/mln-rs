@@ -263,7 +263,9 @@ impl RuntimeShared {
 /// after it sends the command can't tell whether the result came first, so
 /// either way the callback runs on the runtime's thread, never inside the
 /// caller's own call: a host whose callback blocks on its own thread's
-/// progress would otherwise deadlock.
+/// progress would otherwise deadlock. Once the runtime's thread has ended,
+/// the callback runs at once on the attaching thread, as one on a ready
+/// completion does.
 struct OnRuntimeThread {
     thread: ThreadId,
     queue: WeakQueue<Option<RuntimeCore>>,
