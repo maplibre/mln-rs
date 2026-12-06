@@ -519,6 +519,12 @@ impl TransformState {
             return;
         }
 
+        // Centers can arrive wrapped while bounds across the antimeridian
+        // reach past 180 degrees: test the requested center's copy nearest
+        // the bounds.
+        if let Some(center) = &mut requested_camera.center {
+            *center = self.limits.bounds.nearest_copy(center);
+        }
         let view = &self.view;
         let current_center = view.center(WrapMode::Unwrapped);
         let center_lat_lng = requested_camera.center.unwrap_or(current_center);
@@ -790,20 +796,7 @@ impl TransformState {
             });
             return;
         }
-        let mut requested = *lat_lng;
-        // Globe centers arrive wrapped, and bounds across the antimeridian
-        // reach past 180 degrees: take the copy of the longitude nearest the
-        // bounds before constraining it.
-        if globe && self.limits.bounds != LatLngBounds::default() {
-            let turns =
-                ((self.limits.bounds.center().longitude() - lat_lng.longitude()) / constants::DEGREES_MAX).round();
-            requested = LatLng::saturating(
-                lat_lng.latitude(),
-                lat_lng.longitude() + turns * constants::DEGREES_MAX,
-                WrapMode::Unwrapped,
-            );
-        }
-        let mut constrained = self.limits.bounds.constrain(&requested);
+        let mut constrained = self.limits.bounds.constrain(lat_lng);
         // The globe's tile cover picks each tile's wrap from the center, so a
         // center that jumped a whole world at the antimeridian would re-key
         // every tile; keep it on the copy nearest the current one.

@@ -236,12 +236,28 @@ impl LatLngBounds {
         )
     }
 
+    /// The copy of `point`, whole turns east or west of it, nearest the
+    /// bounds' center: the copy inside the bounds when one is. Infinite
+    /// bounds return `point`.
+    #[must_use]
+    pub fn nearest_copy(&self, point: &LatLng) -> LatLng {
+        if !self.bounded {
+            return *point;
+        }
+        let turns = ((self.center().longitude() - point.longitude()) / constants::DEGREES_MAX).round();
+        LatLng::saturating(point.latitude(), point.longitude() + turns * constants::DEGREES_MAX, WrapMode::Unwrapped)
+    }
+
+    /// The location inside the bounds nearest `p`, east or west: its
+    /// [nearest copy](Self::nearest_copy), clamped to the bounds. Infinite
+    /// bounds return `p`.
     #[must_use]
     pub fn constrain(&self, p: &LatLng) -> LatLng {
         if !self.bounded {
             return *p;
         }
 
+        let p = self.nearest_copy(p);
         let mut lat = p.latitude();
         let mut lng = p.longitude();
 
