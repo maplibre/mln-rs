@@ -3,4 +3,5 @@
 #USAGE arg "[args]..." var=#true help="Arguments to the app"
 set -euo pipefail
 eval "set -- ${usage_args:-}"
-mise run sdl:build run -- "$@"
+mise run sdl:build
+exec examples/sdl/zig-out/bin/maplibre-sdl-example "$@"
