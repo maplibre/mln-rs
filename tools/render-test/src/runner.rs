@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -90,6 +91,24 @@ pub fn run(arguments: &Arguments, factory: Option<MapFactory>) -> Result<RunResu
     Ok(RunResult { results, statistics, self_check: arguments.self_check })
 }
 
+/// How long the warm-up draw may take: far longer than a test, since a
+/// cold graphics device can take minutes over its first draw, yet bounded,
+/// so that a device that never draws still lets the run end.
+const WARM_UP_LIMIT: Duration = Duration::from_secs(600);
+
+/// The style of the warm-up draw: layers of a few kinds over data of its
+/// own, so that it loads nothing.
+const WARM_UP_STYLE: &str = r#"{"version": 8, "metadata": {"test": {"width": 64, "height": 64}},
+  "sources": {"shapes": {"type": "geojson", "data": {"type": "FeatureCollection", "features": [
+    {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [[[-40, -40], [40, -40], [40, 40], [-40, -40]]]}},
+    {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-60, 0], [60, 0]]}},
+    {"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}}]}}},
+  "layers": [
+    {"id": "background", "type": "background", "paint": {"background-color": "white"}},
+    {"id": "fill", "type": "fill", "source": "shapes", "paint": {"fill-color": "red"}},
+    {"id": "line", "type": "line", "source": "shapes", "paint": {"line-width": 4}},
+    {"id": "circle", "type": "circle", "source": "shapes"}]}"#;
+
 /// Runs tests one at a time, each on a map of its own.
 pub(crate) struct Runner {
     factory: Option<MapFactory>,
@@ -97,6 +116,8 @@ pub(crate) struct Runner {
     timeout: Option<Duration>,
     tile_worker_codec: usize,
     self_check: bool,
+    /// Whether the warm-up draw ran.
+    warmed_up: Cell<bool>,
 }
 
 /// What a test rendered: its image, and a query test's features as JSON.
@@ -115,14 +136,43 @@ impl Runner {
             timeout: arguments.timeout,
             tile_worker_codec: arguments.tile_worker_codec,
             self_check: arguments.self_check,
+            warmed_up: Cell::new(false),
         }
     }
 
     /// Runs `test`, writes its actual, expected and diff images or JSON to
-    /// its directory of the output, and returns how it ended.
+    /// its directory of the output, and returns how it ended. The first
+    /// test waits for the warm-up draw.
     pub(crate) fn run(&self, test: &TestCase) -> TestResult {
+        if !self.warmed_up.replace(true) {
+            self.warm_up();
+        }
         let _deadline = self.timeout.map(|limit| Watchdog::new(limit).arm());
         self.try_run(test).unwrap_or_else(|error| TestResult::errored(&test.id, test.ignored.clone(), error))
+    }
+
+    /// Draws a still image of [`WARM_UP_STYLE`] before the first test, under
+    /// [`WARM_UP_LIMIT`] rather than a test's limit: a process's first
+    /// draw makes its graphics device, connects to the GPU and compiles the
+    /// first shaders, which a cold, busy machine can take minutes over. The
+    /// tests then pay for their own work only. A warm-up that fails is
+    /// reported, and the tests run all the same.
+    fn warm_up(&self) {
+        let Some(factory) = self.factory.as_ref().filter(|_| !self.self_check) else { return };
+        let _deadline = self.timeout.map(|_| Watchdog::new(WARM_UP_LIMIT).arm());
+        let style: serde_json::Value = serde_json::from_str(WARM_UP_STYLE).expect("the warm-up style is JSON");
+        let options = parse_options(&style).expect("the warm-up style's options parse");
+        let config = self.map_config(&options, Vec::new());
+        let drawn = catch_unwind(AssertUnwindSafe(|| {
+            let mut map = factory(&config)?;
+            drive(&mut *map, &options, WARM_UP_STYLE).map(drop)
+        }));
+        let error = match drawn {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error,
+            Err(panic) => panic_message("The warm-up draw panicked", &*panic),
+        };
+        tracing::error!(error, "The warm-up draw failed");
     }
 
     fn try_run(&self, test: &TestCase) -> Result<TestResult, String> {
@@ -168,18 +218,7 @@ impl Runner {
             return self_check_outcome(test, options);
         }
         let factory = self.factory.as_ref().ok_or("The runner has no map")?;
-        let config = MapConfig {
-            map_mode: options.map_mode,
-            fade_duration: options.fade_duration,
-            size: options.size,
-            pixel_ratio: options.pixel_ratio,
-            cross_source_collisions: options.cross_source_collisions,
-            terrain_skirt_length: options.terrain_skirt_length,
-            max_pitch: options.max_pitch,
-            max_zoom: options.max_zoom,
-            assets: test.assets.clone(),
-            tile_worker_codec: self.tile_worker_codec,
-        };
+        let config = self.map_config(options, test.assets.clone());
         let mut map = catch_unwind(AssertUnwindSafe(|| factory(&config)))
             .map_err(|panic| panic_message("Creating the map panicked", &*panic))?
             .map_err(|e| format!("Failed to create the map: {e}"))?;
@@ -192,6 +231,23 @@ impl Runner {
                 }
                 Err(panic_message("Rendering panicked", &*panic))
             }
+        }
+    }
+
+    /// What the map of a test with `options` is made for, which loads the
+    /// files of `assets`.
+    fn map_config(&self, options: &TestOptions, assets: Vec<PathBuf>) -> MapConfig {
+        MapConfig {
+            map_mode: options.map_mode,
+            fade_duration: options.fade_duration,
+            size: options.size,
+            pixel_ratio: options.pixel_ratio,
+            cross_source_collisions: options.cross_source_collisions,
+            terrain_skirt_length: options.terrain_skirt_length,
+            max_pitch: options.max_pitch,
+            max_zoom: options.max_zoom,
+            assets,
+            tile_worker_codec: self.tile_worker_codec,
         }
     }
 
