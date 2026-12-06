@@ -357,7 +357,16 @@ impl NetworkController {
         let discard = {
             let mut state = self.state.lock();
             if state.generation == generation && state.mode == NetworkMode::Automatic && state.users > 0 {
-                state.monitor = monitor;
+                if let Some(monitor) = monitor {
+                    state.monitor = Some(monitor);
+                } else {
+                    // Startup failed after possibly publishing an initial
+                    // offline observation. Invalidate any callbacks from that
+                    // attempt and restore the online fallback.
+                    state.generation = state.generation.wrapping_add(1);
+                    state.observed = None;
+                    self.status.set(Status::Online);
+                }
                 None
             } else {
                 monitor
@@ -613,6 +622,26 @@ mod tests {
         assert_eq!(harness.starts.load(Ordering::SeqCst), 2);
         harness.emit(0, Status::Offline, false);
         assert_eq!(controller.effective_status(), Status::Offline);
+    }
+
+    #[test]
+    fn failed_startup_restores_online_fallback_after_offline_observation() {
+        let stale_cb = Arc::new(Mutex::new(None::<MonitorCallback>));
+        let stale_cb_start = Arc::clone(&stale_cb);
+        let controller = NetworkController::with_starter(Box::new(move |callback: MonitorCallback| {
+            callback(Status::Offline, false);
+            *stale_cb_start.lock() = Some(callback);
+            None
+        }));
+
+        let _guard = controller.acquire();
+        assert_eq!(controller.effective_status(), Status::Online);
+
+        // Late callbacks from the failed startup attempt are ignored.
+        if let Some(callback) = stale_cb.lock().as_ref() {
+            callback(Status::Offline, false);
+        }
+        assert_eq!(controller.effective_status(), Status::Online);
     }
 
     #[test]

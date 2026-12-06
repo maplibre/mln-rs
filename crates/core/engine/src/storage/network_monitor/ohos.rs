@@ -51,6 +51,7 @@ struct SharedState {
     listeners: BTreeMap<u64, MonitorCallback>,
 }
 
+static LIFECYCLE: Mutex<()> = Mutex::new(());
 static SHARED: Mutex<SharedState> =
     Mutex::new(SharedState { callback_id: None, current_net_id: None, listeners: BTreeMap::new() });
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -108,6 +109,7 @@ impl PlatformMonitor for OhosMonitor {}
 
 impl Drop for OhosMonitor {
     fn drop(&mut self) {
+        let _lifecycle = LIFECYCLE.lock();
         let unregister_id = {
             let mut shared = SHARED.lock();
             shared.listeners.remove(&self.id);
@@ -126,35 +128,38 @@ impl Drop for OhosMonitor {
 }
 
 pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor>> {
+    let _lifecycle = LIFECYCLE.lock();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+
+    if SHARED.lock().callback_id.is_none() {
+        let mut cb = NetConnNetConnCallback {
+            on_network_available: Some(on_network_available),
+            on_net_capabilities_change: Some(noop_capabilities),
+            on_connection_properties: Some(noop_properties),
+            on_net_lost: Some(on_net_lost),
+            on_net_unavailable: Some(noop_unavailable),
+            on_net_block_status_change: Some(noop_block_status),
+        };
+        let mut callback_id: u32 = 0;
+        // SAFETY: `cb` and `callback_id` are valid pointers; the NDK copies
+        // the function pointers in `cb`. Held under `LIFECYCLE` (not `SHARED`)
+        // so registration is serialized with `Drop` unregistration without
+        // blocking callbacks.
+        let rc = unsafe { OH_NetConn_RegisterDefaultNetConnCallback(&raw mut cb, &raw mut callback_id) };
+        if rc != NETCONN_SUCCESS {
+            tracing::warn!(
+                target: log_target::GENERAL,
+                code = rc,
+                "OH_NetConn_RegisterDefaultNetConnCallback failed"
+            );
+            return None;
+        }
+        SHARED.lock().callback_id = Some(callback_id);
+    }
 
     let notify = Arc::clone(&callback);
     let initial_status = {
         let mut shared = SHARED.lock();
-        if shared.callback_id.is_none() {
-            let mut cb = NetConnNetConnCallback {
-                on_network_available: Some(on_network_available),
-                on_net_capabilities_change: Some(noop_capabilities),
-                on_connection_properties: Some(noop_properties),
-                on_net_lost: Some(on_net_lost),
-                on_net_unavailable: Some(noop_unavailable),
-                on_net_block_status_change: Some(noop_block_status),
-            };
-            let mut callback_id: u32 = 0;
-            // SAFETY: `cb` and `callback_id` are valid pointers; the NDK copies
-            // the function pointers in `cb`.
-            let rc = unsafe { OH_NetConn_RegisterDefaultNetConnCallback(&raw mut cb, &raw mut callback_id) };
-            if rc != NETCONN_SUCCESS {
-                tracing::warn!(
-                    target: log_target::GENERAL,
-                    code = rc,
-                    "OH_NetConn_RegisterDefaultNetConnCallback failed"
-                );
-                return None;
-            }
-            shared.callback_id = Some(callback_id);
-        }
-
         let initial = query_initial_net();
         if let Some((online, net_id)) = initial {
             shared.current_net_id = if online { net_id } else { None };

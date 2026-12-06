@@ -10,8 +10,6 @@ use crate::storage::network_status::Status;
 
 #[cfg(target_os = "android")]
 mod android;
-#[cfg(any(target_os = "android", test))]
-pub(crate) mod android_dex;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_os = "freebsd")]

@@ -1,11 +1,14 @@
 //! Android network reachability via `ConnectivityManager.registerDefaultNetworkCallback`.
 //!
-//! Loads the minimal [`android_dex`] subclass of
-//! `ConnectivityManager.NetworkCallback` via `dalvik.system.InMemoryDexClassLoader`
-//! on API 26+ (zero disk I/O), falling back to `dalvik.system.DexClassLoader`
-//! in the app's `codeCacheDir` on API 24–25, and binds its `onAvailable`/
-//! `onLost` methods through JNI `RegisterNatives`. No host Java or Kotlin code
-//! is required beyond `mln_android_init(jni_env, context)`.
+//! Loads the prebuilt `android/network_callback_bridge.dex` subclass of
+//! `ConnectivityManager.NetworkCallback` (compiled from
+//! `android/NetworkCallbackBridge.java` via
+//! `mise -E target-android run generate:android-network-dex`) using
+//! `dalvik.system.InMemoryDexClassLoader` on API 26+ (zero disk I/O), falling
+//! back to `dalvik.system.DexClassLoader` in the app's `codeCacheDir` on API
+//! 24–25, and binds its `onAvailable`/`onLost` methods through JNI
+//! `RegisterNatives`. No host Java or Kotlin code is required beyond
+//! `mln_android_init(jni_env, context)`.
 
 #![expect(unsafe_code, reason = "JNI and RegisterNatives are the FFI here")]
 
@@ -26,12 +29,19 @@ use parking_lot::Mutex;
 use crate::exec::panic;
 use crate::log_target;
 use crate::storage::android as android_storage;
-use crate::storage::network_monitor::android_dex::{BRIDGE_CLASS_NAME, build_network_callback_dex};
 use crate::storage::network_monitor::{MonitorCallback, PlatformMonitor};
 use crate::storage::network_status::Status;
 
+const BRIDGE_CLASS_NAME: &str = "org.maplibre.mln.NetworkCallbackBridge";
+const BRIDGE_DEX: &[u8] = include_bytes!("android/network_callback_bridge.dex");
+
+struct EntryState {
+    current_network: Option<i64>,
+    has_async_event: bool,
+}
+
 struct Entry {
-    current_network: Mutex<Option<i64>>,
+    state: Mutex<EntryState>,
     callback: MonitorCallback,
 }
 
@@ -80,25 +90,20 @@ fn handle_network_event(raw_env: *mut JNIEnv, raw_this: jobject, raw_network: jo
         return;
     };
 
+    let mut state = entry.state.lock();
+    state.has_async_event = true;
     if available {
-        let changed = {
-            let mut current = entry.current_network.lock();
-            let changed = handle.is_some() && *current != handle;
-            if let Some(h) = handle {
-                *current = Some(h);
-            }
-            changed
-        };
+        let changed = handle.is_some() && state.current_network != handle;
+        if let Some(h) = handle {
+            state.current_network = Some(h);
+        }
         (entry.callback)(Status::Online, changed);
     } else {
-        let lost_current = {
-            let mut current = entry.current_network.lock();
-            match (*current, handle) {
-                (Some(cur), Some(lost)) if cur != lost => false,
-                _ => {
-                    *current = None;
-                    true
-                }
+        let lost_current = match (state.current_network, handle) {
+            (Some(cur), Some(lost)) if cur != lost => false,
+            _ => {
+                state.current_network = None;
+                true
             }
         };
         if lost_current {
@@ -142,17 +147,16 @@ fn load_bridge_class(
     context: Option<&JObject<'_>>,
     parent_loader: &JObject<'_>,
 ) -> Result<Global<JClass<'static>>, JniError> {
-    let dex_bytes = build_network_callback_dex();
     let sdk_int =
         env.get_static_field(jni_str!("android/os/Build$VERSION"), jni_str!("SDK_INT"), jni_sig!("I"))?.i()?;
     let loader = if sdk_int >= API_IN_MEMORY_DEX_CLASS_LOADER {
-        create_in_memory_dex_loader(env, &dex_bytes, parent_loader)?
+        create_in_memory_dex_loader(env, BRIDGE_DEX, parent_loader)?
     } else {
         let Some(context) = context else {
             return Err(JniError::NullPtr("Context"));
         };
         let cache_dir = code_cache_dir(env, context)?;
-        create_file_dex_loader(env, &dex_bytes, &cache_dir, parent_loader)?
+        create_file_dex_loader(env, BRIDGE_DEX, &cache_dir, parent_loader)?
     };
     load_and_register_bridge(env, &loader)
 }
@@ -188,7 +192,7 @@ fn code_cache_dir(env: &mut Env<'_>, context: &JObject<'_>) -> Result<PathBuf, J
     Ok(PathBuf::from(path))
 }
 
-/// API 24–25 fallback: writes the 660-byte DEX into `cache_dir` (read-only) and
+/// API 24–25 fallback: writes the embedded DEX into `cache_dir` (read-only) and
 /// loads it through `dalvik.system.DexClassLoader`.
 fn create_file_dex_loader<'local>(
     env: &mut Env<'local>,
@@ -247,7 +251,7 @@ fn load_and_register_bridge(env: &mut Env<'_>, loader: &JObject<'_>) -> Result<G
         )?
         .l()?;
     let class = env.cast_local::<JClass<'_>>(loaded)?;
-    // SAFETY: `methods` match the exact native declarations emitted by `android_dex`.
+    // SAFETY: `methods` match the exact native declarations in `NetworkCallbackBridge.java`.
     let methods = unsafe {
         [
             NativeMethod::from_raw_parts(
@@ -262,7 +266,7 @@ fn load_and_register_bridge(env: &mut Env<'_>, loader: &JObject<'_>) -> Result<G
             ),
         ]
     };
-    // SAFETY: `methods` are bound to our bridge class loaded from `android_dex`.
+    // SAFETY: `methods` are bound to `NetworkCallbackBridge` loaded from `BRIDGE_DEX`.
     unsafe { env.register_native_methods(&class, &methods) }?;
     env.new_global_ref(class)
 }
@@ -308,8 +312,8 @@ pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor
     let context = android_storage::application_context()?;
 
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let notify = Arc::clone(&callback);
-    let entry = Arc::new(Entry { current_network: Mutex::new(None), callback });
+    let entry =
+        Arc::new(Entry { state: Mutex::new(EntryState { current_network: None, has_async_event: false }), callback });
 
     let started = vm.attach_current_thread(|env| -> Result<Option<RegisteredCallback>, JniError> {
         let result = (|| -> Result<Option<RegisteredCallback>, JniError> {
@@ -363,19 +367,16 @@ pub(super) fn start(callback: MonitorCallback) -> Option<Box<dyn PlatformMonitor
 
     match started {
         Ok(Some(RegisteredCallback { manager, bridge, initial_handle })) => {
-            // Only apply the synchronous `getActiveNetwork()` snapshot if an
-            // async `onAvailable` callback hasn't already populated it.
-            let initial_status = {
-                let mut current = entry.current_network.lock();
-                if current.is_none() {
-                    *current = initial_handle;
-                    Some(if initial_handle.is_some() { Status::Online } else { Status::Offline })
-                } else {
-                    None
+            // Serialize the synchronous `getActiveNetwork()` snapshot with
+            // async callbacks so a stale snapshot can never overwrite an
+            // `onAvailable` / `onLost` observation that already arrived.
+            {
+                let mut state = entry.state.lock();
+                if !state.has_async_event {
+                    state.current_network = initial_handle;
+                    let status = if initial_handle.is_some() { Status::Online } else { Status::Offline };
+                    (entry.callback)(status, false);
                 }
-            };
-            if let Some(status) = initial_status {
-                notify(status, false);
             }
             Some(Box::new(AndroidMonitor { id, manager, bridge }))
         }
@@ -412,7 +413,7 @@ mod tests {
         MONITORS.lock().insert(
             id,
             Arc::new(Entry {
-                current_network: Mutex::new(None),
+                state: Mutex::new(EntryState { current_network: None, has_async_event: false }),
                 callback: Arc::new(move |status, _| {
                     events_cb.lock().push(status);
                     count_cb.fetch_add(1, Ordering::SeqCst);
@@ -462,7 +463,7 @@ mod tests {
         MONITORS.lock().insert(
             id,
             Arc::new(Entry {
-                current_network: Mutex::new(None),
+                state: Mutex::new(EntryState { current_network: None, has_async_event: false }),
                 callback: Arc::new(move |status, _| {
                     events_cb.lock().push(status);
                 }),
@@ -478,8 +479,7 @@ mod tests {
                     &[],
                 )?
                 .l()?;
-            let dex_bytes = build_network_callback_dex();
-            let loader = create_file_dex_loader(env, &dex_bytes, dir.path(), &parent_loader)?;
+            let loader = create_file_dex_loader(env, BRIDGE_DEX, dir.path(), &parent_loader)?;
             let class = load_and_register_bridge(env, &loader)?;
             let instance = env.new_object(&*class, jni_sig!("(J)V"), &[JValue::Long(id as i64)])?;
             env.call_method(
