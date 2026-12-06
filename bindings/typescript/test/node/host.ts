@@ -36,10 +36,25 @@ function collect(): void {
   gc();
 }
 
+/**
+ * The test plugin's shared library, whose path `mise run typescript:test`
+ * passes in MLN_DYNAMIC_TEST_PLUGIN.
+ */
+function pluginLibrary(): string {
+  const path = process.env["MLN_DYNAMIC_TEST_PLUGIN"];
+  if (path === undefined || path === "") {
+    throw new Error(
+      "MLN_DYNAMIC_TEST_PLUGIN names no dynamic_test_plugin library: run the suite with `mise run typescript:test`",
+    );
+  }
+  return path;
+}
+
 /** This host, for the suite. */
 export const NODE_HOST: Host = {
   name: HOST,
   collect,
+  pluginLibrary,
   files: {
     directory: () => mkdtempSync(join(tmpdir(), "mln-js-test-")),
     join,

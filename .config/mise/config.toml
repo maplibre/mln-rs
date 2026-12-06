@@ -367,7 +367,8 @@ run = [
 # CI's typescript job runs: the suite on Node, Bun and Deno, each with its
 # collector exposed, and Deno with the permissions that the suite needs (its
 # files, its child processes and its local server), and then the packed
-# package as a dependent installs it.
+# package as a dependent installs it. The plugin tests load the plugin-c
+# crate's test plugin, which tools/dynamic-test-plugin.sh builds.
 [tasks."typescript:test"]
 description = "Check the TypeScript binding's types and lints, and test it on Node, Bun and Deno (bindings/typescript/test)"
 depends = ["typescript:build"]
@@ -376,9 +377,13 @@ run = [
   "node_modules/.bin/tsc -p tsconfig.json",
   "node_modules/.bin/tsc -p tsconfig.web-test.json --noEmit",
   "node_modules/.bin/oxlint --deny-warnings src test",
-  "node --expose-gc test/run.ts",
-  "bun test/run.ts",
-  "deno run --allow-ffi --allow-read --allow-write --allow-env --allow-run --allow-net=127.0.0.1 --v8-flags=--expose-gc test/run.ts",
+  """
+  plugin="$({{ config_root }}/tools/dynamic-test-plugin.sh)"
+  export MLN_DYNAMIC_TEST_PLUGIN="$plugin"
+  node --expose-gc test/run.ts
+  bun test/run.ts
+  deno run --allow-ffi --allow-read --allow-write --allow-env --allow-run --allow-net=127.0.0.1 --v8-flags=--expose-gc test/run.ts
+  """,
   "mise run typescript:pack-test",
 ]
 

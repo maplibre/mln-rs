@@ -35,6 +35,12 @@ export interface Host {
    * modules, as a browser does.
    */
   readonly webPlugin?: () => Promise<object>;
+  /**
+   * The path of the plugin-c crate's dynamic_test_plugin example, a shared
+   * library, where the host's suite loads plugin libraries. It throws where
+   * the run names none.
+   */
+  readonly pluginLibrary?: () => string;
 }
 
 let installed: Host | undefined;
