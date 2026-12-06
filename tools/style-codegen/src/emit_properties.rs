@@ -1,8 +1,8 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
 use crate::defaults::default_expr;
-use crate::emit_table::Visit;
+use crate::emit_table::{Entry, layer_entries};
 use crate::rust::{file, tokens};
 use crate::spec::{LayerSpec, Property, Scope};
 use crate::types::{EvaluatedType, camelize, evaluated_type, imports_for, is_color_ramp, is_data_driven, snake};
@@ -54,10 +54,44 @@ fn kind_and_type(property: &Property, scope: Scope) -> (Kind, String) {
     (kind, evaluated_type(property).rust())
 }
 
+/// Whether `derive(PropertySet)` takes a value of type `t` to be
+/// interpolated: `ValueConverter::INTERPOLATED` of its Rust type.
+fn type_interpolates(t: &EvaluatedType) -> bool {
+    match t {
+        EvaluatedType::Float
+        | EvaluatedType::Double
+        | EvaluatedType::Color
+        | EvaluatedType::NumberArray
+        | EvaluatedType::ColorArray
+        | EvaluatedType::Padding
+        | EvaluatedType::VariableAnchorOffsetCollection
+        | EvaluatedType::Position
+        | EvaluatedType::Rotation => true,
+        EvaluatedType::Array(inner, _) => type_interpolates(inner),
+        EvaluatedType::Bool
+        | EvaluatedType::String
+        | EvaluatedType::Image
+        | EvaluatedType::Formatted
+        | EvaluatedType::Enum(_)
+        | EvaluatedType::Vector(_) => false,
+    }
+}
+
 /// A field of a set, with its `#[property(..)]`.
 fn field(property: &Property, scope: Scope) -> TokenStream {
     let name = format_ident!("{}", snake(&property.name));
     let (kind, t) = kind_and_type(property, scope);
+    let value_type = if kind == Kind::ColorRamp { EvaluatedType::Color } else { evaluated_type(property) };
+    let flags = [
+        ("tokens", property.flag("tokens")),
+        ("overridable", property.flag("overridable")),
+        ("elevation", property.expression_parameter("elevation")),
+    ];
+    let flags = flags.iter().filter(|(_, on)| *on).map(|(flag, _)| format_ident!("{flag}"));
+    let interpolated = (property.interpolated() != type_interpolates(&value_type)).then(|| {
+        let interpolated = property.interpolated();
+        quote! { interpolated = #interpolated, }
+    });
     let (ty, default) = if kind == Kind::ColorRamp {
         (quote! { S::ColorRamp }, quote! { Color::default() })
     } else {
@@ -69,7 +103,7 @@ fn field(property: &Property, scope: Scope) -> TokenStream {
         quote! { #kind, }
     });
     quote! {
-        #[property(#kind default = #default)]
+        #[property(#kind #(#flags,)* #interpolated default = #default)]
         pub #name: #ty,
     }
 }
@@ -143,9 +177,7 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
     let t = camelize(&layer.kind);
     let has_layout = !layer.layout_properties.is_empty();
 
-    let mut imports = vec![
-        "crate::layer::LayerStyle".to_owned(),
-        format!("crate::layers::{t}"),
+    let mut imports: Vec<String> = vec![
         "crate::property::stage::PropertySet".into(),
         "crate::property::stage::Stage".into(),
         "crate::property::stage::Transitionable".into(),
@@ -156,7 +188,6 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
         imports.push("crate::property::stage::Unevaluated".into());
         imports.push("crate::property::stage::Evaluated".into());
     }
-    imports.extend(crate::emit_table::imports(&Visit::Function));
     imports.extend(imports_for(layer.paint_properties.iter().chain(&layer.layout_properties)));
     let heatmap_color = layer.paint_properties.iter().find(|p| p.name == "heatmap-color");
     if heatmap_color.is_some() {
@@ -174,16 +205,42 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
 
     let layout = has_layout.then(|| set(&layer.kind, &format!("{t}Layout"), Scope::Layout, &layer.layout_properties));
     let paint = set(&layer.kind, &format!("{t}Paint"), Scope::Paint, &layer.paint_properties);
-    let entries = crate::emit_table::layer_entries(&layer.paint_properties, &layer.layout_properties);
-    let table = crate::emit_table::emit(&format!("LayerStyle<{t}>"), &entries, &Visit::Function);
     let heatmap_color = heatmap_color.map(default_heatmap_color);
     file(
         imports,
         &quote! {
             #layout
             #paint
-            #table
             #heatmap_color
         },
     )
+}
+
+/// Each layer type's table, the one its sets derive, and the properties
+/// the spec lists for it, as one table that `layers/table_test.rs` checks.
+pub(crate) fn emit_spec_tables(layers: &[LayerSpec]) -> String {
+    let mut imports = vec![
+        "crate::layer::StyleLayerType".to_owned(),
+        "crate::property::table::PropertyInfo".to_owned(),
+        "crate::property::table::PropertyTable".to_owned(),
+    ];
+    let rows: Vec<TokenStream> = layers
+        .iter()
+        .map(|layer| {
+            let t = camelize(&layer.kind);
+            imports.push(format!("crate::layers::{t}"));
+            let (kind, t) = (&layer.kind, format_ident!("{t}"));
+            let infos = layer_entries(&layer.paint_properties, &layer.layout_properties);
+            let infos = infos.iter().map(Entry::info);
+            quote! { (#kind, #t::PROPERTIES, &[#(#infos),*]) }
+        })
+        .collect();
+    let count = Literal::usize_unsuffixed(rows.len());
+    let table = quote! {
+        /// Each layer type, its table, and the properties the spec lists for
+        /// it: its paint properties, then its layout properties, each in the
+        /// spec's order.
+        pub(super) const SPEC_TABLES: [(&str, &PropertyTable, &[PropertyInfo]); #count] = [#(#rows),*];
+    };
+    file(imports, &table)
 }
