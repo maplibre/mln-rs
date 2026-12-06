@@ -1,7 +1,3 @@
-// The property table of the light or the sky, and its `Properties` impl,
-// which maps its slots to fields; and the spec's entries of a layer type's
-// table, which its sets derive.
-
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 

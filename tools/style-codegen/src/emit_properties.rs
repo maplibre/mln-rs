@@ -57,23 +57,34 @@ fn kind_and_type(property: &Property, scope: Scope) -> (Kind, String) {
 /// Whether `derive(PropertySet)` takes a value of type `t` to be
 /// interpolated: `ValueConverter::INTERPOLATED` of its Rust type.
 fn type_interpolates(t: &EvaluatedType) -> bool {
+    use mln_style::color::Color;
+    use mln_style::expression::{Formatted, Image, ValueConverter};
+    use mln_style::padding::Padding;
+    use mln_style::types::{
+        ColorArray, NumberArray, Position, Rotation, TranslateAnchorType, VariableAnchorOffsetCollection,
+    };
+
+    fn interpolates<T: ValueConverter>() -> bool {
+        T::INTERPOLATED
+    }
+
     match t {
-        EvaluatedType::Float
-        | EvaluatedType::Double
-        | EvaluatedType::Color
-        | EvaluatedType::NumberArray
-        | EvaluatedType::ColorArray
-        | EvaluatedType::Padding
-        | EvaluatedType::VariableAnchorOffsetCollection
-        | EvaluatedType::Position
-        | EvaluatedType::Rotation => true,
+        EvaluatedType::Bool => interpolates::<bool>(),
+        EvaluatedType::Float => interpolates::<f32>(),
+        EvaluatedType::Double => interpolates::<f64>(),
+        EvaluatedType::String => interpolates::<String>(),
+        EvaluatedType::Color => interpolates::<Color>(),
+        EvaluatedType::NumberArray => interpolates::<NumberArray>(),
+        EvaluatedType::ColorArray => interpolates::<ColorArray>(),
+        EvaluatedType::Padding => interpolates::<Padding>(),
+        EvaluatedType::Image => interpolates::<Image>(),
+        EvaluatedType::Formatted => interpolates::<Formatted>(),
+        EvaluatedType::VariableAnchorOffsetCollection => interpolates::<VariableAnchorOffsetCollection>(),
+        EvaluatedType::Position => interpolates::<Position>(),
+        EvaluatedType::Rotation => interpolates::<Rotation>(),
+        EvaluatedType::Enum(_) => interpolates::<TranslateAnchorType>(),
         EvaluatedType::Array(inner, _) => type_interpolates(inner),
-        EvaluatedType::Bool
-        | EvaluatedType::String
-        | EvaluatedType::Image
-        | EvaluatedType::Formatted
-        | EvaluatedType::Enum(_)
-        | EvaluatedType::Vector(_) => false,
+        EvaluatedType::Vector(_) => interpolates::<Vec<f32>>(),
     }
 }
 

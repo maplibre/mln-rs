@@ -194,6 +194,11 @@ impl SetTable {
         self.properties.is_empty()
     }
 
+    /// The property in `slot`.
+    fn info(&self, slot: usize) -> &PropertyInfo {
+        &self.properties[slot]
+    }
+
     fn find(&self, name: &str) -> Option<usize> {
         let name_of = |slot: u8| self.properties[usize::from(slot)].name;
         let (&first, &last) = (self.by_name.first()?, self.by_name.last()?);
@@ -209,18 +214,23 @@ impl SetTable {
 /// spec's order: paint properties, then layout properties.
 #[derive(Debug)]
 pub struct PropertyTable {
-    parts: [SetTable; 2],
+    paint: SetTable,
+    layout: SetTable,
 }
 
 impl PropertyTable {
     /// `by_name` lists the slots of `properties` sorted by name.
     #[must_use]
     pub const fn new(properties: &'static [PropertyInfo], by_name: &'static [u8]) -> Self {
-        PropertyTable { parts: [SetTable::new(properties, by_name), SetTable::EMPTY] }
+        PropertyTable { paint: SetTable::new(properties, by_name), layout: SetTable::EMPTY }
     }
 
-    /// A layer type's table from its paint set's and its layout set's. Fails
-    /// the build when a name is in both.
+    /// A layer type's table from its paint set's and its layout set's.
+    ///
+    /// # Panics
+    ///
+    /// When a name is in both, which fails the build where the table is a
+    /// constant.
     #[must_use]
     pub const fn joined(paint: &SetTable, layout: &SetTable) -> Self {
         let mut i = 0;
@@ -233,27 +243,27 @@ impl PropertyTable {
             }
             i += 1;
         }
-        PropertyTable { parts: [*paint, *layout] }
+        PropertyTable { paint: *paint, layout: *layout }
     }
 
     /// The property in `slot`.
     #[must_use]
     pub(crate) fn info(&self, slot: usize) -> &PropertyInfo {
-        let first = self.parts[0].properties.len();
-        if slot < first { &self.parts[0].properties[slot] } else { &self.parts[1].properties[slot - first] }
+        let paint = self.paint.len();
+        if slot < paint { self.paint.info(slot) } else { self.layout.info(slot - paint) }
     }
 
     /// Every property, in slot order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &PropertyInfo> + Clone {
-        self.parts[0].properties.iter().chain(self.parts[1].properties)
+        self.paint.properties.iter().chain(self.layout.properties)
     }
 
     /// The slot of the property named `name`, searching the half of `scope`
     /// first.
     pub(crate) fn find(&self, name: &str, scope: Option<PropertyScope>) -> Option<usize> {
-        let paint = self.parts[0].properties.len();
-        let in_paint = || self.parts[0].find(name);
-        let in_layout = || self.parts[1].find(name).map(|slot| slot + paint);
+        let paint = self.paint.len();
+        let in_paint = || self.paint.find(name);
+        let in_layout = || self.layout.find(name).map(|slot| slot + paint);
         if scope == Some(PropertyScope::Layout) { in_layout().or_else(in_paint) } else { in_paint().or_else(in_layout) }
     }
 
@@ -263,8 +273,8 @@ impl PropertyTable {
         if let Some(slot) = self.find(name, scope) {
             return Some((slot, false));
         }
-        let slot = self.parts[0].find(name.strip_suffix("-transition")?)?;
-        (self.parts[0].properties[slot].scope == PropertyScope::Paint).then_some((slot, true))
+        let slot = self.paint.find(name.strip_suffix("-transition")?)?;
+        (self.paint.info(slot).scope == PropertyScope::Paint).then_some((slot, true))
     }
 }
 

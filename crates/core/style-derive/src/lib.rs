@@ -158,6 +158,9 @@ enum FieldType {
     Derived(Type),
 }
 
+/// The table flags that `#[property(..)]` sets by name.
+const FLAGS: [&str; 3] = ["tokens", "overridable", "elevation"];
+
 struct Property {
     field: Ident,
     /// The style-spec name.
@@ -270,8 +273,7 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
     for attr in input.attrs.iter().filter(|attr| attr.path().is_ident("property")) {
         attr.parse_nested_meta(|meta| {
             let span = meta.path.span();
-            if ["name", "interpolated", "tokens", "overridable", "elevation"].iter().any(|key| meta.path.is_ident(key))
-            {
+            if ["name", "interpolated"].iter().chain(&FLAGS).any(|key| meta.path.is_ident(key)) {
                 table_attribute.get_or_insert(span);
             }
             if meta.path.is_ident("default") {
@@ -282,9 +284,7 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
                 set_once(&mut name, meta.value()?.parse::<LitStr>()?.value(), span, "`name`")
             } else if meta.path.is_ident("interpolated") {
                 set_once(&mut interpolated, meta.value()?.parse::<LitBool>()?.value, span, "`interpolated`")
-            } else if let Some(flag) =
-                ["tokens", "overridable", "elevation"].iter().find(|flag| meta.path.is_ident(flag))
-            {
+            } else if let Some(flag) = FLAGS.iter().find(|flag| meta.path.is_ident(flag)) {
                 if flags.iter().any(|given| given == flag) {
                     return Err(Error::new(span, format!("a second `{flag}`")));
                 }
