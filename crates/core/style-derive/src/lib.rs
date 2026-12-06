@@ -118,18 +118,19 @@ impl Kind {
     }
 
     /// The `Evaluated` constructor that evaluates a property of the kind.
-    fn evaluation(self) -> &'static str {
-        match self {
+    fn constructor(self) -> Ident {
+        let name = match self {
             Kind::IntegerZoom => "integer_zoom",
             Kind::CrossFaded => "cross_faded",
             Kind::CrossFadedDataDriven => "cross_faded_per_feature",
             Kind::CrossFadedOrDataDriven => "cross_faded_or_per_feature",
             Kind::Constant | Kind::DataDriven | Kind::ColorRamp => "plain",
-        }
+        };
+        Ident::new(name, Span::call_site())
     }
 }
 
-enum Slot {
+enum FieldType {
     Of(Type),
     ColorRamp,
     Derived(Type),
@@ -139,7 +140,7 @@ struct Property {
     field: Ident,
     kind: Kind,
     default: Expr,
-    slot: Slot,
+    field_type: FieldType,
     source: Option<Ident>,
 }
 
@@ -152,7 +153,7 @@ struct PropertySet {
 
 /// Records `value` in `slot`, or fails at `span` if an earlier attribute
 /// already gave it.
-fn once<T>(slot: &mut Option<T>, value: T, span: Span, what: &str) -> syn::Result<()> {
+fn set_once<T>(slot: &mut Option<T>, value: T, span: Span, what: &str) -> syn::Result<()> {
     if slot.is_some() {
         return Err(Error::new(span, format!("a second {what}")));
     }
@@ -167,12 +168,12 @@ fn parse(input: &DeriveInput) -> syn::Result<PropertySet> {
         attr.parse_nested_meta(|meta| {
             let span = meta.path.span();
             if meta.path.is_ident("paint") {
-                once(&mut scope, Scope::Paint, span, "`paint` or `layout`")
+                set_once(&mut scope, Scope::Paint, span, "`paint` or `layout`")
             } else if meta.path.is_ident("layout") {
-                once(&mut scope, Scope::Layout, span, "`paint` or `layout`")
+                set_once(&mut scope, Scope::Layout, span, "`paint` or `layout`")
             } else if meta.path.is_ident("crate") {
                 let path: Path = meta.value()?.parse()?;
-                once(&mut krate, quote! { #path }, span, "`crate`")
+                set_once(&mut krate, quote! { #path }, span, "`crate`")
             } else {
                 Err(meta.error("expected `paint`, `layout` or `crate`"))
             }
@@ -229,11 +230,11 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         attr.parse_nested_meta(|meta| {
             let span = meta.path.span();
             if meta.path.is_ident("default") {
-                once(&mut default, meta.value()?.parse::<Expr>()?, span, "`default`")
+                set_once(&mut default, meta.value()?.parse::<Expr>()?, span, "`default`")
             } else if meta.path.is_ident("derived_from") {
-                once(&mut source, meta.value()?.parse::<Ident>()?, span, "`derived_from`")
+                set_once(&mut source, meta.value()?.parse::<Ident>()?, span, "`derived_from`")
             } else if let Some(named) = meta.path.get_ident().and_then(Kind::named) {
-                once(&mut kind, (named, span), span, "kind")
+                set_once(&mut kind, (named, span), span, "kind")
             } else {
                 Err(meta.error(
                     "expected `default`, `derived_from` or a kind: `constant`, `data_driven`, `integer_zoom`, \
@@ -243,10 +244,10 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         })?;
     }
     let default = default.ok_or_else(|| Error::new_spanned(&field, "a property needs `#[property(default = ..)]`"))?;
-    let slot = slot(&input.ty, stage)?;
-    let kind = match (&slot, kind) {
-        (Slot::ColorRamp, None | Some((Kind::ColorRamp, _))) => Kind::ColorRamp,
-        (Slot::ColorRamp, Some((_, span))) => {
+    let field_type = field_type(&input.ty, stage)?;
+    let kind = match (&field_type, kind) {
+        (FieldType::ColorRamp, None | Some((Kind::ColorRamp, _))) => Kind::ColorRamp,
+        (FieldType::ColorRamp, Some((_, span))) => {
             return Err(Error::new(span, "an `S::ColorRamp` field is a `color_ramp` property"));
         }
         (_, Some((Kind::ColorRamp, _))) => {
@@ -254,28 +255,32 @@ fn property(field: Ident, input: &syn::Field, stage: &Ident, scope: Scope) -> sy
         }
         (_, kind) => kind.map_or(Kind::Constant, |(kind, _)| kind),
     };
-    match (&slot, &source) {
-        (Slot::Derived(_), None) => {
+    match (&field_type, &source) {
+        (FieldType::Derived(_), None) => {
             return Err(Error::new_spanned(&field, "an `S::Derived<T>` field needs `#[property(derived_from = ..)]`"));
         }
-        (Slot::Of(_) | Slot::ColorRamp, Some(source)) => {
+        (FieldType::Of(_) | FieldType::ColorRamp, Some(source)) => {
             return Err(Error::new_spanned(source, "only an `S::Derived<T>` field is derived from another"));
         }
         _ => {}
     }
     if scope == Scope::Layout {
-        match slot {
-            Slot::ColorRamp => return Err(Error::new_spanned(&input.ty, "a layout set has no `S::ColorRamp` field")),
-            Slot::Derived(_) => return Err(Error::new_spanned(&input.ty, "a layout set has no `S::Derived<T>` field")),
-            Slot::Of(_) => {}
+        match field_type {
+            FieldType::ColorRamp => {
+                return Err(Error::new_spanned(&input.ty, "a layout set has no `S::ColorRamp` field"));
+            }
+            FieldType::Derived(_) => {
+                return Err(Error::new_spanned(&input.ty, "a layout set has no `S::Derived<T>` field"));
+            }
+            FieldType::Of(_) => {}
         }
     }
-    Ok(Property { field, kind, default, slot, source })
+    Ok(Property { field, kind, default, field_type, source })
 }
 
 /// What a field's type, `S::Of<T>`, `S::ColorRamp` or `S::Derived<T>`,
 /// holds.
-fn slot(ty: &Type, stage: &Ident) -> syn::Result<Slot> {
+fn field_type(ty: &Type, stage: &Ident) -> syn::Result<FieldType> {
     let error =
         || Error::new_spanned(ty, format!("expected `{stage}::Of<T>`, `{stage}::ColorRamp` or `{stage}::Derived<T>`"));
     let Type::Path(path) = ty else { return Err(error()) };
@@ -297,11 +302,11 @@ fn slot(ty: &Type, stage: &Ident) -> syn::Result<Slot> {
         _ => Err(error()),
     };
     if last.ident == "Of" {
-        Ok(Slot::Of(argument()?))
+        Ok(FieldType::Of(argument()?))
     } else if last.ident == "Derived" {
-        Ok(Slot::Derived(argument()?))
+        Ok(FieldType::Derived(argument()?))
     } else if last.ident == "ColorRamp" && last.arguments.is_none() {
-        Ok(Slot::ColorRamp)
+        Ok(FieldType::ColorRamp)
     } else {
         Err(error())
     }
@@ -311,12 +316,20 @@ fn slot(ty: &Type, stage: &Ident) -> syn::Result<Slot> {
 fn check_sources(properties: &[Property]) -> syn::Result<()> {
     for source in properties.iter().filter_map(|property| property.source.as_ref()) {
         match properties.iter().find(|property| property.field == *source) {
-            Some(Property { slot: Slot::Of(_), .. }) => {}
+            Some(Property { field_type: FieldType::Of(_), .. }) => {}
             Some(_) => return Err(Error::new_spanned(source, "a value is derived from an `S::Of<T>` field")),
             None => return Err(Error::new_spanned(source, format!("no field `{source}` in this set"))),
         }
     }
     Ok(())
+}
+
+/// A package that reaches `mln_style`, its library's name, and the path of
+/// `mln_style` within that library.
+struct StyleSource {
+    package: &'static str,
+    library: &'static str,
+    within: &'static str,
 }
 
 /// The path of `mln_style` from the package that derives `PropertySet`: its
@@ -326,18 +339,18 @@ fn check_sources(properties: &[Property]) -> syn::Result<()> {
 /// it depends on none of them, which the compiler then reports as a missing
 /// crate.
 fn style_path() -> syn::Result<TokenStream2> {
-    const PATHS: [(&str, &str, &str); 3] = [
-        ("mln-rs-style", "mln_style", ""),
-        ("mln-rs-engine", "mln_engine", "::__private::mln_style"),
-        ("mln-rs", "mln_rs", "::mln_style"),
+    const SOURCES: [StyleSource; 3] = [
+        StyleSource { package: "mln-rs-style", library: "mln_style", within: "" },
+        StyleSource { package: "mln-rs-engine", library: "mln_engine", within: "::__private::mln_style" },
+        StyleSource { package: "mln-rs", library: "mln_rs", within: "::mln_style" },
     ];
-    for (package, library, rest) in PATHS {
+    for StyleSource { package, library, within } in SOURCES {
         let name = match crate_name(package) {
             Ok(FoundCrate::Name(name)) if name != package.replace('-', "_") => name,
             Ok(_) => library.to_owned(),
             Err(_) => continue,
         };
-        let path: Path = syn::parse_str(&format!("::{name}{rest}"))?;
+        let path: Path = syn::parse_str(&format!("::{name}{within}"))?;
         return Ok(quote! { #path });
     }
     Ok(quote! { ::mln_style })
@@ -359,14 +372,14 @@ fn expand(set: &PropertySet) -> TokenStream2 {
 
 /// The type of a property's values.
 fn value_type(krate: &TokenStream2, property: &Property) -> TokenStream2 {
-    match &property.slot {
-        Slot::Of(ty) | Slot::Derived(ty) => quote! { #ty },
-        Slot::ColorRamp => quote! { #krate::color::Color },
+    match &property.field_type {
+        FieldType::Of(ty) | FieldType::Derived(ty) => quote! { #ty },
+        FieldType::ColorRamp => quote! { #krate::color::Color },
     }
 }
 
 fn evaluation(krate: &TokenStream2, property: &Property) -> TokenStream2 {
-    let constructor = format_ident!("{}", property.kind.evaluation());
+    let constructor = property.kind.constructor();
     quote! { #krate::property::evaluated::Evaluated::#constructor }
 }
 
@@ -431,6 +444,43 @@ fn constants_mask(properties: &[Property]) -> TokenStream2 {
     }
 }
 
+/// The paths into `mln_style` that the paint and layout expansions name.
+struct Paths {
+    stage: TokenStream2,
+    dependency: TokenStream2,
+    refs: TokenStream2,
+    parameters: TokenStream2,
+}
+
+impl Paths {
+    fn new(krate: &TokenStream2) -> Paths {
+        Paths {
+            stage: quote! { #krate::property::stage },
+            dependency: quote! { #krate::expression::Dependency },
+            refs: quote! { #krate::collections::VecSet<::std::string::String> },
+            parameters: quote! { #krate::property::evaluation::PropertyEvaluationParameters },
+        }
+    }
+}
+
+/// Each property's field, `Evaluated` constructor and default function, in
+/// the set's order.
+struct PerProperty<'a> {
+    fields: Vec<&'a Ident>,
+    evaluations: Vec<TokenStream2>,
+    default_fns: Vec<Ident>,
+}
+
+impl<'a> PerProperty<'a> {
+    fn new(krate: &TokenStream2, properties: &'a [Property]) -> PerProperty<'a> {
+        PerProperty {
+            fields: properties.iter().map(|property| &property.field).collect(),
+            evaluations: properties.iter().map(|property| evaluation(krate, property)).collect(),
+            default_fns: properties.iter().map(default_fn).collect(),
+        }
+    }
+}
+
 /// `Wire` for `name<stage>`, which writes `properties` in order.
 fn wire(set: &PropertySet, stage: &TokenStream2, properties: &[&Property]) -> TokenStream2 {
     let (krate, name) = (&set.krate, &set.name);
@@ -454,19 +504,14 @@ fn wire(set: &PropertySet, stage: &TokenStream2, properties: &[&Property]) -> To
 
 fn expand_paint(set: &PropertySet) -> TokenStream2 {
     let (krate, name, properties) = (&set.krate, &set.name, set.properties.as_slice());
-    let st = quote! { #krate::property::stage };
-    let dependency = quote! { #krate::expression::Dependency };
-    let refs = quote! { #krate::collections::VecSet<::std::string::String> };
-    let parameters = quote! { #krate::property::evaluation::PropertyEvaluationParameters };
+    let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
+    let PerProperty { fields, evaluations, default_fns } = PerProperty::new(krate, properties);
     let transition_parameters = quote! { #krate::property::transition::TransitionParameters };
     let transitionable = quote! { #krate::property::set::Transitionable };
     let transitioning = quote! { #krate::property::set::Transitioning };
 
     let styled: Vec<&Property> = properties.iter().filter(|property| property.source.is_none()).collect();
-    let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
     let styled_fields: Vec<_> = styled.iter().map(|property| &property.field).collect();
-    let evaluations: Vec<_> = properties.iter().map(|property| evaluation(krate, property)).collect();
-    let default_fns: Vec<_> = properties.iter().map(default_fn).collect();
 
     let transitioned = properties.iter().map(|property| {
         let field = &property.field;
@@ -484,23 +529,24 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
     });
 
     let defaults = defaults(krate, properties);
-    let transition_methods = evaluated_methods(krate, properties, &quote! { .value() });
-    let frame_methods = evaluated_methods(krate, properties, &quote! {});
+    let transitioning_methods = evaluated_methods(krate, properties, &quote! { .value() });
+    let possibly_evaluated_methods = evaluated_methods(krate, properties, &quote! {});
     let constants_mask = constants_mask(properties);
-    let wire_set = wire(set, &quote! { #st::Transitionable }, &styled);
-    let wire_frame = wire(set, &quote! { #st::PossiblyEvaluated }, &properties.iter().collect::<Vec<_>>());
+    let wire_transitionable = wire(set, &quote! { #stage::Transitionable }, &styled);
+    let wire_possibly_evaluated =
+        wire(set, &quote! { #stage::PossiblyEvaluated }, &properties.iter().collect::<Vec<_>>());
 
     quote! {
-        impl #name<#st::Transitionable> {
+        impl #name<#stage::Transitionable> {
             #defaults
 
             /// The set's values in transition from `prior`.
-            pub fn transitioned(&self, parameters: &#transition_parameters, prior: #name<#st::Transitioning>) -> #name<#st::Transitioning> {
+            pub fn transitioned(&self, parameters: &#transition_parameters, prior: #name<#stage::Transitioning>) -> #name<#stage::Transitioning> {
                 #name { #(#transitioned,)* }
             }
 
             /// The set's values, with nothing to transition from.
-            pub fn untransitioned(&self) -> #name<#st::Transitioning> {
+            pub fn untransitioned(&self) -> #name<#stage::Transitioning> {
                 #name { #(#untransitioned,)* }
             }
 
@@ -517,9 +563,9 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
         }
 
         #[automatically_derived]
-        impl #krate::layer::PaintSet for #name<#st::Transitionable> {
-            type Evaluated = #name<#st::PossiblyEvaluated>;
-            type Unevaluated = #name<#st::Transitioning>;
+        impl #krate::layer::PaintSet for #name<#stage::Transitionable> {
+            type Evaluated = #name<#stage::PossiblyEvaluated>;
+            type Unevaluated = #name<#stage::Transitioning>;
 
             fn untransitioned(&self) -> Self::Unevaluated {
                 Self::untransitioned(self)
@@ -562,77 +608,70 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
             }
         }
 
-        impl #name<#st::Transitioning> {
+        impl #name<#stage::Transitioning> {
             /// Whether a value is still in transition.
             pub fn has_transition(&self) -> bool {
                 #(self.#fields.has_transition())||*
             }
 
-            /// Evaluates each property for a frame.
-            pub fn evaluate(&mut self, parameters: &#parameters) -> #name<#st::PossiblyEvaluated> {
-                #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, #name::<#st::Transitionable>::#default_fns()),)* }
+            /// Evaluates each property at a zoom.
+            pub fn evaluate(&mut self, parameters: &#parameters) -> #name<#stage::PossiblyEvaluated> {
+                #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, #name::<#stage::Transitionable>::#default_fns()),)* }
             }
 
             /// Evaluates each property, or copies its value from
             /// `previous` where it can't have changed.
-            pub fn evaluate_with_previous(&mut self, parameters: &#parameters, previous: &#name<#st::PossiblyEvaluated>) -> #name<#st::PossiblyEvaluated> {
+            pub fn evaluate_with_previous(&mut self, parameters: &#parameters, previous: &#name<#stage::PossiblyEvaluated>) -> #name<#stage::PossiblyEvaluated> {
                 #name {
                     #(#fields: self.#fields.evaluate_with_previous(
                         #evaluations,
                         parameters,
-                        #name::<#st::Transitionable>::#default_fns(),
+                        #name::<#stage::Transitionable>::#default_fns(),
                         &previous.#fields,
                     ),)*
                 }
             }
 
-            #transition_methods
+            #transitioning_methods
         }
 
-        impl #name<#st::PossiblyEvaluated> {
-            #frame_methods
+        impl #name<#stage::PossiblyEvaluated> {
+            #possibly_evaluated_methods
             #constants_mask
         }
 
-        #wire_set
-        #wire_frame
+        #wire_transitionable
+        #wire_possibly_evaluated
     }
 }
 
 fn expand_layout(set: &PropertySet) -> TokenStream2 {
     let (krate, name, properties) = (&set.krate, &set.name, set.properties.as_slice());
-    let st = quote! { #krate::property::stage };
-    let dependency = quote! { #krate::expression::Dependency };
-    let refs = quote! { #krate::collections::VecSet<::std::string::String> };
-    let parameters = quote! { #krate::property::evaluation::PropertyEvaluationParameters };
-
-    let fields: Vec<_> = properties.iter().map(|property| &property.field).collect();
-    let evaluations: Vec<_> = properties.iter().map(|property| evaluation(krate, property)).collect();
-    let default_fns: Vec<_> = properties.iter().map(default_fn).collect();
+    let Paths { stage, dependency, refs, parameters } = Paths::new(krate);
+    let PerProperty { fields, evaluations, default_fns } = PerProperty::new(krate, properties);
 
     let defaults = defaults(krate, properties);
-    let layout_methods = evaluated_methods(krate, properties, &quote! {});
-    let frame_methods = evaluated_methods(krate, properties, &quote! {});
+    let methods = evaluated_methods(krate, properties, &quote! {});
     let constants_mask = constants_mask(properties);
     let all: Vec<_> = properties.iter().collect();
-    let wire_layout = wire(set, &quote! { #st::Unevaluated }, &all);
-    let wire_frame = wire(set, &quote! { #st::PossiblyEvaluated }, &all);
+    let wire_unevaluated = wire(set, &quote! { #stage::Unevaluated }, &all);
+    let wire_possibly_evaluated = wire(set, &quote! { #stage::PossiblyEvaluated }, &all);
 
     quote! {
-        impl #name<#st::Unevaluated> {
+        impl #name<#stage::Unevaluated> {
             #defaults
 
-            /// Evaluates each property for a frame.
-            pub fn evaluate(&self, parameters: &#parameters) -> #name<#st::PossiblyEvaluated> {
+            /// Evaluates each property at a zoom.
+            pub fn evaluate(&self, parameters: &#parameters) -> #name<#stage::PossiblyEvaluated> {
                 #name { #(#fields: self.#fields.evaluate(#evaluations, parameters, Self::#default_fns()),)* }
             }
 
-            #layout_methods
+            #methods
             #constants_mask
         }
 
         #[automatically_derived]
-        impl #krate::layer::LayoutSet for #name<#st::Unevaluated> {
+        impl #krate::layer::LayoutSet for #name<#stage::Unevaluated> {
             fn dependencies(&self) -> #dependency {
                 Self::dependencies(self)
             }
@@ -646,18 +685,18 @@ fn expand_layout(set: &PropertySet) -> TokenStream2 {
             }
         }
 
-        impl #name<#st::PossiblyEvaluated> {
+        impl #name<#stage::PossiblyEvaluated> {
             /// The value of each property for the feature in `context`.
-            pub fn evaluate_all(&self, context: &#krate::expression::EvaluationContext<'_>) -> #name<#st::Evaluated> {
+            pub fn evaluate_all(&self, context: &#krate::expression::EvaluationContext<'_>) -> #name<#stage::Evaluated> {
                 #name { #(#fields: self.#fields.evaluate(context),)* }
             }
 
-            #frame_methods
+            #methods
             #constants_mask
         }
 
-        #wire_layout
-        #wire_frame
+        #wire_unevaluated
+        #wire_possibly_evaluated
     }
 }
 

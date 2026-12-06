@@ -59,7 +59,7 @@ default-filter = """
 
 # The tests that a target's device runs (`mise run ci:target`, tools/device-farm):
 # every test but the render suite through the worker codec, which runs on Linux
-# x64 only, and mln_style's derive tests, which run cargo.
+# x64 only, and mln_style's derive tests.
 [profile.target]
 default-filter = "not test(=render_tests::render_tests_through_the_codec) & not binary_id(mln-rs-style::property_set_derive)"
 
