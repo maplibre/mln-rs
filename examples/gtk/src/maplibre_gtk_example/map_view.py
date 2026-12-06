@@ -52,6 +52,7 @@ class MapView(Gtk.Widget):
         self._events: MapLibre.RuntimeEventStream | None = None
         self._map: MapLibre.Map | None = None
         self._style = style
+        self._starting: asyncio.Task[None] | None = None
         self._render: asyncio.Task[None] | None = None
         # What the render loop waits on: a change of size or a redraw wake,
         # and a frame wake.
@@ -66,7 +67,15 @@ class MapView(Gtk.Widget):
 
     async def start(self) -> None:
         """Starts the map at the widget's size, in the style that it was given
-        last, and renders it until `stop()`."""
+        last, and renders it until `stop()`, which cancels a start that hasn't
+        finished."""
+        self._starting = asyncio.create_task(self._start())
+        try:
+            await self._starting
+        finally:
+            self._starting = None
+
+    async def _start(self) -> None:
         await self._sized.wait()
         self._runtime = MapLibre.Runtime.new(runtime_options())
         self._events = self._runtime.events()
@@ -91,6 +100,10 @@ class MapView(Gtk.Widget):
     async def stop(self) -> None:
         """Releases the session, the map and the runtime, once their teardown
         finishes."""
+        if (starting := self._starting) is not None:
+            starting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await starting
         self._gestures.set_map(None)
         if self._render is not None:
             self._render.cancel()
@@ -182,12 +195,13 @@ class MapView(Gtk.Widget):
         attach.props.frame_wake = frames
         target = MapLibre.OffscreenTarget()
         target.logical_size = logical_size(self._extent)
-        session = await self._map.attach_async(
-            MapLibre.RenderTarget.new_offscreen(target), None, attach, None
-        )
-        extent = self._extent
-        tokens = itertools.count(1)
+        session: MapLibre.RenderSession | None = None
         try:
+            session = await self._map.attach_async(
+                MapLibre.RenderTarget.new_offscreen(target), None, attach, None
+            )
+            extent = self._extent
+            tokens = itertools.count(1)
             while True:
                 await self._dirty.wait()
                 await self._next_tick()
@@ -214,7 +228,8 @@ class MapView(Gtk.Widget):
         finally:
             redraws.close()
             frames.close()
-            await session.release_async(None)
+            if session is not None:
+                await session.release_async(None)
 
     async def _next_tick(self) -> None:
         """Waits for the next tick of the widget's frame clock, which runs only
