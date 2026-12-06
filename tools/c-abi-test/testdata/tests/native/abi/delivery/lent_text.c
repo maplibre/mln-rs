@@ -155,18 +155,18 @@ typedef struct lent_events {
 } lent_events;
 
 static void read_lent_events(
-  void* user_data, const mln_event_batch_view* events
+  void* user_data, const mln_runtime_event_list* events
 ) {
   lent_events* lent = user_data;
-  for (size_t index = 0; index < events->event_count; index += 1) {
+  for (size_t index = 0; index < events->count; index += 1) {
     const mln_runtime_event* event = MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     );
     atomic_fetch_add(&lent->events, 1);
     if (!mln_test_lent_text_is_terminated(event->message)) {
       atomic_fetch_add(&lent->unterminated, 1);
     }
-    if (event->type == MLN_RUNTIME_EVENT_MAP_LOADING_FAILED) {
+    if (event->event_type == MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED) {
       atomic_store(&lent->failure_message_size, event->message.size);
       mln_test_flag_set(&lent->failed);
     }
@@ -214,7 +214,7 @@ typedef struct lent_logs {
 } lent_logs;
 
 static void read_lent_log(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)severity;
@@ -231,7 +231,7 @@ static void log_callback_body(void) {
   static lent_logs lent;
   atomic_store(&lent.records, 0);
   atomic_store(&lent.unterminated, 0);
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   const mln_log_handler handler = {
     .size = sizeof(handler),
     .callback = read_lent_log,
@@ -257,7 +257,7 @@ static void log_callbacks_lend_terminated_messages(void) {
     log_callback_body();
   }
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 MLN_TEST_GROUP {

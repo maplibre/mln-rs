@@ -1,0 +1,2245 @@
+// The public API of the Dart binding, from `binding-gen emit dart`: the
+// public declarations of the handwritten runtime and of the generated
+// libraries, without their bodies or docs. `mise run generate:bindings`
+// writes it; review its diff as the API's.
+
+// The handwritten runtime, lib/src/runtime/public.dart.
+
+enum Overflow {
+  dropOldest,
+  dropNewest,
+  fail,
+}
+final class BoundedStream<T> extends Stream<T> {
+  int get dropped;
+  StreamSubscription<T> listen(void Function(T event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError});
+}
+final class Signal extends Stream<void> {
+  Signal();
+  StreamSubscription<void> listen(void Function(void event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError});
+  void close();
+}
+final class Started<T> {
+  final T object;
+  final Future<T> ready;
+}
+extension type const WebObject(int id) implements Object {}
+
+// The exceptions, status.dart.
+
+sealed class MapLibreException implements Exception {
+  const MapLibreException(this.message);
+  final String message;
+  ErrorKind get kind;
+  String toString();
+}
+final class InvalidArgumentException extends MapLibreException {
+  const InvalidArgumentException(super.message);
+  ErrorKind get kind;
+}
+final class InvalidStateException extends MapLibreException {
+  const InvalidStateException(super.message);
+  ErrorKind get kind;
+}
+final class WrongThreadException extends MapLibreException {
+  const WrongThreadException(super.message);
+  ErrorKind get kind;
+}
+final class UnsupportedException extends MapLibreException {
+  const UnsupportedException(super.message);
+  ErrorKind get kind;
+}
+base class FailedException extends MapLibreException {
+  const FailedException(super.message);
+  ErrorKind get kind;
+}
+final class CancelledException extends MapLibreException {
+  const CancelledException(super.message);
+  ErrorKind get kind;
+}
+final class BusyException extends MapLibreException {
+  const BusyException(super.message);
+  ErrorKind get kind;
+}
+final class TargetLostException extends MapLibreException {
+  const TargetLostException(super.message);
+  ErrorKind get kind;
+}
+final class NotFoundException extends MapLibreException {
+  const NotFoundException(super.message);
+  ErrorKind get kind;
+}
+final class AlreadyExistsException extends MapLibreException {
+  const AlreadyExistsException(super.message);
+  ErrorKind get kind;
+}
+final class StreamOverflowException extends FailedException {
+  const StreamOverflowException(super.message);
+  ErrorKind get kind;
+}
+enum ErrorKind {
+  invalidArgument,
+  invalidState,
+  wrongThread,
+  unsupported,
+  failed,
+  cancelled,
+  busy,
+  targetLost,
+  notFound,
+  alreadyExists,
+  streamOverflow,
+}
+
+// The generated surface, api.dart.
+
+extension type const CameraUpdateMode._(int raw) implements Object {
+  static const CameraUpdateMode jump = CameraUpdateMode._(0);
+  static const CameraUpdateMode ease = CameraUpdateMode._(1);
+  static const CameraUpdateMode fly = CameraUpdateMode._(2);
+  static const List<CameraUpdateMode> values;
+  String get name;
+}
+extension type const CameraTransitionOutcome._(int raw) implements Object {
+  static const CameraTransitionOutcome completed = CameraTransitionOutcome._(0);
+  static const CameraTransitionOutcome cancelled = CameraTransitionOutcome._(1);
+  static const CameraTransitionOutcome closed = CameraTransitionOutcome._(2);
+  static const CameraTransitionOutcome replaced = CameraTransitionOutcome._(3);
+  static const List<CameraTransitionOutcome> values;
+  String get name;
+}
+final class CameraTransitionEnd {
+  const CameraTransitionEnd({required CameraTransitionOutcome outcome, required int generation});
+  final CameraTransitionOutcome outcome;
+  final int generation;
+}
+final class CameraQueryResult {
+  const CameraQueryResult({required int generation, required Camera camera});
+  final int generation;
+  final Camera camera;
+}
+const int gestureResultEventCapacity = 4;
+extension type const MomentumDecayModel._(int raw) implements Object {
+  static const MomentumDecayModel friction = MomentumDecayModel._(0);
+  static const MomentumDecayModel curve = MomentumDecayModel._(1);
+  static const List<MomentumDecayModel> values;
+  String get name;
+}
+final class MomentumDecay {
+  const MomentumDecay({MomentumDecayModel? model, double? halfLifeMs, double? stopSpeed, double? referenceSpeed, double? durationMs, double? durationExponent, UnitBezier? easing, double? minSpeed, double? maxSpeed, double? maxDistance});
+  final MomentumDecayModel? model;
+  final double? halfLifeMs;
+  final double? stopSpeed;
+  final double? referenceSpeed;
+  final double? durationMs;
+  final double? durationExponent;
+  final UnitBezier? easing;
+  final double? minSpeed;
+  final double? maxSpeed;
+  final double? maxDistance;
+}
+final class MomentumSnap {
+  const MomentumSnap({double? spacing, double? offset, double? tolerance, double? durationMs});
+  final double? spacing;
+  final double? offset;
+  final double? tolerance;
+  final double? durationMs;
+}
+final class GestureNotch {
+  const GestureNotch({required double spacing, required double offset, required int kind});
+  final double spacing;
+  final double offset;
+  final int kind;
+}
+extension type const GestureAnchor._(int raw) implements Object {
+  static const GestureAnchor focalPoint = GestureAnchor._(0);
+  static const GestureAnchor cameraCenter = GestureAnchor._(1);
+  static const List<GestureAnchor> values;
+  String get name;
+}
+final class GesturePanOptions {
+  const GesturePanOptions({bool? enabled, bool? glides, MomentumDecay? momentum});
+  final bool? enabled;
+  final bool? glides;
+  final MomentumDecay? momentum;
+}
+final class GestureAxisOptions {
+  const GestureAxisOptions({bool? enabled, bool? glides, MomentumDecay? momentum, bool? snaps, MomentumSnap? snap, List<GestureNotch>? notches});
+  final bool? enabled;
+  final bool? glides;
+  final MomentumDecay? momentum;
+  final bool? snaps;
+  final MomentumSnap? snap;
+  final List<GestureNotch>? notches;
+}
+final class GestureAxes {
+  const GestureAxes({GesturePanOptions pan = const GesturePanOptions(), GestureAxisOptions zoom = const GestureAxisOptions(), GestureAxisOptions bearing = const GestureAxisOptions(), GestureAxisOptions pitch = const GestureAxisOptions()});
+  final GesturePanOptions pan;
+  final GestureAxisOptions zoom;
+  final GestureAxisOptions bearing;
+  final GestureAxisOptions pitch;
+}
+final class GestureDragOptions {
+  const GestureDragOptions({bool? pan, double? rotateBearingPerPx, double? rotatePitchPerPx, GestureAnchor? rotateAnchor});
+  final bool? pan;
+  final double? rotateBearingPerPx;
+  final double? rotatePitchPerPx;
+  final GestureAnchor? rotateAnchor;
+}
+final class GesturePinchOptions {
+  const GesturePinchOptions({bool? pan, bool? zoom, bool? rotate, bool? pitch, bool? rotateDuringZoom, GestureAnchor? zoomAnchor, GestureAnchor? rotateAnchor, double? pitchPerPx});
+  final bool? pan;
+  final bool? zoom;
+  final bool? rotate;
+  final bool? pitch;
+  final bool? rotateDuringZoom;
+  final GestureAnchor? zoomAnchor;
+  final GestureAnchor? rotateAnchor;
+  final double? pitchPerPx;
+}
+final class GestureTapDragOptions {
+  const GestureTapDragOptions({bool? enabled, double? zoomPerPx, GestureAnchor? anchor});
+  final bool? enabled;
+  final double? zoomPerPx;
+  final GestureAnchor? anchor;
+}
+final class GestureTapZoomOptions {
+  const GestureTapZoomOptions({bool? enabled, double? zoomLevels, GestureAnchor? anchor});
+  final bool? enabled;
+  final double? zoomLevels;
+  final GestureAnchor? anchor;
+}
+final class GestureBoxZoomOptions {
+  const GestureBoxZoomOptions({bool? enabled, double? durationMs});
+  final bool? enabled;
+  final double? durationMs;
+}
+final class GestureDeltaOptions {
+  const GestureDeltaOptions({double? stepDurationMs, double? maxStepZoom, double? idleMs});
+  final double? stepDurationMs;
+  final double? maxStepZoom;
+  final double? idleMs;
+}
+final class GestureBehaviorOptions {
+  const GestureBehaviorOptions({GestureDragOptions drag = const GestureDragOptions(), GesturePinchOptions pinch = const GesturePinchOptions(), GestureTapDragOptions tapDrag = const GestureTapDragOptions(), GestureTapZoomOptions doubleTap = const GestureTapZoomOptions(), GestureTapZoomOptions twoFingerTap = const GestureTapZoomOptions(), GestureBoxZoomOptions boxZoom = const GestureBoxZoomOptions(), GestureDeltaOptions deltas = const GestureDeltaOptions()});
+  final GestureDragOptions drag;
+  final GesturePinchOptions pinch;
+  final GestureTapDragOptions tapDrag;
+  final GestureTapZoomOptions doubleTap;
+  final GestureTapZoomOptions twoFingerTap;
+  final GestureBoxZoomOptions boxZoom;
+  final GestureDeltaOptions deltas;
+}
+final class GestureMetrics {
+  const GestureMetrics({double? touchSlop, double? pointerSlop, double? doubleTapSlop, double? doubleTapIntervalMs, double? longPressMs, double? pinchZoomThreshold, double? pinchRotateThreshold, double? pinchPitchSlop});
+  final double? touchSlop;
+  final double? pointerSlop;
+  final double? doubleTapSlop;
+  final double? doubleTapIntervalMs;
+  final double? longPressMs;
+  final double? pinchZoomThreshold;
+  final double? pinchRotateThreshold;
+  final double? pinchPitchSlop;
+}
+extension type const PointerKind._(int raw) implements Object {
+  static const PointerKind mouse = PointerKind._(0);
+  static const PointerKind touch = PointerKind._(1);
+  static const PointerKind pen = PointerKind._(2);
+  static const List<PointerKind> values;
+  String get name;
+}
+extension type const GestureDragAction._(int raw) implements Object {
+  static const GestureDragAction pan = GestureDragAction._(0);
+  static const GestureDragAction none = GestureDragAction._(1);
+  static const GestureDragAction rotate = GestureDragAction._(2);
+  static const GestureDragAction boxZoom = GestureDragAction._(3);
+  static const GestureDragAction defer = GestureDragAction._(4);
+  static const List<GestureDragAction> values;
+  String get name;
+}
+extension type const GesturePointerFlags(int bits) implements Object {
+  static const GesturePointerFlags none = GesturePointerFlags(0);
+  static const GesturePointerFlags allowPinch = GesturePointerFlags(1 << 0);
+  static const GesturePointerFlags allowTapDrag = GesturePointerFlags(1 << 1);
+  static const GesturePointerFlags zoomOut = GesturePointerFlags(1 << 2);
+  GesturePointerFlags operator |(GesturePointerFlags other);
+  GesturePointerFlags operator &(GesturePointerFlags other);
+  GesturePointerFlags without(GesturePointerFlags other);
+  bool contains(GesturePointerFlags other);
+  bool get isEmpty;
+}
+extension type const GestureModes(int bits) implements Object {
+  static const GestureModes none = GestureModes(0);
+  static const GestureModes rotate = GestureModes(1 << 0);
+  static const GestureModes boxZoom = GestureModes(1 << 1);
+  static const GestureModes zoomOut = GestureModes(1 << 2);
+  GestureModes operator |(GestureModes other);
+  GestureModes operator &(GestureModes other);
+  GestureModes without(GestureModes other);
+  bool contains(GestureModes other);
+  bool get isEmpty;
+}
+final class GesturePointerDown implements GestureInput {
+  const GesturePointerDown({required int id, required PointerKind kind, required ScreenPoint position, required GestureDragAction dragAction, required GesturePointerFlags flags});
+  final int id;
+  final PointerKind kind;
+  final ScreenPoint position;
+  final GestureDragAction dragAction;
+  final GesturePointerFlags flags;
+}
+final class GesturePointer {
+  const GesturePointer({required int id, required ScreenPoint position});
+  final int id;
+  final ScreenPoint position;
+}
+final class GestureDelta implements GestureInput {
+  const GestureDelta({ScreenPoint? anchor, required bool discrete, required ScreenPoint pan, required double zoom, required double bearing, required double pitch});
+  final ScreenPoint? anchor;
+  final bool discrete;
+  final ScreenPoint pan;
+  final double zoom;
+  final double bearing;
+  final double pitch;
+}
+final class GestureFling {
+  const GestureFling({ScreenPoint? anchor, required ScreenPoint pan, required double zoom, required double bearing, required double pitch});
+  final ScreenPoint? anchor;
+  final ScreenPoint pan;
+  final double zoom;
+  final double bearing;
+  final double pitch;
+}
+final class GestureDeltaEnd implements GestureInput {
+  const GestureDeltaEnd({GestureFling? fling});
+  final GestureFling? fling;
+}
+final class GestureDragDecision implements GestureInput {
+  const GestureDragDecision({required int id, required GestureDragAction dragAction});
+  final int id;
+  final GestureDragAction dragAction;
+}
+sealed class GestureInput {
+}
+final class PointerMoveGestureInput implements GestureInput {
+  const PointerMoveGestureInput(GesturePointer value);
+  final GesturePointer value;
+}
+final class PointerUpGestureInput implements GestureInput {
+  const PointerUpGestureInput(GesturePointer value);
+  final GesturePointer value;
+}
+final class PointerCancelGestureInput implements GestureInput {
+  const PointerCancelGestureInput(GesturePointer value);
+  final GesturePointer value;
+}
+final class ModesGestureInput implements GestureInput {
+  const ModesGestureInput(GestureModes value);
+  final GestureModes value;
+}
+final class DeltaCancelGestureInput implements GestureInput {
+  const DeltaCancelGestureInput();
+}
+final class GestureTap {
+  const GestureTap({required int id, required ScreenPoint position});
+  final int id;
+  final ScreenPoint position;
+}
+extension type const GestureAxis._(int raw) implements Object {
+  static const GestureAxis zoom = GestureAxis._(0);
+  static const GestureAxis bearing = GestureAxis._(1);
+  static const GestureAxis pitch = GestureAxis._(2);
+  static const List<GestureAxis> values;
+  String get name;
+}
+final class GestureNotchEvent implements GestureEvent {
+  const GestureNotchEvent({required GestureAxis axis, required int kind, required double value});
+  final GestureAxis axis;
+  final int kind;
+  final double value;
+}
+final class GestureDragPending implements GestureEvent {
+  const GestureDragPending({required int id, required ScreenPoint origin, required ScreenPoint position});
+  final int id;
+  final ScreenPoint origin;
+  final ScreenPoint position;
+}
+sealed class GestureEvent {
+}
+final class TapGestureEvent implements GestureEvent {
+  const TapGestureEvent(GestureTap value);
+  final GestureTap value;
+}
+final class DoubleTapGestureEvent implements GestureEvent {
+  const DoubleTapGestureEvent(GestureTap value);
+  final GestureTap value;
+}
+final class TwoFingerTapGestureEvent implements GestureEvent {
+  const TwoFingerTapGestureEvent(GestureTap value);
+  final GestureTap value;
+}
+final class LongPressGestureEvent implements GestureEvent {
+  const LongPressGestureEvent(GestureTap value);
+  final GestureTap value;
+}
+final class SingleTapGestureEvent implements GestureEvent {
+  const SingleTapGestureEvent(GestureTap value);
+  final GestureTap value;
+}
+extension type const GestureNextTick._(int raw) implements Object {
+  static const GestureNextTick none = GestureNextTick._(0);
+  static const GestureNextTick frame = GestureNextTick._(1);
+  static const GestureNextTick at = GestureNextTick._(2);
+  static const List<GestureNextTick> values;
+  String get name;
+}
+final class GestureResult {
+  const GestureResult({required bool handled, required GestureNextTick nextTick, required double nextTickMs, ScreenBox? boxZoom, required List<GestureEvent> events, required bool pointerGestureActive});
+  final bool handled;
+  final GestureNextTick nextTick;
+  final double nextTickMs;
+  final ScreenBox? boxZoom;
+  final List<GestureEvent> events;
+  final bool pointerGestureActive;
+}
+final class GestureRecognizer implements ffi.Finalizable {
+  void setOptions({GestureAxes axes = const GestureAxes(), GestureBehaviorOptions gestures = const GestureBehaviorOptions(), GestureMetrics metrics = const GestureMetrics()});
+  GestureResult handleInput(GestureInput gestureInput, double timeMs);
+  GestureResult tick(double timeMs);
+  void release();
+}
+final class GpuDevice implements ffi.Finalizable {
+  factory GpuDevice.create({RenderBackend? backend, int? adapterIndex, List<int> adapterUuid = const [], List<int> adapterLuid = const [], OpenGlClientApi? openGlClientApi, bool? openGlSingleContext});
+  factory GpuDevice.wrapVulkan(VulkanDeviceDescriptor descriptor, {List<String> enabledExtensions = const []});
+  factory GpuDevice.wrapMetal(MetalDeviceDescriptor descriptor);
+  factory GpuDevice.wrapD3d12(D3d12DeviceDescriptor descriptor);
+  factory GpuDevice.wrapOpenGl(OpenGlContextDescriptor descriptor);
+  factory GpuDevice.wrapWebGpu(WebGpuDeviceDescriptor descriptor);
+  void release();
+  GpuDeviceCapabilities capabilities();
+  VulkanDeviceDescriptor vulkanContext();
+  D3d12DeviceDescriptor d3d12Context();
+}
+final class VulkanDeviceDescriptor {
+  const VulkanDeviceDescriptor({required ffi.Pointer<ffi.Void> instance, required ffi.Pointer<ffi.Void> physicalDevice, required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> graphicsQueue, required int graphicsQueueFamilyIndex, ffi.Pointer<ffi.Void>? getInstanceProcAddr, ffi.Pointer<ffi.Void>? getDeviceProcAddr});
+  final ffi.Pointer<ffi.Void> instance;
+  final ffi.Pointer<ffi.Void> physicalDevice;
+  final ffi.Pointer<ffi.Void> device;
+  final ffi.Pointer<ffi.Void> graphicsQueue;
+  final int graphicsQueueFamilyIndex;
+  final ffi.Pointer<ffi.Void>? getInstanceProcAddr;
+  final ffi.Pointer<ffi.Void>? getDeviceProcAddr;
+}
+final class WebGpuDeviceDescriptor {
+  const WebGpuDeviceDescriptor({required WebObject device});
+  final WebObject device;
+}
+final class MetalDeviceDescriptor {
+  const MetalDeviceDescriptor({required ffi.Pointer<ffi.Void> device, ffi.Pointer<ffi.Void>? commandQueue});
+  final ffi.Pointer<ffi.Void> device;
+  final ffi.Pointer<ffi.Void>? commandQueue;
+}
+final class D3d12DeviceDescriptor {
+  const D3d12DeviceDescriptor({required ffi.Pointer<ffi.Void> device, required ffi.Pointer<ffi.Void> commandQueue});
+  final ffi.Pointer<ffi.Void> device;
+  final ffi.Pointer<ffi.Void> commandQueue;
+}
+final class GpuDeviceCapabilities {
+  const GpuDeviceCapabilities({required RenderBackend backend, required RenderTargetKinds targetKinds, required GpuExportKinds exportKinds, required GpuSyncKinds syncKinds, required DepthStencilFormats depthStencilFormats, required GpuExportKinds depthExportKinds});
+  final RenderBackend backend;
+  final RenderTargetKinds targetKinds;
+  final GpuExportKinds exportKinds;
+  final GpuSyncKinds syncKinds;
+  final DepthStencilFormats depthStencilFormats;
+  final GpuExportKinds depthExportKinds;
+}
+extension type const LogSeverity._(int raw) implements Object {
+  static const LogSeverity info = LogSeverity._(1);
+  static const LogSeverity warning = LogSeverity._(2);
+  static const LogSeverity error = LogSeverity._(3);
+  static const List<LogSeverity> values;
+  String get name;
+}
+extension type const LogSeverities(int bits) implements Object {
+  static const LogSeverities none = LogSeverities(0);
+  static const LogSeverities info = LogSeverities(1 << 1);
+  static const LogSeverities warning = LogSeverities(1 << 2);
+  static const LogSeverities error = LogSeverities(1 << 3);
+  static const LogSeverities defaults = LogSeverities(1 << 1 | 1 << 2);
+  static const LogSeverities all = LogSeverities(1 << 1 | 1 << 2 | 1 << 3);
+  LogSeverities operator |(LogSeverities other);
+  LogSeverities operator &(LogSeverities other);
+  LogSeverities without(LogSeverities other);
+  bool contains(LogSeverities other);
+  bool get isEmpty;
+}
+extension type const LogEvent._(int raw) implements Object {
+  static const LogEvent general = LogEvent._(0);
+  static const LogEvent setup = LogEvent._(1);
+  static const LogEvent parseStyle = LogEvent._(3);
+  static const LogEvent parseTile = LogEvent._(4);
+  static const LogEvent render = LogEvent._(5);
+  static const LogEvent style = LogEvent._(6);
+  static const LogEvent database = LogEvent._(7);
+  static const LogEvent httpRequest = LogEvent._(8);
+  static const LogEvent sprite = LogEvent._(9);
+  static const LogEvent image = LogEvent._(10);
+  static const LogEvent graphicsBackend = LogEvent._(11);
+  static const LogEvent crash = LogEvent._(14);
+  static const LogEvent glyph = LogEvent._(15);
+  static const LogEvent timing = LogEvent._(16);
+  static const List<LogEvent> values;
+  String get name;
+}
+final class LogMessage {
+  const LogMessage({required LogSeverity severity, required LogEvent event, int? code, required String message});
+  final LogSeverity severity;
+  final LogEvent event;
+  final int? code;
+  final String message;
+}
+abstract final class Logging {
+  static BoundedStream<LogMessage> messages({required LogSeverities platformSeverities});
+  static void clearCallback();
+  static void setAsyncSeverityMask(LogSeverities mask);
+}
+final class OfflineTilePyramidRegionDefinition implements OfflineRegionDefinition {
+  const OfflineTilePyramidRegionDefinition({required String styleUrl, required LatLngBounds bounds, required double minZoom, required double maxZoom, required double pixelRatio, required bool includeIdeographs});
+  final String styleUrl;
+  final LatLngBounds bounds;
+  final double minZoom;
+  final double maxZoom;
+  final double pixelRatio;
+  final bool includeIdeographs;
+}
+final class OfflineGeometryRegionDefinition implements OfflineRegionDefinition {
+  const OfflineGeometryRegionDefinition({required String styleUrl, Object? geometry, required double minZoom, required double maxZoom, required double pixelRatio, required bool includeIdeographs});
+  final String styleUrl;
+  final Object? geometry;
+  final double minZoom;
+  final double maxZoom;
+  final double pixelRatio;
+  final bool includeIdeographs;
+}
+sealed class OfflineRegionDefinition {
+}
+final class OfflineRegionInfo {
+  const OfflineRegionInfo({required OfflineRegionId id, required OfflineRegionDefinition definition, required List<int> metadata});
+  final OfflineRegionId id;
+  final OfflineRegionDefinition definition;
+  final List<int> metadata;
+}
+final class OfflineRegionExpiry {
+  const OfflineRegionExpiry({int? staleAfterUnixMs, int? usableOfflineUntilUnixMs, required int staleResourceCount, required int unusableResourceCount});
+  final int? staleAfterUnixMs;
+  final int? usableOfflineUntilUnixMs;
+  final int staleResourceCount;
+  final int unusableResourceCount;
+}
+final class LogicalSize {
+  const LogicalSize({required int width, required int height});
+  final int width;
+  final int height;
+}
+final class LatLng {
+  const LatLng({required double latitude, required double longitude});
+  final double latitude;
+  final double longitude;
+}
+final class LogicalExtent {
+  const LogicalExtent({required int width, required int height, required double scaleFactor});
+  final int width;
+  final int height;
+  final double scaleFactor;
+}
+final class ScreenPoint implements RenderedQueryGeometry {
+  const ScreenPoint({required double x, required double y});
+  final double x;
+  final double y;
+}
+final class ScreenBox implements RenderedQueryGeometry {
+  const ScreenBox({required ScreenPoint min, required ScreenPoint max});
+  final ScreenPoint min;
+  final ScreenPoint max;
+}
+final class EdgeInsets {
+  const EdgeInsets({required double top, required double left, required double bottom, required double right});
+  final double top;
+  final double left;
+  final double bottom;
+  final double right;
+}
+final class LatLngBounds {
+  const LatLngBounds({required LatLng southwest, required LatLng northeast});
+  final LatLng southwest;
+  final LatLng northeast;
+}
+final class Vec3 {
+  const Vec3({required double x, required double y, required double z});
+  final double x;
+  final double y;
+  final double z;
+}
+final class Vec4 {
+  const Vec4({required double x, required double y, required double z, required double w});
+  final double x;
+  final double y;
+  final double z;
+  final double w;
+}
+final class Mat4 {
+  const Mat4({required Vec4 x, required Vec4 y, required Vec4 z, required Vec4 w});
+  final Vec4 x;
+  final Vec4 y;
+  final Vec4 z;
+  final Vec4 w;
+}
+final class Quaternion {
+  const Quaternion({required double x, required double y, required double z, required double w});
+  final double x;
+  final double y;
+  final double z;
+  final double w;
+}
+final class UnitBezier {
+  const UnitBezier({required double x1, required double y1, required double x2, required double y2});
+  final double x1;
+  final double y1;
+  final double x2;
+  final double y2;
+}
+final class Camera {
+  const Camera({required LatLng center, required double centerAltitude, required EdgeInsets padding, required double zoom, required double bearing, required double pitch, required double roll, required double fieldOfView});
+  final LatLng center;
+  final double centerAltitude;
+  final EdgeInsets padding;
+  final double zoom;
+  final double bearing;
+  final double pitch;
+  final double roll;
+  final double fieldOfView;
+  static CameraOptions forTile(CanonicalTileId tile, LogicalSize logicalSize);
+}
+final class CameraOptions {
+  const CameraOptions({LatLng? center, double? centerAltitude, EdgeInsets? padding, ScreenPoint? anchor, double? zoom, double? bearing, double? pitch, double? roll, double? fieldOfView});
+  final LatLng? center;
+  final double? centerAltitude;
+  final EdgeInsets? padding;
+  final ScreenPoint? anchor;
+  final double? zoom;
+  final double? bearing;
+  final double? pitch;
+  final double? roll;
+  final double? fieldOfView;
+}
+extension type const NorthOrientation._(int raw) implements Object {
+  static const NorthOrientation up = NorthOrientation._(0);
+  static const NorthOrientation right = NorthOrientation._(1);
+  static const NorthOrientation down = NorthOrientation._(2);
+  static const NorthOrientation left = NorthOrientation._(3);
+  static const List<NorthOrientation> values;
+  String get name;
+}
+extension type const ConstrainMode._(int raw) implements Object {
+  static const ConstrainMode none = ConstrainMode._(0);
+  static const ConstrainMode heightOnly = ConstrainMode._(1);
+  static const ConstrainMode widthAndHeight = ConstrainMode._(2);
+  static const ConstrainMode screen = ConstrainMode._(3);
+  static const List<ConstrainMode> values;
+  String get name;
+}
+final class MapViewport {
+  const MapViewport({required NorthOrientation northOrientation, required ConstrainMode constrainMode, required EdgeInsets frustumOffset, required bool centerClampedToGround, required bool globeFreeBearing});
+  final NorthOrientation northOrientation;
+  final ConstrainMode constrainMode;
+  final EdgeInsets frustumOffset;
+  final bool centerClampedToGround;
+  final bool globeFreeBearing;
+}
+final class ProjectionMode {
+  const ProjectionMode({required bool axonometric, required double xSkew, required double ySkew});
+  final bool axonometric;
+  final double xSkew;
+  final double ySkew;
+}
+extension type const ProjectionType._(int raw) implements Object {
+  static const ProjectionType mercator = ProjectionType._(0);
+  static const ProjectionType verticalPerspective = ProjectionType._(1);
+  static const ProjectionType globe = ProjectionType._(2);
+  static const List<ProjectionType> values;
+  String get name;
+}
+final class ProjectionDefinition {
+  const ProjectionDefinition({required ProjectionType from, required ProjectionType to, required double transition});
+  final ProjectionType from;
+  final ProjectionType to;
+  final double transition;
+}
+final class MapView {
+  const MapView({required Camera camera, required LogicalExtent extent, required ProjectionMode projectionMode, required MapViewport viewport, required ProjectionDefinition projection});
+  final Camera camera;
+  final LogicalExtent extent;
+  final ProjectionMode projectionMode;
+  final MapViewport viewport;
+  final ProjectionDefinition projection;
+}
+extension type const ClipDepthRange._(int raw) implements Object {
+  static const ClipDepthRange zeroToOne = ClipDepthRange._(1);
+  static const ClipDepthRange negativeOneToOne = ClipDepthRange._(2);
+  static const List<ClipDepthRange> values;
+  String get name;
+}
+final class FrameProjection {
+  const FrameProjection({required Mat4 matrix, required ClipDepthRange clipDepthRange, required double nearDistance, required double farDistance, required double farDepth, required bool globe});
+  final Mat4 matrix;
+  final ClipDepthRange clipDepthRange;
+  final double nearDistance;
+  final double farDistance;
+  final double farDepth;
+  final bool globe;
+}
+extension type const MapMode._(int raw) implements Object {
+  static const MapMode continuous = MapMode._(0);
+  static const MapMode static = MapMode._(1);
+  static const MapMode tile = MapMode._(2);
+  static const List<MapMode> values;
+  String get name;
+}
+extension type const TerrainSkirtLength._(int raw) implements Object {
+  static const TerrainSkirtLength auto = TerrainSkirtLength._(0);
+  static const TerrainSkirtLength none = TerrainSkirtLength._(1);
+  static const List<TerrainSkirtLength> values;
+  String get name;
+}
+final class MapUpdate {
+  const MapUpdate({required int generation, required int renderUpdateGeneration});
+  final int generation;
+  final int renderUpdateGeneration;
+}
+final class MapLibreMap implements ffi.Finalizable {
+  Future<void> release();
+  void dispose();
+  MapSnapshot snapshot();
+  Future<MapUpdate> resize(LogicalExtent extent);
+  Future<MapUpdate> requestRepaint();
+  Future<MapUpdate> beginCommandGroup();
+  Future<MapUpdate> endCommandGroup();
+  Future<MapUpdate> setFeatureState(FeatureStateSelector selector, Object? state);
+  Future<Object?> featureState(FeatureStateSelector selector);
+  Future<MapUpdate> removeFeatureState(FeatureStateSelector selector);
+  Future<void> requestStillImage();
+  Future<MapUpdate> setStyleUrl(String url);
+  Future<MapUpdate> setStyleJson(Object? json);
+  Future<Object?> loadedStyleJson();
+  Future<String> styleUrl();
+  Future<MapUpdate> setEvents(RuntimeEvents events);
+  Future<MapUpdate> dumpDebugLogs();
+  Future<MapUpdate> setViewportOptions({NorthOrientation? northOrientation, ConstrainMode? constrainMode, EdgeInsets? frustumOffset, bool? centerClampedToGround, bool? globeFreeBearing});
+  Future<MapUpdate> setTileOptions({int? prefetchZoomDelta, double? lodMinRadius, double? lodScale, double? lodPitchThreshold, double? lodZoomShift, TileLodMode? lodMode});
+  Future<CameraTransitionEnd> updateCamera(CameraUpdateMode mode, {LatLng? center, double? centerAltitude, EdgeInsets? padding, ScreenPoint? anchor, double? zoom, double? bearing, double? pitch, double? roll, double? fieldOfView, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
+  Future<CameraTransitionEnd> applyCameraDelta({ScreenPoint? offset, double? scale, double? bearing, double? pitch, ScreenPoint? anchor, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
+  Future<MapUpdate> cancelCameraTransitions();
+  Future<MapUpdate> cancelCameraTransitionsWithId(int transitionId);
+  Future<CameraQueryResult> camera();
+  Future<CameraOptions> cameraForLatLngBounds(LatLngBounds bounds, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
+  Future<CameraOptions> cameraForLatLngs(List<LatLng> coordinates, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
+  Future<CameraOptions> cameraForGeometry(Object? geometry, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom});
+  Future<CameraTransitionEnd> fitCameraToLatLngBounds(LatLngBounds bounds, CameraUpdateMode mode, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
+  Future<CameraTransitionEnd> fitCameraToLatLngs(List<LatLng> coordinates, CameraUpdateMode mode, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
+  Future<CameraTransitionEnd> fitCameraToGeometry(Object? geometry, CameraUpdateMode mode, {EdgeInsets? margin, EdgeInsets? padding, double? bearing, double? pitch, double? maxZoom, double? durationMs, double? velocity, double? minZoom, double? maxDurationMs, UnitBezier? easing, int? transitionId});
+  Future<LatLngBounds> latLngBoundsForCamera({LatLng? center, double? centerAltitude, EdgeInsets? padding, ScreenPoint? anchor, double? zoom, double? bearing, double? pitch, double? roll, double? fieldOfView});
+  Future<MapUpdate> setBounds({LatLngBounds? bounds, double? minZoom, double? maxZoom, double? minPitch, double? maxPitch, bool? unbounded});
+  Future<MapUpdate> setFreeCameraOptions({Vec3? position, Quaternion? orientation});
+  Future<MapUpdate> setProjectionMode({bool? axonometric, double? xSkew, double? ySkew});
+  GestureRecognizer createGestureRecognizer({GestureAxes axes = const GestureAxes(), GestureBehaviorOptions gestures = const GestureBehaviorOptions(), GestureMetrics metrics = const GestureMetrics()});
+  Future<MapUpdate> invalidateSourceTile(String sourceId, CanonicalTileId tileId);
+  Future<MapUpdate> invalidateSourceRegion(String sourceId, LatLngBounds bounds);
+  Future<MapUpdate> clearSourceTiles(String sourceId);
+  Started<RenderSession> attach(RenderTarget target, {GpuDevice? device, required RenderDriverKind driver, required GpuSyncKinds producerSyncKinds, Signal? frameWake, Signal? redrawWake, Signal? driverWorkWake, required bool keepDepth});
+  Future<MapUpdate> setGlobalStateProperty(String propertyName, Object? propertyValue);
+  Future<Object?> globalState();
+  Future<MapUpdate> addStyleSourceJson(String sourceId, Object? sourceJson);
+  Future<MapUpdate> removeStyleSource(String sourceId);
+  Future<StyleSourceInfo?> styleSource(String sourceId);
+  Future<MapUpdate> setStyleSourceVolatile(String sourceId, bool isVolatile);
+  Future<List<StyleSourceInfo>> listStyleSources();
+  Future<MapUpdate> addGeoJsonSource(String sourceId, {double? minZoom, double? maxZoom, double? tolerance, double? clusterMaxZoom, Object? clusterProperties, int? buffer, int? clusterRadius, int? clusterMinPoints, bool? lineMetrics, bool? cluster, String? attribution});
+  Future<MapUpdate> setGeoJsonSourceUrl(String sourceId, String url);
+  Future<MapUpdate> setGeoJsonSourceData(String sourceId, Object? data);
+  Future<MapUpdate> setGeoJsonSourceSynchronousTiling(String sourceId, bool enabled);
+  Future<MapUpdate> setStyleImage(String imageId, PremultipliedRgba8Image image, {List<ImageStretch> stretchX = const [], List<ImageStretch> stretchY = const [], ImageContent? content, StyleImageTextFit? textFitWidth, StyleImageTextFit? textFitHeight, double? pixelRatio, bool? sdf, bool? keepUnused});
+  Future<MapUpdate> removeStyleImage(String imageId);
+  Future<StyleImageInfo?> styleImage(String imageId);
+  Future<MapUpdate> addImageSourceImage(String sourceId, List<LatLng> coordinates, PremultipliedRgba8Image image);
+  Future<MapUpdate> setImageSourceUrl(String sourceId, String url);
+  Future<MapUpdate> setImageSourceImage(String sourceId, PremultipliedRgba8Image image);
+  Future<MapUpdate> setImageSourceCoordinates(String sourceId, List<LatLng> coordinates);
+  Future<List<LatLng>> imageSourceCoordinates(String sourceId);
+  Future<MapUpdate> addStyleLayerJson(Object? layerJson, {String? beforeLayerId});
+  Future<MapUpdate> removeStyleLayer(String layerId);
+  Future<StyleLayerInfo?> styleLayer(String layerId);
+  Future<List<StyleLayerInfo>> listStyleLayers();
+  Future<MapUpdate> moveStyleLayer(String layerId, {String? beforeLayerId});
+  Future<Object?> styleLayerJson(String layerId);
+  Future<MapUpdate> setStyleRootProperty(String propertyName, Object? propertyValue);
+  Future<Object?> styleRootProperty(String propertyName);
+  Future<MapUpdate> setStyleTransitionOptions({double? durationMs, double? delayMs, bool? enablePlacementTransitions, UnitBezier? easing});
+  Future<StyleTransitionOptions> styleTransitionOptions();
+  Future<MapUpdate> setStyleLayerProperty(String layerId, String propertyName, Object? propertyValue);
+  Future<Object?> styleLayerProperty(String layerId, String propertyName);
+  Future<MapUpdate> invalidateExpressionFunctions(List<String> functionNames);
+}
+extension type const TileLodMode._(int raw) implements Object {
+  static const TileLodMode default_ = TileLodMode._(0);
+  static const TileLodMode distance = TileLodMode._(1);
+  static const List<TileLodMode> values;
+  String get name;
+}
+final class MapTileSettings {
+  const MapTileSettings({required int prefetchZoomDelta, required double lodMinRadius, required double lodScale, required double lodPitchThreshold, required double lodZoomShift, required TileLodMode lodMode});
+  final int prefetchZoomDelta;
+  final double lodMinRadius;
+  final double lodScale;
+  final double lodPitchThreshold;
+  final double lodZoomShift;
+  final TileLodMode lodMode;
+}
+final class CameraBounds {
+  const CameraBounds({required LatLngBounds bounds, required bool unbounded, required double minZoom, required double maxZoom, required double minPitch, required double maxPitch});
+  final LatLngBounds bounds;
+  final bool unbounded;
+  final double minZoom;
+  final double maxZoom;
+  final double minPitch;
+  final double maxPitch;
+}
+final class FreeCamera {
+  const FreeCamera({required Vec3 position, required Quaternion orientation});
+  final Vec3 position;
+  final Quaternion orientation;
+}
+final class MapSnapshot {
+  const MapSnapshot({required int generation, required bool fullyLoaded, required bool gestureInProgress, required bool transitionInProgress, required RuntimeEvents eventMask, required int latestRenderUpdateGeneration, required MapTileSettings tile, required CameraBounds bounds, required FreeCamera freeCamera, required MapView view, required bool globeRendering});
+  final int generation;
+  final bool fullyLoaded;
+  final bool gestureInProgress;
+  final bool transitionInProgress;
+  final RuntimeEvents eventMask;
+  final int latestRenderUpdateGeneration;
+  final MapTileSettings tile;
+  final CameraBounds bounds;
+  final FreeCamera freeCamera;
+  final MapView view;
+  final bool globeRendering;
+}
+sealed class FeatureId {
+}
+final class StringFeatureId implements FeatureId {
+  const StringFeatureId(String value);
+  final String value;
+}
+final class UnsignedIntegerFeatureId implements FeatureId {
+  const UnsignedIntegerFeatureId(int value);
+  final int value;
+}
+final class SignedIntegerFeatureId implements FeatureId {
+  const SignedIntegerFeatureId(int value);
+  final int value;
+}
+final class NumberFeatureId implements FeatureId {
+  const NumberFeatureId(double value);
+  final double value;
+}
+final class FeatureStateSelector {
+  const FeatureStateSelector({required String sourceId, String? sourceLayerId, FeatureId? featureId, String? stateKey});
+  final String sourceId;
+  final String? sourceLayerId;
+  final FeatureId? featureId;
+  final String? stateKey;
+}
+extension type const PluginTileScheme._(int raw) implements Object {
+  static const PluginTileScheme xyz = PluginTileScheme._(0);
+  static const PluginTileScheme tms = PluginTileScheme._(1);
+  static const List<PluginTileScheme> values;
+  String get name;
+}
+extension type const PluginTileNecessity._(int raw) implements Object {
+  static const PluginTileNecessity required = PluginTileNecessity._(0);
+  static const PluginTileNecessity optional = PluginTileNecessity._(1);
+  static const List<PluginTileNecessity> values;
+  String get name;
+}
+final class PluginGeometrySourceOptions {
+  const PluginGeometrySourceOptions({int? buffer, double? tolerance, bool? clip, bool? wrap});
+  final int? buffer;
+  final double? tolerance;
+  final bool? clip;
+  final bool? wrap;
+}
+final class PluginRasterDemSourceOptions {
+  const PluginRasterDemSourceOptions({StyleRasterDemEncoding? encoding});
+  final StyleRasterDemEncoding? encoding;
+}
+sealed class PluginSourceKindOptions {
+}
+final class GeometryPluginSourceKindOptions implements PluginSourceKindOptions {
+  const GeometryPluginSourceKindOptions(PluginGeometrySourceOptions value);
+  final PluginGeometrySourceOptions value;
+}
+final class RasterPluginSourceKindOptions implements PluginSourceKindOptions {
+  const RasterPluginSourceKindOptions();
+}
+final class RasterDemPluginSourceKindOptions implements PluginSourceKindOptions {
+  const RasterDemPluginSourceKindOptions(PluginRasterDemSourceOptions value);
+  final PluginRasterDemSourceOptions value;
+}
+final class PluginTileFetchInfo {
+  const PluginTileFetchInfo({required String sourceId, Object? optionsJson, required CanonicalTileId tileId, required PluginTileNecessity necessity, required String projectionName, required CrsBounds tileBounds});
+  final String sourceId;
+  final Object? optionsJson;
+  final CanonicalTileId tileId;
+  final PluginTileNecessity necessity;
+  final String projectionName;
+  final CrsBounds tileBounds;
+}
+final class PluginTileTimes implements PluginTileResponse {
+  const PluginTileTimes({int? modifiedUnixMs, int? expiresUnixMs});
+  final int? modifiedUnixMs;
+  final int? expiresUnixMs;
+}
+final class PluginTileJson implements PluginTileResponse {
+  const PluginTileJson({Object? json, required PluginTileTimes times});
+  final Object? json;
+  final PluginTileTimes times;
+}
+final class PluginTileBytes {
+  const PluginTileBytes({required List<int> bytes, required PluginTileTimes times});
+  final List<int> bytes;
+  final PluginTileTimes times;
+}
+final class PluginTileError implements PluginTileResponse {
+  const PluginTileError({required String message, required bool retrying});
+  final String message;
+  final bool retrying;
+}
+sealed class PluginTileResponse {
+}
+final class MvtPluginTileResponse implements PluginTileResponse {
+  const MvtPluginTileResponse(PluginTileBytes value);
+  final PluginTileBytes value;
+}
+final class MltPluginTileResponse implements PluginTileResponse {
+  const MltPluginTileResponse(PluginTileBytes value);
+  final PluginTileBytes value;
+}
+final class EncodedImagePluginTileResponse implements PluginTileResponse {
+  const EncodedImagePluginTileResponse(PluginTileBytes value);
+  final PluginTileBytes value;
+}
+final class MissingPluginTileResponse implements PluginTileResponse {
+  const MissingPluginTileResponse();
+}
+final class TileRequest implements ffi.Finalizable {
+  void deliver(PluginTileResponse response);
+  Future<bool> waitForCancellation();
+  void release();
+}
+final class TileRequested {
+  const TileRequested({required PluginTileFetchInfo info, required TileRequest request});
+  final PluginTileFetchInfo info;
+  final TileRequest request;
+}
+final class ProjectedMeters {
+  const ProjectedMeters({required double northing, required double easting});
+  final double northing;
+  final double easting;
+}
+final class CrsPoint {
+  const CrsPoint({required double x, required double y});
+  final double x;
+  final double y;
+}
+final class CrsBounds {
+  const CrsBounds({required CrsPoint min, required CrsPoint max});
+  final CrsPoint min;
+  final CrsPoint max;
+}
+final class MapProjection implements ffi.Finalizable {
+  factory MapProjection(MapLibreMap forMap, {MapView? view});
+  void release();
+  Camera camera();
+  void setCamera({LatLng? center, double? centerAltitude, EdgeInsets? padding, ScreenPoint? anchor, double? zoom, double? bearing, double? pitch, double? roll, double? fieldOfView});
+  ScreenPoint pixelForLatLng(LatLng coordinate);
+  bool isLocationOccluded(LatLng coordinate);
+  LatLng latLngForPixel(ScreenPoint point);
+  LatLng latLngForPixelUnwrapped(ScreenPoint point);
+  List<ScreenPoint> pixelsForLatLngs(List<LatLng> coordinates);
+  List<LatLng> latLngsForPixels(List<ScreenPoint> points);
+  List<LatLng> latLngsForPixelsUnwrapped(List<ScreenPoint> points);
+  double? terrainElevation(LatLng coordinate);
+  double metersPerPixelAtLatitude(double latitude);
+}
+abstract final class Projection {
+  static ProjectedMeters projectLatLng(LatLng coordinate);
+  static LatLng unprojectMeters(ProjectedMeters meters);
+}
+final class ScreenLineString implements RenderedQueryGeometry {
+  const ScreenLineString({required List<ScreenPoint> points});
+  final List<ScreenPoint> points;
+}
+sealed class RenderedQueryGeometry {
+}
+final class RenderedFeature {
+  const RenderedFeature({Object? feature, required String layerId, required String sourceId, String? sourceLayerId, Object? state});
+  final Object? feature;
+  final String layerId;
+  final String sourceId;
+  final String? sourceLayerId;
+  final Object? state;
+}
+final class SourceFeature {
+  const SourceFeature({Object? feature, String? sourceLayerId});
+  final Object? feature;
+  final String? sourceLayerId;
+}
+final class Registry implements ffi.Finalizable {
+  void release();
+}
+final class RegistryBuilder implements ffi.Finalizable {
+  factory RegistryBuilder();
+  void release();
+  void registerBuiltins();
+  Registry build();
+  void loadPlugin(PluginModule plugin);
+  BoundedStream<TileRequested> tileRequests({required String name, required PluginSourceKindOptions kind, double? minZoom, double? maxZoom, int? tileSize, PluginTileScheme? scheme, LatLngBounds? bounds, String? attribution, bool? fetchesOptional});
+}
+sealed class PluginModule {
+}
+final class PluginLibraryPathModule implements PluginModule {
+  const PluginLibraryPathModule({required String path, String? symbol, required List<int> config});
+  final String path;
+  final String? symbol;
+  final List<int> config;
+}
+final class PluginEntryPointModule implements PluginModule {
+  const PluginEntryPointModule({required ffi.Pointer<ffi.Void> entry, ffi.Pointer<ffi.Void>? userData, required List<int> config});
+  final ffi.Pointer<ffi.Void> entry;
+  final ffi.Pointer<ffi.Void>? userData;
+  final List<int> config;
+}
+final class PluginWebModule implements PluginModule {
+  const PluginWebModule({required WebObject module, required List<int> config});
+  final WebObject module;
+  final List<int> config;
+}
+const int frameDemandTokenStillImage = 0xFFFFFFFFFFFFFFFF;
+final class RenderSession implements ffi.Finalizable {
+  Future<void> detach();
+  Future<void> release();
+  void dispose();
+  Future<GpuSync?> setTarget(RenderTarget target);
+  void serviceDriverWork();
+  RenderAbandonResult abandon();
+  RenderSessionCapabilities capabilities();
+  RenderSessionSnapshot snapshot();
+  String failure();
+  void demandFrame(FrameDemand demand);
+  void setFramePacing({int? maximumFramesPerSecond, ffi.Pointer<ffi.Void>? view});
+  void stopFramePacing();
+  List<RenderFrameResult> drainFrameResults();
+  Future<MapUpdate> resize(LogicalExtent extent);
+  Future<GpuSync?> releaseTarget();
+  Future<void> barrier();
+  Future<void> reduceMemoryUse();
+  Future<void> clearData();
+  Future<void> dumpDebugLogs();
+  AcquiredFrame? acquireFrame();
+  Future<List<RenderedFeature>> queryRenderedFeatures(RenderedQueryGeometry geometry, {List<String> layerIds = const [], Object? filter});
+  Future<List<SourceFeature>> querySourceFeatures(String sourceId, {List<String> sourceLayerIds = const [], Object? filter});
+  Future<Object?> clusterChildren(String sourceId, int clusterId);
+  Future<Object?> clusterLeaves(String sourceId, int clusterId, int limit, int offset);
+  Future<int> clusterExpansionZoom(String sourceId, int clusterId);
+  Future<PremultipliedRgba8Image> readTexture();
+}
+extension type const RenderAbandonDisposition._(int raw) implements Object {
+  static const RenderAbandonDisposition clean = RenderAbandonDisposition._(0);
+  static const RenderAbandonDisposition quarantined = RenderAbandonDisposition._(1);
+  static const List<RenderAbandonDisposition> values;
+  String get name;
+}
+final class RenderAbandonResult {
+  const RenderAbandonResult({required RenderAbandonDisposition disposition, required int quarantinedResourceCount});
+  final RenderAbandonDisposition disposition;
+  final int quarantinedResourceCount;
+}
+extension type const RenderSessionState._(int raw) implements Object {
+  static const RenderSessionState attaching = RenderSessionState._(1);
+  static const RenderSessionState attached = RenderSessionState._(2);
+  static const RenderSessionState detaching = RenderSessionState._(3);
+  static const RenderSessionState detached = RenderSessionState._(4);
+  static const RenderSessionState failed = RenderSessionState._(5);
+  static const RenderSessionState abandoned = RenderSessionState._(6);
+  static const List<RenderSessionState> values;
+  String get name;
+}
+extension type const FrameDemandFlags(int bits) implements Object {
+  static const FrameDemandFlags none = FrameDemandFlags(0);
+  static const FrameDemandFlags force = FrameDemandFlags(1 << 0);
+  static const FrameDemandFlags waitForUpdate = FrameDemandFlags(1 << 1);
+  FrameDemandFlags operator |(FrameDemandFlags other);
+  FrameDemandFlags operator &(FrameDemandFlags other);
+  FrameDemandFlags without(FrameDemandFlags other);
+  bool contains(FrameDemandFlags other);
+  bool get isEmpty;
+}
+final class FrameDemand {
+  const FrameDemand({required FrameDemandFlags flags, required int token});
+  final FrameDemandFlags flags;
+  final int token;
+}
+extension type const RenderResult._(int raw) implements Object {
+  static const RenderResult rendered = RenderResult._(0);
+  static const RenderResult noUpdate = RenderResult._(1);
+  static const RenderResult targetNotReady = RenderResult._(2);
+  static const RenderResult superseded = RenderResult._(3);
+  static const RenderResult failed = RenderResult._(4);
+  static const List<RenderResult> values;
+  String get name;
+}
+final class RenderFrameResult {
+  const RenderFrameResult({required RenderResult disposition, required int token, required int mapUpdateGeneration, required int generation, required int frameGeneration, required bool needsRepaint, MapView? view, FrameProjection? frameProjection, required RenderMode mode});
+  final RenderResult disposition;
+  final int token;
+  final int mapUpdateGeneration;
+  final int generation;
+  final int frameGeneration;
+  final bool needsRepaint;
+  final MapView? view;
+  final FrameProjection? frameProjection;
+  final RenderMode mode;
+}
+final class RenderSessionSnapshot {
+  const RenderSessionSnapshot({required RenderSessionState state, required LogicalExtent extent, required int generation, required int frameGeneration, required int acquiredFrameCount, ErrorKind? failure, required bool hasTarget});
+  final RenderSessionState state;
+  final LogicalExtent extent;
+  final int generation;
+  final int frameGeneration;
+  final int acquiredFrameCount;
+  final ErrorKind? failure;
+  final bool hasTarget;
+}
+final class AcquiredFrame implements ffi.Finalizable {
+  RenderFrameResult result();
+  GpuSync producerSync();
+  void release(GpuSync consumerCompletion);
+  void discard();
+  AcquiredFrameView viewBegin();
+  MetalTextureFrame metalTexture();
+  VulkanTextureFrame vulkanTexture();
+  OpenGlTextureFrame openGlTexture();
+  WebGlTextureFrame webGlTexture();
+  WebGpuTextureFrame webGpuTexture();
+  IoSurfaceFrame ioSurface();
+  DmaBufFrame dmaBuf();
+  AndroidHardwareBufferFrame androidHardwareBuffer();
+  D3d12TextureFrame d3d12Texture();
+  DxgiSharedTextureFrame dxgiSharedTexture();
+  OpaqueFdFrame opaqueFd();
+}
+final class AcquiredFrameView implements ffi.Finalizable {
+  void close();
+}
+const int textureRingMaxDepth = 8;
+extension type const VulkanNonDispatchableHandle(int value) implements Object {}
+final class PhysicalSize {
+  const PhysicalSize({required int width, required int height});
+  final int width;
+  final int height;
+}
+extension type const RenderBackend._(int raw) implements Object {
+  static const RenderBackend metal = RenderBackend._(1);
+  static const RenderBackend vulkan = RenderBackend._(2);
+  static const RenderBackend openGl = RenderBackend._(3);
+  static const RenderBackend webGpu = RenderBackend._(4);
+  static const RenderBackend d3d12 = RenderBackend._(5);
+  static const List<RenderBackend> values;
+  String get name;
+}
+extension type const RenderBackends(int bits) implements Object {
+  static const RenderBackends none = RenderBackends(0);
+  static const RenderBackends metal = RenderBackends(1 << 0);
+  static const RenderBackends vulkan = RenderBackends(1 << 1);
+  static const RenderBackends openGl = RenderBackends(1 << 2);
+  static const RenderBackends webGpu = RenderBackends(1 << 3);
+  static const RenderBackends d3d12 = RenderBackends(1 << 4);
+  RenderBackends operator |(RenderBackends other);
+  RenderBackends operator &(RenderBackends other);
+  RenderBackends without(RenderBackends other);
+  bool contains(RenderBackends other);
+  bool get isEmpty;
+}
+extension type const RenderDriverKind._(int raw) implements Object {
+  static const RenderDriverKind coreWorker = RenderDriverKind._(1);
+  static const RenderDriverKind callerGraphicsThread = RenderDriverKind._(2);
+  static const List<RenderDriverKind> values;
+  String get name;
+}
+extension type const RenderSessionCapabilityFlags(int bits) implements Object {
+  static const RenderSessionCapabilityFlags none = RenderSessionCapabilityFlags(0);
+  static const RenderSessionCapabilityFlags frameAcquisition = RenderSessionCapabilityFlags(1 << 0);
+  static const RenderSessionCapabilityFlags readback = RenderSessionCapabilityFlags(1 << 1);
+  static const RenderSessionCapabilityFlags presentation = RenderSessionCapabilityFlags(1 << 2);
+  RenderSessionCapabilityFlags operator |(RenderSessionCapabilityFlags other);
+  RenderSessionCapabilityFlags operator &(RenderSessionCapabilityFlags other);
+  RenderSessionCapabilityFlags without(RenderSessionCapabilityFlags other);
+  bool contains(RenderSessionCapabilityFlags other);
+  bool get isEmpty;
+}
+extension type const GpuSyncKind._(int raw) implements Object {
+  static const GpuSyncKind cpuComplete = GpuSyncKind._(0);
+  static const GpuSyncKind openGlFence = GpuSyncKind._(1);
+  static const GpuSyncKind queueOrder = GpuSyncKind._(2);
+  static const GpuSyncKind vulkanTimelineSemaphore = GpuSyncKind._(3);
+  static const GpuSyncKind syncFd = GpuSyncKind._(4);
+  static const GpuSyncKind metalSharedEvent = GpuSyncKind._(5);
+  static const GpuSyncKind d3d12Fence = GpuSyncKind._(6);
+  static const List<GpuSyncKind> values;
+  String get name;
+}
+extension type const GpuSyncKinds(int bits) implements Object {
+  static const GpuSyncKinds none = GpuSyncKinds(0);
+  static const GpuSyncKinds cpuComplete = GpuSyncKinds(1 << 0);
+  static const GpuSyncKinds openGlFence = GpuSyncKinds(1 << 1);
+  static const GpuSyncKinds queueOrder = GpuSyncKinds(1 << 2);
+  static const GpuSyncKinds vulkanTimelineSemaphore = GpuSyncKinds(1 << 3);
+  static const GpuSyncKinds syncFd = GpuSyncKinds(1 << 4);
+  static const GpuSyncKinds metalSharedEvent = GpuSyncKinds(1 << 5);
+  static const GpuSyncKinds d3d12Fence = GpuSyncKinds(1 << 6);
+  GpuSyncKinds operator |(GpuSyncKinds other);
+  GpuSyncKinds operator &(GpuSyncKinds other);
+  GpuSyncKinds without(GpuSyncKinds other);
+  bool contains(GpuSyncKinds other);
+  bool get isEmpty;
+}
+final class RenderSessionCapabilities {
+  const RenderSessionCapabilities({required RenderDriverKind driver, required int textureRingDepth, required RenderSessionCapabilityFlags flags, required GpuSyncKind producerSyncKind, required GpuSyncKinds consumerSyncKinds, required GpuExportKind exportKind});
+  final RenderDriverKind driver;
+  final int textureRingDepth;
+  final RenderSessionCapabilityFlags flags;
+  final GpuSyncKind producerSyncKind;
+  final GpuSyncKinds consumerSyncKinds;
+  final GpuExportKind exportKind;
+}
+final class GpuSync {
+  const GpuSync({required GpuSyncKind kind, required int handle, required int value});
+  final GpuSyncKind kind;
+  final int handle;
+  final int value;
+}
+extension type const DepthStencilFormats(int bits) implements Object {
+  static const DepthStencilFormats none = DepthStencilFormats(0);
+  static const DepthStencilFormats depth24Stencil8 = DepthStencilFormats(1 << 0);
+  static const DepthStencilFormats depth32FloatStencil8 = DepthStencilFormats(1 << 1);
+  DepthStencilFormats operator |(DepthStencilFormats other);
+  DepthStencilFormats operator &(DepthStencilFormats other);
+  DepthStencilFormats without(DepthStencilFormats other);
+  bool contains(DepthStencilFormats other);
+  bool get isEmpty;
+}
+extension type const RenderTargetKinds(int bits) implements Object {
+  static const RenderTargetKinds none = RenderTargetKinds(0);
+  static const RenderTargetKinds offscreen = RenderTargetKinds(1 << 0);
+  static const RenderTargetKinds metalLayer = RenderTargetKinds(1 << 1);
+  static const RenderTargetKinds win32Window = RenderTargetKinds(1 << 2);
+  static const RenderTargetKinds xlibWindow = RenderTargetKinds(1 << 3);
+  static const RenderTargetKinds waylandSurface = RenderTargetKinds(1 << 4);
+  static const RenderTargetKinds androidWindow = RenderTargetKinds(1 << 5);
+  static const RenderTargetKinds ohosWindow = RenderTargetKinds(1 << 6);
+  static const RenderTargetKinds vulkanSurface = RenderTargetKinds(1 << 9);
+  static const RenderTargetKinds openGlSurface = RenderTargetKinds(1 << 10);
+  static const RenderTargetKinds metalBorrowedTextures = RenderTargetKinds(1 << 11);
+  static const RenderTargetKinds vulkanBorrowedTextures = RenderTargetKinds(1 << 12);
+  static const RenderTargetKinds openGlBorrowedTextures = RenderTargetKinds(1 << 13);
+  static const RenderTargetKinds webGpuBorrowedTextures = RenderTargetKinds(1 << 14);
+  static const RenderTargetKinds exportedRing = RenderTargetKinds(1 << 15);
+  static const RenderTargetKinds webCanvas = RenderTargetKinds(1 << 16);
+  static const RenderTargetKinds d3d12BorrowedTextures = RenderTargetKinds(1 << 17);
+  static const RenderTargetKinds d3d12Composition = RenderTargetKinds(1 << 18);
+  static const RenderTargetKinds webGlBorrowedTextures = RenderTargetKinds(1 << 19);
+  RenderTargetKinds operator |(RenderTargetKinds other);
+  RenderTargetKinds operator &(RenderTargetKinds other);
+  RenderTargetKinds without(RenderTargetKinds other);
+  bool contains(RenderTargetKinds other);
+  bool get isEmpty;
+}
+extension type const OpenGlClientApi._(int raw) implements Object {
+  static const OpenGlClientApi unspecified = OpenGlClientApi._(0);
+  static const OpenGlClientApi gl = OpenGlClientApi._(1);
+  static const OpenGlClientApi gles = OpenGlClientApi._(2);
+  static const List<OpenGlClientApi> values;
+  String get name;
+}
+extension type const OpenGlContextProviders(int bits) implements Object {
+  static const OpenGlContextProviders none = OpenGlContextProviders(0);
+  static const OpenGlContextProviders wgl = OpenGlContextProviders(1 << 0);
+  static const OpenGlContextProviders egl = OpenGlContextProviders(1 << 1);
+  static const OpenGlContextProviders webGl = OpenGlContextProviders(1 << 2);
+  OpenGlContextProviders operator |(OpenGlContextProviders other);
+  OpenGlContextProviders operator &(OpenGlContextProviders other);
+  OpenGlContextProviders without(OpenGlContextProviders other);
+  bool contains(OpenGlContextProviders other);
+  bool get isEmpty;
+}
+final class WglContextDescriptor implements OpenGlContextDescriptor {
+  const WglContextDescriptor({required ffi.Pointer<ffi.Void> deviceContext, required ffi.Pointer<ffi.Void> shareContext, ffi.Pointer<ffi.Void>? getProcAddress});
+  final ffi.Pointer<ffi.Void> deviceContext;
+  final ffi.Pointer<ffi.Void> shareContext;
+  final ffi.Pointer<ffi.Void>? getProcAddress;
+}
+final class EglContextDescriptor implements OpenGlContextDescriptor {
+  const EglContextDescriptor({required ffi.Pointer<ffi.Void> display, required ffi.Pointer<ffi.Void> config, required ffi.Pointer<ffi.Void> shareContext, ffi.Pointer<ffi.Void>? getProcAddress});
+  final ffi.Pointer<ffi.Void> display;
+  final ffi.Pointer<ffi.Void> config;
+  final ffi.Pointer<ffi.Void> shareContext;
+  final ffi.Pointer<ffi.Void>? getProcAddress;
+}
+final class WebGlContextDescriptor implements OpenGlContextDescriptor {
+  const WebGlContextDescriptor({required WebObject context});
+  final WebObject context;
+}
+sealed class OpenGlContextDescriptor {
+}
+extension type const GpuExportKind._(int raw) implements Object {
+  static const GpuExportKind none = GpuExportKind._(0);
+  static const GpuExportKind ioSurface = GpuExportKind._(1);
+  static const GpuExportKind dmaBuf = GpuExportKind._(2);
+  static const GpuExportKind androidHardwareBuffer = GpuExportKind._(3);
+  static const GpuExportKind dxgiSharedHandle = GpuExportKind._(4);
+  static const GpuExportKind opaqueFd = GpuExportKind._(5);
+  static const List<GpuExportKind> values;
+  String get name;
+}
+extension type const GpuExportKinds(int bits) implements Object {
+  static const GpuExportKinds none = GpuExportKinds(0);
+  static const GpuExportKinds ioSurface = GpuExportKinds(1 << 0);
+  static const GpuExportKinds dmaBuf = GpuExportKinds(1 << 1);
+  static const GpuExportKinds androidHardwareBuffer = GpuExportKinds(1 << 2);
+  static const GpuExportKinds dxgiSharedHandle = GpuExportKinds(1 << 3);
+  static const GpuExportKinds opaqueFd = GpuExportKinds(1 << 4);
+  GpuExportKinds operator |(GpuExportKinds other);
+  GpuExportKinds operator &(GpuExportKinds other);
+  GpuExportKinds without(GpuExportKinds other);
+  bool contains(GpuExportKinds other);
+  bool get isEmpty;
+}
+sealed class RenderTarget {
+  static PhysicalSize computePhysicalSize(LogicalExtent extent);
+  static RenderBackends supportedRenderBackends();
+  static OpenGlContextProviders openGlSupportedContextProviders();
+}
+final class OffscreenTarget implements RenderTarget {
+  const OffscreenTarget({required LogicalSize logicalSize});
+  final LogicalSize logicalSize;
+}
+final class MetalLayerTarget implements RenderTarget {
+  const MetalLayerTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> layer});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> layer;
+}
+final class Win32WindowTarget implements RenderTarget {
+  const Win32WindowTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> window});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> window;
+}
+final class XlibWindowTarget implements RenderTarget {
+  const XlibWindowTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> display, required int window});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> display;
+  final int window;
+}
+final class WaylandSurfaceTarget implements RenderTarget {
+  const WaylandSurfaceTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> display, required ffi.Pointer<ffi.Void> surface});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> display;
+  final ffi.Pointer<ffi.Void> surface;
+}
+final class AndroidWindowTarget implements RenderTarget {
+  const AndroidWindowTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> window});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> window;
+}
+final class OhosWindowTarget implements RenderTarget {
+  const OhosWindowTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> window});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> window;
+}
+final class WebCanvasTarget implements RenderTarget {
+  const WebCanvasTarget({required LogicalSize logicalSize, required WebObject canvas, String? format});
+  final LogicalSize logicalSize;
+  final WebObject canvas;
+  final String? format;
+}
+final class VulkanSurfaceTarget implements RenderTarget {
+  const VulkanSurfaceTarget({required LogicalSize logicalSize, required VulkanNonDispatchableHandle surface});
+  final LogicalSize logicalSize;
+  final VulkanNonDispatchableHandle surface;
+}
+final class OpenGlSurfaceTarget implements RenderTarget {
+  const OpenGlSurfaceTarget({required LogicalSize logicalSize, required ffi.Pointer<ffi.Void> surface});
+  final LogicalSize logicalSize;
+  final ffi.Pointer<ffi.Void> surface;
+}
+final class MetalBorrowedTexture {
+  const MetalBorrowedTexture({required ffi.Pointer<ffi.Void> texture});
+  final ffi.Pointer<ffi.Void> texture;
+}
+final class MetalBorrowedTexturesTarget implements RenderTarget {
+  const MetalBorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<MetalBorrowedTexture> textures, required List<MetalBorrowedTexture> depthTextures});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<MetalBorrowedTexture> textures;
+  final List<MetalBorrowedTexture> depthTextures;
+}
+final class VulkanBorrowedTexture {
+  const VulkanBorrowedTexture({required VulkanNonDispatchableHandle image, required VulkanNonDispatchableHandle imageView});
+  final VulkanNonDispatchableHandle image;
+  final VulkanNonDispatchableHandle imageView;
+}
+extension type const VulkanImageOwner._(int raw) implements Object {
+  static const VulkanImageOwner graphicsQueue = VulkanImageOwner._(0);
+  static const VulkanImageOwner external = VulkanImageOwner._(1);
+  static const VulkanImageOwner foreign = VulkanImageOwner._(2);
+  static const List<VulkanImageOwner> values;
+  String get name;
+}
+final class VulkanBorrowedTexturesTarget implements RenderTarget {
+  const VulkanBorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<VulkanBorrowedTexture> textures, required int format, required int finalLayout, required VulkanImageOwner owner, required List<VulkanBorrowedTexture> depthTextures, required int depthFormat, required int depthFinalLayout});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<VulkanBorrowedTexture> textures;
+  final int format;
+  final int finalLayout;
+  final VulkanImageOwner owner;
+  final List<VulkanBorrowedTexture> depthTextures;
+  final int depthFormat;
+  final int depthFinalLayout;
+}
+final class OpenGlBorrowedTexture {
+  const OpenGlBorrowedTexture({required int texture});
+  final int texture;
+}
+final class OpenGlBorrowedTexturesTarget implements RenderTarget {
+  const OpenGlBorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<OpenGlBorrowedTexture> textures, required int target, required List<OpenGlBorrowedTexture> depthTextures});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<OpenGlBorrowedTexture> textures;
+  final int target;
+  final List<OpenGlBorrowedTexture> depthTextures;
+}
+final class WebGlBorrowedTexture {
+  const WebGlBorrowedTexture({required WebObject texture});
+  final WebObject texture;
+}
+final class WebGlBorrowedTexturesTarget implements RenderTarget {
+  const WebGlBorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<WebGlBorrowedTexture> textures, required List<WebGlBorrowedTexture> depthTextures});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<WebGlBorrowedTexture> textures;
+  final List<WebGlBorrowedTexture> depthTextures;
+}
+final class WebGpuBorrowedTexture {
+  const WebGpuBorrowedTexture({required WebObject texture});
+  final WebObject texture;
+}
+final class WebGpuBorrowedTexturesTarget implements RenderTarget {
+  const WebGpuBorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<WebGpuBorrowedTexture> textures, required String format, required List<WebGpuBorrowedTexture> depthTextures, String? depthFormat});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<WebGpuBorrowedTexture> textures;
+  final String format;
+  final List<WebGpuBorrowedTexture> depthTextures;
+  final String? depthFormat;
+}
+final class D3d12BorrowedTexture {
+  const D3d12BorrowedTexture({required ffi.Pointer<ffi.Void> resource});
+  final ffi.Pointer<ffi.Void> resource;
+}
+final class D3d12BorrowedTexturesTarget implements RenderTarget {
+  const D3d12BorrowedTexturesTarget({required LogicalSize logicalSize, required int physicalWidth, required int physicalHeight, required List<D3d12BorrowedTexture> textures, required int state, required List<D3d12BorrowedTexture> depthTextures, required int depthState});
+  final LogicalSize logicalSize;
+  final int physicalWidth;
+  final int physicalHeight;
+  final List<D3d12BorrowedTexture> textures;
+  final int state;
+  final List<D3d12BorrowedTexture> depthTextures;
+  final int depthState;
+}
+extension type const D3d12CompositionKind._(int raw) implements Object {
+  static const D3d12CompositionKind visual = D3d12CompositionKind._(1);
+  static const D3d12CompositionKind swapChainPanel = D3d12CompositionKind._(2);
+  static const List<D3d12CompositionKind> values;
+  String get name;
+}
+final class D3d12CompositionTarget implements RenderTarget {
+  const D3d12CompositionTarget({required LogicalSize logicalSize, required D3d12CompositionKind kind, required ffi.Pointer<ffi.Void> object});
+  final LogicalSize logicalSize;
+  final D3d12CompositionKind kind;
+  final ffi.Pointer<ffi.Void> object;
+}
+final class DmaBufFormat {
+  const DmaBufFormat({required int fourcc, required int modifier});
+  final int fourcc;
+  final int modifier;
+}
+final class ExportedRingTarget implements RenderTarget {
+  const ExportedRingTarget({required LogicalSize logicalSize, required int textureCount, required GpuExportKinds exportKinds, required List<DmaBufFormat> dmaBufFormats, required int androidHardwareBufferUsage});
+  final LogicalSize logicalSize;
+  final int textureCount;
+  final GpuExportKinds exportKinds;
+  final List<DmaBufFormat> dmaBufFormats;
+  final int androidHardwareBufferUsage;
+}
+extension type const CameraChangeMode._(int raw) implements Object {
+  static const CameraChangeMode immediate = CameraChangeMode._(0);
+  static const CameraChangeMode animated = CameraChangeMode._(1);
+  static const List<CameraChangeMode> values;
+  String get name;
+}
+extension type const CameraChangeSource._(int raw) implements Object {
+  static const CameraChangeSource command = CameraChangeSource._(0);
+  static const CameraChangeSource gesture = CameraChangeSource._(1);
+  static const CameraChangeSource momentum = CameraChangeSource._(2);
+  static const List<CameraChangeSource> values;
+  String get name;
+}
+extension type const CameraChangeParts(int bits) implements Object {
+  static const CameraChangeParts none = CameraChangeParts(0);
+  static const CameraChangeParts pan = CameraChangeParts(1 << 0);
+  static const CameraChangeParts zoom = CameraChangeParts(1 << 1);
+  static const CameraChangeParts bearing = CameraChangeParts(1 << 2);
+  static const CameraChangeParts pitch = CameraChangeParts(1 << 3);
+  CameraChangeParts operator |(CameraChangeParts other);
+  CameraChangeParts operator &(CameraChangeParts other);
+  CameraChangeParts without(CameraChangeParts other);
+  bool contains(CameraChangeParts other);
+  bool get isEmpty;
+}
+extension type const MapLoadError._(int raw) implements Object {
+  static const MapLoadError unknown = MapLoadError._(0);
+  static const MapLoadError styleParse = MapLoadError._(1);
+  static const MapLoadError styleLoad = MapLoadError._(2);
+  static const List<MapLoadError> values;
+  String get name;
+}
+extension type const TileOperation._(int raw) implements Object {
+  static const TileOperation requestedFromCache = TileOperation._(0);
+  static const TileOperation requestedFromNetwork = TileOperation._(1);
+  static const TileOperation loadFromNetwork = TileOperation._(2);
+  static const TileOperation loadFromCache = TileOperation._(3);
+  static const TileOperation startParse = TileOperation._(4);
+  static const TileOperation endParse = TileOperation._(5);
+  static const TileOperation error = TileOperation._(6);
+  static const TileOperation cancelled = TileOperation._(7);
+  static const TileOperation nullOp = TileOperation._(8);
+  static const List<TileOperation> values;
+  String get name;
+}
+final class RenderingStats {
+  const RenderingStats({required double encodingTimeMs, required double renderingTimeMs, required int frameCount, required int drawCallCount, required int totalDrawCallCount});
+  final double encodingTimeMs;
+  final double renderingTimeMs;
+  final int frameCount;
+  final int drawCallCount;
+  final int totalDrawCallCount;
+}
+final class RuntimeEventRenderFrame implements RuntimeEventPayload {
+  const RuntimeEventRenderFrame({required RenderMode mode, required bool needsRepaint, required bool placementChanged, required RenderingStats stats});
+  final RenderMode mode;
+  final bool needsRepaint;
+  final bool placementChanged;
+  final RenderingStats stats;
+}
+final class RuntimeEventCameraChange implements RuntimeEventPayload {
+  const RuntimeEventCameraChange({required CameraChangeMode mode, required CameraChangeSource source, required CameraChangeParts parts});
+  final CameraChangeMode mode;
+  final CameraChangeSource source;
+  final CameraChangeParts parts;
+}
+final class RuntimeEventLoadingFailed implements RuntimeEventPayload {
+  const RuntimeEventLoadingFailed({required MapLoadError error});
+  final MapLoadError error;
+}
+final class RuntimeEventStyleImage implements RuntimeEventPayload {
+  const RuntimeEventStyleImage({required String imageId});
+  final String imageId;
+}
+final class RuntimeEventSourceChanged implements RuntimeEventPayload {
+  const RuntimeEventSourceChanged({required String sourceId});
+  final String sourceId;
+}
+final class TileId {
+  const TileId({required int overscaledZ, required int wrap, required int canonicalZ, required int canonicalX, required int canonicalY});
+  final int overscaledZ;
+  final int wrap;
+  final int canonicalZ;
+  final int canonicalX;
+  final int canonicalY;
+}
+final class RuntimeEventTileAction implements RuntimeEventPayload {
+  const RuntimeEventTileAction({required String sourceId, required TileOperation operation, required TileId tileId});
+  final String sourceId;
+  final TileOperation operation;
+  final TileId tileId;
+}
+final class RuntimeEventGlyphs implements RuntimeEventPayload {
+  const RuntimeEventGlyphs({required List<String> fontStack, required int first, required int last, required bool fontFace});
+  final List<String> fontStack;
+  final int first;
+  final int last;
+  final bool fontFace;
+}
+final class RuntimeEventSprite implements RuntimeEventPayload {
+  const RuntimeEventSprite({required String id, required String url});
+  final String id;
+  final String url;
+}
+final class RuntimeEventOfflineRegionStatus implements RuntimeEventPayload {
+  const RuntimeEventOfflineRegionStatus({required OfflineRegionId regionId, required OfflineRegionStatus status});
+  final OfflineRegionId regionId;
+  final OfflineRegionStatus status;
+}
+final class RuntimeEventOfflineRegionResponseError implements RuntimeEventPayload {
+  const RuntimeEventOfflineRegionResponseError({required OfflineRegionId regionId, required ResourceErrorReason reason});
+  final OfflineRegionId regionId;
+  final ResourceErrorReason reason;
+}
+sealed class RuntimeEventPayload {
+}
+final class NoneRuntimeEventPayload implements RuntimeEventPayload {
+  const NoneRuntimeEventPayload();
+}
+final class RuntimeEvent {
+  const RuntimeEvent({required RuntimeEventType eventType, MapLibreMap? source, required int generation, String? message, required RuntimeEventPayload payload});
+  final RuntimeEventType eventType;
+  final MapLibreMap? source;
+  final int generation;
+  final String? message;
+  final RuntimeEventPayload payload;
+}
+extension type const NetworkStatus._(int raw) implements Object {
+  static const NetworkStatus online = NetworkStatus._(1);
+  static const NetworkStatus offline = NetworkStatus._(2);
+  static const List<NetworkStatus> values;
+  String get name;
+}
+extension type const OfflineRegionId(int value) implements Object {}
+extension type const OfflineRegionDownloadState._(int raw) implements Object {
+  static const OfflineRegionDownloadState inactive = OfflineRegionDownloadState._(0);
+  static const OfflineRegionDownloadState active = OfflineRegionDownloadState._(1);
+  static const List<OfflineRegionDownloadState> values;
+  String get name;
+}
+final class OfflineRegionStatus {
+  const OfflineRegionStatus({required OfflineRegionDownloadState downloadState, required int completedResourceCount, required int completedResourceSize, required int completedTileCount, required int requiredTileCount, required int completedTileSize, required int requiredResourceCount, required bool requiredResourceCountIsPrecise, required bool complete});
+  final OfflineRegionDownloadState downloadState;
+  final int completedResourceCount;
+  final int completedResourceSize;
+  final int completedTileCount;
+  final int requiredTileCount;
+  final int completedTileSize;
+  final int requiredResourceCount;
+  final bool requiredResourceCountIsPrecise;
+  final bool complete;
+}
+extension type const ResourceKind._(int raw) implements Object {
+  static const ResourceKind unknown = ResourceKind._(0);
+  static const ResourceKind style = ResourceKind._(1);
+  static const ResourceKind source = ResourceKind._(2);
+  static const ResourceKind tile = ResourceKind._(3);
+  static const ResourceKind glyphs = ResourceKind._(4);
+  static const ResourceKind spriteImage = ResourceKind._(5);
+  static const ResourceKind spriteJson = ResourceKind._(6);
+  static const ResourceKind image = ResourceKind._(7);
+  static const ResourceKind plugin = ResourceKind._(8);
+  static const List<ResourceKind> values;
+  String get name;
+}
+extension type const ResourceKinds(int bits) implements Object {
+  static const ResourceKinds none = ResourceKinds(0);
+  static const ResourceKinds unknown = ResourceKinds(1 << 0);
+  static const ResourceKinds style = ResourceKinds(1 << 1);
+  static const ResourceKinds source = ResourceKinds(1 << 2);
+  static const ResourceKinds tile = ResourceKinds(1 << 3);
+  static const ResourceKinds glyphs = ResourceKinds(1 << 4);
+  static const ResourceKinds spriteImage = ResourceKinds(1 << 5);
+  static const ResourceKinds spriteJson = ResourceKinds(1 << 6);
+  static const ResourceKinds image = ResourceKinds(1 << 7);
+  static const ResourceKinds plugin = ResourceKinds(1 << 8);
+  static const ResourceKinds all = ResourceKinds(1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8);
+  ResourceKinds operator |(ResourceKinds other);
+  ResourceKinds operator &(ResourceKinds other);
+  ResourceKinds without(ResourceKinds other);
+  bool contains(ResourceKinds other);
+  bool get isEmpty;
+}
+extension type const UrlMatchFlags(int bits) implements Object {
+  static const UrlMatchFlags none = UrlMatchFlags(0);
+  static const UrlMatchFlags glob = UrlMatchFlags(1 << 0);
+  UrlMatchFlags operator |(UrlMatchFlags other);
+  UrlMatchFlags operator &(UrlMatchFlags other);
+  UrlMatchFlags without(UrlMatchFlags other);
+  bool contains(UrlMatchFlags other);
+  bool get isEmpty;
+}
+extension type const ResourceLoadingMethod._(int raw) implements Object {
+  static const ResourceLoadingMethod all = ResourceLoadingMethod._(0);
+  static const ResourceLoadingMethod cacheOnly = ResourceLoadingMethod._(1);
+  static const ResourceLoadingMethod networkOnly = ResourceLoadingMethod._(2);
+  static const List<ResourceLoadingMethod> values;
+  String get name;
+}
+extension type const ResourcePriority._(int raw) implements Object {
+  static const ResourcePriority regular = ResourcePriority._(0);
+  static const ResourcePriority low = ResourcePriority._(1);
+  static const List<ResourcePriority> values;
+  String get name;
+}
+extension type const ResourceUsage._(int raw) implements Object {
+  static const ResourceUsage online = ResourceUsage._(0);
+  static const ResourceUsage offline = ResourceUsage._(1);
+  static const List<ResourceUsage> values;
+  String get name;
+}
+extension type const ResourceStoragePolicy._(int raw) implements Object {
+  static const ResourceStoragePolicy permanent = ResourceStoragePolicy._(0);
+  static const ResourceStoragePolicy volatile = ResourceStoragePolicy._(1);
+  static const List<ResourceStoragePolicy> values;
+  String get name;
+}
+extension type const ResourceResponseStatus._(int raw) implements Object {
+  static const ResourceResponseStatus ok = ResourceResponseStatus._(0);
+  static const ResourceResponseStatus error = ResourceResponseStatus._(1);
+  static const ResourceResponseStatus noContent = ResourceResponseStatus._(2);
+  static const ResourceResponseStatus notModified = ResourceResponseStatus._(3);
+  static const List<ResourceResponseStatus> values;
+  String get name;
+}
+extension type const ResourceErrorReason._(int raw) implements Object {
+  static const ResourceErrorReason other = ResourceErrorReason._(0);
+  static const ResourceErrorReason notFound = ResourceErrorReason._(1);
+  static const ResourceErrorReason server = ResourceErrorReason._(2);
+  static const ResourceErrorReason connection = ResourceErrorReason._(3);
+  static const ResourceErrorReason rateLimit = ResourceErrorReason._(4);
+  static const List<ResourceErrorReason> values;
+  String get name;
+}
+final class ResourceRange {
+  const ResourceRange({required int start, required int end});
+  final int start;
+  final int end;
+}
+final class ResourceRequestInfo {
+  const ResourceRequestInfo({required String requestedUrl, required String resolvedUrl, required ResourceKind kind, required ResourceLoadingMethod loadingMethod, required ResourcePriority priority, required ResourceUsage usage, required ResourceStoragePolicy storagePolicy, ResourceRange? range, int? priorModifiedUnixMs, int? priorExpiresUnixMs, String? priorEtag, required List<int> priorData});
+  final String requestedUrl;
+  final String resolvedUrl;
+  final ResourceKind kind;
+  final ResourceLoadingMethod loadingMethod;
+  final ResourcePriority priority;
+  final ResourceUsage usage;
+  final ResourceStoragePolicy storagePolicy;
+  final ResourceRange? range;
+  final int? priorModifiedUnixMs;
+  final int? priorExpiresUnixMs;
+  final String? priorEtag;
+  final List<int> priorData;
+}
+final class ResourceResponse {
+  const ResourceResponse({required ResourceResponseStatus status, required ResourceErrorReason errorReason, required List<int> bytes, String? errorMessage, required bool mustRevalidate, int? modifiedUnixMs, int? expiresUnixMs, String? etag, int? retryAfterUnixMs, required bool noStore});
+  final ResourceResponseStatus status;
+  final ResourceErrorReason errorReason;
+  final List<int> bytes;
+  final String? errorMessage;
+  final bool mustRevalidate;
+  final int? modifiedUnixMs;
+  final int? expiresUnixMs;
+  final String? etag;
+  final int? retryAfterUnixMs;
+  final bool noStore;
+}
+final class ResourceRequest implements ffi.Finalizable {
+  void complete(ResourceResponse response);
+  void passThrough();
+  bool isCancelled();
+  Future<bool> waitForCancellation();
+  void release();
+}
+final class ResourceRoute {
+  const ResourceRoute({required ResourceKinds kinds, required UrlMatchFlags flags, required String url});
+  final ResourceKinds kinds;
+  final UrlMatchFlags flags;
+  final String url;
+}
+final class ResourceRequested {
+  const ResourceRequested({required ResourceRequestInfo info, required ResourceRequest request});
+  final ResourceRequestInfo info;
+  final ResourceRequest request;
+}
+final class UrlQueryParameter {
+  const UrlQueryParameter({required String name, required String value});
+  final String name;
+  final String value;
+}
+final class ResourceTransformRule {
+  const ResourceTransformRule({required ResourceKinds kinds, required UrlMatchFlags flags, required String url, required List<UrlQueryParameter> parameters});
+  final ResourceKinds kinds;
+  final UrlMatchFlags flags;
+  final String url;
+  final List<UrlQueryParameter> parameters;
+}
+final class ResourceTransformRules {
+  const ResourceTransformRules({required List<ResourceTransformRule> rules});
+  final List<ResourceTransformRule> rules;
+}
+final class HttpHeader {
+  const HttpHeader({required String name, required String value});
+  final String name;
+  final String value;
+}
+final class HttpHeaderRule {
+  const HttpHeaderRule({required ResourceKinds kinds, required UrlMatchFlags flags, required String url, required List<HttpHeader> headers});
+  final ResourceKinds kinds;
+  final UrlMatchFlags flags;
+  final String url;
+  final List<HttpHeader> headers;
+}
+final class HttpHeaderRules {
+  const HttpHeaderRules({required List<HttpHeaderRule> rules});
+  final List<HttpHeaderRule> rules;
+}
+extension type const RuntimeEventType._(int raw) implements Object {
+  static const RuntimeEventType mapCameraWillChange = RuntimeEventType._(1);
+  static const RuntimeEventType mapCameraIsChanging = RuntimeEventType._(2);
+  static const RuntimeEventType mapCameraDidChange = RuntimeEventType._(3);
+  static const RuntimeEventType mapStyleLoaded = RuntimeEventType._(4);
+  static const RuntimeEventType mapLoadingStarted = RuntimeEventType._(5);
+  static const RuntimeEventType mapLoadingFinished = RuntimeEventType._(6);
+  static const RuntimeEventType mapLoadingFailed = RuntimeEventType._(7);
+  static const RuntimeEventType mapIdle = RuntimeEventType._(8);
+  static const RuntimeEventType mapRenderError = RuntimeEventType._(9);
+  static const RuntimeEventType mapRenderFrameStarted = RuntimeEventType._(10);
+  static const RuntimeEventType mapRenderFrameFinished = RuntimeEventType._(11);
+  static const RuntimeEventType mapRenderMapStarted = RuntimeEventType._(12);
+  static const RuntimeEventType mapRenderMapFinished = RuntimeEventType._(13);
+  static const RuntimeEventType mapStyleImageMissing = RuntimeEventType._(14);
+  static const RuntimeEventType mapTileAction = RuntimeEventType._(15);
+  static const RuntimeEventType mapSourceChanged = RuntimeEventType._(16);
+  static const RuntimeEventType offlineRegionStatusChanged = RuntimeEventType._(17);
+  static const RuntimeEventType offlineRegionResponseError = RuntimeEventType._(18);
+  static const RuntimeEventType mapGlyphsRequested = RuntimeEventType._(19);
+  static const RuntimeEventType mapGlyphsLoaded = RuntimeEventType._(20);
+  static const RuntimeEventType mapGlyphsError = RuntimeEventType._(21);
+  static const RuntimeEventType mapSpriteRequested = RuntimeEventType._(22);
+  static const RuntimeEventType mapSpriteLoaded = RuntimeEventType._(23);
+  static const RuntimeEventType mapSpriteError = RuntimeEventType._(24);
+  static const List<RuntimeEventType> values;
+  String get name;
+}
+extension type const RuntimeEvents(int bits) implements Object {
+  static const RuntimeEvents none = RuntimeEvents(0);
+  static const RuntimeEvents mapCameraWillChange = RuntimeEvents(1 << 1);
+  static const RuntimeEvents mapCameraIsChanging = RuntimeEvents(1 << 2);
+  static const RuntimeEvents mapCameraDidChange = RuntimeEvents(1 << 3);
+  static const RuntimeEvents mapStyleLoaded = RuntimeEvents(1 << 4);
+  static const RuntimeEvents mapLoadingStarted = RuntimeEvents(1 << 5);
+  static const RuntimeEvents mapLoadingFinished = RuntimeEvents(1 << 6);
+  static const RuntimeEvents mapLoadingFailed = RuntimeEvents(1 << 7);
+  static const RuntimeEvents mapIdle = RuntimeEvents(1 << 8);
+  static const RuntimeEvents mapRenderError = RuntimeEvents(1 << 9);
+  static const RuntimeEvents mapRenderFrameStarted = RuntimeEvents(1 << 10);
+  static const RuntimeEvents mapRenderFrameFinished = RuntimeEvents(1 << 11);
+  static const RuntimeEvents mapRenderMapStarted = RuntimeEvents(1 << 12);
+  static const RuntimeEvents mapRenderMapFinished = RuntimeEvents(1 << 13);
+  static const RuntimeEvents mapStyleImageMissing = RuntimeEvents(1 << 14);
+  static const RuntimeEvents mapTileAction = RuntimeEvents(1 << 15);
+  static const RuntimeEvents mapSourceChanged = RuntimeEvents(1 << 16);
+  static const RuntimeEvents offlineRegionStatusChanged = RuntimeEvents(1 << 17);
+  static const RuntimeEvents offlineRegionResponseError = RuntimeEvents(1 << 18);
+  static const RuntimeEvents mapGlyphsRequested = RuntimeEvents(1 << 19);
+  static const RuntimeEvents mapGlyphsLoaded = RuntimeEvents(1 << 20);
+  static const RuntimeEvents mapGlyphsError = RuntimeEvents(1 << 21);
+  static const RuntimeEvents mapSpriteRequested = RuntimeEvents(1 << 22);
+  static const RuntimeEvents mapSpriteLoaded = RuntimeEvents(1 << 23);
+  static const RuntimeEvents mapSpriteError = RuntimeEvents(1 << 24);
+  static const RuntimeEvents allMapEvents = RuntimeEvents(1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15 | 1 << 16 | 1 << 19 | 1 << 20 | 1 << 21 | 1 << 22 | 1 << 23 | 1 << 24);
+  static const RuntimeEvents allRuntimeEvents = RuntimeEvents(1 << 17 | 1 << 18);
+  static const RuntimeEvents all = RuntimeEvents(1 << 1 | 1 << 2 | 1 << 3 | 1 << 4 | 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 10 | 1 << 11 | 1 << 12 | 1 << 13 | 1 << 14 | 1 << 15 | 1 << 16 | 1 << 17 | 1 << 18 | 1 << 19 | 1 << 20 | 1 << 21 | 1 << 22 | 1 << 23 | 1 << 24);
+  RuntimeEvents operator |(RuntimeEvents other);
+  RuntimeEvents operator &(RuntimeEvents other);
+  RuntimeEvents without(RuntimeEvents other);
+  bool contains(RuntimeEvents other);
+  bool get isEmpty;
+}
+extension type const RenderMode._(int raw) implements Object {
+  static const RenderMode partial = RenderMode._(0);
+  static const RenderMode full = RenderMode._(1);
+  static const List<RenderMode> values;
+  String get name;
+}
+extension type const CacheDatabaseOperation._(int raw) implements Object {
+  static const CacheDatabaseOperation clear = CacheDatabaseOperation._(1);
+  static const CacheDatabaseOperation invalidate = CacheDatabaseOperation._(2);
+  static const CacheDatabaseOperation pack = CacheDatabaseOperation._(3);
+  static const CacheDatabaseOperation reset = CacheDatabaseOperation._(4);
+  static const List<CacheDatabaseOperation> values;
+  String get name;
+}
+final class Runtime implements ffi.Finalizable {
+  BoundedStream<RuntimeEvent> events();
+  BoundedStream<ResourceRequested> resourceRequests({List<ResourceRoute> routes = const []});
+  Future<void> clearResourceProvider();
+  Future<void> setResourceTransform(ResourceTransformRules rules);
+  Future<void> clearResourceTransform();
+  Future<void> setHttpHeaderTransform(HttpHeaderRules rules);
+  Future<void> clearHttpHeaderTransform();
+  factory Runtime({String? assetPath, String? cachePath, Registry? registry, String? userAgent});
+  Future<void> runCacheDatabaseOperation(CacheDatabaseOperation operation);
+  Future<void> setMaximumAmbientCacheSize(int size);
+  Future<void> clearEventHandler();
+  Future<void> release();
+  void dispose();
+  Future<OfflineRegionInfo> createOfflineRegion(OfflineRegionDefinition definition, List<int> metadata);
+  Future<OfflineRegionInfo?> offlineRegion(OfflineRegionId regionId);
+  Future<List<OfflineRegionInfo>> listOfflineRegions();
+  Future<List<OfflineRegionInfo>> mergeOfflineRegions(String sideDatabasePath);
+  Future<OfflineRegionInfo> updateOfflineRegionMetadata(OfflineRegionId regionId, List<int> metadata);
+  Future<OfflineRegionStatus> offlineRegionStatus(OfflineRegionId regionId);
+  Future<OfflineRegionExpiry> offlineRegionExpiry(OfflineRegionId regionId);
+  Future<void> setOfflineRegionObserved(OfflineRegionId regionId, RuntimeEvents events);
+  Future<void> setOfflineRegionDownloadState(OfflineRegionId regionId, OfflineRegionDownloadState state);
+  Future<void> invalidateOfflineRegion(OfflineRegionId regionId);
+  Future<void> deleteOfflineRegion(OfflineRegionId regionId);
+  Started<MapLibreMap> createMap({required LogicalExtent initialExtent, required MapMode mapMode, RuntimeEvents? eventMask, bool? tileCacheEnabled, Object? fallbackFontFaces, bool? systemFontsEnabled, bool? localIdeographsEnabled, TerrainSkirtLength? terrainSkirtLength, int? terrainDrapeMemoryLimit});
+  static NetworkStatus networkStatus();
+  static void setNetworkStatus(NetworkStatus status);
+}
+final class CanonicalTileId {
+  const CanonicalTileId({required int z, required int x, required int y});
+  final int z;
+  final int x;
+  final int y;
+}
+extension type const StyleSourceType._(int raw) implements Object {
+  static const StyleSourceType unknown = StyleSourceType._(0);
+  static const StyleSourceType vector = StyleSourceType._(1);
+  static const StyleSourceType raster = StyleSourceType._(2);
+  static const StyleSourceType rasterDem = StyleSourceType._(3);
+  static const StyleSourceType geoJson = StyleSourceType._(4);
+  static const StyleSourceType image = StyleSourceType._(5);
+  static const StyleSourceType video = StyleSourceType._(6);
+  static const List<StyleSourceType> values;
+  String get name;
+}
+extension type const StyleTileScheme._(int raw) implements Object {
+  static const StyleTileScheme xyz = StyleTileScheme._(0);
+  static const StyleTileScheme tms = StyleTileScheme._(1);
+  static const List<StyleTileScheme> values;
+  String get name;
+}
+extension type const StyleVectorTileEncoding._(int raw) implements Object {
+  static const StyleVectorTileEncoding mvt = StyleVectorTileEncoding._(0);
+  static const StyleVectorTileEncoding mlt = StyleVectorTileEncoding._(1);
+  static const List<StyleVectorTileEncoding> values;
+  String get name;
+}
+extension type const StyleRasterDemEncoding._(int raw) implements Object {
+  static const StyleRasterDemEncoding mapbox = StyleRasterDemEncoding._(0);
+  static const StyleRasterDemEncoding terrarium = StyleRasterDemEncoding._(1);
+  static const List<StyleRasterDemEncoding> values;
+  String get name;
+}
+final class ImageStretch {
+  const ImageStretch({required double from, required double to});
+  final double from;
+  final double to;
+}
+final class ImageContent {
+  const ImageContent({required double left, required double top, required double right, required double bottom});
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+}
+extension type const StyleImageTextFit._(int raw) implements Object {
+  static const StyleImageTextFit stretchOrShrink = StyleImageTextFit._(0);
+  static const StyleImageTextFit stretchOnly = StyleImageTextFit._(1);
+  static const StyleImageTextFit proportional = StyleImageTextFit._(2);
+  static const List<StyleImageTextFit> values;
+  String get name;
+}
+extension type const StyleLayerVisibility._(int raw) implements Object {
+  static const StyleLayerVisibility visible = StyleLayerVisibility._(0);
+  static const StyleLayerVisibility none = StyleLayerVisibility._(1);
+  static const List<StyleLayerVisibility> values;
+  String get name;
+}
+final class StyleSourceTileInfo {
+  const StyleSourceTileInfo({required List<String> tileUrls, required double minZoom, required double maxZoom, required StyleTileScheme scheme});
+  final List<String> tileUrls;
+  final double minZoom;
+  final double maxZoom;
+  final StyleTileScheme scheme;
+}
+final class GeoJsonSourceInfo {
+  const GeoJsonSourceInfo({required double minZoom, required double maxZoom, required double tolerance, required double clusterMaxZoom, Object? clusterProperties, required int buffer, required int clusterRadius, required int clusterMinPoints, required bool lineMetrics, required bool cluster});
+  final double minZoom;
+  final double maxZoom;
+  final double tolerance;
+  final double clusterMaxZoom;
+  final Object? clusterProperties;
+  final int buffer;
+  final int clusterRadius;
+  final int clusterMinPoints;
+  final bool lineMetrics;
+  final bool cluster;
+}
+final class StyleSourceInfo {
+  const StyleSourceInfo({required String id, required StyleSourceType sourceType, required bool isVolatile, String? attribution, String? url, StyleSourceTileInfo? tileJson, LatLngBounds? bounds, int? tileSize, StyleVectorTileEncoding? vectorEncoding, StyleRasterDemEncoding? rasterEncoding, GeoJsonSourceInfo? geoJson});
+  final String id;
+  final StyleSourceType sourceType;
+  final bool isVolatile;
+  final String? attribution;
+  final String? url;
+  final StyleSourceTileInfo? tileJson;
+  final LatLngBounds? bounds;
+  final int? tileSize;
+  final StyleVectorTileEncoding? vectorEncoding;
+  final StyleRasterDemEncoding? rasterEncoding;
+  final GeoJsonSourceInfo? geoJson;
+}
+final class StyleLayerInfo {
+  const StyleLayerInfo({required String id, required String layerType, String? sourceId, String? sourceLayer, required double minZoom, required double maxZoom, required StyleLayerVisibility visibility});
+  final String id;
+  final String layerType;
+  final String? sourceId;
+  final String? sourceLayer;
+  final double minZoom;
+  final double maxZoom;
+  final StyleLayerVisibility visibility;
+}
+final class PremultipliedRgba8Image {
+  const PremultipliedRgba8Image({required int width, required int height, required int stride, required List<int> pixels});
+  final int width;
+  final int height;
+  final int stride;
+  final List<int> pixels;
+}
+final class StyleImageInfo {
+  const StyleImageInfo({required int width, required int height, required List<int> pixels, required List<ImageStretch> stretchX, required List<ImageStretch> stretchY, ImageContent? content, StyleImageTextFit? textFitWidth, StyleImageTextFit? textFitHeight, required double pixelRatio, required bool sdf, required bool keepUnused});
+  final int width;
+  final int height;
+  final List<int> pixels;
+  final List<ImageStretch> stretchX;
+  final List<ImageStretch> stretchY;
+  final ImageContent? content;
+  final StyleImageTextFit? textFitWidth;
+  final StyleImageTextFit? textFitHeight;
+  final double pixelRatio;
+  final bool sdf;
+  final bool keepUnused;
+}
+final class StyleTransitionOptions {
+  const StyleTransitionOptions({double? durationMs, double? delayMs, bool? enablePlacementTransitions, UnitBezier? easing});
+  final double? durationMs;
+  final double? delayMs;
+  final bool? enablePlacementTransitions;
+  final UnitBezier? easing;
+}
+extension type const StyleExpressionTypeKind._(int raw) implements Object {
+  static const StyleExpressionTypeKind value = StyleExpressionTypeKind._(0);
+  static const StyleExpressionTypeKind number = StyleExpressionTypeKind._(1);
+  static const StyleExpressionTypeKind string = StyleExpressionTypeKind._(2);
+  static const StyleExpressionTypeKind boolean = StyleExpressionTypeKind._(3);
+  static const StyleExpressionTypeKind color = StyleExpressionTypeKind._(4);
+  static const StyleExpressionTypeKind object = StyleExpressionTypeKind._(5);
+  static const StyleExpressionTypeKind formatted = StyleExpressionTypeKind._(6);
+  static const StyleExpressionTypeKind image = StyleExpressionTypeKind._(7);
+  static const StyleExpressionTypeKind padding = StyleExpressionTypeKind._(8);
+  static const StyleExpressionTypeKind variableAnchorOffsetCollection = StyleExpressionTypeKind._(9);
+  static const StyleExpressionTypeKind array = StyleExpressionTypeKind._(10);
+  static const List<StyleExpressionTypeKind> values;
+  String get name;
+}
+final class StyleExpressionType {
+  const StyleExpressionType({required StyleExpressionTypeKind kind, required StyleExpressionTypeKind itemKind, required int itemCount});
+  final StyleExpressionTypeKind kind;
+  final StyleExpressionTypeKind itemKind;
+  final int itemCount;
+}
+final class StyleExpressionCamera {
+  const StyleExpressionCamera({required double zoom, required double bearing, required double pitch, required double roll, required double fieldOfView, required LatLng center, required double centerAltitude, required double viewportWidth, required double viewportHeight, required double metersPerPixel, required bool isGlobe});
+  final double zoom;
+  final double bearing;
+  final double pitch;
+  final double roll;
+  final double fieldOfView;
+  final LatLng center;
+  final double centerAltitude;
+  final double viewportWidth;
+  final double viewportHeight;
+  final double metersPerPixel;
+  final bool isGlobe;
+}
+final class StyleExpressionInfo {
+  const StyleExpressionInfo({required bool isFeatureConstant, required bool isZoomConstant});
+  final bool isFeatureConstant;
+  final bool isZoomConstant;
+}
+final class StyleExpression implements ffi.Finalizable {
+  factory StyleExpression(Object? expression, {StyleExpressionType? expectedType, Registry? registry});
+  void release();
+  StyleExpressionInfo info();
+  Object? evaluate({double? zoom, double? colorRampParameter, Object? feature, Object? featureState, Object? globalState, CanonicalTileId? canonicalTileId, List<String> availableImages = const [], StyleExpressionCamera? camera});
+}
+final class MetalTextureFrame {
+  const MetalTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> texture, required ffi.Pointer<ffi.Void> device, required int pixelFormat, ffi.Pointer<ffi.Void>? depthTexture, required int depthPixelFormat});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final ffi.Pointer<ffi.Void> texture;
+  final ffi.Pointer<ffi.Void> device;
+  final int pixelFormat;
+  final ffi.Pointer<ffi.Void>? depthTexture;
+  final int depthPixelFormat;
+}
+final class VulkanTextureFrame {
+  const VulkanTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required VulkanNonDispatchableHandle image, required VulkanNonDispatchableHandle imageView, required ffi.Pointer<ffi.Void> device, required int format, required int layout, VulkanNonDispatchableHandle? depthImage, VulkanNonDispatchableHandle? depthImageView, required int depthFormat, required int depthLayout});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final VulkanNonDispatchableHandle image;
+  final VulkanNonDispatchableHandle imageView;
+  final ffi.Pointer<ffi.Void> device;
+  final int format;
+  final int layout;
+  final VulkanNonDispatchableHandle? depthImage;
+  final VulkanNonDispatchableHandle? depthImageView;
+  final int depthFormat;
+  final int depthLayout;
+}
+final class WebGpuTextureFrame {
+  const WebGpuTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required WebObject texture, required WebObject device, required String format, WebObject? depthTexture, String? depthFormat});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final WebObject texture;
+  final WebObject device;
+  final String format;
+  final WebObject? depthTexture;
+  final String? depthFormat;
+}
+final class OpenGlTextureFrame {
+  const OpenGlTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required int texture, required int target, int? depthTexture, required int depthInternalFormat});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final int texture;
+  final int target;
+  final int? depthTexture;
+  final int depthInternalFormat;
+}
+final class WebGlTextureFrame {
+  const WebGlTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required WebObject texture, required int target, WebObject? depthTexture});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final WebObject texture;
+  final int target;
+  final WebObject? depthTexture;
+}
+final class IoSurfaceFrame {
+  const IoSurfaceFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> surface});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final ffi.Pointer<ffi.Void> surface;
+}
+final class DmaBufPlane {
+  const DmaBufPlane({required int fd, required int offset, required int stride});
+  final int fd;
+  final int offset;
+  final int stride;
+}
+final class DmaBufFrame {
+  const DmaBufFrame({required int width, required int height, required double scaleFactor, required int slot, required int fourcc, required int modifier, required List<DmaBufPlane> planes});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final int fourcc;
+  final int modifier;
+  final List<DmaBufPlane> planes;
+}
+final class AndroidHardwareBufferFrame {
+  const AndroidHardwareBufferFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> buffer});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final ffi.Pointer<ffi.Void> buffer;
+}
+final class D3d12TextureFrame {
+  const D3d12TextureFrame({required int width, required int height, required double scaleFactor, required int slot, required ffi.Pointer<ffi.Void> resource, required ffi.Pointer<ffi.Void> device, required int format, required int state, ffi.Pointer<ffi.Void>? depthResource, required int depthFormat, required int depthState});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final ffi.Pointer<ffi.Void> resource;
+  final ffi.Pointer<ffi.Void> device;
+  final int format;
+  final int state;
+  final ffi.Pointer<ffi.Void>? depthResource;
+  final int depthFormat;
+  final int depthState;
+}
+final class DxgiSharedTextureFrame {
+  const DxgiSharedTextureFrame({required int width, required int height, required double scaleFactor, required int slot, required int format, required ffi.Pointer<ffi.Void> handle});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final int format;
+  final ffi.Pointer<ffi.Void> handle;
+}
+final class OpaqueFdFrame {
+  const OpaqueFdFrame({required int width, required int height, required double scaleFactor, required int slot, required int fd, required int allocationSize, required bool dedicated, required int format, OpaqueFdDepth? depth});
+  final int width;
+  final int height;
+  final double scaleFactor;
+  final int slot;
+  final int fd;
+  final int allocationSize;
+  final bool dedicated;
+  final int format;
+  final OpaqueFdDepth? depth;
+}
+final class OpaqueFdDepth {
+  const OpaqueFdDepth({required int fd, required int allocationSize, required bool dedicated, required int format});
+  final int fd;
+  final int allocationSize;
+  final bool dedicated;
+  final int format;
+}
+
+// Left out: the model's items that this binding has no form for yet, and why.
+// gpu_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none
+// vulkan_device_options.queue_lock: a synchronous callback, which the library calls on its own threads and waits for, and which a Dart isolate can't answer there: the field stays none

@@ -1,12 +1,13 @@
 //! The versioning rules of the headers' structs: a leading `size` that says
 //! how much of the struct the caller knows, `fields` bits that say which
-//! option members are set, and enum values from a closed range.
+//! option members are set, and enum values from a closed range; and the
+//! checks of the platform objects that members name.
 
-use core::ops::RangeInclusive;
-use core::time::Duration;
+use core::ffi::c_void;
+
+use mln_ffi_runtime::vocab::{Enumeration, NativeId, NativePointer, WebObject};
 
 use crate::error::Error;
-use crate::generated::types::mln_unit_bezier;
 
 /// A header struct that starts with a `uint32_t size`.
 ///
@@ -108,6 +109,60 @@ pub(crate) unsafe fn read_sized<T: Versioned>(pointer: *const T) -> Result<T, Er
     unsafe { read_sized_uninit(pointer).map(|value| value.assume_init()) }
 }
 
+/// Copies a caller's array of `count` sized structs, each `stride` bytes
+/// after the one before, as [`read_sized`] copies one: a caller compiled
+/// against newer headers gives larger structs, and one compiled against older
+/// headers smaller ones, which the stride says. `names` are the array's, its
+/// count's and its stride's.
+///
+/// # Errors
+///
+/// `MLN_STATUS_INVALID_ARGUMENT` when the array is null though `count`
+/// isn't zero, when the stride is smaller than the struct's first size or
+/// isn't a multiple of its alignment, or when a struct declares a size
+/// larger than the stride or smaller than its first size.
+///
+/// # Safety
+///
+/// `items` is null or points to `count` readable structs `stride` bytes
+/// apart, each with its `size` initialized and readable across the size it
+/// declares.
+pub(crate) unsafe fn read_strided<T: Versioned>(
+    items: *const T,
+    count: usize,
+    stride: u32,
+    names: (&str, &str, &str),
+) -> Result<Vec<T>, Error> {
+    let (name, count_name, stride_name) = names;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if items.is_null() {
+        return Err(Error::invalid_argument(format!("{name} must not be null when {count_name} is nonzero")));
+    }
+    let stride = stride as usize;
+    if stride < T::FIRST_SIZE || !stride.is_multiple_of(align_of::<T>()) {
+        return Err(Error::invalid_argument(format!(
+            "{stride_name} must be at least {} and a multiple of {}",
+            T::FIRST_SIZE,
+            align_of::<T>()
+        )));
+    }
+    let mut list = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: the caller's contract: within the array.
+        let item = unsafe { items.byte_add(index * stride) };
+        // SAFETY: the caller's contract: the item's size is initialized.
+        let size = unsafe { declared_size(item.cast(), T::NAME, T::FIRST_SIZE) }?;
+        if size > stride {
+            return Err(Error::invalid_argument(format!("{name}[{index}].size is larger than {stride_name}")));
+        }
+        // SAFETY: the caller's contract, within the stride.
+        list.push(unsafe { read_sized(item) }?);
+    }
+    Ok(list)
+}
+
 /// Copies the bytes of `source` after its leading `u32` size, up to
 /// `min(size, length)`, to the struct at `target`, where `size` is the one
 /// `target` declares, which stays as it was.
@@ -182,49 +237,36 @@ impl Fields {
     }
 }
 
-/// Checks that an enum value is one that the headers define.
-pub(crate) fn enum_value(value: u32, valid: RangeInclusive<u32>, name: &str) -> Result<u32, Error> {
-    if valid.contains(&value) {
-        Ok(value)
-    } else {
-        Err(Error::invalid_argument(format!("{name} {value} is out of range")))
-    }
+/// The value of enumeration `E` whose ABI value is `value`.
+pub(crate) fn enumeration<E: Enumeration>(value: u32, name: &str) -> Result<E, Error> {
+    E::from_value(value).ok_or_else(|| unknown(value, name))
 }
 
-/// Converts `milliseconds` to a [`Duration`] of whole nanoseconds: finite, not
-/// negative, and below `u64::MAX` nanoseconds (which the nearest `f64` rounds
-/// up past).
-pub(crate) fn duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds >= 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be finite, not negative, and fit the native duration range")))
-    }
+/// The error of `name`, an enum value or a union's kind, whose `value`
+/// names nothing.
+pub(crate) fn unknown(value: u32, name: &str) -> Error {
+    Error::invalid_argument(format!("{name} is invalid: {value} is unknown"))
 }
 
-/// As [`duration_ms`], rejecting zero as well.
-pub(crate) fn positive_duration_ms(milliseconds: f64, name: &str) -> Result<Duration, Error> {
-    let nanos = milliseconds * 1e6;
-    if milliseconds.is_finite() && milliseconds > 0.0 && nanos < u64::MAX as f64 {
-        Ok(Duration::from_nanos(nanos.round() as u64))
-    } else {
-        Err(Error::invalid_argument(format!("{name} must be positive and fit the native duration range")))
-    }
+/// A caller's pointer to a platform object, which must not be null.
+pub(crate) fn native_pointer(pointer: *mut c_void, name: &str) -> Result<NativePointer, Error> {
+    NativePointer::new(pointer).ok_or_else(|| null(name))
 }
 
-/// Checks a cubic Bézier curve's control points: every coordinate finite, and
-/// `x1` and `x2` within `[0, 1]`.
-pub(crate) fn unit_bezier(bezier: mln_unit_bezier, name: &str) -> Result<[f64; 4], Error> {
-    let points = [bezier.x1, bezier.y1, bezier.x2, bezier.y2];
-    if points.iter().all(|value| value.is_finite())
-        && (0.0..=1.0).contains(&bezier.x1)
-        && (0.0..=1.0).contains(&bezier.x2)
-    {
-        Ok(points)
-    } else {
-        Err(Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite")))
-    }
+/// A caller's integer that names a platform object, which must not be 0, the
+/// ID of none.
+pub(crate) fn native_id<T: Copy + Default + PartialEq>(id: T, name: &str) -> Result<NativeId<T>, Error> {
+    NativeId::new(id).ok_or_else(|| null(name))
+}
+
+/// A caller's ID of a web host's object, which must not be 0, the ID of
+/// none.
+pub(crate) fn web_object(id: u32, name: &str) -> Result<WebObject, Error> {
+    WebObject::new(id).ok_or_else(|| null(name))
+}
+
+fn null(name: &str) -> Error {
+    Error::invalid_argument(format!("{name} must not be null"))
 }
 
 #[cfg(test)]
@@ -255,6 +297,36 @@ mod tests {
         let current = Options { size: size_of::<Options>() as u32, ..older };
         // SAFETY: as above.
         assert_eq!(unsafe { read_sized(&raw const current) }.unwrap(), current);
+    }
+
+    #[test]
+    fn a_strided_read_reads_each_struct_at_the_stride_up_to_its_size() {
+        // A newer caller's larger structs, and an older caller's smaller one.
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct Newer {
+            options: Options,
+            later: u64,
+        }
+        let items = [
+            Newer { options: Options { size: 24, first: 1, second: 2 }, later: 3 },
+            Newer { options: Options { size: 8, first: 4, second: 5 }, later: 6 },
+        ];
+        let first: *const Options = items.as_ptr().cast();
+        let names = ("items", "item_count", "item_size");
+        let stride = size_of::<Newer>() as u32;
+        // SAFETY: a local array of the stride, each item of the size it
+        // declares.
+        let read = unsafe { read_strided(first, items.len(), stride, names) }.unwrap();
+        assert_eq!(read, [Options { size: 24, first: 1, second: 2 }, Options { size: 8, first: 4, second: 0 }]);
+        // SAFETY: as above, with strides and sizes that the read rejects.
+        unsafe {
+            assert!(read_strided(first, items.len(), 4, names).is_err());
+            assert!(read_strided(first, items.len(), 12, names).is_err());
+            assert!(read_strided(first, 1, 16, names).is_err());
+            assert!(read_strided(core::ptr::null::<Options>(), 1, stride, names).is_err());
+            assert_eq!(read_strided(core::ptr::null::<Options>(), 0, 0, names).unwrap(), Vec::new());
+        }
     }
 
     #[test]
@@ -292,38 +364,5 @@ mod tests {
         assert_eq!(fields.get(0b010, "b"), None);
         let error = Fields::new(0b1001, 0b111, "options.fields").unwrap_err();
         assert_eq!(error.message(), "options.fields has unknown bits 0x8");
-    }
-
-    #[test]
-    fn enum_values_stay_in_range() {
-        assert_eq!(enum_value(2, 1..=3, "mode").unwrap(), 2);
-        assert_eq!(enum_value(0, 1..=3, "mode").unwrap_err().message(), "mode 0 is out of range");
-        assert!(enum_value(4, 1..=3, "mode").is_err());
-    }
-
-    #[test]
-    fn durations_stay_within_the_native_range() {
-        assert_eq!(duration_ms(0.0, "d").unwrap(), Duration::ZERO);
-        assert_eq!(duration_ms(1.5, "d").unwrap(), Duration::from_micros(1_500));
-        assert_eq!(duration_ms(300.0, "d").unwrap(), Duration::from_millis(300));
-        for bad in [-1.0, f64::NAN, f64::INFINITY, 1e300, u64::MAX as f64 / 1e6] {
-            assert!(duration_ms(bad, "d").is_err(), "{bad}");
-        }
-        assert!(positive_duration_ms(0.0, "d").is_err());
-        assert_eq!(positive_duration_ms(2.5, "d").unwrap(), Duration::from_micros(2_500));
-    }
-
-    #[test]
-    fn unit_beziers_check_finite_and_x_bounds() {
-        let valid = mln_unit_bezier { x1: 0.1, y1: -0.5, x2: 0.9, y2: 1.5 };
-        assert_eq!(unit_bezier(valid, "easing").unwrap(), [0.1, -0.5, 0.9, 1.5]);
-        for bad in [
-            mln_unit_bezier { x1: -0.1, ..valid },
-            mln_unit_bezier { x2: 1.1, ..valid },
-            mln_unit_bezier { y1: f64::NAN, ..valid },
-            mln_unit_bezier { y2: f64::INFINITY, ..valid },
-        ] {
-            assert!(unit_bezier(bad, "easing").is_err());
-        }
     }
 }

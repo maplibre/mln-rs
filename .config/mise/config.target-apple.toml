@@ -9,6 +9,11 @@
 "core:go" = "1.27.3"
 "go:github.com/sargunv/devices-cli" = "v0.0.0-20261124175957-b99ab1cc3bc6"
 
+[bootstrap.packages]
+# CocoaPods, which installs the React Native example's iOS dependencies
+# (examples/react-native, `mise bootstrap packages apply`).
+"brew:cocoapods" = { version = "latest", os = "macos" }
+
 [env]
 # Cargo's runners: a test gets its package directory and the RUST_ and MLN_
 # variables.

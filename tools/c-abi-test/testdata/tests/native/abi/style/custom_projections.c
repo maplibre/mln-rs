@@ -121,7 +121,7 @@ static mln_status load_planar_projection(
     .size = sizeof(mln_plugin_module),
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
     .data.entry_point = {
-      .entry = register_projection_entry,
+      .entry = (void*)(uintptr_t)register_projection_entry,
       .user_data = &args,
     },
   };
@@ -314,7 +314,7 @@ static void record_tile_fetch(
   }
   const mln_plugin_tile_response response = {
     .size = sizeof(mln_plugin_tile_response),
-    .kind = MLN_PLUGIN_TILE_RESPONSE_EMPTY,
+    .kind = MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
   };
   mln_tile_request_deliver(request, &response, NULL);
   mln_tile_request_release(request);
@@ -350,13 +350,13 @@ static void a_plugin_source_receives_projection_name_and_tile_bounds(void) {
   const mln_plugin_source_type_options src_opts = {
     .size = sizeof(mln_plugin_source_type_options),
     .name = MLN_BUFFER_LITERAL("test.fetch-meta"),
-    .kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+    .kind = {.kind = MLN_PLUGIN_SOURCE_KIND_GEOMETRY},
     .min_zoom = 0,
     .max_zoom = 0,
   };
   const mln_plugin_source_handler src_handler = {
     .size = sizeof(mln_plugin_source_handler),
-    .fetch_tile = record_tile_fetch,
+    .callback = record_tile_fetch,
     .user_data = &capture,
   };
   MLN_TEST_OK(mln_registry_builder_register_source_type(

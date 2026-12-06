@@ -11,8 +11,7 @@ static void a_failed_call_writes_its_diagnostic_and_a_successful_call_clears_it(
   MLN_TEST_INVALID(mln_map_get_snapshot(MLN_HANDLE_NULL, &view, &diagnostic));
   TEST_ASSERT_GREATER_THAN_size_t(0, strlen(diagnostic.message));
 
-  uint32_t network_status = 0;
-  MLN_TEST_OK(mln_network_get_status(&network_status, &diagnostic));
+  MLN_TEST_OK(mln_network_set_status(mln_network_get_status(), &diagnostic));
   TEST_ASSERT_EQUAL_size_t(0, strlen(diagnostic.message));
 }
 
@@ -53,7 +52,7 @@ static void a_malformed_style_fails_with_the_parser_text(void) {
   mln_runtime_event event = {0};
   char message[MLN_DIAGNOSTIC_MESSAGE_CAPACITY];
   TEST_ASSERT_TRUE(mln_test_await_event(
-    runtime, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED, map, &event, message,
+    runtime, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED, map, &event, message,
     sizeof(message)
   ));
   TEST_ASSERT_EQUAL_STRING(diagnostic, message);
@@ -92,7 +91,7 @@ static void the_library_reports_its_built_backend(void) {
 #error "the native suite builds for exactly one render backend"
 #endif
   TEST_ASSERT_EQUAL_HEX32(
-    expected, mln_supported_render_backend_mask() & expected
+    expected, mln_supported_render_backends() & expected
   );
 }
 

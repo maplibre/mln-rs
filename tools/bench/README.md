@@ -559,6 +559,9 @@ runs on the scenario's thread, so each wait for the runtime's thread
   times are therefore the sum of its work, not what the runtime's four workers
   would take in parallel. The runtime takes the pool and the scenario's file
   source through `mln_runtime::bench::runtime`.
+- The scenario waits for a command by polling its completion as a future, rather
+  than attaching a callback, which runs on the runtime's thread when the result
+  came first: the wait does the same work whichever thread wins.
 - Frames are the session's frame demands, at the frame clock's time, which
   `mln_runtime::bench::hold_frame_clock` holds instead of the system's clock.
 - `support::map::Frontend` holds the GPU device, made apart from the map, so

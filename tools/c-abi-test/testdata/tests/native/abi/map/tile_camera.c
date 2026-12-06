@@ -161,7 +161,7 @@ static mln_test_provided_resource tile_resource[1];
 static atomic_bool several_tiles_logged;
 
 static void record_several_tiles_warning(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message_view
 ) {
   const char* message = message_view.data;
@@ -227,11 +227,7 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   mln_test_load_style_and_wait(
     map, (mln_buffer_view){.data = style_json, .size = strlen(style_json)}
   );
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .mode = MLN_CAMERA_UPDATE_MODE_JUMP,
-    .camera = camera_for(item->tile, item->side),
-  };
+  mln_camera_options update = camera_for(item->tile, item->side);
   // The camera's zoom passes the map's default maximum for the tile at zoom 22.
   const mln_bound_options bounds = {
     .size = sizeof(mln_bound_options),
@@ -241,9 +237,10 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   MLN_TEST_AWAIT_OK(
     mln_map_set_bounds(map, &bounds, &completion.descriptor, NULL)
   );
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
 
   TEST_ASSERT_FALSE_MESSAGE(atomic_load(&several_tiles_logged), tile_url);
@@ -268,7 +265,7 @@ static void a_tile_map_at_the_tile_camera_renders_only_that_tile(void) {
     .size = sizeof(mln_log_handler),
     .callback = record_several_tiles_warning,
   };
-  MLN_TEST_OK(mln_log_set_async_severity_mask(0, NULL));
+  MLN_TEST_OK(mln_log_set_async_severities(0, NULL));
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   if (TEST_PROTECT()) {
     for (size_t index = 0; index < TILE_CASE_COUNT; index += 1) {
@@ -276,7 +273,7 @@ static void a_tile_map_at_the_tile_camera_renders_only_that_tile(void) {
     }
   }
   (void)mln_log_clear_callback(NULL);
-  (void)mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
+  (void)mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_DEFAULT, NULL);
 }
 
 MLN_TEST_GROUP {

@@ -19,15 +19,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_MINIMIZE, SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
-use crate::acquired_frame::{
-    mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release, mln_render_session_acquire_frame,
+use crate::exports::gpu_device::{
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
 };
+use crate::exports::map::mln_map_set_style_json;
+use crate::exports::render_session::{
+    mln_acquired_frame_release, mln_map_attach, mln_render_session_acquire_frame, mln_render_session_get_capabilities,
+};
+use crate::exports::render_target::mln_open_gl_supported_context_providers;
+use crate::exports::texture::mln_acquired_frame_get_open_gl_texture;
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
     MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
     MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
+    MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION,
     MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
     MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
@@ -38,16 +44,10 @@ use crate::generated::types::{
     mln_render_session_capabilities, mln_render_target, mln_render_target_data, mln_wgl_context_descriptor,
     mln_win32_window_target,
 };
-use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
-};
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::render_session::mln_render_session_get_capabilities;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };
-use crate::render_target::{mln_map_attach, mln_open_gl_supported_context_provider_mask};
 use crate::runtime::tests::{Waiter, create, release};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -254,7 +254,7 @@ fn device_capabilities(device: mln_gpu_device) -> mln_gpu_device_capabilities {
 }
 
 fn rendered(session: mln_render_session, token: u64) -> u32 {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     let disposition = wait_for_result(session).disposition;
     pump();
     disposition
@@ -306,7 +306,7 @@ fn window_target(window: HWND) -> mln_render_target {
 // default, and no OpenGL ES.
 #[test]
 fn a_wgl_device_renders_desktop_open_gl_offscreen() {
-    assert_eq!(mln_open_gl_supported_context_provider_mask(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
+    assert_eq!(mln_open_gl_supported_context_providers(), MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL);
     assert_eq!(gl_device(Some(MLN_OPEN_GL_CLIENT_API_GLES)), Err(MLN_STATUS_UNSUPPORTED));
     let explicit = gl_device(Some(MLN_OPEN_GL_CLIENT_API_GL)).expect("a desktop OpenGL device");
     mln_gpu_device_release(explicit);
@@ -337,7 +337,7 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
     let map = red_map(runtime);
     let window = HostWindow::new();
     let session = attach(map, &window_target(window.0), device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
     assert_eq!(rendered(session, 1), MLN_RENDER_RESULT_RENDERED);
     // The host's context reads the window's front buffer, in the pixel
     // format that the session set.
@@ -370,7 +370,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     let window = HostWindow::new();
     let host = HostContext::new(window.0);
     let descriptor = mln_open_gl_context_descriptor {
-        platform: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
+        kind: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
         data: mln_open_gl_context_descriptor_data {
             wgl: mln_wgl_context_descriptor {
                 device_context: host.dc,
@@ -430,7 +430,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         ..sized()
     };
     let session = attach(map, &target, device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION);
     for token in 1..=2 {
         assert_eq!(rendered(session, token), MLN_RENDER_RESULT_RENDERED);
         let mut frame = 0;
@@ -454,7 +454,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         });
         let center = ((HEIGHT / 2 * WIDTH + WIDTH / 2) * 4) as usize;
         assert_eq!(pixels[center..center + 4], RED, "frame {token}");
-        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
         // SAFETY: a local sync.
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
@@ -471,7 +471,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         ..sized()
     };
     let session = attach(map, &target, device);
-    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+    assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
     assert_eq!(rendered(session, 3), MLN_RENDER_RESULT_RENDERED);
     wait_until_presented(session, &host, 4);
     release_session(session);

@@ -304,7 +304,7 @@ static mln_runtime create_runtime_with_hosts(
     .size = sizeof(mln_plugin_module),
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
     .data.entry_point = {
-      .entry = recording_plugin_entry,
+      .entry = (void*)(uintptr_t)recording_plugin_entry,
       .user_data = &args,
     },
   };
@@ -513,7 +513,7 @@ static void a_rejected_registration_validates_descriptor(void) {
   mln_plugin_module bad = {
     .size = 0,
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
-    .data.entry_point = {.entry = recording_plugin_entry},
+    .data.entry_point = {.entry = (void*)(uintptr_t)recording_plugin_entry},
   };
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_ARGUMENT,
@@ -579,7 +579,7 @@ static void a_rejected_registration_validates_descriptor(void) {
     .size = sizeof(mln_plugin_module),
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
     .data.entry_point = {
-      .entry = invalid_registration_entry,
+      .entry = (void*)(uintptr_t)invalid_registration_entry,
       .user_data = &unused_host,
     },
   };

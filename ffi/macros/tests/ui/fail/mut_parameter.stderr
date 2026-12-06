@@ -1,0 +1,5 @@
+error: a parameter is borrowed shared, never `&mut`
+  --> tests/ui/fail/mut_parameter.rs:12:21
+   |
+12 | pub fn fill(buffer: &mut [u8]) {}
+   |                     ^^^^^^^^^

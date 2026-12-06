@@ -23,7 +23,8 @@ pub mod shaders;
 pub mod sources;
 
 /// The `tracing` targets of the layer types' events, which name the event
-/// that `mln_c` reports them under (`mln_c::logging`).
+/// that the FFI runtime's log bridge reports them under
+/// (`mln_ffi_runtime::logging`).
 mod log_target {
     pub(crate) const GENERAL: &str = "mln_builtins::general";
     pub(crate) const RENDER: &str = "mln_builtins::render";

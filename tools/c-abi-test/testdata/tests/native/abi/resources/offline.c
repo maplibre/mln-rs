@@ -22,8 +22,7 @@ static const char line_geometry[] =
 
 static mln_offline_region_definition tile_definition(void) {
   return (mln_offline_region_definition){
-    .size = sizeof(mln_offline_region_definition),
-    .type = MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID,
+    .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
     .data.tile_pyramid = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
       .bounds =
@@ -41,8 +40,7 @@ static mln_offline_region_definition tile_definition(void) {
 
 static mln_offline_region_definition geometry_definition(void) {
   return (mln_offline_region_definition){
-    .size = sizeof(mln_offline_region_definition),
-    .type = MLN_OFFLINE_REGION_DEFINITION_GEOMETRY,
+    .kind = MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
     .data.geometry = {
       .style_url = mln_buffer_view_from_cstr(offline_style_url),
       .geometry = MLN_BUFFER_LITERAL(line_geometry),
@@ -72,12 +70,8 @@ static mln_status submit_region(
   return status;
 }
 
-static void with_unknown_type(void* descriptor) {
-  ((mln_offline_region_definition*)descriptor)->type = 999;
-}
-
-static void with_zero_size(void* descriptor) {
-  ((mln_offline_region_definition*)descriptor)->size = 0;
+static void with_unknown_kind(void* descriptor) {
+  ((mln_offline_region_definition*)descriptor)->kind = 999;
 }
 
 static void pyramid_without_style(void* descriptor) {
@@ -111,8 +105,7 @@ static void as_geometry_that_is_not_json(void* descriptor) {
 
 static const mln_test_validation_case definition_cases[] = {
   {"a tile pyramid", NULL, MLN_STATUS_OK, NULL},
-  {"a zero size", with_zero_size, MLN_STATUS_INVALID_ARGUMENT, NULL},
-  {"an unknown type", with_unknown_type, MLN_STATUS_INVALID_ARGUMENT, NULL},
+  {"an unknown kind", with_unknown_kind, MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"a pyramid without a style", pyramid_without_style,
    MLN_STATUS_INVALID_ARGUMENT, NULL},
   {"a pyramid with inverted bounds", pyramid_with_inverted_bounds,
@@ -147,7 +140,7 @@ static void offline_region_creation_validates_its_definition(void) {
 
 typedef struct region_copy {
   mln_offline_region_id id;
-  uint32_t type;
+  uint32_t kind;
   char style_url[128];
   mln_lat_lng_bounds bounds;
   double min_zoom;
@@ -180,9 +173,9 @@ static void copy_regions(void* user_data, const mln_completion_result* result) {
     const mln_offline_region_info* info = &infos[index];
     region_copy* copy = &probe->regions[index];
     copy->id = info->id;
-    copy->type = info->definition.type;
+    copy->kind = info->definition.kind;
     mln_buffer_view style_url = {0};
-    if (info->definition.type == MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID) {
+    if (info->definition.kind == MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID) {
       const mln_offline_tile_pyramid_region_definition* pyramid =
         &info->definition.data.tile_pyramid;
       style_url = pyramid->style_url;
@@ -312,7 +305,7 @@ static void expect_tile_region(
 ) {
   TEST_ASSERT_NOT_NULL(region);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DEFINITION_TILE_PYRAMID, region->type
+    MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID, region->kind
   );
   TEST_ASSERT_EQUAL_STRING(offline_style_url, region->style_url);
   TEST_ASSERT_EQUAL_DOUBLE(1.0, region->bounds.southwest.latitude);
@@ -389,7 +382,7 @@ static void an_offline_region_lives_from_creation_to_deletion(void) {
   free(shaped);
   TEST_ASSERT_NOT_EQUAL_INT64(id, shaped_region.id);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DEFINITION_GEOMETRY, shaped_region.type
+    MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY, shaped_region.kind
   );
   TEST_ASSERT_NOT_NULL(strstr(shaped_region.geometry, "LineString"));
   TEST_ASSERT_EQUAL_DOUBLE(5.0, shaped_region.min_zoom);
@@ -428,7 +421,7 @@ static void an_offline_region_lives_from_creation_to_deletion(void) {
   mln_offline_region_status status = {0};
   MLN_TEST_OK(get_region_status(runtime, id, &status));
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, status.download_state
+    MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE, status.download_state
   );
   TEST_ASSERT_FALSE(status.complete);
 
@@ -489,7 +482,7 @@ static mln_status download_missing(
   const mln_completion* completion
 ) {
   return mln_runtime_set_offline_region_download_state(
-    runtime, region, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, completion, NULL
+    runtime, region, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, completion, NULL
   );
 }
 
@@ -723,15 +716,15 @@ typedef struct download_watch {
 static bool download_completed(const mln_runtime_event* event, void* context) {
   download_watch* watch = context;
   if (
-    event->type != MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED ||
-    event->payload.offline_region_status.region_id != watch->region
+    event->event_type != MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED ||
+    event->payload.data.offline_region_status.region_id != watch->region
   ) {
     return false;
   }
-  watch->status = event->payload.offline_region_status.status;
+  watch->status = event->payload.data.offline_region_status.status;
   watch->complete =
     watch->status.complete &&
-    watch->status.download_state == MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE;
+    watch->status.download_state == MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE;
   return watch->complete;
 }
 
@@ -739,7 +732,7 @@ static void download_until_complete(
   mln_runtime runtime, mln_offline_region_id id, download_watch* watch
 ) {
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, &completion.descriptor,
+    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, &completion.descriptor,
     NULL
   ));
   *watch = (download_watch){.region = id};
@@ -804,7 +797,7 @@ static void a_download_completes_from_provider_served_resources(void) {
   TEST_ASSERT_EQUAL_UINT64(1, status.completed_tile_count);
 
   MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
-    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE, &completion.descriptor,
+    runtime, id, MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE, &completion.descriptor,
     NULL
   ));
 
@@ -823,7 +816,7 @@ static void a_download_completes_from_provider_served_resources(void) {
     mln_test_provider_request_at(provider, offline_style_url, 1);
   TEST_ASSERT_NOT_NULL(revalidation);
   TEST_ASSERT_BITS_LOW(
-    MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, revalidation->fields
+    MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, revalidation->fields
   );
   TEST_ASSERT_EQUAL_size_t(0, revalidation->prior_data_size);
   // An answer would refresh the cached copy, and could land after the
@@ -843,7 +836,7 @@ static void a_download_completes_from_provider_served_resources(void) {
   const mln_test_provider_request* refetch =
     mln_test_provider_request_at(provider, offline_style_url, 2);
   TEST_ASSERT_NOT_NULL(refetch);
-  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, refetch->fields);
+  TEST_ASSERT_BITS_HIGH(MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS, refetch->fields);
   TEST_ASSERT_LESS_OR_EQUAL_INT64(
     invalidated_unix_ms, refetch->prior_expires_unix_ms
   );
@@ -962,14 +955,14 @@ static void count_region_event(const mln_runtime_event* event, void* context) {
   for (size_t index = 0; index < 2; index += 1) {
     region_events* counts = &downloads->regions[index];
     if (
-      event->type == MLN_RUNTIME_EVENT_OFFLINE_REGION_STATUS_CHANGED &&
-      event->payload.offline_region_status.region_id == counts->region
+      event->event_type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED &&
+      event->payload.data.offline_region_status.region_id == counts->region
     ) {
       counts->status_changes += 1;
     }
     if (
-      event->type == MLN_RUNTIME_EVENT_OFFLINE_REGION_RESPONSE_ERROR &&
-      event->payload.offline_region_response_error.region_id == counts->region
+      event->event_type == MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR &&
+      event->payload.data.offline_region_response_error.region_id == counts->region
     ) {
       counts->response_errors += 1;
     }
@@ -987,7 +980,7 @@ static bool downloads_settled(void* context) {
       if (!atomic_load(&query->done)) return false;
       const bool inactive =
         query->status == MLN_STATUS_OK &&
-        query->value.download_state == MLN_OFFLINE_REGION_DOWNLOAD_INACTIVE;
+        query->value.download_state == MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE;
       free(query);
       downloads->query = NULL;
       if (inactive) {
@@ -1034,7 +1027,7 @@ static void run_downloads(observed_downloads* downloads) {
     downloads->regions[index].response_errors = 0;
     MLN_TEST_AWAIT_OK(mln_runtime_set_offline_region_download_state(
       downloads->runtime, downloads->regions[index].region,
-      MLN_OFFLINE_REGION_DOWNLOAD_ACTIVE, &completion.descriptor, NULL
+      MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE, &completion.descriptor, NULL
     ));
   }
   downloads->settled = 0;
@@ -1085,7 +1078,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
     &discard, NULL
   ));
   MLN_TEST_INVALID(mln_runtime_set_offline_region_observed(
-    runtime, second->region, UINT64_C(1) << 63U, &discard, NULL
+    runtime, second->region, UINT32_C(1) << 31U, &discard, NULL
   ));
   run_downloads(&downloads);
   TEST_ASSERT_EQUAL_size_t(0, first->status_changes);
@@ -1094,10 +1087,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
   TEST_ASSERT_EQUAL_size_t(0, second->response_errors);
 
   // An empty selection stops the region's events.
-  observe_downloads(
-    &downloads, MLN_RUNTIME_EVENT_FLAG_NONE,
-    MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS
-  );
+  observe_downloads(&downloads, 0, MLN_RUNTIME_EVENT_FLAG_ALL_RUNTIME_EVENTS);
   run_downloads(&downloads);
   TEST_ASSERT_EQUAL_size_t(0, first->status_changes);
   TEST_ASSERT_EQUAL_size_t(0, first->response_errors);
@@ -1109,7 +1099,7 @@ static void each_region_reports_the_offline_events_it_selects(void) {
     &downloads,
     MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_STATUS_CHANGED |
       MLN_RUNTIME_EVENT_FLAG_OFFLINE_REGION_RESPONSE_ERROR,
-    MLN_RUNTIME_EVENT_FLAG_NONE
+    0
   );
   run_downloads(&downloads);
   TEST_ASSERT_GREATER_THAN_size_t(0, first->status_changes);

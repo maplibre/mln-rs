@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="Build the SwiftUI example and run it on macOS, or in this checkout's iOS simulator with mise -E target-apple"
+#USAGE arg "<platform>" help="Where to run the app" {
+#USAGE   choices "macos" "ios-simulator"
+#USAGE }
+# The iOS simulator is the one that devices-cli gives this checkout, which the
+# target-apple environment installs (examples/swiftui/README.md).
+set -euo pipefail
+mise run swiftui:build "$usage_platform"
+products=examples/swiftui/build/$usage_platform/Build/Products
+case "$usage_platform" in
+macos)
+  open "$products/Debug/MapLibreExample.app"
+  ;;
+ios-simulator)
+  if ! command -v devices-cli >/dev/null; then
+    echo "The iOS simulator comes from devices-cli: run with mise -E target-apple." >&2
+    exit 2
+  fi
+  device=$(devices-cli get ios)
+  open -a Simulator --args -CurrentDeviceUDID "$device"
+  xcrun simctl install "$device" "$products/Debug-iphonesimulator/MapLibreExample.app"
+  xcrun simctl launch --terminate-running-process "$device" org.maplibre.mln.example
+  ;;
+esac

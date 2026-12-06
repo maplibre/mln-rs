@@ -41,11 +41,13 @@ fn write(path: &Path, contents: impl AsRef<[u8]>) {
 /// Renders a solid image of the style's `mock-color`, which the operations
 /// change: `setPaintProperty` of the layer "background"'s
 /// `background-color` "white" makes it white, and a style whose color is
-/// [1, 2, 3, 4] fails to render. Records each call.
+/// [1, 2, 3, 4] fails to render. Records each call, and the runner's
+/// warm-up draw as `warm-up`, with how long it may take.
 struct MockMap {
     calls: Rc<RefCell<Vec<String>>>,
     size: Size,
     color: [u8; 4],
+    warm_up: bool,
 }
 
 impl MockMap {
@@ -58,8 +60,12 @@ impl TestMap for MockMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
         let scale = |logical: u32| (logical as f32 * options.pixel_ratio) as u32;
         self.size = Size::new(scale(options.size.width), scale(options.size.height));
+        if style == crate::runner::WARM_UP_STYLE {
+            self.warm_up = true;
+            return Ok(());
+        }
         let style: serde_json::Value = serde_json::from_str(style).unwrap();
-        let color = style["mock-color"].as_array().unwrap();
+        let color = style["mock-color"].as_array().expect("a test's style has a mock-color");
         for (channel, value) in self.color.iter_mut().zip(color) {
             *channel = value.as_u64().unwrap() as u8;
         }
@@ -72,6 +78,9 @@ impl TestMap for MockMap {
     }
 
     fn apply(&mut self, operation: &Operation) -> Result<(), MapError> {
+        if self.warm_up {
+            return Ok(());
+        }
         match operation {
             Operation::Camera(camera) => self.log(format!("camera {:?}", camera.zoom)),
             Operation::SetLayerProperty { layer, name, value } => {
@@ -91,6 +100,11 @@ impl TestMap for MockMap {
     }
 
     fn render(&mut self) -> Result<PremultipliedImage, MapError> {
+        if self.warm_up {
+            let limit = crate::watchdog::remaining().map(|left| left.as_secs().div_ceil(60));
+            self.log(format!("warm-up within {limit:?} minutes"));
+            return Ok(solid(self.size, WHITE));
+        }
         self.log("render");
         if self.color == [1, 2, 3, 4] {
             return Err(MapError::Failed("mock render failure".to_owned()));
@@ -153,7 +167,9 @@ impl Suite {
 
     fn factory(&self) -> MapFactory {
         let calls = Rc::clone(&self.calls);
-        Box::new(move |_| Ok(Box::new(MockMap { calls: Rc::clone(&calls), size: Size::default(), color: [0; 4] })))
+        Box::new(move |_| {
+            Ok(Box::new(MockMap { calls: Rc::clone(&calls), size: Size::default(), color: [0; 4], warm_up: false }))
+        })
     }
 
     fn run(&self, ignores: &str) -> RunResult {
@@ -368,6 +384,44 @@ fn tests_pass_fail_and_error() {
     let json: Vec<crate::report::TestResult> =
         serde_json::from_slice(&std::fs::read(out.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(json, result.results);
+}
+
+/// The first test waits for a warm-up draw, which may take far longer than
+/// a test: the cold start of the process's graphics device is no test's.
+#[test]
+fn a_warm_up_draw_comes_before_the_first_test_under_a_limit_of_its_own() {
+    let suite = Suite::new();
+    suite.test("static/a", RED, "", &[("expected.png", RED)]);
+    suite.test("static/b", RED, "", &[("expected.png", RED)]);
+    let result = suite.run("{}");
+    assert!(result.passed());
+    assert_eq!(
+        suite.calls.borrow()[..],
+        [
+            "warm-up within Some(10) minutes",
+            "reset",
+            "camera Some(1.0)",
+            "render",
+            "reset",
+            "camera Some(1.0)",
+            "render"
+        ]
+    );
+
+    // A warm-up that fails leaves the tests to run.
+    let calls = Rc::clone(&suite.calls);
+    calls.borrow_mut().clear();
+    let made = Rc::new(std::cell::Cell::new(0));
+    let factory: MapFactory = Box::new(move |_| {
+        made.set(made.get() + 1);
+        if made.get() == 1 {
+            return Err("no graphics device".to_owned());
+        }
+        Ok(Box::new(MockMap { calls: Rc::clone(&calls), size: Size::default(), color: [0; 4], warm_up: false }))
+    });
+    let arguments = Arguments::new(suite.manifest("{}"), suite.path("out"));
+    assert!(run(&arguments, Some(factory)).unwrap().passed());
+    assert_eq!(suite.calls.borrow().iter().filter(|call| *call == "render").count(), 2);
 }
 
 #[test]

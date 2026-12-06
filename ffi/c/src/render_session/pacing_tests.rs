@@ -1,34 +1,44 @@
 //! `mln_render_session_set_frame_pacing()`: its options and its session, that
-//! null options stop a pacer that the test refreshes, and on the platforms
+//! `mln_render_session_stop_frame_pacing()` stops a pacer that the test refreshes, and on the platforms
 //! with a display to follow, the frames it demands. The runtime's tests cover
 //! how a pacer demands frames, and `mln_runtime::frame_pacer`'s each
 //! platform's source.
 
 use core::ffi::c_void;
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
-use ::mln_runtime::frame_pacer::{VsyncSource, Vsyncs};
+use ::mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 
 use super::tests::{
     attach_options, demand, frame_wakes, offscreen_target, release_session, rendered_session, sized,
     wait_for_frame_wake,
 };
 use super::*;
-use crate::generated::types::{
-    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_UNSUPPORTED, mln_completion_result, mln_map, mln_runtime,
+use crate::exports::map::mln_map_set_style_json;
+use crate::exports::render_session::{
+    mln_map_attach, mln_render_session_barrier, mln_render_session_drain_frame_results,
+    mln_render_session_set_frame_pacing, mln_render_session_stop_frame_pacing,
 };
-use crate::map::mln_map_set_style_json;
+use crate::generated::types::{
+    MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, MLN_FRAME_PACING_OPTION_VIEW, MLN_RENDER_RESULT_RENDERED,
+    MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+    mln_completion_result, mln_diagnostic, mln_frame_pacing_options, mln_map, mln_map_update, mln_render_frame_result,
+    mln_render_frame_result_list, mln_runtime, mln_status,
+};
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::render_target::mln_map_attach;
 use crate::runtime::tests::{Waiter, channel_completion, create as create_runtime, release as release_runtime};
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
+/// Sets `session`'s pacing to `options`, or stops it for none.
 fn set_pacing(session: mln_render_session, options: Option<&mln_frame_pacing_options>) -> mln_status {
-    let options = options.map_or(core::ptr::null(), core::ptr::from_ref);
-    // SAFETY: the caller's options, and a null diagnostic.
-    unsafe { mln_render_session_set_frame_pacing(session, options, NO_DIAGNOSTIC) }
+    match options {
+        // SAFETY: the caller's options, and a null diagnostic.
+        Some(options) => unsafe { mln_render_session_set_frame_pacing(session, options, NO_DIAGNOSTIC) },
+        // SAFETY: a null diagnostic.
+        None => unsafe { mln_render_session_stop_frame_pacing(session, NO_DIAGNOSTIC) },
+    }
 }
 
 fn pacing(fields: u32, maximum_frames_per_second: u32, view: *mut c_void) -> mln_frame_pacing_options {
@@ -44,19 +54,16 @@ fn barrier(session: mln_render_session) {
 
 /// The frame results that wait.
 fn drain(session: mln_render_session) -> Vec<mln_render_frame_result> {
-    let mut batch = handles::NULL;
-    let mut view = sized::<mln_render_frame_batch_view>();
-    // SAFETY: local outputs.
-    let status =
-        unsafe { mln_render_session_drain_frame_results(session, &raw mut batch, &raw mut view, NO_DIAGNOSTIC) };
+    let mut list = sized::<mln_render_frame_result_list>();
+    // SAFETY: a local list.
+    let status = unsafe { mln_render_session_drain_frame_results(session, &raw mut list, NO_DIAGNOSTIC) };
     assert_eq!(status, MLN_STATUS_OK);
-    if batch == handles::NULL {
+    if list.count == 0 {
         return Vec::new();
     }
-    // SAFETY: the batch's results, live until its release.
-    let results = unsafe { core::slice::from_raw_parts(view.results, view.result_count) }.to_vec();
-    mln_render_frame_batch_release(batch);
-    results
+    // SAFETY: the list's results, which the session lends until the next
+    // drain.
+    unsafe { core::slice::from_raw_parts(list.items, list.count) }.to_vec()
 }
 
 /// A session that rendered its map, with what the map had to draw answered,
@@ -160,10 +167,16 @@ fn set_frame_pacing_checks_its_session() {
 
 unsafe extern "C" fn send_update_generation(user_data: *mut c_void, result: *const mln_completion_result) {
     // SAFETY: the sender that `channel_completion` boxed, and the library's
-    // result.
+    // result, whose value on success is one `mln_map_update`.
     unsafe {
         let sender = &*user_data.cast::<mpsc::Sender<(mln_status, u64)>>();
-        let _ = sender.send(((*result).status, (*result).render_update_generation));
+        let result = &*result;
+        let generation = if result.status == MLN_STATUS_OK && result.value_count == 1 {
+            (*result.value.cast::<mln_map_update>()).render_update_generation
+        } else {
+            0
+        };
+        let _ = sender.send((result.status, generation));
     }
 }
 
@@ -239,7 +252,7 @@ impl FakeDisplay {
 fn null_options_stop_pacing() {
     let (runtime, map, session) = settled_session();
     let (mut display, pacer) = FakeDisplay::pacer();
-    resolve(session).unwrap().session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
+    resolve(session).unwrap().inner().set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     let generation = paint(map, "red");
     display.scheduled.recv().unwrap();
     display.refresh();
@@ -267,23 +280,57 @@ mod display {
     use super::*;
 
     /// The display paces a session, and a call that fails leaves its pacing.
+    /// On Apple's platforms the test refreshes the display link in place of
+    /// the display, which may sleep.
     #[test]
     fn the_display_paces_a_session() {
-        if ::mln_runtime::testing::display_asleep() {
-            eprintln!("skipped: the display is asleep, so it paces no frames");
-            return;
-        }
         for options in
             [None, Some(pacing(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, 30, core::ptr::null_mut()))]
         {
             let (runtime, map, session) = settled_session();
             let options = options.unwrap_or_else(|| pacing(0, 0, core::ptr::null_mut()));
             assert_eq!(set_pacing(session, Some(&options)), MLN_STATUS_OK);
-            wait_for_paced_frame(session, paint(map, "red"));
+            // The session had nothing new to draw, so the refreshes answer
+            // the paints' schedules.
+            barrier(session);
+            let mut refreshes = Refreshes::new();
+            refreshes.refresh_after(map, "red", Duration::from_secs(1), session);
             let invalid = pacing(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, 0, core::ptr::null_mut());
             assert_eq!(set_pacing(session, Some(&invalid)), MLN_STATUS_INVALID_ARGUMENT);
-            wait_for_paced_frame(session, paint(map, "blue"));
+            refreshes.refresh_after(map, "blue", Duration::from_secs(2), session);
             end(runtime, map, session);
+        }
+    }
+
+    /// The display's refreshes: on Apple's platforms the test's, in place
+    /// of the display, which may sleep; elsewhere the display's own.
+    struct Refreshes {
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        display: ::mln_runtime::testing::DisplayRefreshes,
+    }
+
+    impl Refreshes {
+        fn new() -> Self {
+            Refreshes {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+                display: ::mln_runtime::testing::DisplayRefreshes::new(),
+            }
+        }
+
+        /// Paints the map `color`, and waits for the paced frame that shows
+        /// it, refreshing the display at `time` once the session schedules
+        /// a refresh.
+        #[cfg_attr(
+            not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
+            expect(clippy::unused_self, reason = "only Apple's platforms refresh the display through the test")
+        )]
+        fn refresh_after(&mut self, map: mln_map, color: &str, time: Duration, session: mln_render_session) {
+            let generation = paint(map, color);
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+            self.display.refresh_when_scheduled(time).unwrap();
+            #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
+            let _ = time;
+            wait_for_paced_frame(session, generation);
         }
     }
 }

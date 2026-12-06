@@ -33,12 +33,12 @@ static mln_render_frame_result render_frame(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_map_view), result.view.size);
+  TEST_ASSERT_BITS_HIGH(MLN_RENDER_FRAME_RESULT_VIEW, result.fields);
   return result;
 }
 
@@ -48,13 +48,13 @@ static mln_render_frame_result render_update(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   return result;
 }
@@ -81,7 +81,7 @@ static mln_screen_point drawn_dot(
   const mln_test_render_fixture* fixture, const char* label
 ) {
   static uint8_t pixels[side * side * 4];
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(
     mln_test_render_read_back(fixture, &info, pixels, sizeof(pixels))
   );
@@ -130,6 +130,7 @@ static void apply(mln_map map, const view_row* row) {
     (row->world_copy ? MLN_BOUND_OPTION_BOUNDS : MLN_BOUND_OPTION_UNBOUNDED);
   bounds.max_zoom = 25.0;
   bounds.max_pitch = 85.0;
+  bounds.unbounded = !row->world_copy;
   bounds.bounds = (mln_lat_lng_bounds){
     .southwest = {.latitude = -80.0, .longitude = -900.0},
     .northeast = {.latitude = 80.0, .longitude = 900.0},
@@ -157,24 +158,22 @@ static void apply(mln_map map, const view_row* row) {
   MLN_TEST_AWAIT_OK(
     mln_map_set_projection_mode(map, &mode, &completion.descriptor, NULL)
   );
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
-                         MLN_CAMERA_OPTION_PADDING;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_PITCH |
+                  MLN_CAMERA_OPTION_PADDING;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude + row->latitude_offset,
     .longitude = dot.longitude + row->longitude_offset,
   };
-  update.camera.zoom = row->zoom;
-  update.camera.bearing = row->bearing;
-  update.camera.pitch = row->pitch;
-  update.camera.padding = row->padding;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update.zoom = row->zoom;
+  update.bearing = row->bearing;
+  update.pitch = row->pitch;
+  update.padding = row->padding;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 }
 
 // The longitude that `pixels` span at `zoom`.
@@ -302,13 +301,13 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   MLN_TEST_OK(mln_render_session_demand_frame(fixture.session, &demand, NULL));
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result unchanged =
     mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_NO_UPDATE, unchanged.disposition);
-  TEST_ASSERT_EQUAL_UINT32(0, unchanged.view.size);
+  TEST_ASSERT_BITS_LOW(MLN_RENDER_FRAME_RESULT_VIEW, unchanged.fields);
 
   const mln_logical_size resized = {.width = 48, .height = 32};
   MLN_TEST_RENDER_AWAIT(
@@ -349,23 +348,22 @@ static void each_frame_of_a_transition_reports_its_own_view(void) {
   apply(map, &rows[0]);
   mln_test_render_until_idle(runtime, map, &fixture);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER;
-  update.camera.center = (mln_lat_lng){
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER;
+  update.center = (mln_lat_lng){
     .latitude = dot.latitude - 0.015, .longitude = dot.longitude - 0.02
   };
   // Far longer than the case, so that every frame below lands mid-pan.
-  update.animation.fields =
-    MLN_ANIMATION_OPTION_DURATION | MLN_ANIMATION_OPTION_EASING;
-  update.animation.duration_ms = 600000;
-  update.animation.easing = (mln_unit_bezier){0.0, 0.0, 1.0, 1.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
+  };
+  update_animation.fields =
+    MLN_ANIMATION_OPTION_DURATION_MS | MLN_ANIMATION_OPTION_EASING;
+  update_animation.duration_ms = 600000;
+  update_animation.easing = (mln_unit_bezier){0.0, 0.0, 1.0, 1.0};
+  MLN_TEST_OK(mln_test_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_EASE, &update, &update_animation
+  ));
   mln_map_view previous = {0};
   size_t distinct_views = 0;
   const mln_test_deadline deadline = mln_test_deadline_default();
@@ -413,20 +411,12 @@ static void a_frame_at_a_commands_render_update_draws_the_command(void) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   const mln_render_frame_result before = render_frame(&fixture, 1);
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = -21.0;
-  update.camera.center.longitude = 43.0;
-  update.camera.zoom = 2.0;
-  mln_test_completion jump = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_update_camera(map, &update, &jump.descriptor, NULL));
-  MLN_TEST_OK(mln_test_completion_finish(&jump));
-  const uint64_t render_update =
-    mln_test_completion_render_update_generation(&jump);
-  mln_test_completion_destroy(&jump);
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center.latitude = -21.0;
+  update.center.longitude = 43.0;
+  update.zoom = 2.0;
+  const uint64_t render_update = mln_test_jump_camera(map, &update);
   TEST_ASSERT_GREATER_THAN_UINT64(before.map_update_generation, render_update);
 
   const mln_render_frame_result frame =

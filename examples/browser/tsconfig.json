@@ -1,0 +1,24 @@
+{
+  // The page's scripts. The map's Web Worker has tsconfig.worker.json, for the
+  // globals that a worker has instead of a window's, and the build's and the
+  // smoke test's scripts, which run on Node, have tsconfig.node.json.
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    // The browser entry of @maplibre/native, and its declarations.
+    "customConditions": ["browser"],
+    "lib": ["es2024", "esnext.disposable", "dom", "dom.iterable"],
+    "types": ["vite/client"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/main.ts", "src/gestures.ts"]
+}

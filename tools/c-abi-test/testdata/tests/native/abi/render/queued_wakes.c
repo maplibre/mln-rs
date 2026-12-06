@@ -104,10 +104,10 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   // A drain that takes the results before the queue runs the call skips it.
   mln_test_render_demand_forced(&fixture, 1);
   wait_for_queue_wakes(&fixture, &queue, 1);
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(fixture.session, &batch, NULL));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(0, wake.calls);
 
@@ -116,7 +116,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   wait_for_queue_wakes(&fixture, &queue, 2);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
   TEST_ASSERT_EQUAL_INT(1, wake.calls);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
   MLN_TEST_OK(mln_test_render_session_release(fixture.session));
   release_wait wait = {

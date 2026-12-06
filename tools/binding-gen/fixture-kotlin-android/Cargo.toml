@@ -1,0 +1,37 @@
+[package]
+name = "mln-rs-binding-fixture-kotlin-android"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Compiles the Kotlin binding's JNI library that tools/binding-gen generates
+# for its fixture surface, over that library's own runtime, as a JNI library;
+# a dev tool.
+publish = false
+
+[lib]
+name = "mln_kotlin_fixture"
+crate-type = ["cdylib"]
+doctest = false
+# The library's code runs in a Java VM, which a Rust test binary has none of.
+test = false
+# The fixture's docs link items that only the extractor resolves.
+doc = false
+
+[dependencies]
+jni.workspace = true
+# Panic catching at the library's JNI entry points.
+mln_engine.workspace = true
+# The fixture surface, under the name that the generated code calls the
+# binding surface by.
+mln_ffi_runtime = { package = "mln-rs-binding-fixture", path = "../fixture" }
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -24,14 +24,14 @@ static void read_center_pixel(
     fixture->session, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
-  mln_texture_readback_result image = {0};
+  mln_premultiplied_rgba8_image image = {0};
   TEST_ASSERT_TRUE(
     mln_test_completion_copy_value(&readback, &image, sizeof(image))
   );
-  TEST_ASSERT_EQUAL_UINT32(width, image.info.width);
-  TEST_ASSERT_EQUAL_UINT32(height, image.info.height);
-  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, image.data.size);
-  const uint8_t* pixels = image.data.data;
+  TEST_ASSERT_EQUAL_UINT32(width, image.width);
+  TEST_ASSERT_EQUAL_UINT32(height, image.height);
+  TEST_ASSERT_EQUAL_size_t((size_t)width * height * 4, image.byte_length);
+  const uint8_t* pixels = image.pixels;
   memcpy(out_rgba, pixels + (((size_t)height / 2 * width) + width / 2) * 4, 4);
   mln_test_completion_destroy(&readback);
 }
@@ -180,12 +180,12 @@ static void render_until_tile_requested(
 
 // Copies the one frame result queued on `session`, which needs no service.
 static mln_render_frame_result drain_one_result(mln_render_session session) {
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   MLN_TEST_OK(mln_test_drain_frame_results(session, &batch, NULL));
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  TEST_ASSERT_EQUAL_size_t(1, view.result_count);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  TEST_ASSERT_EQUAL_size_t(1, view.count);
   const mln_render_frame_result result = *mln_test_render_view_result(&view, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return result;
 }
 
@@ -282,7 +282,7 @@ static void host_demands_and_a_still_image_demand_never_replace_each_other(
   render_until_tile_requested(&fixture, &held);
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
   demand.token = MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT, mln_render_session_demand_frame(

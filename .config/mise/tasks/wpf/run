@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Build and run the WPF example (examples/wpf), on Windows"
+#MISE tools={"core:dotnet"="10.0.403"}
+#MISE env={DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1"}
+#MISE depends=["wpf:build"]
+set -euo pipefail
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) ;;
+  *)
+    echo "The WPF example runs on Windows only." >&2
+    exit 1
+    ;;
+esac
+dotnet run --project examples/wpf/MapLibre.Examples.Wpf.csproj --no-build

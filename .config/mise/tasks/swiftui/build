@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#MISE description="Build the SwiftUI example (examples/swiftui) for macOS or the iOS simulator against this checkout's C library"
+#MISE tools={"aqua:yonaskolb/XcodeGen"="2.46.0"}
+#USAGE arg "<platform>" help="The platform to build the app for" {
+#USAGE   choices "macos" "ios-simulator"
+#USAGE }
+#USAGE flag "--configuration <configuration>" default="Debug" help="The Xcode build configuration" {
+#USAGE   choices "Debug" "Release"
+#USAGE }
+# Checks the app's format, packs the C library for the platform with Cargo's
+# dev profile, as swift:build does for the host, into
+# <target>/swiftui-native, writes the Swift binding's generated sources,
+# writes the Xcode project with XcodeGen, and builds the app into
+# examples/swiftui/build/<platform> (examples/swiftui/README.md).
+set -euo pipefail
+case "$usage_platform" in
+macos) package=macos-arm64 rust_target=aarch64-apple-darwin destination="generic/platform=macOS" ;;
+ios-simulator) package=ios-simulator-arm64 rust_target=aarch64-apple-ios-sim destination="generic/platform=iOS Simulator" ;;
+esac
+swift format lint --strict --recursive --configuration bindings/swift/.swift-format \
+  examples/swiftui/Sources
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/swiftui-native"
+rustup component add llvm-tools
+rustup target add "$rust_target"
+archive="$(cargo run -q --locked -p mln-rs-package -- "$package" --profile dev --out "$out")"
+native="${archive%.tar.gz}"
+rm -rf "$native"
+tar -xzf "$archive" -C "$out"
+cargo run -q --locked -p mln-rs-binding-gen -- emit swift --out bindings/swift/Sources/MapLibreNative/Generated
+swift format format --in-place --recursive --configuration bindings/swift/.swift-format \
+  bindings/swift/Sources/MapLibreNative/Generated
+cd examples/swiftui
+xcodegen generate --quiet
+# The binding finds the library through pkg-config, and the app embeds the
+# library that MLN_NATIVE names (project.yml). The C library has arm64
+# slices only.
+export PKG_CONFIG_PATH="$native/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export MLN_NATIVE="$native"
+xcodebuild -project MapLibreExample.xcodeproj -scheme MapLibreExample \
+  -configuration "$usage_configuration" -destination "$destination" ARCHS=arm64 \
+  -derivedDataPath "build/$usage_platform" -quiet build

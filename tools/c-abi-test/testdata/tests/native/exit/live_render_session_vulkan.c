@@ -39,17 +39,17 @@ static void probe_queue_lock_give(probe_queue_lock* lock) {
 #endif
 }
 
-static void session_locks_queue(void* user_data) {
+static void session_sets_queue_lock(void* user_data, bool locked) {
   probe_queue_lock* lock = user_data;
+  if (!locked) {
+    probe_queue_lock_give(lock);
+    return;
+  }
   probe_queue_lock_take(lock);
   if (lock->closed) {
     (void)fprintf(stderr, "a session took the queue lock after abandon\n");
     _Exit(1);
   }
-}
-
-static void session_unlocks_queue(void* user_data) {
-  probe_queue_lock_give(user_data);
 }
 
 static void session_releases_queue_lock(void* user_data) {
@@ -68,25 +68,26 @@ static mln_status attach(
   // Each session's device wraps the host's with the lock.
   const mln_vulkan_device_descriptor host = {
     .size = sizeof(mln_vulkan_device_descriptor),
-    .context =
-      {
-        .instance = context->vulkan_instance,
-        .physical_device = context->vulkan_physical_device,
-        .device = context->vulkan_device,
-        .graphics_queue = context->vulkan_queue,
-        .graphics_queue_family_index = context->vulkan_queue_family_index,
-        .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
-        .get_device_proc_addr = context->vulkan_get_device_proc_addr,
-      },
-    .queue_lock = {
-      .lock = session_locks_queue,
-      .unlock = session_unlocks_queue,
-      .user_data = &queue_lock,
-      .release_user_data = session_releases_queue_lock,
-    },
+    .instance = context->vulkan_instance,
+    .physical_device = context->vulkan_physical_device,
+    .device = context->vulkan_device,
+    .graphics_queue = context->vulkan_queue,
+    .graphics_queue_family_index = context->vulkan_queue_family_index,
+    .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
+    .get_device_proc_addr = context->vulkan_get_device_proc_addr,
+  };
+  const mln_queue_lock lock = {
+    .size = sizeof(mln_queue_lock),
+    .callback = session_sets_queue_lock,
+    .user_data = &queue_lock,
+    .release_user_data = session_releases_queue_lock,
+  };
+  const mln_vulkan_device_options device_options = {
+    .size = sizeof(mln_vulkan_device_options), .queue_lock = &lock
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  const mln_status wrapped = mln_gpu_device_wrap_vulkan(&host, &device, NULL);
+  const mln_status wrapped =
+    mln_gpu_device_wrap_vulkan(&host, &device_options, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
   const mln_vulkan_borrowed_texture entry = {
     .image = texture->vulkan_image,

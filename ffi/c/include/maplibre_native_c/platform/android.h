@@ -18,7 +18,6 @@ extern "C" {
  * Call it before creating a runtime. `jni_env` is the calling thread's
  * `JNIEnv*`, and `context` is an Android `Context`, such as the application.
  */
-MLN_BINDING("platforms=android")
 MLN_API mln_status mln_android_init(
   void* jni_env, void* context, mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;

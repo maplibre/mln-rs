@@ -33,13 +33,10 @@ extern "C" {
  * the function disposes the owner and returns null. Allocation failure during
  * disposal terminates the process.
  */
-MLN_BINDING("ownership=owned")
 MLN_API void* mln_binding_owner_token_create(uint64_t handle) MLN_NOEXCEPT;
 
 /** Releases a finalizer token after explicit owner release. */
-MLN_API void mln_binding_owner_token_destroy(
-  void* token MLN_BINDING("kind=context")
-) MLN_NOEXCEPT;
+MLN_API void mln_binding_owner_token_destroy(void* token) MLN_NOEXCEPT;
 
 /**
  * Disposes the token's native owner and releases the token on any thread.
@@ -51,9 +48,7 @@ MLN_API void mln_binding_owner_token_destroy(
  * MLN_LOG_SEVERITY_ERROR record in MLN_LOG_EVENT_GENERAL that names the handle
  * and status.
  */
-MLN_API void mln_binding_owner_finalize(
-  void* token MLN_BINDING("kind=context")
-) MLN_NOEXCEPT;
+MLN_API void mln_binding_owner_finalize(void* token) MLN_NOEXCEPT;
 
 /**
  * Abandons a render session during a host runtime's shutdown, keeping its
@@ -67,8 +62,7 @@ MLN_API void mln_binding_owner_finalize(
  * Returns the statuses that mln_render_session_abandon() returns.
  */
 MLN_API mln_status mln_binding_render_session_abandon_at_exit(
-  mln_render_session session,
-  mln_render_abandon_result* out_result MLN_BINDING("direction=out"),
+  mln_render_session session, mln_render_abandon_result* out_result,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 
@@ -86,8 +80,7 @@ MLN_API mln_status mln_binding_render_session_abandon_at_exit(
  * - MLN_STATUS_NATIVE_ERROR when the context could not be allocated.
  */
 MLN_API mln_status mln_binding_dart_wake_create(
-  void* post_cobject MLN_BINDING("lifetime=process"), int64_t port,
-  mln_wake* out_wake MLN_BINDING("direction=out"),
+  void* post_cobject, int64_t port, mln_wake* out_wake,
   mln_diagnostic* out_diagnostic
 ) MLN_NOEXCEPT;
 

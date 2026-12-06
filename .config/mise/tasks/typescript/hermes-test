@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#MISE description="Test the TypeScript binding on Hermes, React Native's engine, in a desktop host"
+#MISE tools={"aqua:Kitware/CMake"="4.5.1"}
+#USAGE arg "[pattern]" help="A pattern of the names of the tests to run"
+# Builds Hermes from its pinned release once (tools/hermes-build.sh), and the
+# desktop Hermes host (bindings/typescript/test/hermes) against it, with
+# mln_js's static library over the React Native package's Node-API shim.
+# Bundles the suite for Hermes, compiles it to bytecode with hermesc, and runs
+# it in the host, as React Native runs the package
+# (bindings/typescript/README.md).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+package="$PWD/bindings/typescript"
+out="$target/hermes-host"
+mkdir -p "$out/bundle"
+export CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+hermes="$(tools/hermes-build.sh)"
+cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out "$package/src/generated"
+# The static library, and what it links against, which rustc writes to a
+# file that stays while the build is fresh.
+cargo rustc -q --locked -p mln-rs-typescript --lib --crate-type=cdylib,staticlib \
+    -- "--print=native-static-libs=$out/native-static-libs.txt"
+cmake -S "$package/test/hermes" -B "$out/build" \
+    -DHERMES_DIR="$hermes" \
+    -DMLN_JS_LIBRARY="$target/debug/libmln_js.a" \
+    -DMLN_JS_NATIVE_LIBS="$(cat "$out/native-static-libs.txt")" >/dev/null
+cmake --build "$out/build"
+node "$package/test/hermes/bundle.ts" "$out/bundle"
+for bundle in suite exit; do
+    "$hermes/build/bin/hermesc" -emit-binary -O \
+        -out "$out/bundle/$bundle.hbc" "$out/bundle/$bundle.js"
+done
+cd "$package"
+"$out/build/mln-hermes-host" "$out/bundle/suite.hbc" "$out/bundle/exit.hbc" ${usage_pattern:+"$usage_pattern"}

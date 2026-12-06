@@ -209,7 +209,7 @@ static void render_between_layers(
     .size = sizeof(mln_plugin_module),
     .kind = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
     .data.entry_point = {
-      .entry = clearing_plugin_entry,
+      .entry = (void*)(uintptr_t)clearing_plugin_entry,
       .user_data = host,
     },
   };
@@ -257,7 +257,7 @@ static void render_between_layers(
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_RESULT_RENDERED, mln_test_style_render_frame(&fixture)
   );
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(side, info.width);
   TEST_ASSERT_EQUAL_UINT32(side, info.height);
@@ -298,9 +298,7 @@ static void the_callbacks_get_the_frame_s_vulkan_commands(void) {
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&host.prerenders));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, host.prerender_backend);
   TEST_ASSERT_NOT_EQUAL_UINT64(0, host.prerender_command_buffer);
-  TEST_ASSERT_NOT_EQUAL_UINT64(
-    MLN_VULKAN_NON_DISPATCHABLE_HANDLE_NULL, host.pass.render_pass
-  );
+  TEST_ASSERT_NOT_EQUAL_UINT64(0, host.pass.render_pass);
   TEST_ASSERT_EQUAL_UINT32(0, host.pass.subpass);
   TEST_ASSERT_EQUAL_UINT32(VK_SAMPLE_COUNT_1_BIT, host.pass.sample_count);
   TEST_ASSERT_NOT_EQUAL_UINT32(VK_FORMAT_UNDEFINED, host.pass.color_format);

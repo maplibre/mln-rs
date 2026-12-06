@@ -232,9 +232,8 @@ pub enum CameraUpdateMode {
     Fly,
 }
 
-/// Moves the camera to absolute values, as the C API's
-/// `mln_camera_update` does: the counterpart of [`CameraDelta`] for
-/// commands and gestures that know where the camera should go.
+/// Moves the camera to absolute values: the counterpart of [`CameraDelta`]
+/// for commands and gestures that know where the camera should go.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CameraUpdate {
     pub mode: CameraUpdateMode,

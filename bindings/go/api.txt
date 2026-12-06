@@ -1,0 +1,2040 @@
+// The public API of the Go binding, package mln, from `binding-gen emit go`:
+// the exported declarations of its handwritten runtime and of its generated
+// sources, without their bodies.
+
+// completion.go
+
+type Started[T any] struct {
+}
+func (s *Started[T]) Object() T { return s.object }
+func (s *Started[T]) Wait(ctx context.Context) (T, error)
+
+// errors.go
+
+type Error struct {
+	Kind error
+	Message string
+}
+func (e *Error) Error() string
+func (e *Error) Unwrap() error { return e.Kind }
+var ErrStreamOverflow error
+
+// stream.go
+
+type Stream[T any] struct {
+}
+func (s *Stream[T]) Next(ctx context.Context) (T, error)
+func (s *Stream[T]) All(ctx context.Context) iter.Seq2[T, error]
+func (s *Stream[T]) Dropped() uint64
+func (s *Stream[T]) Close()
+
+// values.go
+
+type WebObject uint32
+
+// errors_gen.go
+
+var ErrInvalidArgument error
+var ErrInvalidState error
+var ErrWrongThread error
+var ErrUnsupported error
+var ErrFailed error
+var ErrCancelled error
+var ErrBusy error
+var ErrTargetLost error
+var ErrNotFound error
+var ErrAlreadyExists error
+
+// camera_gen.go
+
+type AnimationOptions struct {
+	DurationMs *float64
+	Velocity *float64
+	MinZoom *float64
+	MaxDurationMs *float64
+	Easing *UnitBezier
+	TransitionID *uint64
+}
+type CameraUpdateMode uint32
+const CameraUpdateModeJump CameraUpdateMode = 0
+const CameraUpdateModeEase CameraUpdateMode = 1
+const CameraUpdateModeFly CameraUpdateMode = 2
+func (cum CameraUpdateMode) String() string
+type CameraTransitionOutcome uint32
+const CameraTransitionOutcomeCompleted CameraTransitionOutcome = 0
+const CameraTransitionOutcomeCancelled CameraTransitionOutcome = 1
+const CameraTransitionOutcomeClosed CameraTransitionOutcome = 2
+const CameraTransitionOutcomeReplaced CameraTransitionOutcome = 3
+func (cto CameraTransitionOutcome) String() string
+type CameraTransitionEnd struct {
+	Outcome CameraTransitionOutcome
+	Generation uint64
+}
+type CameraDelta struct {
+	Offset *ScreenPoint
+	Scale *float64
+	Bearing *float64
+	Pitch *float64
+	Anchor *ScreenPoint
+}
+type CameraFitOptions struct {
+	Margin *EdgeInsets
+	Padding *EdgeInsets
+	Bearing *float64
+	Pitch *float64
+	MaxZoom *float64
+}
+type BoundOptions struct {
+	Bounds *LatLngBounds
+	MinZoom *float64
+	MaxZoom *float64
+	MinPitch *float64
+	MaxPitch *float64
+	Unbounded *bool
+}
+type FreeCameraOptions struct {
+	Position *Vec3
+	Orientation *Quaternion
+}
+type ProjectionModeOptions struct {
+	Axonometric *bool
+	XSkew *float64
+	YSkew *float64
+}
+type MapViewportOptions struct {
+	NorthOrientation *NorthOrientation
+	ConstrainMode *ConstrainMode
+	FrustumOffset *EdgeInsets
+	CenterClampedToGround *bool
+	GlobeFreeBearing *bool
+}
+type MapTileOptions struct {
+	PrefetchZoomDelta *uint32
+	LodMinRadius *float64
+	LodScale *float64
+	LodPitchThreshold *float64
+	LodZoomShift *float64
+	LodMode *TileLodMode
+}
+type CameraQueryResult struct {
+	Generation uint64
+	Camera Camera
+}
+func CameraForTile(tile CanonicalTileID, logicalSize LogicalSize) (CameraOptions, error)
+
+// gesture_gen.go
+
+const GestureResultEventCapacity uint32 = 4
+type MomentumDecayModel uint32
+const MomentumDecayModelFriction MomentumDecayModel = 0
+const MomentumDecayModelCurve MomentumDecayModel = 1
+func (mdm MomentumDecayModel) String() string
+type MomentumDecay struct {
+	Model *MomentumDecayModel
+	HalfLifeMs *float64
+	StopSpeed *float64
+	ReferenceSpeed *float64
+	DurationMs *float64
+	DurationExponent *float64
+	Easing *UnitBezier
+	MinSpeed *float64
+	MaxSpeed *float64
+	MaxDistance *float64
+}
+type MomentumSnap struct {
+	Spacing *float64
+	Offset *float64
+	Tolerance *float64
+	DurationMs *float64
+}
+type GestureNotch struct {
+	Spacing float64
+	Offset float64
+	Kind uint32
+}
+type GestureAnchor uint32
+const GestureAnchorFocalPoint GestureAnchor = 0
+const GestureAnchorCameraCenter GestureAnchor = 1
+func (ga GestureAnchor) String() string
+type GesturePanOptions struct {
+	Enabled *bool
+	Glides *bool
+	Momentum *MomentumDecay
+}
+type GestureAxisOptions struct {
+	Enabled *bool
+	Glides *bool
+	Momentum *MomentumDecay
+	Snaps *bool
+	Snap *MomentumSnap
+	Notches []GestureNotch
+}
+type GestureAxes struct {
+	Pan GesturePanOptions
+	Zoom GestureAxisOptions
+	Bearing GestureAxisOptions
+	Pitch GestureAxisOptions
+}
+type GestureDragOptions struct {
+	Pan *bool
+	RotateBearingPerPx *float64
+	RotatePitchPerPx *float64
+	RotateAnchor *GestureAnchor
+}
+type GesturePinchOptions struct {
+	Pan *bool
+	Zoom *bool
+	Rotate *bool
+	Pitch *bool
+	RotateDuringZoom *bool
+	ZoomAnchor *GestureAnchor
+	RotateAnchor *GestureAnchor
+	PitchPerPx *float64
+}
+type GestureTapDragOptions struct {
+	Enabled *bool
+	ZoomPerPx *float64
+	Anchor *GestureAnchor
+}
+type GestureTapZoomOptions struct {
+	Enabled *bool
+	ZoomLevels *float64
+	Anchor *GestureAnchor
+}
+type GestureBoxZoomOptions struct {
+	Enabled *bool
+	DurationMs *float64
+}
+type GestureDeltaOptions struct {
+	StepDurationMs *float64
+	MaxStepZoom *float64
+	IdleMs *float64
+}
+type GestureBehaviorOptions struct {
+	Drag GestureDragOptions
+	Pinch GesturePinchOptions
+	TapDrag GestureTapDragOptions
+	DoubleTap GestureTapZoomOptions
+	TwoFingerTap GestureTapZoomOptions
+	BoxZoom GestureBoxZoomOptions
+	Deltas GestureDeltaOptions
+}
+type GestureMetrics struct {
+	TouchSlop *float64
+	PointerSlop *float64
+	DoubleTapSlop *float64
+	DoubleTapIntervalMs *float64
+	LongPressMs *float64
+	PinchZoomThreshold *float64
+	PinchRotateThreshold *float64
+	PinchPitchSlop *float64
+}
+type GestureOptions struct {
+	Axes GestureAxes
+	Gestures GestureBehaviorOptions
+	Metrics GestureMetrics
+}
+type PointerKind uint32
+const PointerKindMouse PointerKind = 0
+const PointerKindTouch PointerKind = 1
+const PointerKindPen PointerKind = 2
+func (pk PointerKind) String() string
+type GestureDragAction uint32
+const GestureDragActionPan GestureDragAction = 0
+const GestureDragActionNone GestureDragAction = 1
+const GestureDragActionRotate GestureDragAction = 2
+const GestureDragActionBoxZoom GestureDragAction = 3
+const GestureDragActionDefer GestureDragAction = 4
+func (gda GestureDragAction) String() string
+type GesturePointerFlags uint32
+const GesturePointerFlagsAllowPinch GesturePointerFlags = 1 << 0
+const GesturePointerFlagsAllowTapDrag GesturePointerFlags = 1 << 1
+const GesturePointerFlagsZoomOut GesturePointerFlags = 1 << 2
+type GestureModes uint32
+const GestureModesRotate GestureModes = 1 << 0
+const GestureModesBoxZoom GestureModes = 1 << 1
+const GestureModesZoomOut GestureModes = 1 << 2
+type GesturePointerDown struct {
+	ID uint32
+	Kind PointerKind
+	Position ScreenPoint
+	DragAction GestureDragAction
+	Flags GesturePointerFlags
+}
+type GesturePointer struct {
+	ID uint32
+	Position ScreenPoint
+}
+type GestureDelta struct {
+	Anchor *ScreenPoint
+	Discrete bool
+	Pan ScreenPoint
+	Zoom float64
+	Bearing float64
+	Pitch float64
+}
+type GestureFling struct {
+	Anchor *ScreenPoint
+	Pan ScreenPoint
+	Zoom float64
+	Bearing float64
+	Pitch float64
+}
+type GestureDeltaEnd struct {
+	Fling *GestureFling
+}
+type GestureDragDecision struct {
+	ID uint32
+	DragAction GestureDragAction
+}
+type GestureInput interface {
+	isGestureInput()
+}
+type GestureInputPointerMove GesturePointer
+type GestureInputPointerUp GesturePointer
+type GestureInputPointerCancel GesturePointer
+type GestureInputModes GestureModes
+type GestureInputDeltaCancel struct{}
+func (GesturePointerDown) isGestureInput()
+func (GestureInputPointerMove) isGestureInput()
+func (GestureInputPointerUp) isGestureInput()
+func (GestureInputPointerCancel) isGestureInput()
+func (GestureInputModes) isGestureInput()
+func (GestureDelta) isGestureInput()
+func (GestureDeltaEnd) isGestureInput()
+func (GestureInputDeltaCancel) isGestureInput()
+func (GestureDragDecision) isGestureInput()
+type GestureTap struct {
+	ID uint32
+	Position ScreenPoint
+}
+type GestureAxis uint32
+const GestureAxisZoom GestureAxis = 0
+const GestureAxisBearing GestureAxis = 1
+const GestureAxisPitch GestureAxis = 2
+func (ga GestureAxis) String() string
+type GestureNotchEvent struct {
+	Axis GestureAxis
+	Kind uint32
+	Value float64
+}
+type GestureDragPending struct {
+	ID uint32
+	Origin ScreenPoint
+	Position ScreenPoint
+}
+type GestureEvent interface {
+	isGestureEvent()
+}
+type GestureEventTap GestureTap
+type GestureEventDoubleTap GestureTap
+type GestureEventTwoFingerTap GestureTap
+type GestureEventLongPress GestureTap
+type GestureEventSingleTap GestureTap
+func (GestureEventTap) isGestureEvent()
+func (GestureEventDoubleTap) isGestureEvent()
+func (GestureEventTwoFingerTap) isGestureEvent()
+func (GestureNotchEvent) isGestureEvent()
+func (GestureEventLongPress) isGestureEvent()
+func (GestureEventSingleTap) isGestureEvent()
+func (GestureDragPending) isGestureEvent()
+type GestureNextTick uint32
+const GestureNextTickNone GestureNextTick = 0
+const GestureNextTickFrame GestureNextTick = 1
+const GestureNextTickAt GestureNextTick = 2
+func (gnt GestureNextTick) String() string
+type GestureResult struct {
+	Handled bool
+	NextTick GestureNextTick
+	NextTickMs float64
+	BoxZoom *ScreenBox
+	Events []GestureEvent
+	PointerGestureActive bool
+}
+type GestureRecognizer struct { /* unexported fields */ }
+func (gr *GestureRecognizer) SetOptions(options GestureOptions) error
+func (gr *GestureRecognizer) HandleInput(gestureInput GestureInput, timeMs float64) (GestureResult, error)
+func (gr *GestureRecognizer) Tick(timeMs float64) (GestureResult, error)
+func (gr *GestureRecognizer) Close()
+
+// gpu_device_gen.go
+
+type GPUDevice struct { /* unexported fields */ }
+func NewGPUDevice(options GPUDeviceOptions) (*GPUDevice, error)
+func WrapVulkanGPUDevice(descriptor VulkanDeviceDescriptor, options VulkanDeviceOptions) (*GPUDevice, error)
+func WrapMetalGPUDevice(descriptor MetalDeviceDescriptor) (*GPUDevice, error)
+func WrapD3D12GPUDevice(descriptor D3D12DeviceDescriptor) (*GPUDevice, error)
+func WrapOpenGLGPUDevice(descriptor OpenGLContextDescriptor) (*GPUDevice, error)
+func WrapWebGPUGPUDevice(descriptor WebGPUDeviceDescriptor) (*GPUDevice, error)
+func (gd *GPUDevice) Capabilities() GPUDeviceCapabilities
+func (gd *GPUDevice) VulkanContext() (VulkanDeviceDescriptor, error)
+func (gd *GPUDevice) D3D12Context() (D3D12DeviceDescriptor, error)
+func (gd *GPUDevice) Close()
+type GPUDeviceOptions struct {
+	Backend *RenderBackend
+	AdapterIndex *uint32
+	AdapterUUID []byte
+	AdapterLuid []byte
+	OpenGLClientAPI *OpenGLClientAPI
+	OpenGLSingleContext *bool
+	QueueLock *QueueLock
+}
+type VulkanDeviceOptions struct {
+	EnabledExtensions []string
+	QueueLock *QueueLock
+}
+type VulkanDeviceDescriptor struct {
+	Instance unsafe.Pointer
+	PhysicalDevice unsafe.Pointer
+	Device unsafe.Pointer
+	GraphicsQueue unsafe.Pointer
+	GraphicsQueueFamilyIndex uint32
+	GetInstanceProcAddr unsafe.Pointer
+	GetDeviceProcAddr unsafe.Pointer
+}
+type WebGPUDeviceDescriptor struct {
+	Device WebObject
+}
+type MetalDeviceDescriptor struct {
+	Device unsafe.Pointer
+	CommandQueue unsafe.Pointer
+}
+type D3D12DeviceDescriptor struct {
+	Device unsafe.Pointer
+	CommandQueue unsafe.Pointer
+}
+type GPUDeviceCapabilities struct {
+	Backend RenderBackend
+	TargetKinds RenderTargetKinds
+	ExportKinds GPUExportKinds
+	SyncKinds GPUSyncKinds
+	DepthStencilFormats DepthStencilFormats
+	DepthExportKinds GPUExportKinds
+}
+
+// logging_gen.go
+
+type LogSeverity uint32
+const LogSeverityInfo LogSeverity = 1
+const LogSeverityWarning LogSeverity = 2
+const LogSeverityError LogSeverity = 3
+func (ls LogSeverity) String() string
+type LogSeverities uint32
+const LogSeveritiesInfo LogSeverities = 1 << 1
+const LogSeveritiesWarning LogSeverities = 1 << 2
+const LogSeveritiesError LogSeverities = 1 << 3
+const LogSeveritiesDefault LogSeverities = LogSeveritiesInfo | LogSeveritiesWarning
+const LogSeveritiesAll LogSeverities = LogSeveritiesInfo | LogSeveritiesWarning | LogSeveritiesError
+type LogEvent uint32
+const LogEventGeneral LogEvent = 0
+const LogEventSetup LogEvent = 1
+const LogEventParseStyle LogEvent = 3
+const LogEventParseTile LogEvent = 4
+const LogEventRender LogEvent = 5
+const LogEventStyle LogEvent = 6
+const LogEventDatabase LogEvent = 7
+const LogEventHTTPRequest LogEvent = 8
+const LogEventSprite LogEvent = 9
+const LogEventImage LogEvent = 10
+const LogEventGraphicsBackend LogEvent = 11
+const LogEventCrash LogEvent = 14
+const LogEventGlyph LogEvent = 15
+const LogEventTiming LogEvent = 16
+func (le LogEvent) String() string
+type LogMessage struct {
+	Severity LogSeverity
+	Event LogEvent
+	Code *int64
+	Message string
+}
+type LogHandler struct {
+	PlatformSeverities LogSeverities
+}
+func LoggingMessages(handler LogHandler) (*Stream[LogMessage], error)
+func LoggingClearCallback()
+func LoggingSetAsyncSeverityMask(mask LogSeverities)
+
+// map_gen.go
+
+type OfflineTilePyramidRegionDefinition struct {
+	StyleURL string
+	Bounds LatLngBounds
+	MinZoom float64
+	MaxZoom float64
+	PixelRatio float32
+	IncludeIdeographs bool
+}
+type OfflineGeometryRegionDefinition struct {
+	StyleURL string
+	Geometry json.RawMessage
+	MinZoom float64
+	MaxZoom float64
+	PixelRatio float32
+	IncludeIdeographs bool
+}
+type OfflineRegionDefinition interface {
+	isOfflineRegionDefinition()
+}
+func (OfflineTilePyramidRegionDefinition) isOfflineRegionDefinition()
+func (OfflineGeometryRegionDefinition) isOfflineRegionDefinition()
+type OfflineRegionInfo struct {
+	ID OfflineRegionID
+	Definition OfflineRegionDefinition
+	Metadata []byte
+}
+type OfflineRegionExpiry struct {
+	StaleAfterUnixMs *int64
+	UsableOfflineUntilUnixMs *int64
+	StaleResourceCount uint64
+	UnusableResourceCount uint64
+}
+type LogicalSize struct {
+	Width uint32
+	Height uint32
+}
+type LatLng struct {
+	Latitude float64
+	Longitude float64
+}
+type LogicalExtent struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+}
+type ScreenPoint struct {
+	X float64
+	Y float64
+}
+type ScreenBox struct {
+	Min ScreenPoint
+	Max ScreenPoint
+}
+type EdgeInsets struct {
+	Top float64
+	Left float64
+	Bottom float64
+	Right float64
+}
+type LatLngBounds struct {
+	Southwest LatLng
+	Northeast LatLng
+}
+type Vec3 struct {
+	X float64
+	Y float64
+	Z float64
+}
+type Vec4 struct {
+	X float64
+	Y float64
+	Z float64
+	W float64
+}
+type Mat4 struct {
+	X Vec4
+	Y Vec4
+	Z Vec4
+	W Vec4
+}
+type Quaternion struct {
+	X float64
+	Y float64
+	Z float64
+	W float64
+}
+type UnitBezier struct {
+	X1 float64
+	Y1 float64
+	X2 float64
+	Y2 float64
+}
+type Camera struct {
+	Center LatLng
+	CenterAltitude float64
+	Padding EdgeInsets
+	Zoom float64
+	Bearing float64
+	Pitch float64
+	Roll float64
+	FieldOfView float64
+}
+type CameraOptions struct {
+	Center *LatLng
+	CenterAltitude *float64
+	Padding *EdgeInsets
+	Anchor *ScreenPoint
+	Zoom *float64
+	Bearing *float64
+	Pitch *float64
+	Roll *float64
+	FieldOfView *float64
+}
+type NorthOrientation uint32
+const NorthOrientationUp NorthOrientation = 0
+const NorthOrientationRight NorthOrientation = 1
+const NorthOrientationDown NorthOrientation = 2
+const NorthOrientationLeft NorthOrientation = 3
+func (no NorthOrientation) String() string
+type ConstrainMode uint32
+const ConstrainModeNone ConstrainMode = 0
+const ConstrainModeHeightOnly ConstrainMode = 1
+const ConstrainModeWidthAndHeight ConstrainMode = 2
+const ConstrainModeScreen ConstrainMode = 3
+func (cm ConstrainMode) String() string
+type MapViewport struct {
+	NorthOrientation NorthOrientation
+	ConstrainMode ConstrainMode
+	FrustumOffset EdgeInsets
+	CenterClampedToGround bool
+	GlobeFreeBearing bool
+}
+type ProjectionMode struct {
+	Axonometric bool
+	XSkew float64
+	YSkew float64
+}
+type ProjectionType uint32
+const ProjectionTypeMercator ProjectionType = 0
+const ProjectionTypeVerticalPerspective ProjectionType = 1
+const ProjectionTypeGlobe ProjectionType = 2
+func (pt ProjectionType) String() string
+type ProjectionDefinition struct {
+	From ProjectionType
+	To ProjectionType
+	Transition float64
+}
+type MapView struct {
+	Camera Camera
+	Extent LogicalExtent
+	ProjectionMode ProjectionMode
+	Viewport MapViewport
+	Projection ProjectionDefinition
+}
+type ClipDepthRange uint32
+const ClipDepthRangeZeroToOne ClipDepthRange = 1
+const ClipDepthRangeNegativeOneToOne ClipDepthRange = 2
+func (cdr ClipDepthRange) String() string
+type FrameProjection struct {
+	Matrix Mat4
+	ClipDepthRange ClipDepthRange
+	NearDistance float64
+	FarDistance float64
+	FarDepth float64
+	Globe bool
+}
+type MapMode uint32
+const MapModeContinuous MapMode = 0
+const MapModeStatic MapMode = 1
+const MapModeTile MapMode = 2
+func (mm MapMode) String() string
+type TerrainSkirtLength uint32
+const TerrainSkirtLengthAuto TerrainSkirtLength = 0
+const TerrainSkirtLengthNone TerrainSkirtLength = 1
+func (tsl TerrainSkirtLength) String() string
+type MapOptions struct {
+	InitialExtent LogicalExtent
+	MapMode MapMode
+	EventMask *RuntimeEvents
+	TileCacheEnabled *bool
+	FallbackFontFaces json.RawMessage
+	SystemFontsEnabled *bool
+	LocalIdeographsEnabled *bool
+	TerrainSkirtLength *TerrainSkirtLength
+	TerrainDrapeMemoryLimit *uint64
+}
+type MapUpdate struct {
+	Generation uint64
+	RenderUpdateGeneration uint64
+}
+type Map struct { /* unexported fields */ }
+func (m *Map) Release(ctx context.Context) error
+func (m *Map) Dispose() error
+func (m *Map) Snapshot() (MapSnapshot, error)
+func (m *Map) Resize(ctx context.Context, extent LogicalExtent) (MapUpdate, error)
+func (m *Map) RequestRepaint(ctx context.Context) (MapUpdate, error)
+func (m *Map) BeginCommandGroup(ctx context.Context) (MapUpdate, error)
+func (m *Map) EndCommandGroup(ctx context.Context) (MapUpdate, error)
+func (m *Map) SetFeatureState(ctx context.Context, selector FeatureStateSelector, state json.RawMessage) (MapUpdate, error)
+func (m *Map) FeatureState(ctx context.Context, selector FeatureStateSelector) (json.RawMessage, error)
+func (m *Map) RemoveFeatureState(ctx context.Context, selector FeatureStateSelector) (MapUpdate, error)
+func (m *Map) RequestStillImage(ctx context.Context) error
+func (m *Map) SetStyleURL(ctx context.Context, url string) (MapUpdate, error)
+func (m *Map) SetStyleJSON(ctx context.Context, jsonValue json.RawMessage) (MapUpdate, error)
+func (m *Map) LoadedStyleJSON(ctx context.Context) (json.RawMessage, error)
+func (m *Map) StyleURL(ctx context.Context) (string, error)
+func (m *Map) SetEvents(ctx context.Context, events RuntimeEvents) (MapUpdate, error)
+func (m *Map) DumpDebugLogs(ctx context.Context) (MapUpdate, error)
+func (m *Map) SetViewportOptions(ctx context.Context, options MapViewportOptions) (MapUpdate, error)
+func (m *Map) SetTileOptions(ctx context.Context, options MapTileOptions) (MapUpdate, error)
+func (m *Map) UpdateCamera(ctx context.Context, mode CameraUpdateMode, options CameraOptions, animation AnimationOptions) (CameraTransitionEnd, error)
+func (m *Map) ApplyCameraDelta(ctx context.Context, delta CameraDelta, animation AnimationOptions) (CameraTransitionEnd, error)
+func (m *Map) CancelCameraTransitions(ctx context.Context) (MapUpdate, error)
+func (m *Map) CancelCameraTransitionsWithID(ctx context.Context, transitionID uint64) (MapUpdate, error)
+func (m *Map) Camera(ctx context.Context) (CameraQueryResult, error)
+func (m *Map) CameraForLatLngBounds(ctx context.Context, bounds LatLngBounds, fitOptions CameraFitOptions) (CameraOptions, error)
+func (m *Map) CameraForLatLngs(ctx context.Context, coordinates []LatLng, fitOptions CameraFitOptions) (CameraOptions, error)
+func (m *Map) CameraForGeometry(ctx context.Context, geometry json.RawMessage, fitOptions CameraFitOptions) (CameraOptions, error)
+func (m *Map) FitCameraToLatLngBounds(ctx context.Context, bounds LatLngBounds, mode CameraUpdateMode, fitOptions CameraFitOptions, animation AnimationOptions) (CameraTransitionEnd, error)
+func (m *Map) FitCameraToLatLngs(ctx context.Context, coordinates []LatLng, mode CameraUpdateMode, fitOptions CameraFitOptions, animation AnimationOptions) (CameraTransitionEnd, error)
+func (m *Map) FitCameraToGeometry(ctx context.Context, geometry json.RawMessage, mode CameraUpdateMode, fitOptions CameraFitOptions, animation AnimationOptions) (CameraTransitionEnd, error)
+func (m *Map) LatLngBoundsForCamera(ctx context.Context, options CameraOptions) (LatLngBounds, error)
+func (m *Map) SetBounds(ctx context.Context, options BoundOptions) (MapUpdate, error)
+func (m *Map) SetFreeCameraOptions(ctx context.Context, options FreeCameraOptions) (MapUpdate, error)
+func (m *Map) SetProjectionMode(ctx context.Context, options ProjectionModeOptions) (MapUpdate, error)
+func (m *Map) CreateGestureRecognizer(options GestureOptions) (*GestureRecognizer, error)
+func (m *Map) InvalidateSourceTile(ctx context.Context, sourceID string, tileID CanonicalTileID) (MapUpdate, error)
+func (m *Map) InvalidateSourceRegion(ctx context.Context, sourceID string, bounds LatLngBounds) (MapUpdate, error)
+func (m *Map) ClearSourceTiles(ctx context.Context, sourceID string) (MapUpdate, error)
+func (m *Map) Attach(target RenderTarget, device *GPUDevice, options RenderSessionAttachOptions) (*Started[*RenderSession], error)
+func (m *Map) SetGlobalStateProperty(ctx context.Context, propertyName string, propertyValue json.RawMessage) (MapUpdate, error)
+func (m *Map) GlobalState(ctx context.Context) (json.RawMessage, error)
+func (m *Map) AddStyleSourceJSON(ctx context.Context, sourceID string, sourceJSON json.RawMessage) (MapUpdate, error)
+func (m *Map) RemoveStyleSource(ctx context.Context, sourceID string) (MapUpdate, error)
+func (m *Map) StyleSource(ctx context.Context, sourceID string) (*StyleSourceInfo, error)
+func (m *Map) SetStyleSourceVolatile(ctx context.Context, sourceID string, isVolatile bool) (MapUpdate, error)
+func (m *Map) ListStyleSources(ctx context.Context) ([]StyleSourceInfo, error)
+func (m *Map) AddGeoJSONSource(ctx context.Context, sourceID string, options GeoJSONSourceOptions, attribution *string) (MapUpdate, error)
+func (m *Map) SetGeoJSONSourceURL(ctx context.Context, sourceID string, url string) (MapUpdate, error)
+func (m *Map) SetGeoJSONSourceData(ctx context.Context, sourceID string, data json.RawMessage) (MapUpdate, error)
+func (m *Map) SetGeoJSONSourceSynchronousTiling(ctx context.Context, sourceID string, enabled bool) (MapUpdate, error)
+func (m *Map) SetStyleImage(ctx context.Context, imageID string, image PremultipliedRGBA8Image, options StyleImageOptions) (MapUpdate, error)
+func (m *Map) RemoveStyleImage(ctx context.Context, imageID string) (MapUpdate, error)
+func (m *Map) StyleImage(ctx context.Context, imageID string) (*StyleImageInfo, error)
+func (m *Map) AddImageSourceImage(ctx context.Context, sourceID string, coordinates []LatLng, image PremultipliedRGBA8Image) (MapUpdate, error)
+func (m *Map) SetImageSourceURL(ctx context.Context, sourceID string, url string) (MapUpdate, error)
+func (m *Map) SetImageSourceImage(ctx context.Context, sourceID string, image PremultipliedRGBA8Image) (MapUpdate, error)
+func (m *Map) SetImageSourceCoordinates(ctx context.Context, sourceID string, coordinates []LatLng) (MapUpdate, error)
+func (m *Map) ImageSourceCoordinates(ctx context.Context, sourceID string) ([]LatLng, error)
+func (m *Map) AddStyleLayerJSON(ctx context.Context, layerJSON json.RawMessage, beforeLayerID *string) (MapUpdate, error)
+func (m *Map) RemoveStyleLayer(ctx context.Context, layerID string) (MapUpdate, error)
+func (m *Map) StyleLayer(ctx context.Context, layerID string) (*StyleLayerInfo, error)
+func (m *Map) ListStyleLayers(ctx context.Context) ([]StyleLayerInfo, error)
+func (m *Map) MoveStyleLayer(ctx context.Context, layerID string, beforeLayerID *string) (MapUpdate, error)
+func (m *Map) StyleLayerJSON(ctx context.Context, layerID string) (json.RawMessage, error)
+func (m *Map) SetStyleRootProperty(ctx context.Context, propertyName string, propertyValue json.RawMessage) (MapUpdate, error)
+func (m *Map) StyleRootProperty(ctx context.Context, propertyName string) (json.RawMessage, error)
+func (m *Map) SetStyleTransitionOptions(ctx context.Context, options StyleTransitionOptions) (MapUpdate, error)
+func (m *Map) StyleTransitionOptions(ctx context.Context) (StyleTransitionOptions, error)
+func (m *Map) SetStyleLayerProperty(ctx context.Context, layerID string, propertyName string, propertyValue json.RawMessage) (MapUpdate, error)
+func (m *Map) StyleLayerProperty(ctx context.Context, layerID string, propertyName string) (json.RawMessage, error)
+func (m *Map) InvalidateExpressionFunctions(ctx context.Context, functionNames []string) (MapUpdate, error)
+type TileLodMode uint32
+const TileLodModeDefault TileLodMode = 0
+const TileLodModeDistance TileLodMode = 1
+func (tlm TileLodMode) String() string
+type MapTileSettings struct {
+	PrefetchZoomDelta uint32
+	LodMinRadius float64
+	LodScale float64
+	LodPitchThreshold float64
+	LodZoomShift float64
+	LodMode TileLodMode
+}
+type CameraBounds struct {
+	Bounds LatLngBounds
+	Unbounded bool
+	MinZoom float64
+	MaxZoom float64
+	MinPitch float64
+	MaxPitch float64
+}
+type FreeCamera struct {
+	Position Vec3
+	Orientation Quaternion
+}
+type MapSnapshot struct {
+	Generation uint64
+	FullyLoaded bool
+	GestureInProgress bool
+	TransitionInProgress bool
+	EventMask RuntimeEvents
+	LatestRenderUpdateGeneration uint64
+	Tile MapTileSettings
+	Bounds CameraBounds
+	FreeCamera FreeCamera
+	View MapView
+	GlobeRendering bool
+}
+type FeatureID interface {
+	isFeatureID()
+}
+type FeatureIDString string
+type FeatureIDUnsignedInteger uint64
+type FeatureIDSignedInteger int64
+type FeatureIDNumber float64
+func (FeatureIDString) isFeatureID()
+func (FeatureIDUnsignedInteger) isFeatureID()
+func (FeatureIDSignedInteger) isFeatureID()
+func (FeatureIDNumber) isFeatureID()
+type FeatureStateSelector struct {
+	SourceID string
+	SourceLayerID *string
+	FeatureID FeatureID
+	StateKey *string
+}
+
+// plugin_source_gen.go
+
+type PluginTileScheme uint32
+const PluginTileSchemeXyz PluginTileScheme = 0
+const PluginTileSchemeTms PluginTileScheme = 1
+func (pts PluginTileScheme) String() string
+type PluginTileNecessity uint32
+const PluginTileNecessityRequired PluginTileNecessity = 0
+const PluginTileNecessityOptional PluginTileNecessity = 1
+func (ptn PluginTileNecessity) String() string
+type PluginGeometrySourceOptions struct {
+	Buffer *uint32
+	Tolerance *float64
+	Clip *bool
+	Wrap *bool
+}
+type PluginRasterDemSourceOptions struct {
+	Encoding *StyleRasterDemEncoding
+}
+type PluginSourceKindOptions interface {
+	isPluginSourceKindOptions()
+}
+type PluginSourceKindOptionsGeometry PluginGeometrySourceOptions
+type PluginSourceKindOptionsRaster struct{}
+type PluginSourceKindOptionsRasterDem PluginRasterDemSourceOptions
+func (PluginSourceKindOptionsGeometry) isPluginSourceKindOptions()
+func (PluginSourceKindOptionsRaster) isPluginSourceKindOptions()
+func (PluginSourceKindOptionsRasterDem) isPluginSourceKindOptions()
+type PluginSourceTypeOptions struct {
+	Name string
+	Kind PluginSourceKindOptions
+	MinZoom *float64
+	MaxZoom *float64
+	TileSize *uint32
+	Scheme *PluginTileScheme
+	Bounds *LatLngBounds
+	Attribution *string
+	FetchesOptional *bool
+}
+type PluginTileFetchInfo struct {
+	SourceID string
+	OptionsJSON json.RawMessage
+	TileID CanonicalTileID
+	Necessity PluginTileNecessity
+	ProjectionName string
+	TileBounds CrsBounds
+}
+type PluginTileTimes struct {
+	ModifiedUnixMs *int64
+	ExpiresUnixMs *int64
+}
+type PluginTileJSON struct {
+	JSON json.RawMessage
+	Times PluginTileTimes
+}
+type PluginTileBytes struct {
+	Bytes []byte
+	Times PluginTileTimes
+}
+type PluginTileError struct {
+	Message string
+	Retrying bool
+}
+type PluginTileResponse interface {
+	isPluginTileResponse()
+}
+type PluginTileResponseMvt PluginTileBytes
+type PluginTileResponseMlt PluginTileBytes
+type PluginTileResponseEncodedImage PluginTileBytes
+type PluginTileResponseMissing struct{}
+func (PluginTileJSON) isPluginTileResponse()
+func (PluginTileResponseMvt) isPluginTileResponse()
+func (PluginTileResponseMlt) isPluginTileResponse()
+func (PluginTileResponseEncodedImage) isPluginTileResponse()
+func (PluginTileTimes) isPluginTileResponse()
+func (PluginTileResponseMissing) isPluginTileResponse()
+func (PluginTileError) isPluginTileResponse()
+type TileRequest struct { /* unexported fields */ }
+func (tr *TileRequest) Deliver(response PluginTileResponse) error
+func (tr *TileRequest) WaitForCancellation(ctx context.Context) (bool, error)
+func (tr *TileRequest) Close()
+type TileRequested struct {
+	Info PluginTileFetchInfo
+	Request *TileRequest
+}
+type PluginSourceHandler struct {
+}
+
+// projection_gen.go
+
+type ProjectedMeters struct {
+	Northing float64
+	Easting float64
+}
+type CrsPoint struct {
+	X float64
+	Y float64
+}
+type CrsBounds struct {
+	Min CrsPoint
+	Max CrsPoint
+}
+type MapProjection struct { /* unexported fields */ }
+func NewMapProjection(forMap *Map, view *MapView) (*MapProjection, error)
+func (mp *MapProjection) Camera() Camera
+func (mp *MapProjection) SetCamera(options CameraOptions) error
+func (mp *MapProjection) PixelForLatLng(coordinate LatLng) (ScreenPoint, error)
+func (mp *MapProjection) IsLocationOccluded(coordinate LatLng) (bool, error)
+func (mp *MapProjection) LatLngForPixel(point ScreenPoint) (LatLng, error)
+func (mp *MapProjection) LatLngForPixelUnwrapped(point ScreenPoint) (LatLng, error)
+func (mp *MapProjection) PixelsForLatLngs(coordinates []LatLng) ([]ScreenPoint, error)
+func (mp *MapProjection) LatLngsForPixels(points []ScreenPoint) ([]LatLng, error)
+func (mp *MapProjection) LatLngsForPixelsUnwrapped(points []ScreenPoint) ([]LatLng, error)
+func (mp *MapProjection) TerrainElevation(coordinate LatLng) (*float64, error)
+func (mp *MapProjection) MetersPerPixelAtLatitude(latitude float64) (float64, error)
+func (mp *MapProjection) Close()
+func ProjectionProjectLatLng(coordinate LatLng) (ProjectedMeters, error)
+func ProjectionUnprojectMeters(meters ProjectedMeters) (LatLng, error)
+
+// query_gen.go
+
+type ScreenLineString struct {
+	Points []ScreenPoint
+}
+type RenderedQueryGeometry interface {
+	isRenderedQueryGeometry()
+}
+func (ScreenPoint) isRenderedQueryGeometry()
+func (ScreenBox) isRenderedQueryGeometry()
+func (ScreenLineString) isRenderedQueryGeometry()
+type RenderedFeatureQueryOptions struct {
+	LayerIds []string
+	Filter json.RawMessage
+}
+type SourceFeatureQueryOptions struct {
+	SourceLayerIds []string
+	Filter json.RawMessage
+}
+type RenderedFeature struct {
+	Feature json.RawMessage
+	LayerID string
+	SourceID string
+	SourceLayerID *string
+	State json.RawMessage
+}
+type SourceFeature struct {
+	Feature json.RawMessage
+	SourceLayerID *string
+}
+
+// registry_gen.go
+
+type Registry struct { /* unexported fields */ }
+func (r *Registry) Close()
+type RegistryBuilder struct { /* unexported fields */ }
+func NewRegistryBuilder() *RegistryBuilder
+func (rb *RegistryBuilder) RegisterBuiltins() error
+func (rb *RegistryBuilder) Build() (*Registry, error)
+func (rb *RegistryBuilder) LoadPlugin(plugin PluginModule) error
+func (rb *RegistryBuilder) TileRequests(options PluginSourceTypeOptions) (*Stream[TileRequested], error)
+func (rb *RegistryBuilder) Close()
+type PluginModule interface {
+	isPluginModule()
+}
+func (PluginLibraryPathModule) isPluginModule()
+func (PluginEntryPointModule) isPluginModule()
+func (PluginWebModule) isPluginModule()
+type PluginLibraryPathModule struct {
+	Path string
+	Symbol *string
+	Config []byte
+}
+type PluginEntryPointModule struct {
+	Entry unsafe.Pointer
+	UserData unsafe.Pointer
+	Config []byte
+}
+type PluginWebModule struct {
+	Module WebObject
+	Config []byte
+}
+
+// render_session_gen.go
+
+const FrameDemandTokenStillImage uint64 = 18446744073709551615
+type RenderSessionAttachOptions struct {
+	Driver RenderDriverKind
+	ProducerSyncKinds GPUSyncKinds
+	FrameWake chan<- struct{}
+	RedrawWake chan<- struct{}
+	DriverWorkWake chan<- struct{}
+	KeepDepth bool
+}
+type RenderSession struct { /* unexported fields */ }
+func (rs *RenderSession) Detach(ctx context.Context) error
+func (rs *RenderSession) Release(ctx context.Context) error
+func (rs *RenderSession) Dispose() error
+func (rs *RenderSession) SetTarget(ctx context.Context, target RenderTarget) (*GPUSync, error)
+func (rs *RenderSession) ServiceDriverWork() error
+func (rs *RenderSession) Abandon() (RenderAbandonResult, error)
+func (rs *RenderSession) Capabilities() (RenderSessionCapabilities, error)
+func (rs *RenderSession) Snapshot() (RenderSessionSnapshot, error)
+func (rs *RenderSession) Failure() (string, error)
+func (rs *RenderSession) DemandFrame(demand FrameDemand) error
+func (rs *RenderSession) SetFramePacing(options FramePacingOptions) error
+func (rs *RenderSession) StopFramePacing() error
+func (rs *RenderSession) DrainFrameResults() ([]RenderFrameResult, error)
+func (rs *RenderSession) Resize(ctx context.Context, extent LogicalExtent) (MapUpdate, error)
+func (rs *RenderSession) ReleaseTarget(ctx context.Context) (*GPUSync, error)
+func (rs *RenderSession) Barrier(ctx context.Context) error
+func (rs *RenderSession) ReduceMemoryUse(ctx context.Context) error
+func (rs *RenderSession) ClearData(ctx context.Context) error
+func (rs *RenderSession) DumpDebugLogs(ctx context.Context) error
+func (rs *RenderSession) AcquireFrame() (*AcquiredFrame, error)
+func (rs *RenderSession) QueryRenderedFeatures(ctx context.Context, geometry RenderedQueryGeometry, options RenderedFeatureQueryOptions) ([]RenderedFeature, error)
+func (rs *RenderSession) QuerySourceFeatures(ctx context.Context, sourceID string, options SourceFeatureQueryOptions) ([]SourceFeature, error)
+func (rs *RenderSession) ClusterChildren(ctx context.Context, sourceID string, clusterID uint32) (json.RawMessage, error)
+func (rs *RenderSession) ClusterLeaves(ctx context.Context, sourceID string, clusterID uint32, limit uint32, offset uint32) (json.RawMessage, error)
+func (rs *RenderSession) ClusterExpansionZoom(ctx context.Context, sourceID string, clusterID uint32) (uint32, error)
+func (rs *RenderSession) ReadTexture(ctx context.Context) (PremultipliedRGBA8Image, error)
+type RenderAbandonDisposition uint32
+const RenderAbandonDispositionClean RenderAbandonDisposition = 0
+const RenderAbandonDispositionQuarantined RenderAbandonDisposition = 1
+func (rad RenderAbandonDisposition) String() string
+type RenderAbandonResult struct {
+	Disposition RenderAbandonDisposition
+	QuarantinedResourceCount uint32
+}
+type RenderSessionState uint32
+const RenderSessionStateAttaching RenderSessionState = 1
+const RenderSessionStateAttached RenderSessionState = 2
+const RenderSessionStateDetaching RenderSessionState = 3
+const RenderSessionStateDetached RenderSessionState = 4
+const RenderSessionStateFailed RenderSessionState = 5
+const RenderSessionStateAbandoned RenderSessionState = 6
+func (rss RenderSessionState) String() string
+type FrameDemandFlags uint32
+const FrameDemandFlagsForce FrameDemandFlags = 1 << 0
+const FrameDemandFlagsWaitForUpdate FrameDemandFlags = 1 << 1
+type FrameDemand struct {
+	Flags FrameDemandFlags
+	Token uint64
+}
+type FramePacingOptions struct {
+	MaximumFramesPerSecond *uint32
+	View unsafe.Pointer
+}
+type RenderResult uint32
+const RenderResultRendered RenderResult = 0
+const RenderResultNoUpdate RenderResult = 1
+const RenderResultTargetNotReady RenderResult = 2
+const RenderResultSuperseded RenderResult = 3
+const RenderResultFailed RenderResult = 4
+func (rr RenderResult) String() string
+type RenderFrameResult struct {
+	Disposition RenderResult
+	Token uint64
+	MapUpdateGeneration uint64
+	Generation uint64
+	FrameGeneration uint64
+	NeedsRepaint bool
+	View *MapView
+	FrameProjection *FrameProjection
+	Mode RenderMode
+}
+type RenderSessionSnapshot struct {
+	State RenderSessionState
+	Extent LogicalExtent
+	Generation uint64
+	FrameGeneration uint64
+	AcquiredFrameCount uint32
+	Failure error
+	HasTarget bool
+}
+type AcquiredFrame struct { /* unexported fields */ }
+func (af *AcquiredFrame) Result() (RenderFrameResult, error)
+func (af *AcquiredFrame) ProducerSync() (GPUSync, error)
+func (af *AcquiredFrame) Release(consumerCompletion GPUSync) error
+func (af *AcquiredFrame) Discard() error
+func (af *AcquiredFrame) ViewBegin() (*AcquiredFrameView, error)
+func (af *AcquiredFrame) MetalTexture() (MetalTextureFrame, error)
+func (af *AcquiredFrame) VulkanTexture() (VulkanTextureFrame, error)
+func (af *AcquiredFrame) OpenGLTexture() (OpenGLTextureFrame, error)
+func (af *AcquiredFrame) WebGLTexture() (WebGLTextureFrame, error)
+func (af *AcquiredFrame) WebGPUTexture() (WebGPUTextureFrame, error)
+func (af *AcquiredFrame) IOSurface() (IOSurfaceFrame, error)
+func (af *AcquiredFrame) DMABuf() (DMABufFrame, error)
+func (af *AcquiredFrame) AndroidHardwareBuffer() (AndroidHardwareBufferFrame, error)
+func (af *AcquiredFrame) D3D12Texture() (D3D12TextureFrame, error)
+func (af *AcquiredFrame) DXGISharedTexture() (DXGISharedTextureFrame, error)
+func (af *AcquiredFrame) OpaqueFd() (OpaqueFdFrame, error)
+type AcquiredFrameView struct { /* unexported fields */ }
+func (afv *AcquiredFrameView) Close()
+
+// render_target_gen.go
+
+const TextureRingMaxDepth uint32 = 8
+type VulkanNonDispatchableHandle uint64
+type PhysicalSize struct {
+	Width uint32
+	Height uint32
+}
+type RenderBackend uint32
+const RenderBackendMetal RenderBackend = 1
+const RenderBackendVulkan RenderBackend = 2
+const RenderBackendOpenGL RenderBackend = 3
+const RenderBackendWebGPU RenderBackend = 4
+const RenderBackendD3D12 RenderBackend = 5
+func (rb RenderBackend) String() string
+type RenderBackends uint32
+const RenderBackendsMetal RenderBackends = 1 << 0
+const RenderBackendsVulkan RenderBackends = 1 << 1
+const RenderBackendsOpenGL RenderBackends = 1 << 2
+const RenderBackendsWebGPU RenderBackends = 1 << 3
+const RenderBackendsD3D12 RenderBackends = 1 << 4
+type RenderDriverKind uint32
+const RenderDriverKindCoreWorker RenderDriverKind = 1
+const RenderDriverKindCallerGraphicsThread RenderDriverKind = 2
+func (rdk RenderDriverKind) String() string
+type RenderSessionCapabilityFlags uint32
+const RenderSessionCapabilityFlagsFrameAcquisition RenderSessionCapabilityFlags = 1 << 0
+const RenderSessionCapabilityFlagsReadback RenderSessionCapabilityFlags = 1 << 1
+const RenderSessionCapabilityFlagsPresentation RenderSessionCapabilityFlags = 1 << 2
+type GPUSyncKind uint32
+const GPUSyncKindCPUComplete GPUSyncKind = 0
+const GPUSyncKindOpenGLFence GPUSyncKind = 1
+const GPUSyncKindQueueOrder GPUSyncKind = 2
+const GPUSyncKindVulkanTimelineSemaphore GPUSyncKind = 3
+const GPUSyncKindSyncFd GPUSyncKind = 4
+const GPUSyncKindMetalSharedEvent GPUSyncKind = 5
+const GPUSyncKindD3D12Fence GPUSyncKind = 6
+func (gsk GPUSyncKind) String() string
+type GPUSyncKinds uint32
+const GPUSyncKindsCPUComplete GPUSyncKinds = 1 << 0
+const GPUSyncKindsOpenGLFence GPUSyncKinds = 1 << 1
+const GPUSyncKindsQueueOrder GPUSyncKinds = 1 << 2
+const GPUSyncKindsVulkanTimelineSemaphore GPUSyncKinds = 1 << 3
+const GPUSyncKindsSyncFd GPUSyncKinds = 1 << 4
+const GPUSyncKindsMetalSharedEvent GPUSyncKinds = 1 << 5
+const GPUSyncKindsD3D12Fence GPUSyncKinds = 1 << 6
+type RenderSessionCapabilities struct {
+	Driver RenderDriverKind
+	TextureRingDepth uint32
+	Flags RenderSessionCapabilityFlags
+	ProducerSyncKind GPUSyncKind
+	ConsumerSyncKinds GPUSyncKinds
+	ExportKind GPUExportKind
+}
+type GPUSync struct {
+	Kind GPUSyncKind
+	Handle uint64
+	Value uint64
+}
+type DepthStencilFormats uint32
+const DepthStencilFormatsDepth24Stencil8 DepthStencilFormats = 1 << 0
+const DepthStencilFormatsDepth32FloatStencil8 DepthStencilFormats = 1 << 1
+type RenderTargetKinds uint32
+const RenderTargetKindsOffscreen RenderTargetKinds = 1 << 0
+const RenderTargetKindsMetalLayer RenderTargetKinds = 1 << 1
+const RenderTargetKindsWin32Window RenderTargetKinds = 1 << 2
+const RenderTargetKindsXlibWindow RenderTargetKinds = 1 << 3
+const RenderTargetKindsWaylandSurface RenderTargetKinds = 1 << 4
+const RenderTargetKindsAndroidWindow RenderTargetKinds = 1 << 5
+const RenderTargetKindsOhosWindow RenderTargetKinds = 1 << 6
+const RenderTargetKindsVulkanSurface RenderTargetKinds = 1 << 9
+const RenderTargetKindsOpenGLSurface RenderTargetKinds = 1 << 10
+const RenderTargetKindsMetalBorrowedTextures RenderTargetKinds = 1 << 11
+const RenderTargetKindsVulkanBorrowedTextures RenderTargetKinds = 1 << 12
+const RenderTargetKindsOpenGLBorrowedTextures RenderTargetKinds = 1 << 13
+const RenderTargetKindsWebGPUBorrowedTextures RenderTargetKinds = 1 << 14
+const RenderTargetKindsExportedRing RenderTargetKinds = 1 << 15
+const RenderTargetKindsWebCanvas RenderTargetKinds = 1 << 16
+const RenderTargetKindsD3D12BorrowedTextures RenderTargetKinds = 1 << 17
+const RenderTargetKindsD3D12Composition RenderTargetKinds = 1 << 18
+const RenderTargetKindsWebGLBorrowedTextures RenderTargetKinds = 1 << 19
+type OpenGLClientAPI uint32
+const OpenGLClientAPIUnspecified OpenGLClientAPI = 0
+const OpenGLClientAPIGL OpenGLClientAPI = 1
+const OpenGLClientAPIGles OpenGLClientAPI = 2
+func (ogca OpenGLClientAPI) String() string
+type OpenGLContextProviders uint32
+const OpenGLContextProvidersWgl OpenGLContextProviders = 1 << 0
+const OpenGLContextProvidersEGL OpenGLContextProviders = 1 << 1
+const OpenGLContextProvidersWebGL OpenGLContextProviders = 1 << 2
+type QueueLockCallback func(locked bool)
+type QueueLock struct {
+	Callback QueueLockCallback
+}
+type WglContextDescriptor struct {
+	DeviceContext unsafe.Pointer
+	ShareContext unsafe.Pointer
+	GetProcAddress unsafe.Pointer
+}
+type EGLContextDescriptor struct {
+	Display unsafe.Pointer
+	Config unsafe.Pointer
+	ShareContext unsafe.Pointer
+	GetProcAddress unsafe.Pointer
+}
+type WebGLContextDescriptor struct {
+	Context WebObject
+}
+type OpenGLContextDescriptor interface {
+	isOpenGLContextDescriptor()
+}
+func (WglContextDescriptor) isOpenGLContextDescriptor()
+func (EGLContextDescriptor) isOpenGLContextDescriptor()
+func (WebGLContextDescriptor) isOpenGLContextDescriptor()
+type GPUExportKind uint32
+const GPUExportKindNone GPUExportKind = 0
+const GPUExportKindIOSurface GPUExportKind = 1
+const GPUExportKindDMABuf GPUExportKind = 2
+const GPUExportKindAndroidHardwareBuffer GPUExportKind = 3
+const GPUExportKindDXGISharedHandle GPUExportKind = 4
+const GPUExportKindOpaqueFd GPUExportKind = 5
+func (gek GPUExportKind) String() string
+type GPUExportKinds uint32
+const GPUExportKindsIOSurface GPUExportKinds = 1 << 0
+const GPUExportKindsDMABuf GPUExportKinds = 1 << 1
+const GPUExportKindsAndroidHardwareBuffer GPUExportKinds = 1 << 2
+const GPUExportKindsDXGISharedHandle GPUExportKinds = 1 << 3
+const GPUExportKindsOpaqueFd GPUExportKinds = 1 << 4
+type RenderTarget interface {
+	isRenderTarget()
+}
+func (OffscreenTarget) isRenderTarget()
+func (MetalLayerTarget) isRenderTarget()
+func (Win32WindowTarget) isRenderTarget()
+func (XlibWindowTarget) isRenderTarget()
+func (WaylandSurfaceTarget) isRenderTarget()
+func (AndroidWindowTarget) isRenderTarget()
+func (OhosWindowTarget) isRenderTarget()
+func (VulkanSurfaceTarget) isRenderTarget()
+func (OpenGLSurfaceTarget) isRenderTarget()
+func (MetalBorrowedTexturesTarget) isRenderTarget()
+func (VulkanBorrowedTexturesTarget) isRenderTarget()
+func (OpenGLBorrowedTexturesTarget) isRenderTarget()
+func (WebGPUBorrowedTexturesTarget) isRenderTarget()
+func (ExportedRingTarget) isRenderTarget()
+func (WebCanvasTarget) isRenderTarget()
+func (D3D12BorrowedTexturesTarget) isRenderTarget()
+func (D3D12CompositionTarget) isRenderTarget()
+func (WebGLBorrowedTexturesTarget) isRenderTarget()
+type OffscreenTarget struct {
+	LogicalSize LogicalSize
+}
+type MetalLayerTarget struct {
+	LogicalSize LogicalSize
+	Layer unsafe.Pointer
+}
+type Win32WindowTarget struct {
+	LogicalSize LogicalSize
+	Window unsafe.Pointer
+}
+type XlibWindowTarget struct {
+	LogicalSize LogicalSize
+	Display unsafe.Pointer
+	Window uint64
+}
+type WaylandSurfaceTarget struct {
+	LogicalSize LogicalSize
+	Display unsafe.Pointer
+	Surface unsafe.Pointer
+}
+type AndroidWindowTarget struct {
+	LogicalSize LogicalSize
+	Window unsafe.Pointer
+}
+type OhosWindowTarget struct {
+	LogicalSize LogicalSize
+	Window unsafe.Pointer
+}
+type WebCanvasTarget struct {
+	LogicalSize LogicalSize
+	Canvas WebObject
+	Format *string
+}
+type VulkanSurfaceTarget struct {
+	LogicalSize LogicalSize
+	Surface VulkanNonDispatchableHandle
+}
+type OpenGLSurfaceTarget struct {
+	LogicalSize LogicalSize
+	Surface unsafe.Pointer
+}
+type MetalBorrowedTexture struct {
+	Texture unsafe.Pointer
+}
+type MetalBorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []MetalBorrowedTexture
+	DepthTextures []MetalBorrowedTexture
+}
+type VulkanBorrowedTexture struct {
+	Image VulkanNonDispatchableHandle
+	ImageView VulkanNonDispatchableHandle
+}
+type VulkanImageOwner uint32
+const VulkanImageOwnerGraphicsQueue VulkanImageOwner = 0
+const VulkanImageOwnerExternal VulkanImageOwner = 1
+const VulkanImageOwnerForeign VulkanImageOwner = 2
+func (vio VulkanImageOwner) String() string
+type VulkanBorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []VulkanBorrowedTexture
+	Format uint32
+	FinalLayout uint32
+	Owner VulkanImageOwner
+	DepthTextures []VulkanBorrowedTexture
+	DepthFormat uint32
+	DepthFinalLayout uint32
+}
+type OpenGLBorrowedTexture struct {
+	Texture uint32
+}
+type OpenGLBorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []OpenGLBorrowedTexture
+	Target uint32
+	DepthTextures []OpenGLBorrowedTexture
+}
+type WebGLBorrowedTexture struct {
+	Texture WebObject
+}
+type WebGLBorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []WebGLBorrowedTexture
+	DepthTextures []WebGLBorrowedTexture
+}
+type WebGPUBorrowedTexture struct {
+	Texture WebObject
+}
+type WebGPUBorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []WebGPUBorrowedTexture
+	Format string
+	DepthTextures []WebGPUBorrowedTexture
+	DepthFormat *string
+}
+type D3D12BorrowedTexture struct {
+	Resource unsafe.Pointer
+}
+type D3D12BorrowedTexturesTarget struct {
+	LogicalSize LogicalSize
+	PhysicalWidth uint32
+	PhysicalHeight uint32
+	Textures []D3D12BorrowedTexture
+	State uint32
+	DepthTextures []D3D12BorrowedTexture
+	DepthState uint32
+}
+type D3D12CompositionKind uint32
+const D3D12CompositionKindVisual D3D12CompositionKind = 1
+const D3D12CompositionKindSwapChainPanel D3D12CompositionKind = 2
+func (dck D3D12CompositionKind) String() string
+type D3D12CompositionTarget struct {
+	LogicalSize LogicalSize
+	Kind D3D12CompositionKind
+	Object unsafe.Pointer
+}
+type DMABufFormat struct {
+	Fourcc uint32
+	Modifier uint64
+}
+type ExportedRingTarget struct {
+	LogicalSize LogicalSize
+	TextureCount uint32
+	ExportKinds GPUExportKinds
+	DMABufFormats []DMABufFormat
+	AndroidHardwareBufferUsage uint64
+}
+func RenderTargetComputePhysicalSize(extent LogicalExtent) (PhysicalSize, error)
+func RenderTargetSupportedRenderBackends() RenderBackends
+func RenderTargetOpenGLSupportedContextProviders() OpenGLContextProviders
+
+// runtime_gen.go
+
+type CameraChangeMode uint32
+const CameraChangeModeImmediate CameraChangeMode = 0
+const CameraChangeModeAnimated CameraChangeMode = 1
+func (ccm CameraChangeMode) String() string
+type CameraChangeSource uint32
+const CameraChangeSourceCommand CameraChangeSource = 0
+const CameraChangeSourceGesture CameraChangeSource = 1
+const CameraChangeSourceMomentum CameraChangeSource = 2
+func (ccs CameraChangeSource) String() string
+type CameraChangeParts uint32
+const CameraChangePartsPan CameraChangeParts = 1 << 0
+const CameraChangePartsZoom CameraChangeParts = 1 << 1
+const CameraChangePartsBearing CameraChangeParts = 1 << 2
+const CameraChangePartsPitch CameraChangeParts = 1 << 3
+type MapLoadError uint32
+const MapLoadErrorUnknown MapLoadError = 0
+const MapLoadErrorStyleParse MapLoadError = 1
+const MapLoadErrorStyleLoad MapLoadError = 2
+func (mle MapLoadError) String() string
+type TileOperation uint32
+const TileOperationRequestedFromCache TileOperation = 0
+const TileOperationRequestedFromNetwork TileOperation = 1
+const TileOperationLoadFromNetwork TileOperation = 2
+const TileOperationLoadFromCache TileOperation = 3
+const TileOperationStartParse TileOperation = 4
+const TileOperationEndParse TileOperation = 5
+const TileOperationError TileOperation = 6
+const TileOperationCancelled TileOperation = 7
+const TileOperationNullOp TileOperation = 8
+func (to TileOperation) String() string
+type RenderingStats struct {
+	EncodingTimeMs float64
+	RenderingTimeMs float64
+	FrameCount int64
+	DrawCallCount int64
+	TotalDrawCallCount int64
+}
+type RuntimeEventRenderFrame struct {
+	Mode RenderMode
+	NeedsRepaint bool
+	PlacementChanged bool
+	Stats RenderingStats
+}
+type RuntimeEventCameraChange struct {
+	Mode CameraChangeMode
+	Source CameraChangeSource
+	Parts CameraChangeParts
+}
+type RuntimeEventLoadingFailed struct {
+	Error MapLoadError
+}
+type RuntimeEventStyleImage struct {
+	ImageID string
+}
+type RuntimeEventSourceChanged struct {
+	SourceID string
+}
+type TileID struct {
+	OverscaledZ uint32
+	Wrap int32
+	CanonicalZ uint32
+	CanonicalX uint32
+	CanonicalY uint32
+}
+type RuntimeEventTileAction struct {
+	SourceID string
+	Operation TileOperation
+	TileID TileID
+}
+type RuntimeEventGlyphs struct {
+	FontStack []string
+	First uint32
+	Last uint32
+	FontFace bool
+}
+type RuntimeEventSprite struct {
+	ID string
+	URL string
+}
+type RuntimeEventOfflineRegionStatus struct {
+	RegionID OfflineRegionID
+	Status OfflineRegionStatus
+}
+type RuntimeEventOfflineRegionResponseError struct {
+	RegionID OfflineRegionID
+	Reason ResourceErrorReason
+}
+type RuntimeEventPayload interface {
+	isRuntimeEventPayload()
+}
+type RuntimeEventPayloadNone struct{}
+func (RuntimeEventPayloadNone) isRuntimeEventPayload()
+func (RuntimeEventCameraChange) isRuntimeEventPayload()
+func (RuntimeEventLoadingFailed) isRuntimeEventPayload()
+func (RuntimeEventRenderFrame) isRuntimeEventPayload()
+func (RuntimeEventStyleImage) isRuntimeEventPayload()
+func (RuntimeEventTileAction) isRuntimeEventPayload()
+func (RuntimeEventSourceChanged) isRuntimeEventPayload()
+func (RuntimeEventOfflineRegionStatus) isRuntimeEventPayload()
+func (RuntimeEventOfflineRegionResponseError) isRuntimeEventPayload()
+func (RuntimeEventGlyphs) isRuntimeEventPayload()
+func (RuntimeEventSprite) isRuntimeEventPayload()
+type RuntimeEvent struct {
+	EventType RuntimeEventType
+	Source *Map
+	Generation uint64
+	Message *string
+	Payload RuntimeEventPayload
+}
+type RuntimeEventHandler struct {
+}
+type NetworkStatus uint32
+const NetworkStatusOnline NetworkStatus = 1
+const NetworkStatusOffline NetworkStatus = 2
+func (ns NetworkStatus) String() string
+type OfflineRegionID int64
+type OfflineRegionDownloadState uint32
+const OfflineRegionDownloadStateInactive OfflineRegionDownloadState = 0
+const OfflineRegionDownloadStateActive OfflineRegionDownloadState = 1
+func (ords OfflineRegionDownloadState) String() string
+type OfflineRegionStatus struct {
+	DownloadState OfflineRegionDownloadState
+	CompletedResourceCount uint64
+	CompletedResourceSize uint64
+	CompletedTileCount uint64
+	RequiredTileCount uint64
+	CompletedTileSize uint64
+	RequiredResourceCount uint64
+	RequiredResourceCountIsPrecise bool
+	Complete bool
+}
+type ResourceKind uint32
+const ResourceKindUnknown ResourceKind = 0
+const ResourceKindStyle ResourceKind = 1
+const ResourceKindSource ResourceKind = 2
+const ResourceKindTile ResourceKind = 3
+const ResourceKindGlyphs ResourceKind = 4
+const ResourceKindSpriteImage ResourceKind = 5
+const ResourceKindSpriteJSON ResourceKind = 6
+const ResourceKindImage ResourceKind = 7
+const ResourceKindPlugin ResourceKind = 8
+func (rk ResourceKind) String() string
+type ResourceKinds uint32
+const ResourceKindsUnknown ResourceKinds = 1 << 0
+const ResourceKindsStyle ResourceKinds = 1 << 1
+const ResourceKindsSource ResourceKinds = 1 << 2
+const ResourceKindsTile ResourceKinds = 1 << 3
+const ResourceKindsGlyphs ResourceKinds = 1 << 4
+const ResourceKindsSpriteImage ResourceKinds = 1 << 5
+const ResourceKindsSpriteJSON ResourceKinds = 1 << 6
+const ResourceKindsImage ResourceKinds = 1 << 7
+const ResourceKindsPlugin ResourceKinds = 1 << 8
+const ResourceKindsAll ResourceKinds = ResourceKindsUnknown | ResourceKindsStyle | ResourceKindsSource | ResourceKindsTile | ResourceKindsGlyphs | ResourceKindsSpriteImage | ResourceKindsSpriteJSON | ResourceKindsImage | ResourceKindsPlugin
+type URLMatchFlags uint32
+const URLMatchFlagsGlob URLMatchFlags = 1 << 0
+type ResourceLoadingMethod uint32
+const ResourceLoadingMethodAll ResourceLoadingMethod = 0
+const ResourceLoadingMethodCacheOnly ResourceLoadingMethod = 1
+const ResourceLoadingMethodNetworkOnly ResourceLoadingMethod = 2
+func (rlm ResourceLoadingMethod) String() string
+type ResourcePriority uint32
+const ResourcePriorityRegular ResourcePriority = 0
+const ResourcePriorityLow ResourcePriority = 1
+func (rp ResourcePriority) String() string
+type ResourceUsage uint32
+const ResourceUsageOnline ResourceUsage = 0
+const ResourceUsageOffline ResourceUsage = 1
+func (ru ResourceUsage) String() string
+type ResourceStoragePolicy uint32
+const ResourceStoragePolicyPermanent ResourceStoragePolicy = 0
+const ResourceStoragePolicyVolatile ResourceStoragePolicy = 1
+func (rsp ResourceStoragePolicy) String() string
+type ResourceResponseStatus uint32
+const ResourceResponseStatusOk ResourceResponseStatus = 0
+const ResourceResponseStatusError ResourceResponseStatus = 1
+const ResourceResponseStatusNoContent ResourceResponseStatus = 2
+const ResourceResponseStatusNotModified ResourceResponseStatus = 3
+func (rrs ResourceResponseStatus) String() string
+type ResourceErrorReason uint32
+const ResourceErrorReasonOther ResourceErrorReason = 0
+const ResourceErrorReasonNotFound ResourceErrorReason = 1
+const ResourceErrorReasonServer ResourceErrorReason = 2
+const ResourceErrorReasonConnection ResourceErrorReason = 3
+const ResourceErrorReasonRateLimit ResourceErrorReason = 4
+func (rer ResourceErrorReason) String() string
+type ResourceRange struct {
+	Start uint64
+	End uint64
+}
+type ResourceRequestInfo struct {
+	RequestedURL string
+	ResolvedURL string
+	Kind ResourceKind
+	LoadingMethod ResourceLoadingMethod
+	Priority ResourcePriority
+	Usage ResourceUsage
+	StoragePolicy ResourceStoragePolicy
+	Range *ResourceRange
+	PriorModifiedUnixMs *int64
+	PriorExpiresUnixMs *int64
+	PriorEtag *string
+	PriorData []byte
+}
+type ResourceResponse struct {
+	Status ResourceResponseStatus
+	ErrorReason ResourceErrorReason
+	Bytes []byte
+	ErrorMessage *string
+	MustRevalidate bool
+	ModifiedUnixMs *int64
+	ExpiresUnixMs *int64
+	Etag *string
+	RetryAfterUnixMs *int64
+	NoStore bool
+}
+type ResourceRequest struct { /* unexported fields */ }
+func (rr *ResourceRequest) Complete(response ResourceResponse) error
+func (rr *ResourceRequest) PassThrough() error
+func (rr *ResourceRequest) IsCancelled() bool
+func (rr *ResourceRequest) WaitForCancellation(ctx context.Context) (bool, error)
+func (rr *ResourceRequest) Close()
+type ResourceRoute struct {
+	Kinds ResourceKinds
+	Flags URLMatchFlags
+	URL string
+}
+type ResourceRequested struct {
+	Info ResourceRequestInfo
+	Request *ResourceRequest
+}
+type ResourceProvider struct {
+	Routes []ResourceRoute
+}
+type URLQueryParameter struct {
+	Name string
+	Value string
+}
+type ResourceTransformRule struct {
+	Kinds ResourceKinds
+	Flags URLMatchFlags
+	URL string
+	Parameters []URLQueryParameter
+}
+type ResourceTransformCallback func(kind ResourceKind, url string) *string
+type ResourceTransform struct {
+	Callback ResourceTransformCallback
+	Rules []ResourceTransformRule
+}
+type HTTPHeader struct {
+	Name string
+	Value string
+}
+type HTTPHeaderRule struct {
+	Kinds ResourceKinds
+	Flags URLMatchFlags
+	URL string
+	Headers []HTTPHeader
+}
+type HTTPHeaderTransformCallback func(kind ResourceKind, url string) []HTTPHeader
+type HTTPHeaderTransform struct {
+	Callback HTTPHeaderTransformCallback
+	Rules []HTTPHeaderRule
+}
+type RuntimeEventType uint32
+const RuntimeEventTypeMapCameraWillChange RuntimeEventType = 1
+const RuntimeEventTypeMapCameraIsChanging RuntimeEventType = 2
+const RuntimeEventTypeMapCameraDidChange RuntimeEventType = 3
+const RuntimeEventTypeMapStyleLoaded RuntimeEventType = 4
+const RuntimeEventTypeMapLoadingStarted RuntimeEventType = 5
+const RuntimeEventTypeMapLoadingFinished RuntimeEventType = 6
+const RuntimeEventTypeMapLoadingFailed RuntimeEventType = 7
+const RuntimeEventTypeMapIdle RuntimeEventType = 8
+const RuntimeEventTypeMapRenderError RuntimeEventType = 9
+const RuntimeEventTypeMapRenderFrameStarted RuntimeEventType = 10
+const RuntimeEventTypeMapRenderFrameFinished RuntimeEventType = 11
+const RuntimeEventTypeMapRenderMapStarted RuntimeEventType = 12
+const RuntimeEventTypeMapRenderMapFinished RuntimeEventType = 13
+const RuntimeEventTypeMapStyleImageMissing RuntimeEventType = 14
+const RuntimeEventTypeMapTileAction RuntimeEventType = 15
+const RuntimeEventTypeMapSourceChanged RuntimeEventType = 16
+const RuntimeEventTypeOfflineRegionStatusChanged RuntimeEventType = 17
+const RuntimeEventTypeOfflineRegionResponseError RuntimeEventType = 18
+const RuntimeEventTypeMapGlyphsRequested RuntimeEventType = 19
+const RuntimeEventTypeMapGlyphsLoaded RuntimeEventType = 20
+const RuntimeEventTypeMapGlyphsError RuntimeEventType = 21
+const RuntimeEventTypeMapSpriteRequested RuntimeEventType = 22
+const RuntimeEventTypeMapSpriteLoaded RuntimeEventType = 23
+const RuntimeEventTypeMapSpriteError RuntimeEventType = 24
+func (ret RuntimeEventType) String() string
+type RuntimeEvents uint32
+const RuntimeEventsMapCameraWillChange RuntimeEvents = 1 << 1
+const RuntimeEventsMapCameraIsChanging RuntimeEvents = 1 << 2
+const RuntimeEventsMapCameraDidChange RuntimeEvents = 1 << 3
+const RuntimeEventsMapStyleLoaded RuntimeEvents = 1 << 4
+const RuntimeEventsMapLoadingStarted RuntimeEvents = 1 << 5
+const RuntimeEventsMapLoadingFinished RuntimeEvents = 1 << 6
+const RuntimeEventsMapLoadingFailed RuntimeEvents = 1 << 7
+const RuntimeEventsMapIdle RuntimeEvents = 1 << 8
+const RuntimeEventsMapRenderError RuntimeEvents = 1 << 9
+const RuntimeEventsMapRenderFrameStarted RuntimeEvents = 1 << 10
+const RuntimeEventsMapRenderFrameFinished RuntimeEvents = 1 << 11
+const RuntimeEventsMapRenderMapStarted RuntimeEvents = 1 << 12
+const RuntimeEventsMapRenderMapFinished RuntimeEvents = 1 << 13
+const RuntimeEventsMapStyleImageMissing RuntimeEvents = 1 << 14
+const RuntimeEventsMapTileAction RuntimeEvents = 1 << 15
+const RuntimeEventsMapSourceChanged RuntimeEvents = 1 << 16
+const RuntimeEventsOfflineRegionStatusChanged RuntimeEvents = 1 << 17
+const RuntimeEventsOfflineRegionResponseError RuntimeEvents = 1 << 18
+const RuntimeEventsMapGlyphsRequested RuntimeEvents = 1 << 19
+const RuntimeEventsMapGlyphsLoaded RuntimeEvents = 1 << 20
+const RuntimeEventsMapGlyphsError RuntimeEvents = 1 << 21
+const RuntimeEventsMapSpriteRequested RuntimeEvents = 1 << 22
+const RuntimeEventsMapSpriteLoaded RuntimeEvents = 1 << 23
+const RuntimeEventsMapSpriteError RuntimeEvents = 1 << 24
+const RuntimeEventsAllMapEvents RuntimeEvents = RuntimeEventsMapCameraWillChange | RuntimeEventsMapCameraIsChanging | RuntimeEventsMapCameraDidChange | RuntimeEventsMapStyleLoaded | RuntimeEventsMapLoadingStarted | RuntimeEventsMapLoadingFinished | RuntimeEventsMapLoadingFailed | RuntimeEventsMapIdle | RuntimeEventsMapRenderError | RuntimeEventsMapRenderFrameStarted | RuntimeEventsMapRenderFrameFinished | RuntimeEventsMapRenderMapStarted | RuntimeEventsMapRenderMapFinished | RuntimeEventsMapStyleImageMissing | RuntimeEventsMapTileAction | RuntimeEventsMapSourceChanged | RuntimeEventsMapGlyphsRequested | RuntimeEventsMapGlyphsLoaded | RuntimeEventsMapGlyphsError | RuntimeEventsMapSpriteRequested | RuntimeEventsMapSpriteLoaded | RuntimeEventsMapSpriteError
+const RuntimeEventsAllRuntimeEvents RuntimeEvents = RuntimeEventsOfflineRegionStatusChanged | RuntimeEventsOfflineRegionResponseError
+const RuntimeEventsAll RuntimeEvents = RuntimeEventsMapCameraWillChange | RuntimeEventsMapCameraIsChanging | RuntimeEventsMapCameraDidChange | RuntimeEventsMapStyleLoaded | RuntimeEventsMapLoadingStarted | RuntimeEventsMapLoadingFinished | RuntimeEventsMapLoadingFailed | RuntimeEventsMapIdle | RuntimeEventsMapRenderError | RuntimeEventsMapRenderFrameStarted | RuntimeEventsMapRenderFrameFinished | RuntimeEventsMapRenderMapStarted | RuntimeEventsMapRenderMapFinished | RuntimeEventsMapStyleImageMissing | RuntimeEventsMapTileAction | RuntimeEventsMapSourceChanged | RuntimeEventsOfflineRegionStatusChanged | RuntimeEventsOfflineRegionResponseError | RuntimeEventsMapGlyphsRequested | RuntimeEventsMapGlyphsLoaded | RuntimeEventsMapGlyphsError | RuntimeEventsMapSpriteRequested | RuntimeEventsMapSpriteLoaded | RuntimeEventsMapSpriteError
+type RenderMode uint32
+const RenderModePartial RenderMode = 0
+const RenderModeFull RenderMode = 1
+func (rm RenderMode) String() string
+type CacheDatabaseOperation uint32
+const CacheDatabaseOperationClear CacheDatabaseOperation = 1
+const CacheDatabaseOperationInvalidate CacheDatabaseOperation = 2
+const CacheDatabaseOperationPack CacheDatabaseOperation = 3
+const CacheDatabaseOperationReset CacheDatabaseOperation = 4
+func (cdo CacheDatabaseOperation) String() string
+type RuntimeOptions struct {
+	AssetPath *string
+	CachePath *string
+	Registry *Registry
+	UserAgent *string
+}
+type Runtime struct { /* unexported fields */ }
+func (r *Runtime) Events(ctx context.Context) (*Stream[RuntimeEvent], error)
+func (r *Runtime) ResourceRequests(ctx context.Context, provider ResourceProvider) (*Stream[ResourceRequested], error)
+func (r *Runtime) ClearResourceProvider(ctx context.Context) error
+func (r *Runtime) SetResourceTransform(ctx context.Context, transform ResourceTransform) error
+func (r *Runtime) ClearResourceTransform(ctx context.Context) error
+func (r *Runtime) SetHTTPHeaderTransform(ctx context.Context, transform HTTPHeaderTransform) error
+func (r *Runtime) ClearHTTPHeaderTransform(ctx context.Context) error
+func NewRuntime(options RuntimeOptions) (*Runtime, error)
+func (r *Runtime) RunCacheDatabaseOperation(ctx context.Context, operation CacheDatabaseOperation) error
+func (r *Runtime) SetMaximumAmbientCacheSize(ctx context.Context, size uint64) error
+func (r *Runtime) ClearEventHandler(ctx context.Context) error
+func (r *Runtime) Release(ctx context.Context) error
+func (r *Runtime) Dispose() error
+func (r *Runtime) CreateOfflineRegion(ctx context.Context, definition OfflineRegionDefinition, metadata []byte) (OfflineRegionInfo, error)
+func (r *Runtime) OfflineRegion(ctx context.Context, regionID OfflineRegionID) (*OfflineRegionInfo, error)
+func (r *Runtime) ListOfflineRegions(ctx context.Context) ([]OfflineRegionInfo, error)
+func (r *Runtime) MergeOfflineRegions(ctx context.Context, sideDatabasePath string) ([]OfflineRegionInfo, error)
+func (r *Runtime) UpdateOfflineRegionMetadata(ctx context.Context, regionID OfflineRegionID, metadata []byte) (OfflineRegionInfo, error)
+func (r *Runtime) OfflineRegionStatus(ctx context.Context, regionID OfflineRegionID) (OfflineRegionStatus, error)
+func (r *Runtime) OfflineRegionExpiry(ctx context.Context, regionID OfflineRegionID) (OfflineRegionExpiry, error)
+func (r *Runtime) SetOfflineRegionObserved(ctx context.Context, regionID OfflineRegionID, events RuntimeEvents) error
+func (r *Runtime) SetOfflineRegionDownloadState(ctx context.Context, regionID OfflineRegionID, state OfflineRegionDownloadState) error
+func (r *Runtime) InvalidateOfflineRegion(ctx context.Context, regionID OfflineRegionID) error
+func (r *Runtime) DeleteOfflineRegion(ctx context.Context, regionID OfflineRegionID) error
+func (r *Runtime) CreateMap(options MapOptions) (*Started[*Map], error)
+func RuntimeNetworkStatus() NetworkStatus
+func RuntimeSetNetworkStatus(status NetworkStatus)
+
+// style_gen.go
+
+type CanonicalTileID struct {
+	Z uint32
+	X uint32
+	Y uint32
+}
+type StyleSourceType uint32
+const StyleSourceTypeUnknown StyleSourceType = 0
+const StyleSourceTypeVector StyleSourceType = 1
+const StyleSourceTypeRaster StyleSourceType = 2
+const StyleSourceTypeRasterDem StyleSourceType = 3
+const StyleSourceTypeGeoJSON StyleSourceType = 4
+const StyleSourceTypeImage StyleSourceType = 5
+const StyleSourceTypeVideo StyleSourceType = 6
+func (sst StyleSourceType) String() string
+type StyleTileScheme uint32
+const StyleTileSchemeXyz StyleTileScheme = 0
+const StyleTileSchemeTms StyleTileScheme = 1
+func (sts StyleTileScheme) String() string
+type StyleVectorTileEncoding uint32
+const StyleVectorTileEncodingMvt StyleVectorTileEncoding = 0
+const StyleVectorTileEncodingMlt StyleVectorTileEncoding = 1
+func (svte StyleVectorTileEncoding) String() string
+type StyleRasterDemEncoding uint32
+const StyleRasterDemEncodingMapbox StyleRasterDemEncoding = 0
+const StyleRasterDemEncodingTerrarium StyleRasterDemEncoding = 1
+func (srde StyleRasterDemEncoding) String() string
+type ImageStretch struct {
+	From float32
+	To float32
+}
+type ImageContent struct {
+	Left float32
+	Top float32
+	Right float32
+	Bottom float32
+}
+type StyleImageTextFit uint32
+const StyleImageTextFitStretchOrShrink StyleImageTextFit = 0
+const StyleImageTextFitStretchOnly StyleImageTextFit = 1
+const StyleImageTextFitProportional StyleImageTextFit = 2
+func (sitf StyleImageTextFit) String() string
+type StyleLayerVisibility uint32
+const StyleLayerVisibilityVisible StyleLayerVisibility = 0
+const StyleLayerVisibilityNone StyleLayerVisibility = 1
+func (slv StyleLayerVisibility) String() string
+type StyleSourceTileInfo struct {
+	TileUrls []string
+	MinZoom float64
+	MaxZoom float64
+	Scheme StyleTileScheme
+}
+type GeoJSONSourceOptions struct {
+	MinZoom *float64
+	MaxZoom *float64
+	Tolerance *float64
+	ClusterMaxZoom *float64
+	ClusterProperties json.RawMessage
+	Buffer *uint32
+	ClusterRadius *uint32
+	ClusterMinPoints *uint64
+	LineMetrics *bool
+	Cluster *bool
+}
+type GeoJSONSourceInfo struct {
+	MinZoom float64
+	MaxZoom float64
+	Tolerance float64
+	ClusterMaxZoom float64
+	ClusterProperties json.RawMessage
+	Buffer uint32
+	ClusterRadius uint32
+	ClusterMinPoints uint64
+	LineMetrics bool
+	Cluster bool
+}
+type StyleSourceInfo struct {
+	ID string
+	SourceType StyleSourceType
+	IsVolatile bool
+	Attribution *string
+	URL *string
+	TileJSON *StyleSourceTileInfo
+	Bounds *LatLngBounds
+	TileSize *uint32
+	VectorEncoding *StyleVectorTileEncoding
+	RasterEncoding *StyleRasterDemEncoding
+	GeoJSON *GeoJSONSourceInfo
+}
+type StyleLayerInfo struct {
+	ID string
+	LayerType string
+	SourceID *string
+	SourceLayer *string
+	MinZoom float64
+	MaxZoom float64
+	Visibility StyleLayerVisibility
+}
+type PremultipliedRGBA8Image struct {
+	Width uint32
+	Height uint32
+	Stride uint32
+	Pixels []byte
+}
+type StyleImageOptions struct {
+	StretchX []ImageStretch
+	StretchY []ImageStretch
+	Content *ImageContent
+	TextFitWidth *StyleImageTextFit
+	TextFitHeight *StyleImageTextFit
+	PixelRatio *float32
+	Sdf *bool
+	KeepUnused *bool
+}
+type StyleImageInfo struct {
+	Width uint32
+	Height uint32
+	Pixels []byte
+	StretchX []ImageStretch
+	StretchY []ImageStretch
+	Content *ImageContent
+	TextFitWidth *StyleImageTextFit
+	TextFitHeight *StyleImageTextFit
+	PixelRatio float32
+	Sdf bool
+	KeepUnused bool
+}
+type StyleTransitionOptions struct {
+	DurationMs *float64
+	DelayMs *float64
+	EnablePlacementTransitions *bool
+	Easing *UnitBezier
+}
+
+// style_expression_gen.go
+
+type StyleExpressionTypeKind uint32
+const StyleExpressionTypeKindValue StyleExpressionTypeKind = 0
+const StyleExpressionTypeKindNumber StyleExpressionTypeKind = 1
+const StyleExpressionTypeKindString StyleExpressionTypeKind = 2
+const StyleExpressionTypeKindBoolean StyleExpressionTypeKind = 3
+const StyleExpressionTypeKindColor StyleExpressionTypeKind = 4
+const StyleExpressionTypeKindObject StyleExpressionTypeKind = 5
+const StyleExpressionTypeKindFormatted StyleExpressionTypeKind = 6
+const StyleExpressionTypeKindImage StyleExpressionTypeKind = 7
+const StyleExpressionTypeKindPadding StyleExpressionTypeKind = 8
+const StyleExpressionTypeKindVariableAnchorOffsetCollection StyleExpressionTypeKind = 9
+const StyleExpressionTypeKindArray StyleExpressionTypeKind = 10
+func (setk StyleExpressionTypeKind) String() string
+type StyleExpressionType struct {
+	Kind StyleExpressionTypeKind
+	ItemKind StyleExpressionTypeKind
+	ItemCount uint32
+}
+type StyleExpressionOptions struct {
+	ExpectedType *StyleExpressionType
+	Registry *Registry
+}
+type StyleExpressionCamera struct {
+	Zoom float64
+	Bearing float64
+	Pitch float64
+	Roll float64
+	FieldOfView float64
+	Center LatLng
+	CenterAltitude float64
+	ViewportWidth float64
+	ViewportHeight float64
+	MetersPerPixel float64
+	IsGlobe bool
+}
+type StyleExpressionInputs struct {
+	Zoom *float64
+	ColorRampParameter *float64
+	Feature json.RawMessage
+	FeatureState json.RawMessage
+	GlobalState json.RawMessage
+	CanonicalTileID *CanonicalTileID
+	AvailableImages []string
+	Camera *StyleExpressionCamera
+}
+type StyleExpressionInfo struct {
+	IsFeatureConstant bool
+	IsZoomConstant bool
+}
+type StyleExpression struct { /* unexported fields */ }
+func NewStyleExpression(expression json.RawMessage, options StyleExpressionOptions) (*StyleExpression, error)
+func (se *StyleExpression) Info() StyleExpressionInfo
+func (se *StyleExpression) Evaluate(inputs StyleExpressionInputs) (json.RawMessage, error)
+func (se *StyleExpression) Close()
+
+// texture_gen.go
+
+type MetalTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Texture unsafe.Pointer
+	Device unsafe.Pointer
+	PixelFormat uint64
+	DepthTexture unsafe.Pointer
+	DepthPixelFormat uint64
+}
+type VulkanTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Image VulkanNonDispatchableHandle
+	ImageView VulkanNonDispatchableHandle
+	Device unsafe.Pointer
+	Format uint32
+	Layout uint32
+	DepthImage VulkanNonDispatchableHandle
+	DepthImageView VulkanNonDispatchableHandle
+	DepthFormat uint32
+	DepthLayout uint32
+}
+type WebGPUTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Texture WebObject
+	Device WebObject
+	Format string
+	DepthTexture WebObject
+	DepthFormat *string
+}
+type OpenGLTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Texture uint32
+	Target uint32
+	DepthTexture uint32
+	DepthInternalFormat uint32
+}
+type WebGLTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Texture WebObject
+	Target uint32
+	DepthTexture WebObject
+}
+type IOSurfaceFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Surface unsafe.Pointer
+}
+type DMABufPlane struct {
+	Fd int32
+	Offset uint32
+	Stride uint32
+}
+type DMABufFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Fourcc uint32
+	Modifier uint64
+	Planes []DMABufPlane
+}
+type AndroidHardwareBufferFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Buffer unsafe.Pointer
+}
+type D3D12TextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Resource unsafe.Pointer
+	Device unsafe.Pointer
+	Format uint32
+	State uint32
+	DepthResource unsafe.Pointer
+	DepthFormat uint32
+	DepthState uint32
+}
+type DXGISharedTextureFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Format uint32
+	Handle unsafe.Pointer
+}
+type OpaqueFdFrame struct {
+	Width uint32
+	Height uint32
+	ScaleFactor float64
+	Slot uint32
+	Fd int32
+	AllocationSize uint64
+	Dedicated bool
+	Format uint32
+	Depth *OpaqueFdDepth
+}
+type OpaqueFdDepth struct {
+	Fd int32
+	AllocationSize uint64
+	Dedicated bool
+	Format uint32
+}

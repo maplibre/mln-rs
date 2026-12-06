@@ -1,0 +1,281 @@
+// The public API of the Go binding, package mln, from `binding-gen emit go`:
+// the exported declarations of its handwritten runtime and of its generated
+// sources, without their bodies.
+
+// completion.go
+
+type Started[T any] struct {
+}
+func (s *Started[T]) Object() T { return s.object }
+func (s *Started[T]) Wait(ctx context.Context) (T, error)
+
+// errors.go
+
+type Error struct {
+	Kind error
+	Message string
+}
+func (e *Error) Error() string
+func (e *Error) Unwrap() error { return e.Kind }
+var ErrStreamOverflow error
+
+// stream.go
+
+type Stream[T any] struct {
+}
+func (s *Stream[T]) Next(ctx context.Context) (T, error)
+func (s *Stream[T]) All(ctx context.Context) iter.Seq2[T, error]
+func (s *Stream[T]) Dropped() uint64
+func (s *Stream[T]) Close()
+
+// values.go
+
+type WebObject uint32
+
+// errors_gen.go
+
+var ErrInvalidArgument error
+var ErrInvalidState error
+var ErrWrongThread error
+var ErrUnsupported error
+var ErrFailed error
+var ErrCancelled error
+var ErrBusy error
+var ErrTargetLost error
+var ErrNotFound error
+var ErrAlreadyExists error
+
+// logging_gen.go
+
+const MaxQueuedMessages uint32 = 1024
+type LogSeverity uint32
+const LogSeverityInfo LogSeverity = 1
+const LogSeverityWarning LogSeverity = 2
+const LogSeverityError LogSeverity = 3
+func (ls LogSeverity) String() string
+type LogSeverities uint32
+const LogSeveritiesInfo LogSeverities = 1 << 1
+const LogSeveritiesWarning LogSeverities = 1 << 2
+const LogSeveritiesError LogSeverities = 1 << 3
+const LogSeveritiesDefault LogSeverities = LogSeveritiesInfo | LogSeveritiesWarning
+const LogSeveritiesAll LogSeverities = LogSeveritiesInfo | LogSeveritiesWarning | LogSeveritiesError
+type LogMessage struct {
+	Severity LogSeverity
+	Code *int64
+	Message string
+}
+type LogHandler struct {
+	PlatformSeverities LogSeverities
+}
+func LoggingMessages(handler LogHandler) (*Stream[LogMessage], error)
+func LoggingReset()
+
+// runtime_gen.go
+
+const MaxZoomLevels uint32 = 8
+type RuntimeInfo struct {
+	MapCount uint32
+	CachePath *string
+	Snapshot []byte
+}
+type Region struct {
+	ID int64
+	Name string
+}
+type RegionBatch struct {
+	Regions []Region
+}
+type ZoomLevels struct {
+	Levels []uint16
+}
+type CacheDatabaseOperation uint32
+const CacheDatabaseOperationClear CacheDatabaseOperation = 1
+const CacheDatabaseOperationReset CacheDatabaseOperation = 4
+func (cdo CacheDatabaseOperation) String() string
+type Registry struct { /* unexported fields */ }
+func LoadRegistry(path string) (*Started[*Registry], error)
+func (r *Registry) Close()
+type CacheView struct { /* unexported fields */ }
+func (cv *CacheView) Close()
+type Runtime struct { /* unexported fields */ }
+func NewRuntime(options RuntimeOptions) (*Runtime, error)
+func (r *Runtime) Release(ctx context.Context) error
+func (r *Runtime) Dispose() error
+func (r *Runtime) RunCacheDatabaseOperation(ctx context.Context, operation CacheDatabaseOperation) error
+func (r *Runtime) CacheSize(ctx context.Context) (uint64, error)
+func (r *Runtime) Info() RuntimeInfo
+func (r *Runtime) ReadInfo(ctx context.Context) (RuntimeInfo, error)
+func (r *Runtime) Restore(snapshot []byte) error
+func (r *Runtime) SetLabel(label string, registry *Registry) error
+func (r *Runtime) MergeInto(other *Runtime) error
+func (r *Runtime) BeginCacheView() (*CacheView, error)
+func (r *Runtime) Take(registry *Registry) error
+func (r *Runtime) CreateMap(surface Surface) (*Map, error)
+func (r *Runtime) SetRequestFilter(handler RequestHandler) error
+func (r *Runtime) CreateWork(services uint32, handler RequestHandler) (*HostWork, error)
+func (r *Runtime) SetHeaderSource(source HeaderSourcing) error
+func (r *Runtime) Prefetch(options PrefetchOptions) error
+func (r *Runtime) Watch(options WatchOptions) error
+func (r *Runtime) SetURLRewriter(rewriting URLRewriting) error
+func (r *Runtime) Requests() (*Stream[RequestAsked], error)
+func (r *Runtime) Events(ctx context.Context) (*Stream[RuntimeEvent], error)
+func (r *Runtime) ClearEventHandler(ctx context.Context) error
+func (r *Runtime) SetCacheLimit(ctx context.Context, bytes uint64) error
+func (r *Runtime) FindRegion(ctx context.Context, name string) (*Region, error)
+func (r *Runtime) ListRegions(ctx context.Context) ([]Region, error)
+func (r *Runtime) ReadSettings(ctx context.Context) (json.RawMessage, error)
+func (r *Runtime) Regions() []Region
+func (r *Runtime) LastBatch() RegionBatch
+func (r *Runtime) ZoomLevels() ZoomLevels
+func (r *Runtime) DownloadZoomLevels(levels ZoomLevels) error
+func (r *Runtime) MeasureRegions(ids []int64) ([]uint64, error)
+func (r *Runtime) Request(url string) error
+func (r *Runtime) SetLogSeverity(severity LogSeverity) error
+type RuntimeOptions struct {
+	CachePath *string
+	Registry *Registry
+	MaximumCacheSize *uint64
+	Tags []string
+	Statuses []uint32
+	StretchX []float32
+}
+type RequestFilter func(url string) bool
+type RequestHandler struct {
+	Callback RequestFilter
+	AllowedHosts []string
+}
+type PriorityPicker func(url string) uint32
+type PriorityPicking struct {
+	Callback PriorityPicker
+}
+type PrefetchOptions struct {
+	Picker *PriorityPicking
+	Limit *uint32
+}
+type WatchOptions struct {
+	Wake chan<- struct{}
+	Interval *uint32
+}
+type HeaderSource func(url string) []RequestHeader
+type RequestHeader struct {
+	Name string
+	Value string
+}
+type HeaderSourcing struct {
+	Callback HeaderSource
+	Headers []RequestHeader
+}
+type URLRewriter func(url string) *string
+type QueryParameter struct {
+	Name string
+	Value string
+}
+type RewriteRule struct {
+	Prefix string
+	Parameters []QueryParameter
+}
+type URLRewriting struct {
+	Callback URLRewriter
+	Rules []RewriteRule
+}
+type RequestQuestion struct { /* unexported fields */ }
+func (rq *RequestQuestion) Block() error
+func (rq *RequestQuestion) Close()
+type RequestInfo struct {
+	URL string
+	Levels ZoomLevels
+}
+type RequestAsked struct {
+	Info RequestInfo
+	Question *RequestQuestion
+	Source *Runtime
+}
+type RequestQuestioner struct {
+}
+type RuntimeEvent struct {
+	Region int64
+	Message string
+	Levels ZoomLevels
+}
+type RuntimeEventHandler struct {
+}
+type HostWork struct { /* unexported fields */ }
+func NewHostWork(services uint32) (*HostWork, error)
+func (hw *HostWork) Release(ctx context.Context) error
+func (hw *HostWork) Dispose() error
+func (hw *HostWork) Service() (uint32, error)
+func (hw *HostWork) ServiceCount() (uint32, error)
+func RuntimeReset()
+
+// values_gen.go
+
+type LatLng struct {
+	Latitude float64
+	Longitude float64
+}
+type DebugOverlays uint64
+const DebugOverlaysTileBorders DebugOverlays = 1 << 0
+const DebugOverlaysCollision DebugOverlays = 1 << 40
+const DebugOverlaysAll DebugOverlays = DebugOverlaysTileBorders | DebugOverlaysCollision
+type Edges struct {
+	Top *float64
+	Bottom *float64
+}
+type CameraOptions struct {
+	Center *LatLng
+	Padding Edges
+	Surface Surface
+}
+type PaddingOptions struct {
+	Edges *Edges
+	Zooms []float64
+}
+type SourceState struct {
+	Zoom *float64
+	Error error
+}
+type Surface interface {
+	isSurface()
+}
+type SurfaceDetached struct{}
+func (SurfaceDetached) isSurface()
+func (LatLng) isSurface()
+type MapStatus struct {
+	Surface Surface
+	Leader *Map
+}
+type NativeWindow struct {
+	Window unsafe.Pointer
+	Display unsafe.Pointer
+	Texture uint32
+	Canvas WebObject
+}
+type ImageID uint64
+type FrameImages struct {
+	Color ImageID
+	Depth ImageID
+}
+type Frame struct { /* unexported fields */ }
+func (f *Frame) Images() (FrameImages, error)
+func (f *Frame) Present(times uint32) error
+func (f *Frame) Discard() error
+type Map struct { /* unexported fields */ }
+func NewMap(surface Surface) (*Map, error)
+func (m *Map) JumpTo(options CameraOptions) error
+func (m *Map) Pad(options PaddingOptions) error
+func (m *Map) SetCenter(center *LatLng, zoom *float64, overlays *DebugOverlays) error
+func (m *Map) Center() LatLng
+func (m *Map) Zoom() *float64
+func (m *Map) Debug() DebugOverlays
+func (m *Map) SourceState(id string) (*SourceState, error)
+func (m *Map) Surface() (Surface, error)
+func (m *Map) Camera() (CameraOptions, error)
+func (m *Map) ReadCamera(ctx context.Context) (CameraOptions, error)
+func (m *Map) Status() (MapStatus, error)
+func (m *Map) Leader() (*Map, error)
+func (m *Map) Follow(leader *Map) error
+func (m *Map) SetWindow(window NativeWindow) error
+func (m *Map) Window() (NativeWindow, error)
+func (m *Map) AcquireFrame(images FrameImages) (*Frame, error)
+func (m *Map) Close()
+func ValuesMaxMaps() uint32

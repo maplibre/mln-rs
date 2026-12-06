@@ -1,0 +1,46 @@
+[package]
+name = "mln-rs-binding-fixture-typescript"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+include.workspace = true
+# Compiles the TypeScript adapter that tools/binding-gen generates for its
+# fixture surface, over the TypeScript binding's own runtime, as a Node
+# module; a dev tool.
+publish = false
+
+[lib]
+name = "mln_js_fixture"
+crate-type = ["cdylib"]
+doctest = false
+# A Node module's code runs in a JavaScript engine, which a Rust test binary
+# has none of.
+test = false
+# The fixture's docs link items that only the extractor resolves.
+doc = false
+
+[dependencies]
+# Panic catching at the module's calls into the library.
+mln_engine.workspace = true
+# The fixture surface, under the name that the generated adapter calls the
+# binding surface by.
+mln_ffi_runtime = { package = "mln-rs-binding-fixture", path = "../fixture" }
+mln_runtime.workspace = true
+mln_style.workspace = true
+parking_lot.workspace = true
+
+# As bindings/typescript has them.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+napi-sys = { version = "3.4.1", default-features = false, features = ["napi8"] }
+
+[target.'cfg(windows)'.dependencies]
+napi-sys = { version = "3.4.1", default-features = false, features = [
+  "napi8",
+  "dyn-symbols",
+] }
+
+[lints]
+workspace = true

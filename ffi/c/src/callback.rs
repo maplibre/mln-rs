@@ -6,15 +6,23 @@
 //! A registration is created unaccepted: dropping it then releases nothing,
 //! because the function that took it failed and the caller still owns its
 //! `user_data`. Accepting it hands that ownership to the library.
+//!
+//! A synchronous callback whose result is a list fills a response, whose
+//! context names an [`Answer`].
 
+use core::any::Any;
 use core::ffi::c_void;
+use core::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+
+use mln_style::hash::HashMap;
+use parking_lot::Mutex;
 
 use crate::delivery::{self, Call, Hold, Queue};
 use crate::error::Error;
 use crate::generated::types::{mln_delivery_queue, mln_user_data_release, mln_wake, mln_wake_callback};
-use crate::{handles, process_exit};
+use crate::{handles, log_target, process_exit};
 
 /// A host's `user_data`, which the library passes back to the host's
 /// callbacks on whichever thread runs them.
@@ -64,6 +72,24 @@ fn retire(user_data: UserData, release: mln_user_data_release, queue: Option<&Ar
     }
 }
 
+/// Whether the arguments of a host's callback fit C, after `checked`, the
+/// check of their lists that C holds inline: a call whose argument holds a
+/// list longer than its capacity, which the surface keeps it within, is
+/// logged and dropped rather than given to the host cut short.
+#[expect(
+    dead_code,
+    reason = "the exports of callbacks whose arguments hold lists that C holds inline call it, and the surface has none yet"
+)]
+pub(crate) fn fits(checked: Result<(), Error>) -> bool {
+    match checked {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!(target: log_target::GENERAL, error = error.message(), "A callback's call was dropped");
+            false
+        }
+    }
+}
+
 /// Resolves a registration's `queue` member: none for the null handle.
 pub(crate) fn resolve_queue(queue: mln_delivery_queue) -> Result<Option<Arc<Queue>>, Error> {
     if queue == handles::NULL { Ok(None) } else { delivery::resolve(queue).map(Some) }
@@ -80,18 +106,14 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
-    /// Checks a registration's members: `name` names it in diagnostics, and
-    /// `has_callback` says whether it sets the callback it needs.
+    /// Checks a registration's queue, and holds a place in it for the
+    /// release of the user data. The caller checks the callback that the
+    /// registration needs.
     pub(crate) fn new(
-        name: &str,
-        has_callback: bool,
         user_data: *mut c_void,
         release: mln_user_data_release,
         queue: mln_delivery_queue,
     ) -> Result<Self, Error> {
-        if !has_callback {
-            return Err(Error::invalid_argument(format!("{name} requires a callback")));
-        }
         let queue = resolve_queue(queue)?;
         let user_data = UserData::new(user_data);
         let hold = match (&queue, release) {
@@ -127,6 +149,15 @@ impl Registration {
             }
             Some(queue) => queue.push(Call::new(move || call(user_data))).is_ok(),
         }
+    }
+}
+
+impl Registration {
+    /// Runs `call` with the user data on this thread now, for a synchronous
+    /// callback, whose registration has no queue. Returns none once the
+    /// process is exiting, when `call` doesn't run.
+    pub(crate) fn call<R>(&self, call: impl FnOnce(UserData) -> R) -> Option<R> {
+        (!process_exit::exiting()).then(|| call(self.user_data))
     }
 }
 
@@ -259,6 +290,132 @@ impl Drop for Wake {
     }
 }
 
+/// The wakes and registrations that a caller's options hold, whose user
+/// data the function that takes them accepts and revokes together, as it
+/// does a registration's.
+#[derive(Default)]
+pub(crate) struct Held {
+    wakes: Vec<Arc<Wake>>,
+    registrations: Vec<Arc<Registration>>,
+}
+
+impl Held {
+    /// The surface's wake of a caller's `wake`, which these keep: off when
+    /// it has no callback.
+    ///
+    /// # Errors
+    ///
+    /// As [`Wake::new`].
+    pub(crate) fn wake(&mut self, wake: mln_wake) -> Result<mln_ffi_runtime::vocab::Wake, Error> {
+        let wake = Wake::new(&wake)?;
+        if wake.callback.is_none() {
+            return Ok(mln_ffi_runtime::vocab::Wake::off());
+        }
+        let wake = Arc::new(wake);
+        self.wakes.push(Arc::clone(&wake));
+        if wake.is_queued() {
+            let withdrawing = Arc::clone(&wake);
+            return Ok(mln_ffi_runtime::vocab::Wake::queued(move || wake.notify(), move || withdrawing.withdraw()));
+        }
+        Ok(mln_ffi_runtime::vocab::Wake::new(move || wake.notify()))
+    }
+
+    /// Keeps `registration`, of a registration that the options hold.
+    pub(crate) fn registration(&mut self, registration: Arc<Registration>) {
+        self.registrations.push(registration);
+    }
+
+    /// Takes ownership of each wake's user data, and turns it on.
+    pub(crate) fn accept(&self) {
+        self.wakes.iter().for_each(|wake| wake.accept());
+        self.registrations.iter().for_each(|registration| registration.accept());
+    }
+
+    /// Gives each wake's user data back to the caller, for a call that fails
+    /// after it accepted.
+    pub(crate) fn revoke(&self) {
+        self.wakes.iter().for_each(|wake| wake.revoke());
+        self.registrations.iter().for_each(|registration| registration.revoke());
+    }
+}
+
+/// The items that synchronous callbacks are answering with now, by the
+/// `context` of the response that each fills: an ID rather than a pointer,
+/// so that a response kept past its callback names nothing.
+static ANSWERS: Mutex<Option<HashMap<usize, Box<dyn Any + Send>>>> = Mutex::new(None);
+static NEXT_ANSWER: AtomicUsize = AtomicUsize::new(1);
+
+/// The items that one call of a synchronous callback answers with, from its
+/// start until [`Answer::finish`]. Dropping it forgets them.
+pub(crate) struct Answer<T>(usize, PhantomData<fn() -> T>);
+
+impl<T: Send + 'static> Answer<T> {
+    pub(crate) fn start() -> Self {
+        let id = NEXT_ANSWER.fetch_add(1, Ordering::Relaxed);
+        ANSWERS.lock().get_or_insert_with(HashMap::default).insert(id, Box::new(Vec::<T>::new()));
+        Self(id, PhantomData)
+    }
+
+    /// The context of the response that the callback fills.
+    pub(crate) fn context(&self) -> *mut c_void {
+        self.0 as *mut c_void
+    }
+
+    /// The items that the callback added, in order.
+    pub(crate) fn finish(self) -> Vec<T> {
+        let items = ANSWERS.lock().as_mut().and_then(|answers| answers.remove(&self.0));
+        items.and_then(|items| items.downcast::<Vec<T>>().ok()).map(|items| *items).unwrap_or_default()
+    }
+
+    /// Adds `item` to the answer that a response's `context` names.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidState` when the context names no answer of `T`'s, as when
+    /// its callback has returned.
+    pub(crate) fn push(context: *mut c_void, item: T) -> Result<(), Error> {
+        let mut answers = ANSWERS.lock();
+        let items = answers
+            .as_mut()
+            .and_then(|answers| answers.get_mut(&(context as usize)))
+            .and_then(|items| items.downcast_mut::<Vec<T>>());
+        let Some(items) = items else {
+            return Err(Error::invalid_state("the response's callback has returned"));
+        };
+        items.push(item);
+        Ok(())
+    }
+
+    /// Makes `item` the whole answer that a response's `context` names, in
+    /// place of what the callback set or added before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Answer::push`].
+    pub(crate) fn set(context: *mut c_void, item: T) -> Result<(), Error> {
+        let mut answers = ANSWERS.lock();
+        let items = answers
+            .as_mut()
+            .and_then(|answers| answers.get_mut(&(context as usize)))
+            .and_then(|items| items.downcast_mut::<Vec<T>>());
+        let Some(items) = items else {
+            return Err(Error::invalid_state("the response's callback has returned"));
+        };
+        let earlier = core::mem::replace(items, vec![item]);
+        drop(answers);
+        drop(earlier);
+        Ok(())
+    }
+}
+
+impl<T> Drop for Answer<T> {
+    fn drop(&mut self) {
+        if let Some(answers) = ANSWERS.lock().as_mut() {
+            answers.remove(&self.0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,10 +429,28 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_takes_items_until_it_finishes() {
+        let numbers = Answer::<u32>::start();
+        let context = numbers.context();
+        Answer::<u32>::push(context, 1).unwrap();
+        Answer::<u32>::push(context, 2).unwrap();
+        assert!(Answer::<u8>::push(context, 3).is_err());
+        assert_eq!(numbers.finish(), [1, 2]);
+        let text = Answer::<String>::start();
+        Answer::<String>::set(text.context(), "a".to_owned()).unwrap();
+        Answer::<String>::set(text.context(), "b".to_owned()).unwrap();
+        assert_eq!(text.finish(), ["b"]);
+        assert!(Answer::<u32>::push(context, 4).is_err());
+        let dropped = Answer::<u32>::start();
+        let context = dropped.context();
+        drop(dropped);
+        assert!(Answer::<u32>::push(context, 5).is_err());
+    }
+
+    #[test]
     fn a_direct_registration_calls_now_and_releases_once_on_drop() {
         let log = Log::new();
-        let registration =
-            Registration::new("handler", true, log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), handles::NULL).unwrap();
         registration.accept();
         assert!(registration.deliver(|user_data| Log::record(user_data, 'c')));
         assert_eq!(log.take(), "hc");
@@ -287,26 +462,24 @@ mod tests {
     fn a_rejected_registration_keeps_its_user_data_with_the_caller() {
         let log = Log::new();
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         drop(registration);
         mln_delivery_queue_release(queue);
         assert_eq!(log.take(), "");
     }
 
     #[test]
-    fn registrations_check_their_callback_and_queue() {
-        let missing = Registration::new("provider", false, core::ptr::null_mut(), None, handles::NULL);
-        assert_eq!(missing.err().unwrap().message(), "provider requires a callback");
+    fn registrations_check_their_queue() {
         let stale = queue();
         mln_delivery_queue_release(stale);
-        assert!(Registration::new("provider", true, core::ptr::null_mut(), None, stale).is_err());
+        assert!(Registration::new(core::ptr::null_mut(), None, stale).is_err());
     }
 
     #[test]
     fn a_queued_registration_runs_its_calls_then_its_release_in_dispatch() {
         let log = Log::new();
         let queue = queue();
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         registration.accept();
         assert!(registration.deliver(|user_data| Log::record(user_data, 'c')));
         drop(registration);
@@ -320,7 +493,7 @@ mod tests {
     fn a_released_queue_reports_a_held_registration_once() {
         let log = Log::new();
         let (queue, _) = queue_with_abandon(Some(Log::abandon));
-        let registration = Registration::new("handler", true, log.pointer('h'), Some(Log::release), queue).unwrap();
+        let registration = Registration::new(log.pointer('h'), Some(Log::release), queue).unwrap();
         registration.accept();
         mln_delivery_queue_release(queue);
         assert_eq!(log.take(), "ha");
@@ -337,6 +510,36 @@ mod tests {
         assert_eq!(Wake::new(&retaining).err().unwrap().message(), "a disabled wake must not retain user data");
         let queued = mln_wake { queue: queue(), ..off };
         assert_eq!(Wake::new(&queued).err().unwrap().message(), "a disabled wake must not name a queue");
+    }
+
+    #[test]
+    fn wakes_turn_on_and_release_together_once_accepted() {
+        let log = Log::new();
+        let host = |user_data| mln_wake {
+            callback: Some(Log::wake),
+            user_data,
+            release_user_data: Some(Log::release),
+            queue: 0,
+        };
+        let mut wakes = Held::default();
+        let off = mln_wake { callback: None, user_data: core::ptr::null_mut(), release_user_data: None, queue: 0 };
+        assert!(wakes.wake(off).unwrap().is_off());
+        let wake = wakes.wake(host(log.pointer('w'))).unwrap();
+        wake.notify();
+        assert_eq!(log.take(), "");
+        wakes.accept();
+        wake.notify();
+        assert_eq!(log.take(), "ww");
+        drop((wake, wakes));
+        assert_eq!(log.take(), "wr");
+
+        // A call that fails gives the user data back.
+        let mut wakes = Held::default();
+        let wake = wakes.wake(host(log.pointer('u'))).unwrap();
+        wakes.accept();
+        wakes.revoke();
+        drop((wake, wakes));
+        assert_eq!(log.take(), "");
     }
 
     #[test]

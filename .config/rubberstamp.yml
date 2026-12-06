@@ -4,11 +4,12 @@ version: 1
 context: >-
   mln-rs is a MapLibre map renderer written in Rust, targeting desktop, mobile,
   and the browser. `src/` is the `mln-rs` facade crate, `crates/` holds the
-  published Rust libraries (`core/`, `backends/`, `plugin-sdk/`, and
-  `plugins/`), `ffi/` holds the C API (`c/`), C plugin adapter (`plugin-c/`),
-  runtime (`runtime/`), and browser font-shaper module (`web-shaper/`),
-  `examples/` holds the desktop and browser apps, `tools/` holds developer and
-  test tooling, and `.config/mise/` defines build and test tasks.
+  published Rust libraries (`core/`, including the thread-safe runtime,
+  `backends/`, `plugin-sdk/`, and `plugins/`), `ffi/` holds the C API (`c/`), C
+  plugin adapter (`plugin-c/`), the internal FFI runtime (`runtime/`,
+  unpublished), and browser font-shaper module (`web-shaper/`), `examples/`
+  holds the desktop and browser apps, `tools/` holds developer and test tooling,
+  and `.config/mise/` defines build and test tasks.
 
 labels:
   context: >-
@@ -230,18 +231,498 @@ ci:
     web:
       covers: >-
         Browser WASM builds (WebGPU and WebGL2) checked in headless Chromium
-        against native renders, the C library's browser packages, TypeScript
-        typechecking, and web unit tests. Catches wasm32, browser rendering,
-        JS/TS integration, and shared map or renderer changes visible in the
-        browser.
+        against native renders, the TypeScript binding's release module's size,
+        TypeScript typechecking, and web unit tests. Catches wasm32, browser
+        rendering, JS/TS integration, and shared map or renderer changes visible
+        in the browser.
       rules:
         - if:
             files:
               - crates/backends/webgpu/**
               - ffi/web-shaper/**
-              - ffi/c/web-package/**
-              - ffi/c/web-check/**
               - examples/web/**
+          then: apply
+    native-package:
+      covers: >-
+        Builds the C library's release archives for Linux x64 (linked against
+        glibc 2.17) and macOS ARM64 (`mise run package:native`), checks that
+        each library makes exactly the C API's functions visible, and uploads
+        them. Catches breakage in the packaging tool, the C library's release
+        build, link flags or symbol exports, and the archives' layout.
+      rules:
+        - if:
+            files:
+              - tools/package/**
+              - ffi/c/Cargo.toml
+              - ffi/c/build.rs
+              - ffi/c/include/**
+          then: apply
+    zig:
+      covers: >-
+        Builds the Zig binding (bindings/zig), whose source binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, and runs its tests and
+        `zig fmt --check`, and builds the SDL example over it (examples/sdl).
+        Catches changes to the binding model, its C names, the Zig emitter or
+        the C headers that break the Zig binding or its example.
+      rules:
+        - if:
+            files:
+              - bindings/zig/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/zig/**
+              - examples/sdl/**
+              - examples/styles.json
+              - .config/mise/tasks/sdl/**
+          then: apply
+    cpp:
+      covers: >-
+        Builds the C++ binding (bindings/cpp), whose headers binding-gen
+        generates from the binding model at build time, with CMake against the C
+        library packed with Cargo's dev profile on Linux x64, and runs its
+        doctest suite and the projects that consume it (`mise run cpp:test`).
+        Catches changes to the binding model, its C names, the C++ emitter, the
+        binding's handwritten runtime or the C headers that break the C++
+        binding.
+      rules:
+        - if:
+            files:
+              - bindings/cpp/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/cpp/**
+          then: apply
+    swift:
+      covers: >-
+        Builds the Swift binding (bindings/swift), whose sources binding-gen
+        generates from the binding model at build time, against the C library
+        packed with Cargo's dev profile on Linux x64, runs its Swift Testing
+        suite and swift-format's lint, and type-checks binding-gen's fixture
+        Swift binding (`mise run swift:test`). Catches changes to the binding
+        model, its C names, the Swift emitter, the binding's handwritten runtime
+        or the C headers that break the Swift binding.
+      rules:
+        - if:
+            files:
+              - bindings/swift/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/swift/**
+              - tools/swift-env.sh
+          then: apply
+    swiftui:
+      covers: >-
+        Builds the SwiftUI example (examples/swiftui), an Xcode project that
+        XcodeGen writes, over the Swift binding for macOS and the iOS simulator
+        on a macOS runner, against the C library packed with Cargo's dev profile
+        for each (`mise run swiftui:build`). Catches changes to the binding
+        model, the Swift emitter, the Swift binding, the C headers or the
+        example that break the app's build on Apple platforms.
+      rules:
+        - if:
+            files:
+              - examples/swiftui/**
+              - examples/styles.json
+              - bindings/swift/**
+              - tools/binding-gen/src/emit/swift/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/swiftui/**
+          then: apply
+    python:
+      covers: >-
+        Builds the Python binding (bindings/python) from the binding model with
+        maturin on Linux x64 and runs its pytest suite (`mise run python:test`):
+        its coroutines, async iterators, objects, values and exceptions, and the
+        interpreter's exit with the library live. Catches breakage in the Python
+        emitter, the binding's handwritten runtime, and binding surface changes
+        that Python's projection or pyo3 rejects.
+      rules:
+        - if:
+            files:
+              - bindings/python/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+          then: apply
+    go:
+      covers: >-
+        Builds the Go binding (bindings/go), whose sources `go generate` writes
+        from the binding model, with cgo against the C library packed with
+        Cargo's dev profile on Linux x64, and runs gofmt, go vet, golangci-lint
+        and its tests (`mise run go:test`): its blocking calls, streams,
+        callbacks, objects, errors and values, offscreen renders, and the
+        process's exit with the library live, then builds the emitter's fixture
+        snapshot with the binding's runtime. Catches changes to the binding
+        model, its C names, the Go emitter, the binding's handwritten runtime or
+        the C headers that break the Go binding.
+      rules:
+        - if:
+            files:
+              - bindings/go/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/include/**
+              - .config/mise/tasks/go/**
+          then: apply
+    dotnet:
+      covers: >-
+        Builds the .NET binding (bindings/dotnet), whose source binding-gen
+        generates from the binding model at build time, against the C library of
+        Cargo's dev profile on Linux x64, checks its format with `dotnet
+        format`, and runs its xUnit tests (`mise run dotnet:test`): its tasks,
+        streams, objects, values and exceptions, rendering, and the process's
+        exit with the library live; then renders a map to a PNG with the
+        snapshot example (`mise run dotnet-snapshot:run`). Catches changes to
+        the binding model, its C names, the C# emitter, the binding's
+        handwritten runtime or the C library that break the .NET binding, and
+        changes to the snapshot example or the style catalog that it reads that
+        break it.
+      rules:
+        - if:
+            files:
+              - bindings/dotnet/**
+              - examples/dotnet-snapshot/**
+              - examples/styles.json
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dotnet/**
+              - .config/mise/tasks/dotnet-snapshot/**
+          then: apply
+    wpf:
+      covers: >-
+        Builds the WPF example (examples/wpf) on Windows x64 with the .NET
+        binding and the C library of Cargo's dev profile, with its analyzers'
+        warnings as errors, and checks its format with `dotnet format` (`mise
+        run wpf:build`). Catches changes to the example, the style catalog that
+        it reads, the .NET binding, the C# emitter, the binding model or the C
+        library that break the app's build on Windows.
+      rules:
+        - if:
+            files:
+              - examples/wpf/**
+              - examples/styles.json
+              - bindings/dotnet/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/wpf/**
+          then: apply
+    dart:
+      covers: >-
+        Builds the Dart binding (bindings/dart) from the binding model against
+        the C library of Cargo's dev profile on Linux x64, and runs `dart
+        format`, `dart analyze` and its tests (`mise run dart:test`): its
+        futures, streams, objects, values and exceptions, offscreen rendering
+        and the process's exit with the library live. Catches breakage in the
+        Dart emitter, the binding's handwritten runtime, the C library and
+        binding surface changes that Dart's projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/dart/**
+          then: apply
+    typescript:
+      covers: >-
+        Builds the TypeScript binding (bindings/typescript), its native module
+        over Node-API and its modules generated from the binding model, on Linux
+        x64, and runs tsc, oxlint and its tests on Node, Bun and Deno (`mise run
+        typescript:test`): its promises, async iterators, objects, values and
+        errors, offscreen rendering and the process's exit with the library live
+        on each host, then the same tests on Hermes in a desktop host over the
+        React Native package's Node-API shim (`mise run
+        typescript:hermes-test`). Catches breakage in the TypeScript emitter,
+        the binding's handwritten runtime, the Node-API shim over JSI, and
+        binding surface changes that TypeScript's projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              # The native module calls the FFI runtime directly.
+              - ffi/runtime/**
+              - tools/hermes-build.sh
+              - .config/mise/tasks/typescript/**
+          then: apply
+    typescript-ohos:
+      covers: >-
+        Builds the TypeScript binding's ArkTS HAR (bindings/typescript/ohpm),
+        its native module cross-built for OpenHarmony's arm64-v8a and x86_64 and
+        its TypeScript bundled by Vite, and runs its tests in a hypium test HAP
+        on the OpenHarmony emulator (`mise run typescript:arkts-test`): its
+        promises, async iterators, objects, values, errors and offscreen
+        rendering on ArkTS's Node-API, and builds the ArkUI example's HAP over
+        the HAR (`mise run arkui:build`). Catches breakage in the native
+        module's OpenHarmony registration and build, the ArkTS entry, the HAR's
+        packing, binding surface changes on ArkTS, and the example's ArkTS
+        against the HAR's declarations.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/config.target-ohos.toml
+              - .config/mise/tasks/typescript/**
+              - examples/arkui/**
+              - examples/styles.json
+              - .config/mise/tasks/arkui/**
+              - tools/ohos-pack-hap.sh
+          then: apply
+    typescript-web:
+      covers: >-
+        Builds the TypeScript binding's browser package (bindings/typescript),
+        its native module over wasm-bindgen for WebGPU and for WebGL2, and runs
+        its tests in a Web Worker of headless Chromium with each (`mise run
+        typescript:web-test`): its promises, async iterators, objects, values,
+        errors, the web objects that a host lends, rendering into canvases and
+        WebGL2 textures, and a Web Worker that ends with the library live. Then
+        builds the browser example over the package (examples/browser) and
+        checks that it draws a map in headless Chromium with each (`mise run
+        browser:check`). Catches breakage in the binding's wasm-bindgen backend,
+        the browser entry and tile workers' script, the FFI runtime's web
+        support, binding surface changes in the browser, and the example.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - ffi/web-shaper/**
+              - crates/core/runtime/src/web/**
+              - tools/web-build.sh
+              - .config/mise/tasks/typescript/**
+              - examples/browser/**
+              - examples/styles.json
+              - .config/mise/tasks/browser/**
+          then: apply
+    kotlin:
+      covers: >-
+        Builds the Kotlin binding (bindings/kotlin) for the JVM and
+        Kotlin/Native from the binding model, with jextract's and cinterop's
+        bindings of the C headers, against the C library of Cargo's dev profile
+        on Linux x64, runs ktlint and its tests on the JVM and linuxX64 (`mise
+        run kotlin:test`): its suspend calls, flows, callbacks, objects, values
+        and exceptions, plugin-source tiles, offscreen rendering and the
+        process's exit with the library live, then compiles the emitter's
+        fixture snapshot with the binding's runtime for both (`mise run
+        kotlin:fixture`). Catches breakage in the Kotlin emitter, the binding's
+        handwritten runtimes, its Gradle build, the C library and binding
+        surface changes that Kotlin's projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              # The C library that the JVM and Kotlin/Native call.
+              - ffi/runtime/**
+              - ffi/c/**
+              - .config/mise/tasks/kotlin/**
+          then: apply
+    react-native:
+      covers: >-
+        Builds the React Native example (examples/react-native) for Android's
+        x86_64 (`mise -E target-android run react-native:build android`): mln_js
+        as a static library, the TypeScript binding's React Native package, its
+        TurboModule, Node-API shim and surface view, compiled by the app's
+        Gradle build, and the debug APK, then bundles the app's JavaScript with
+        Metro. Catches breakage in the React Native package's native glue and
+        Gradle and CMake builds, the binding's React Native entry, and the app.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - examples/react-native/**
+              - examples/styles.json
+              - .config/mise/config.target-android.toml
+              - .config/mise/tasks/typescript/react-native-build
+              - .config/mise/tasks/react-native/**
+          then: apply
+    react-native-ios:
+      covers: >-
+        Builds the React Native example (examples/react-native) for the iOS
+        simulator on a macOS runner (`mise -E target-apple run
+        react-native:build ios`): mln_js as an XCFramework, the TypeScript
+        binding's React Native package, its TurboModule, Node-API shim and Metal
+        surface view, compiled by the app's CocoaPods and Xcode build. Catches
+        breakage in the React Native package's iOS glue and podspec, the
+        binding's React Native entry, and the app.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - examples/react-native/**
+              - examples/styles.json
+              - .config/mise/config.target-apple.toml
+              - .config/mise/tasks/typescript/react-native-build
+              - .config/mise/tasks/react-native/**
+          then: apply
+    kotlin-android:
+      covers: >-
+        Builds the Kotlin binding's JNI library (bindings/kotlin/android) for
+        Android's x86_64 with the NDK, and the binding's Android target over it
+        with Gradle, and runs its common tests on the x86_64 Android emulator
+        (`mise -E target-android run kotlin:android-test`): its suspend calls,
+        flows, callbacks, objects, values and exceptions, plugin-source tiles
+        and offscreen rendering through JNI. Catches breakage in the JNI
+        library's generated and handwritten Rust, the JNI backend's Kotlin, the
+        Android target's Gradle build and binding surface changes that JNI's
+        projection rejects.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/tasks/kotlin/**
+              - .config/mise/config.target-android.toml
+              - tools/ci/boot-android.sh
+          then: apply
+    kotlin-web:
+      covers: >-
+        Builds the Kotlin binding's browser targets, Kotlin/JS and Kotlin/Wasm
+        (bindings/kotlin), from the binding model, over the TypeScript binding's
+        browser package, which it builds with WebGPU and with WebGL2, and runs
+        the common tests in headless Chromium with each (`mise run
+        kotlin:js-test` and `kotlin:wasm-test`): their suspend calls, flows,
+        objects, values and exceptions over the package's native module,
+        plugin-source tiles and rendering into canvases; then compiles the
+        emitter's fixture snapshot (`mise run kotlin:fixture`). Catches breakage
+        in the Kotlin emitter's browser backend, the binding's web runtime and
+        Karma setup, the browser package's native module, and binding surface
+        changes in the browser.
+      rules:
+        - if:
+            files:
+              - bindings/kotlin/**
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - ffi/web-shaper/**
+              - crates/core/runtime/src/web/**
+              - tools/web-build.sh
+              - tools/kotlin-web-test.sh
+              - .config/mise/tasks/kotlin/**
+              - .config/mise/tasks/typescript/**
+          then: apply
+    compose:
+      covers: >-
+        Lints the Compose Multiplatform example (examples/compose) with ktlint
+        and builds its desktop app's jar and its Android app's debug APK for
+        x86_64 on Linux x64 (`mise -E target-android run compose:build`), over
+        the Kotlin binding that it builds from this checkout. Catches breakage
+        in the example, its Gradle build, and the Kotlin binding's API or
+        packaging that the example uses, such as its Android target and
+        `NativeWindow`.
+      rules:
+        - if:
+            files:
+              - examples/compose/**
+              - examples/styles.json
+              - bindings/kotlin/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - .config/mise/tasks/compose/**
+              - .config/mise/config.target-android.toml
+          then: apply
+    flutter:
+      covers: >-
+        Checks the Flutter example (examples/flutter) with dart format and
+        flutter analyze, and builds its Android app's debug APK for x86_64 on
+        Linux x64 (`mise -E target-android run flutter:build android`), with the
+        C library of Cargo's dev profile for Android, which the Dart binding's
+        build hook bundles. Catches breakage in the example, its Android build
+        and JNI setup, and the Dart binding's API or build hook that the example
+        uses.
+      rules:
+        - if:
+            files:
+              - examples/flutter/**
+              - examples/styles.json
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/flutter/**
+              - .config/mise/config.target-android.toml
+          then: apply
+    flutter-macos:
+      covers: >-
+        Checks the Flutter example (examples/flutter) with dart format and
+        flutter analyze, and builds its macOS app on a macOS runner (`mise run
+        flutter:build macos`), with the host's C library of Cargo's dev profile,
+        which the Dart binding's build hook bundles. Catches breakage in the
+        example, its macOS build, and the Dart binding's API or build hook that
+        the example uses.
+      rules:
+        - if:
+            files:
+              - examples/flutter/**
+              - examples/styles.json
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/flutter/**
+          then: apply
+    gobject:
+      covers: >-
+        Builds the GObject binding (bindings/gobject) from the binding model on
+        Linux x64, introspects it into a typelib with g-ir-scanner's warnings as
+        errors, compiles its header with every warning as an error, and runs its
+        PyGObject suite (`mise run gobject:test`): its objects, errors,
+        completions, values, streams and offscreen rendering; then introspects
+        and tests the emitter's fixture adapter (`mise run gobject:fixture`),
+        and lints both with clippy; then runs the GTK example (examples/gtk) on
+        Xvfb until its map loads. Catches breakage in the GObject emitter, the
+        binding's handwritten runtime, binding surface changes that the GObject
+        projection or introspection rejects, and changes to the GTK example or
+        the style catalog that it reads that break it.
+      rules:
+        - if:
+            files:
+              - bindings/gobject/**
+              - examples/gtk/**
+              - examples/styles.json
+              - .config/mise/tasks/gtk/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              # The workspace's builds leave the adapter empty without GLib,
+              # so only this job compiles it against the FFI runtime.
+              - ffi/runtime/**
+              - .config/mise/tasks/gobject/**
           then: apply
     package:
       covers: >-
@@ -266,7 +747,6 @@ ci:
             files:
               - tools/bench/**
               - crates/**/src/bench.rs
-              - ffi/*/src/bench.rs
           then: apply
         - if:
             ask:

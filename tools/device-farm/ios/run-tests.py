@@ -9,9 +9,9 @@ workspace.
 Each binary runs in one launch of the app through devicectl, all its tests in
 the app's process, as `cargo test` runs them: an app runs in one process at a
 time, so a launch per test would take hours. The tests report to the harness's
-JSON output. The tests that fail, or that a crash or a timeout left without a
-result, get one more try in one more launch, and pass as flaky when they pass
-then.
+JSON output. A test that a crash or a timeout stopped fails, and the tests that
+it kept from starting run in one more launch. A test that fails gets no other
+try: a flaky test gets fixed, rewritten or deleted.
 
 The job's artifacts get a JUnit report (junit.xml), each binary's log (logs/)
 and the tests' output (test-output.tar.gz): the render suite's report, which
@@ -71,7 +71,6 @@ class Result:
     event: str
     seconds: float = 0.0
     output: str = ""
-    flaky: Result | None = None
 
 
 @dataclasses.dataclass
@@ -176,7 +175,8 @@ def skips(binary: dict) -> list[str]:
 
 
 def run(app: str, binary: dict, log: pathlib.Path) -> dict[str, Result]:
-    """Run the binary's tests, and once more those that fail."""
+    """Run the binary's tests, and in one more launch those that a crash or a
+    timeout kept from starting."""
     first = launch(app, binary, [*HARNESS, *skips(binary)], log)
     results = first.results
     unfinished = first.unfinished
@@ -192,15 +192,6 @@ def run(app: str, binary: dict, log: pathlib.Path) -> dict[str, Result]:
         results[name] = Result("failed", output=crash)
     if not first.finished and not results:
         return {"(the binary)": Result("failed", output=f"The binary didn't run: logs/{log.name} has why.")}
-
-    failed = [name for name, result in results.items() if result.event == "failed"]
-    if failed:
-        retry = launch(app, binary, [*HARNESS, "--exact", *failed], log)
-        for name in failed:
-            second = retry.results.get(name)
-            if second and second.event == "ok":
-                second.flaky = results[name]
-                results[name] = second
     return results
 
 
@@ -220,10 +211,7 @@ def junit(binaries: list[tuple[dict, dict[str, Result]]]) -> ET.ElementTree:
             case = ET.SubElement(
                 suite, "testcase", classname=binary["id"], name=name, time=f"{result.seconds:.3f}"
             )
-            if result.flaky is not None:
-                flaky = ET.SubElement(case, "flakyFailure", message="failed on its first try")
-                ET.SubElement(flaky, "system-out").text = result.flaky.output
-            elif result.event != "ok":
+            if result.event != "ok":
                 ET.SubElement(case, "failure", message=f"test {result.event}").text = result.output
     root.set("tests", str(total))
     root.set("failures", str(failures))
@@ -293,17 +281,13 @@ def main() -> None:
         results = run(app, binary, log)
         reports.append((binary, results))
         failed = sorted(name for name, result in results.items() if result.event == "failed")
-        flaky = sorted(name for name, result in results.items() if result.flaky is not None)
         passed = sum(result.event == "ok" for result in results.values())
         print(
-            f"{binary['id']}: {passed} passed, {len(failed)} failed, {len(flaky)} flaky"
-            f" in {time.monotonic() - start:.0f}s",
+            f"{binary['id']}: {passed} passed, {len(failed)} failed in {time.monotonic() - start:.0f}s",
             flush=True,
         )
         for name in failed:
             print(f"    FAIL {name}", flush=True)
-        for name in flaky:
-            print(f"    FLAKY {name}", flush=True)
 
     junit(reports).write(ARTIFACTS / "junit.xml", encoding="utf-8", xml_declaration=True)
     collect_output(app)

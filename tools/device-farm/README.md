@@ -27,7 +27,8 @@ phones.
    phone. The artifacts hold a JUnit report and the tests' output
    (`test-output.tar.gz`): the render suite's report, which shows its failed
    tests' images, and the images that other tests write. A test that fails gets
-   one more try, which the report shows as flaky when it passes.
+   no other try: a flaky test gets fixed, rewritten or deleted, as anywhere
+   else.
 
 ### Android
 
@@ -56,8 +57,8 @@ each test binary, whose harness runs all of the binary's tests in the app's
 process, as `cargo test` runs them: an app runs in one process at a time, so a
 launch per test would take hours. It leaves out the tests that nextest's
 `target` profile leaves out on Android, and reads each test's result from the
-harness's JSON output. The tests that fail, or that a crash or a timeout left
-without a result, get their one more try together, in one more launch.
+harness's JSON output. A test that a crash or a timeout stopped fails, and the
+tests that it kept from starting run in one more launch.
 
 ## In CI
 

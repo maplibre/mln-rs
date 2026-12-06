@@ -73,7 +73,7 @@ static void render_text(
     mln_test_map_set_style_json(map, MLN_BUFFER_LITERAL(text_style_json))
   );
   mln_test_render_until_idle(runtime, map, fixture);
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_size_t(pixel_bytes, info.byte_length);
 }
@@ -120,8 +120,8 @@ static void maps_of_one_runtime_render_the_glyphs_they_share(void) {
   mln_test_render_fixture_destroy(&first);
   mln_test_destroy_map(first_map);
   mln_test_render_demand_forced(&second, 1);
-  mln_render_frame_batch_release(mln_test_render_wait_for_results(&second));
-  mln_texture_image_info info = {0};
+  mln_test_frame_batch_release(mln_test_render_wait_for_results(&second));
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(&second, &info, actual, pixel_bytes));
   TEST_ASSERT_EQUAL_MEMORY(expected, actual, pixel_bytes);
 

@@ -1,0 +1,4 @@
+# pnpm reads its settings from here; this package is the whole workspace.
+# React Native's Gradle plugin, CocoaPods and Metro find packages in a flat
+# node_modules, as npm lays it out.
+nodeLinker: hoisted

@@ -62,21 +62,19 @@ static void a_rings_depth_images_hold_the_frames_depth(void) {
     mln_test_graphics_last_error()
   );
   const mln_lat_lng center = {.latitude = 0.1, .longitude = 0.2};
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
-                         MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_ROLL |
-                         MLN_CAMERA_OPTION_PADDING;
-  update.camera.center = center;
-  update.camera.zoom = 16.0;
-  update.camera.bearing = 20.0;
-  update.camera.roll = 10.0;
-  update.camera.padding = (mln_edge_insets){.top = 10.0, .left = 6.0};
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM |
+                  MLN_CAMERA_OPTION_BEARING | MLN_CAMERA_OPTION_ROLL |
+                  MLN_CAMERA_OPTION_PADDING;
+  update.center = center;
+  update.zoom = 16.0;
+  update.bearing = 20.0;
+  update.roll = 10.0;
+  update.padding = (mln_edge_insets){.top = 10.0, .left = 6.0};
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
@@ -149,18 +147,16 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
   TEST_ASSERT_TRUE(mln_test_graphics_texture_get_info(depth, &depth_info));
   const mln_vulkan_device_descriptor descriptor = {
     .size = sizeof(mln_vulkan_device_descriptor),
-    .context = {
-      .instance = context.vulkan_instance,
-      .physical_device = context.vulkan_physical_device,
-      .device = context.vulkan_device,
-      .graphics_queue = context.vulkan_queue,
-      .graphics_queue_family_index = context.vulkan_queue_family_index,
-      .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
-      .get_device_proc_addr = context.vulkan_get_device_proc_addr,
-    },
+    .instance = context.vulkan_instance,
+    .physical_device = context.vulkan_physical_device,
+    .device = context.vulkan_device,
+    .graphics_queue = context.vulkan_queue,
+    .graphics_queue_family_index = context.vulkan_queue_family_index,
+    .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
+    .get_device_proc_addr = context.vulkan_get_device_proc_addr,
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, NULL, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_NOT_EQUAL_UINT32(
@@ -197,7 +193,7 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
   };
   const mln_render_session_attach_options options = {
     .size = sizeof(mln_render_session_attach_options),
-    .driver = MLN_RENDER_DRIVER_CORE_WORKER,
+    .driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
   };
   const mln_completion discard = mln_test_discard_completion();
   mln_render_session session = MLN_HANDLE_NULL;

@@ -26,18 +26,18 @@ typedef struct tile_server {
 } tile_server;
 
 static void serve_tile(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   tile_server* server = user_data;
   const bool revalidation =
-    (request->fields & MLN_RESOURCE_REQUEST_PRIOR_EXPIRES) != 0U;
-  if (request->kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
+    (info->fields & MLN_RESOURCE_REQUEST_INFO_PRIOR_EXPIRES_UNIX_MS) != 0U;
+  if (info->kind == MLN_RESOURCE_KIND_TILE && !revalidation) {
     atomic_fetch_add(&server->tile_loads, 1);
   }
   const mln_resource_response response = {
     .size = sizeof(mln_resource_response),
-    .fields = MLN_RESOURCE_RESPONSE_EXPIRES,
+    .fields = MLN_RESOURCE_RESPONSE_EXPIRES_UNIX_MS,
     .status = revalidation ? MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED
                            : MLN_RESOURCE_RESPONSE_STATUS_OK,
     .bytes = server->bytes,
@@ -51,16 +51,14 @@ static void render_at(
   const mln_test_render_fixture* fixture, mln_map map, double latitude,
   double longitude
 ) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center = (mln_lat_lng){latitude, longitude};
-  update.camera.zoom = 10.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center = (mln_lat_lng){latitude, longitude};
+  update.zoom = 10.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));
 }
 

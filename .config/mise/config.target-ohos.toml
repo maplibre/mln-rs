@@ -21,6 +21,12 @@ ohos-sdk = "6.1"
 # The OpenHarmony emulator's image, of the SDK's release, which devices-cli
 # boots in QEMU for the x86_64 target.
 "http:oniro-emulator" = { version = "6.1", url = "https://github.com/eclipse-oniro4openharmony/device_board_oniro/releases/download/v{{ version }}/oniro_emulator.zip", checksum = "sha256:a30e01f1b161e0fdcd91263f30f29cc92bfa49c1776d5ee2c46caefef055b2da", bin_path = "." }
+# The Java that runs the SDK's tools that pack and sign the TypeScript
+# binding's ArkTS test HAP.
+"core:java" = "temurin-21.0.13+9.0.LTS"
+# hypium, OpenHarmony's test framework, which the TypeScript binding's ArkTS
+# test HAP runs the suite in (`mise run typescript:arkts-test`).
+"http:hypium" = { version = "1.0.30", url = "https://ohpm.openharmony.cn/ohpm/@ohos/hypium/-/hypium-{{ version }}.har", format = "tar.gz", checksum = "sha256:25d04703aabdf12d03f5038e0a6a46a67b13877d4a660163178a693e58381f95", bin_path = "." }
 
 [env]
 # The SDK's native toolchain: the plugin's, else DevEco Studio's on macOS.

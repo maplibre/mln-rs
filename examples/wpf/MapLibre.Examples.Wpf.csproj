@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The WPF example (README.md): a Windows app over the .NET binding, which
+       builds the binding and this checkout's C library with it. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- Lets macOS and Linux build the app, to check it, without running it. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>maplibre-wpf-example</AssemblyName>
+    <RootNamespace>MapLibre.Examples.Wpf</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../bindings/dotnet/src/MapLibre.Native/MapLibre.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The style catalog that mln-rs's examples share. -->
+    <Content Include="../styles.json" Link="styles.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

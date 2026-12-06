@@ -1,0 +1,19 @@
+error[E0277]: `Cell<u32>` cannot be shared between threads safely
+  --> tests/ui/fail/object_not_send.rs:16:12
+   |
+16 | pub struct Session(Arc<Cell<u32>>);
+   |            ^^^^^^^ `Cell<u32>` cannot be shared between threads safely
+   |
+   = help: the trait `Sync` is not implemented for `Cell<u32>`
+   = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` or `std::sync::atomic::AtomicU32` instead
+   = note: required for `Arc<Cell<u32>>` to implement `Send`
+note: required because it appears within the type `Session`
+  --> tests/ui/fail/object_not_send.rs:16:12
+   |
+16 | pub struct Session(Arc<Cell<u32>>);
+   |            ^^^^^^^
+note: required by a bound in `assert_object`
+  --> tests/ui/fail/../vocab.rs
+   |
+   | pub const fn assert_object<T: Clone + Send + Sync + 'static>() {}
+   |                                       ^^^^ required by this bound in `assert_object`

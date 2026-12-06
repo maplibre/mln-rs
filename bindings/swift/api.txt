@@ -1,0 +1,2139 @@
+// The public API of the Swift binding, from `binding-gen emit swift`: the
+// public declarations of its handwritten runtime and of its generated
+// sources, without their bodies.
+
+// Runtime/Calls.swift
+
+public func checkVersion() throws(MapLibreError)
+
+// Runtime/Completions.swift
+
+public final class Pending<Value: Sendable>: Sendable
+  public var value: Value
+public struct Started<Object: Sendable>: Sendable
+  public let object: Object
+  public let ready: Pending<Void>
+  public var value: Object
+
+// Runtime/Conversions.swift
+
+public struct NativePointer: Hashable, @unchecked Sendable
+  public var rawValue: UnsafeMutableRawPointer
+  public init(_ rawValue: UnsafeMutableRawPointer)
+  public init?(_ rawValue: UnsafeMutableRawPointer?)
+public struct WebObject: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init?(rawValue: UInt32)
+
+// Runtime/EventStream.swift
+
+public final class EventStream<Element: Sendable>: AsyncSequence, Sendable
+  public typealias Failure = MapLibreError
+  public var dropped: Int
+  public func finish()
+  public func makeAsyncIterator() -> AsyncIterator
+  public struct AsyncIterator: AsyncIteratorProtocol
+    public mutating func next(isolation actor: isolated (any Actor)? = #isolation) async throws(MapLibreError) -> Element?
+    public mutating func next() async throws(MapLibreError) -> Element?
+
+// Runtime/MapLibreError.swift
+
+public struct MapLibreError: Error, Hashable, Sendable, CustomStringConvertible
+  public var kind: Kind
+  public var message: String
+  public init(_ kind: Kind, message: String = "")
+  public var description: String
+
+// Runtime/Signal.swift
+
+public final class Signal: AsyncSequence, Hashable, Sendable
+  public typealias Element = Void
+  public typealias Failure = Never
+  public init()
+  public func finish()
+  public func makeAsyncIterator() -> AsyncIterator
+  public struct AsyncIterator: AsyncIteratorProtocol
+    public mutating func next(isolation actor: isolated (any Actor)? = #isolation) async -> Void?
+    public mutating func next() async -> Void?
+  public static func == (lhs: Signal, rhs: Signal) -> Bool
+  public func hash(into hasher: inout Hasher)
+
+// Generated/Camera.swift
+
+public struct AnimationOptions: Hashable, Sendable
+  public var durationMs: Double?
+  public var velocity: Double?
+  public var minZoom: Double?
+  public var maxDurationMs: Double?
+  public var easing: UnitBezier?
+  public var transitionID: UInt64?
+  public init(durationMs: Double? = nil, velocity: Double? = nil, minZoom: Double? = nil, maxDurationMs: Double? = nil, easing: UnitBezier? = nil, transitionID: UInt64? = nil)
+public struct CameraUpdateMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let jump = CameraUpdateMode(rawValue: 0)
+  public static let ease = CameraUpdateMode(rawValue: 1)
+  public static let fly = CameraUpdateMode(rawValue: 2)
+public struct CameraTransitionOutcome: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let completed = CameraTransitionOutcome(rawValue: 0)
+  public static let cancelled = CameraTransitionOutcome(rawValue: 1)
+  public static let closed = CameraTransitionOutcome(rawValue: 2)
+  public static let replaced = CameraTransitionOutcome(rawValue: 3)
+public struct CameraTransitionEnd: Hashable, Sendable
+  public var outcome: CameraTransitionOutcome
+  public var generation: UInt64
+  public init(outcome: CameraTransitionOutcome, generation: UInt64)
+public struct CameraDelta: Hashable, Sendable
+  public var offset: ScreenPoint?
+  public var scale: Double?
+  public var bearing: Double?
+  public var pitch: Double?
+  public var anchor: ScreenPoint?
+  public init(offset: ScreenPoint? = nil, scale: Double? = nil, bearing: Double? = nil, pitch: Double? = nil, anchor: ScreenPoint? = nil)
+public struct CameraFitOptions: Hashable, Sendable
+  public var margin: EdgeInsets?
+  public var padding: EdgeInsets?
+  public var bearing: Double?
+  public var pitch: Double?
+  public var maxZoom: Double?
+  public init(margin: EdgeInsets? = nil, padding: EdgeInsets? = nil, bearing: Double? = nil, pitch: Double? = nil, maxZoom: Double? = nil)
+public struct BoundOptions: Hashable, Sendable
+  public var bounds: LatLngBounds?
+  public var minZoom: Double?
+  public var maxZoom: Double?
+  public var minPitch: Double?
+  public var maxPitch: Double?
+  public var unbounded: Bool?
+  public init(bounds: LatLngBounds? = nil, minZoom: Double? = nil, maxZoom: Double? = nil, minPitch: Double? = nil, maxPitch: Double? = nil, unbounded: Bool? = nil)
+public struct FreeCameraOptions: Hashable, Sendable
+  public var position: Vec3?
+  public var orientation: Quaternion?
+  public init(position: Vec3? = nil, orientation: Quaternion? = nil)
+public struct ProjectionModeOptions: Hashable, Sendable
+  public var axonometric: Bool?
+  public var xSkew: Double?
+  public var ySkew: Double?
+  public init(axonometric: Bool? = nil, xSkew: Double? = nil, ySkew: Double? = nil)
+public struct MapViewportOptions: Hashable, Sendable
+  public var northOrientation: NorthOrientation?
+  public var constrainMode: ConstrainMode?
+  public var frustumOffset: EdgeInsets?
+  public var centerClampedToGround: Bool?
+  public var globeFreeBearing: Bool?
+  public init(northOrientation: NorthOrientation? = nil, constrainMode: ConstrainMode? = nil, frustumOffset: EdgeInsets? = nil, centerClampedToGround: Bool? = nil, globeFreeBearing: Bool? = nil)
+public struct MapTileOptions: Hashable, Sendable
+  public var prefetchZoomDelta: UInt32?
+  public var lodMinRadius: Double?
+  public var lodScale: Double?
+  public var lodPitchThreshold: Double?
+  public var lodZoomShift: Double?
+  public var lodMode: TileLodMode?
+  public init(prefetchZoomDelta: UInt32? = nil, lodMinRadius: Double? = nil, lodScale: Double? = nil, lodPitchThreshold: Double? = nil, lodZoomShift: Double? = nil, lodMode: TileLodMode? = nil)
+public struct CameraQueryResult: Hashable, Sendable
+  public var generation: UInt64
+  public var camera: Camera
+  public init(generation: UInt64, camera: Camera)
+extension Map
+  public func dumpDebugLogs() throws(MapLibreError) -> Pending<MapUpdate>
+  public func setViewportOptions(_ options: MapViewportOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setTileOptions(_ options: MapTileOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func updateCamera(_ mode: CameraUpdateMode, options: CameraOptions = .init(), animation: AnimationOptions = .init()) throws(MapLibreError) -> Pending<CameraTransitionEnd>
+  public func applyCameraDelta(_ delta: CameraDelta = .init(), animation: AnimationOptions = .init()) throws(MapLibreError) -> Pending<CameraTransitionEnd>
+  public func cancelCameraTransitions() throws(MapLibreError) -> Pending<MapUpdate>
+  public func cancelCameraTransitionsWithID(_ transitionID: UInt64) throws(MapLibreError) -> Pending<MapUpdate>
+  public func camera() async throws(MapLibreError) -> CameraQueryResult
+  public func cameraForLatLngBounds(_ bounds: LatLngBounds, fitOptions: CameraFitOptions = .init()) async throws(MapLibreError) -> CameraOptions
+  public func cameraForLatLngs(coordinates: [LatLng], fitOptions: CameraFitOptions = .init()) async throws(MapLibreError) -> CameraOptions
+  public func cameraForGeometry(_ geometry: String, fitOptions: CameraFitOptions = .init()) async throws(MapLibreError) -> CameraOptions
+  public func fitCameraToLatLngBounds(_ bounds: LatLngBounds, mode: CameraUpdateMode, fitOptions: CameraFitOptions = .init(), animation: AnimationOptions = .init()) throws(MapLibreError) -> Pending<CameraTransitionEnd>
+  public func fitCameraToLatLngs(coordinates: [LatLng], mode: CameraUpdateMode, fitOptions: CameraFitOptions = .init(), animation: AnimationOptions = .init()) throws(MapLibreError) -> Pending<CameraTransitionEnd>
+  public func fitCameraToGeometry(_ geometry: String, mode: CameraUpdateMode, fitOptions: CameraFitOptions = .init(), animation: AnimationOptions = .init()) throws(MapLibreError) -> Pending<CameraTransitionEnd>
+  public func latLngBoundsForCamera(_ options: CameraOptions = .init()) async throws(MapLibreError) -> LatLngBounds
+  public func setBounds(_ options: BoundOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setFreeCameraOptions(_ options: FreeCameraOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setProjectionMode(_ options: ProjectionModeOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+extension Camera
+  public static func forTile(_ tile: CanonicalTileID, logicalSize: LogicalSize) throws(MapLibreError) -> CameraOptions
+
+// Generated/Gesture.swift
+
+public let gestureResultEventCapacity: UInt32 = 4
+public struct MomentumDecayModel: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let friction = MomentumDecayModel(rawValue: 0)
+  public static let curve = MomentumDecayModel(rawValue: 1)
+public struct MomentumDecay: Hashable, Sendable
+  public var model: MomentumDecayModel?
+  public var halfLifeMs: Double?
+  public var stopSpeed: Double?
+  public var referenceSpeed: Double?
+  public var durationMs: Double?
+  public var durationExponent: Double?
+  public var easing: UnitBezier?
+  public var minSpeed: Double?
+  public var maxSpeed: Double?
+  public var maxDistance: Double?
+  public init(model: MomentumDecayModel? = nil, halfLifeMs: Double? = nil, stopSpeed: Double? = nil, referenceSpeed: Double? = nil, durationMs: Double? = nil, durationExponent: Double? = nil, easing: UnitBezier? = nil, minSpeed: Double? = nil, maxSpeed: Double? = nil, maxDistance: Double? = nil)
+public struct MomentumSnap: Hashable, Sendable
+  public var spacing: Double?
+  public var offset: Double?
+  public var tolerance: Double?
+  public var durationMs: Double?
+  public init(spacing: Double? = nil, offset: Double? = nil, tolerance: Double? = nil, durationMs: Double? = nil)
+public struct GestureNotch: Hashable, Sendable
+  public var spacing: Double
+  public var offset: Double
+  public var kind: UInt32
+  public init(spacing: Double, offset: Double, kind: UInt32)
+public struct GestureAnchor: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let focalPoint = GestureAnchor(rawValue: 0)
+  public static let cameraCenter = GestureAnchor(rawValue: 1)
+public struct GesturePanOptions: Hashable, Sendable
+  public var enabled: Bool?
+  public var glides: Bool?
+  public var momentum: MomentumDecay?
+  public init(enabled: Bool? = nil, glides: Bool? = nil, momentum: MomentumDecay? = nil)
+public struct GestureAxisOptions: Hashable, Sendable
+  public var enabled: Bool?
+  public var glides: Bool?
+  public var momentum: MomentumDecay?
+  public var snaps: Bool?
+  public var snap: MomentumSnap?
+  public var notches: [GestureNotch]?
+  public init(enabled: Bool? = nil, glides: Bool? = nil, momentum: MomentumDecay? = nil, snaps: Bool? = nil, snap: MomentumSnap? = nil, notches: [GestureNotch]? = nil)
+public struct GestureAxes: Hashable, Sendable
+  public var pan: GesturePanOptions
+  public var zoom: GestureAxisOptions
+  public var bearing: GestureAxisOptions
+  public var pitch: GestureAxisOptions
+  public init(pan: GesturePanOptions = .init(), zoom: GestureAxisOptions = .init(), bearing: GestureAxisOptions = .init(), pitch: GestureAxisOptions = .init())
+public struct GestureDragOptions: Hashable, Sendable
+  public var pan: Bool?
+  public var rotateBearingPerPx: Double?
+  public var rotatePitchPerPx: Double?
+  public var rotateAnchor: GestureAnchor?
+  public init(pan: Bool? = nil, rotateBearingPerPx: Double? = nil, rotatePitchPerPx: Double? = nil, rotateAnchor: GestureAnchor? = nil)
+public struct GesturePinchOptions: Hashable, Sendable
+  public var pan: Bool?
+  public var zoom: Bool?
+  public var rotate: Bool?
+  public var pitch: Bool?
+  public var rotateDuringZoom: Bool?
+  public var zoomAnchor: GestureAnchor?
+  public var rotateAnchor: GestureAnchor?
+  public var pitchPerPx: Double?
+  public init(pan: Bool? = nil, zoom: Bool? = nil, rotate: Bool? = nil, pitch: Bool? = nil, rotateDuringZoom: Bool? = nil, zoomAnchor: GestureAnchor? = nil, rotateAnchor: GestureAnchor? = nil, pitchPerPx: Double? = nil)
+public struct GestureTapDragOptions: Hashable, Sendable
+  public var enabled: Bool?
+  public var zoomPerPx: Double?
+  public var anchor: GestureAnchor?
+  public init(enabled: Bool? = nil, zoomPerPx: Double? = nil, anchor: GestureAnchor? = nil)
+public struct GestureTapZoomOptions: Hashable, Sendable
+  public var enabled: Bool?
+  public var zoomLevels: Double?
+  public var anchor: GestureAnchor?
+  public init(enabled: Bool? = nil, zoomLevels: Double? = nil, anchor: GestureAnchor? = nil)
+public struct GestureBoxZoomOptions: Hashable, Sendable
+  public var enabled: Bool?
+  public var durationMs: Double?
+  public init(enabled: Bool? = nil, durationMs: Double? = nil)
+public struct GestureDeltaOptions: Hashable, Sendable
+  public var stepDurationMs: Double?
+  public var maxStepZoom: Double?
+  public var idleMs: Double?
+  public init(stepDurationMs: Double? = nil, maxStepZoom: Double? = nil, idleMs: Double? = nil)
+public struct GestureBehaviorOptions: Hashable, Sendable
+  public var drag: GestureDragOptions
+  public var pinch: GesturePinchOptions
+  public var tapDrag: GestureTapDragOptions
+  public var doubleTap: GestureTapZoomOptions
+  public var twoFingerTap: GestureTapZoomOptions
+  public var boxZoom: GestureBoxZoomOptions
+  public var deltas: GestureDeltaOptions
+  public init(drag: GestureDragOptions = .init(), pinch: GesturePinchOptions = .init(), tapDrag: GestureTapDragOptions = .init(), doubleTap: GestureTapZoomOptions = .init(), twoFingerTap: GestureTapZoomOptions = .init(), boxZoom: GestureBoxZoomOptions = .init(), deltas: GestureDeltaOptions = .init())
+public struct GestureMetrics: Hashable, Sendable
+  public var touchSlop: Double?
+  public var pointerSlop: Double?
+  public var doubleTapSlop: Double?
+  public var doubleTapIntervalMs: Double?
+  public var longPressMs: Double?
+  public var pinchZoomThreshold: Double?
+  public var pinchRotateThreshold: Double?
+  public var pinchPitchSlop: Double?
+  public init(touchSlop: Double? = nil, pointerSlop: Double? = nil, doubleTapSlop: Double? = nil, doubleTapIntervalMs: Double? = nil, longPressMs: Double? = nil, pinchZoomThreshold: Double? = nil, pinchRotateThreshold: Double? = nil, pinchPitchSlop: Double? = nil)
+public struct GestureOptions: Hashable, Sendable
+  public var axes: GestureAxes
+  public var gestures: GestureBehaviorOptions
+  public var metrics: GestureMetrics
+  public init(axes: GestureAxes = .init(), gestures: GestureBehaviorOptions = .init(), metrics: GestureMetrics = .init())
+public struct PointerKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mouse = PointerKind(rawValue: 0)
+  public static let touch = PointerKind(rawValue: 1)
+  public static let pen = PointerKind(rawValue: 2)
+public struct GestureDragAction: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let pan = GestureDragAction(rawValue: 0)
+  public static let none = GestureDragAction(rawValue: 1)
+  public static let rotate = GestureDragAction(rawValue: 2)
+  public static let boxZoom = GestureDragAction(rawValue: 3)
+  public static let `defer` = GestureDragAction(rawValue: 4)
+public struct GesturePointerFlags: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let allowPinch = GesturePointerFlags(rawValue: 1 << 0)
+  public static let allowTapDrag = GesturePointerFlags(rawValue: 1 << 1)
+  public static let zoomOut = GesturePointerFlags(rawValue: 1 << 2)
+public struct GestureModes: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let rotate = GestureModes(rawValue: 1 << 0)
+  public static let boxZoom = GestureModes(rawValue: 1 << 1)
+  public static let zoomOut = GestureModes(rawValue: 1 << 2)
+public struct GesturePointerDown: Hashable, Sendable
+  public var id: UInt32
+  public var kind: PointerKind
+  public var position: ScreenPoint
+  public var dragAction: GestureDragAction
+  public var flags: GesturePointerFlags
+  public init(id: UInt32, kind: PointerKind, position: ScreenPoint, dragAction: GestureDragAction, flags: GesturePointerFlags)
+public struct GesturePointer: Hashable, Sendable
+  public var id: UInt32
+  public var position: ScreenPoint
+  public init(id: UInt32, position: ScreenPoint)
+public struct GestureDelta: Hashable, Sendable
+  public var anchor: ScreenPoint?
+  public var discrete: Bool
+  public var pan: ScreenPoint
+  public var zoom: Double
+  public var bearing: Double
+  public var pitch: Double
+  public init(anchor: ScreenPoint? = nil, discrete: Bool, pan: ScreenPoint, zoom: Double, bearing: Double, pitch: Double)
+public struct GestureFling: Hashable, Sendable
+  public var anchor: ScreenPoint?
+  public var pan: ScreenPoint
+  public var zoom: Double
+  public var bearing: Double
+  public var pitch: Double
+  public init(anchor: ScreenPoint? = nil, pan: ScreenPoint, zoom: Double, bearing: Double, pitch: Double)
+public struct GestureDeltaEnd: Hashable, Sendable
+  public var fling: GestureFling?
+  public init(fling: GestureFling? = nil)
+public struct GestureDragDecision: Hashable, Sendable
+  public var id: UInt32
+  public var dragAction: GestureDragAction
+  public init(id: UInt32, dragAction: GestureDragAction)
+public enum GestureInput: Hashable, Sendable
+  case pointerDown(GesturePointerDown)
+  case pointerMove(GesturePointer)
+  case pointerUp(GesturePointer)
+  case pointerCancel(GesturePointer)
+  case modes(GestureModes)
+  case delta(GestureDelta)
+  case deltaEnd(GestureDeltaEnd)
+  case deltaCancel
+  case dragDecision(GestureDragDecision)
+public struct GestureTap: Hashable, Sendable
+  public var id: UInt32
+  public var position: ScreenPoint
+  public init(id: UInt32, position: ScreenPoint)
+public struct GestureAxis: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let zoom = GestureAxis(rawValue: 0)
+  public static let bearing = GestureAxis(rawValue: 1)
+  public static let pitch = GestureAxis(rawValue: 2)
+public struct GestureNotchEvent: Hashable, Sendable
+  public var axis: GestureAxis
+  public var kind: UInt32
+  public var value: Double
+  public init(axis: GestureAxis, kind: UInt32, value: Double)
+public struct GestureDragPending: Hashable, Sendable
+  public var id: UInt32
+  public var origin: ScreenPoint
+  public var position: ScreenPoint
+  public init(id: UInt32, origin: ScreenPoint, position: ScreenPoint)
+public enum GestureEvent: Hashable, Sendable
+  case tap(GestureTap)
+  case doubleTap(GestureTap)
+  case twoFingerTap(GestureTap)
+  case notch(GestureNotchEvent)
+  case longPress(GestureTap)
+  case singleTap(GestureTap)
+  case dragPending(GestureDragPending)
+public struct GestureNextTick: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let none = GestureNextTick(rawValue: 0)
+  public static let frame = GestureNextTick(rawValue: 1)
+  public static let at = GestureNextTick(rawValue: 2)
+public struct GestureResult: Hashable, Sendable
+  public var handled: Bool
+  public var nextTick: GestureNextTick
+  public var nextTickMs: Double
+  public var boxZoom: ScreenBox?
+  public var events: [GestureEvent]
+  public var pointerGestureActive: Bool
+  public init(handled: Bool, nextTick: GestureNextTick, nextTickMs: Double, boxZoom: ScreenBox? = nil, events: [GestureEvent] = [], pointerGestureActive: Bool)
+public final class GestureRecognizer: Hashable, Sendable
+  public static func == (lhs: GestureRecognizer, rhs: GestureRecognizer) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func setOptions(_ options: GestureOptions = .init()) throws(MapLibreError)
+  public func handleInput(_ gestureInput: GestureInput, timeMs: Double) throws(MapLibreError) -> GestureResult
+  public func tick(timeMs: Double) throws(MapLibreError) -> GestureResult
+extension Map
+  public func createGestureRecognizer(_ options: GestureOptions = .init()) throws(MapLibreError) -> GestureRecognizer
+
+// Generated/GPUDevice.swift
+
+public final class GPUDevice: Hashable, Sendable
+  public static func == (lhs: GPUDevice, rhs: GPUDevice) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public static func create(_ options: GPUDeviceOptions = .init()) throws(MapLibreError) -> GPUDevice
+  public static func wrapVulkan(_ descriptor: VulkanDeviceDescriptor, options: VulkanDeviceOptions = .init()) throws(MapLibreError) -> GPUDevice
+  public static func wrapMetal(_ descriptor: MetalDeviceDescriptor) throws(MapLibreError) -> GPUDevice
+  public static func wrapD3D12(_ descriptor: D3D12DeviceDescriptor) throws(MapLibreError) -> GPUDevice
+  public static func wrapOpenGL(_ descriptor: OpenGLContextDescriptor) throws(MapLibreError) -> GPUDevice
+  public static func wrapWebGPU(_ descriptor: WebGPUDeviceDescriptor) throws(MapLibreError) -> GPUDevice
+  public func capabilities() throws(MapLibreError) -> GPUDeviceCapabilities
+  public func vulkanContext() throws(MapLibreError) -> VulkanDeviceDescriptor
+  public func d3d12Context() throws(MapLibreError) -> D3D12DeviceDescriptor
+public struct GPUDeviceOptions: Sendable
+  public var backend: RenderBackend?
+  public var adapterIndex: UInt32?
+  public var adapterUUID: [UInt8]
+  public var adapterLuid: [UInt8]
+  public var openGLClientAPI: OpenGLClientAPI?
+  public var openGLSingleContext: Bool?
+  public var queueLock: QueueLock?
+  public init(backend: RenderBackend? = nil, adapterIndex: UInt32? = nil, adapterUUID: [UInt8] = [], adapterLuid: [UInt8] = [], openGLClientAPI: OpenGLClientAPI? = nil, openGLSingleContext: Bool? = nil, queueLock: QueueLock? = nil)
+public struct VulkanDeviceOptions: Sendable
+  public var enabledExtensions: [String]
+  public var queueLock: QueueLock?
+  public init(enabledExtensions: [String] = [], queueLock: QueueLock? = nil)
+public struct VulkanDeviceDescriptor: Hashable, Sendable
+  public var instance: NativePointer
+  public var physicalDevice: NativePointer
+  public var device: NativePointer
+  public var graphicsQueue: NativePointer
+  public var graphicsQueueFamilyIndex: UInt32
+  public var getInstanceProcAddr: NativePointer?
+  public var getDeviceProcAddr: NativePointer?
+  public init(instance: NativePointer, physicalDevice: NativePointer, device: NativePointer, graphicsQueue: NativePointer, graphicsQueueFamilyIndex: UInt32, getInstanceProcAddr: NativePointer? = nil, getDeviceProcAddr: NativePointer? = nil)
+public struct WebGPUDeviceDescriptor: Hashable, Sendable
+  public var device: WebObject
+  public init(device: WebObject)
+public struct MetalDeviceDescriptor: Hashable, Sendable
+  public var device: NativePointer
+  public var commandQueue: NativePointer?
+  public init(device: NativePointer, commandQueue: NativePointer? = nil)
+public struct D3D12DeviceDescriptor: Hashable, Sendable
+  public var device: NativePointer
+  public var commandQueue: NativePointer
+  public init(device: NativePointer, commandQueue: NativePointer)
+public struct GPUDeviceCapabilities: Hashable, Sendable
+  public var backend: RenderBackend
+  public var targetKinds: RenderTargetKinds
+  public var exportKinds: GPUExportKinds
+  public var syncKinds: GPUSyncKinds
+  public var depthStencilFormats: DepthStencilFormats
+  public var depthExportKinds: GPUExportKinds
+  public init(backend: RenderBackend, targetKinds: RenderTargetKinds, exportKinds: GPUExportKinds, syncKinds: GPUSyncKinds, depthStencilFormats: DepthStencilFormats, depthExportKinds: GPUExportKinds)
+
+// Generated/Logging.swift
+
+public struct LogSeverity: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let info = LogSeverity(rawValue: 1)
+  public static let warning = LogSeverity(rawValue: 2)
+  public static let error = LogSeverity(rawValue: 3)
+public struct LogSeverities: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let info = LogSeverities(rawValue: 1 << 1)
+  public static let warning = LogSeverities(rawValue: 1 << 2)
+  public static let error = LogSeverities(rawValue: 1 << 3)
+  public static let `default`: LogSeverities = [.info, .warning]
+  public static let all: LogSeverities = [.info, .warning, .error]
+public struct LogEvent: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let general = LogEvent(rawValue: 0)
+  public static let setup = LogEvent(rawValue: 1)
+  public static let parseStyle = LogEvent(rawValue: 3)
+  public static let parseTile = LogEvent(rawValue: 4)
+  public static let render = LogEvent(rawValue: 5)
+  public static let style = LogEvent(rawValue: 6)
+  public static let database = LogEvent(rawValue: 7)
+  public static let httpRequest = LogEvent(rawValue: 8)
+  public static let sprite = LogEvent(rawValue: 9)
+  public static let image = LogEvent(rawValue: 10)
+  public static let graphicsBackend = LogEvent(rawValue: 11)
+  public static let crash = LogEvent(rawValue: 14)
+  public static let glyph = LogEvent(rawValue: 15)
+  public static let timing = LogEvent(rawValue: 16)
+public struct LogMessage: Hashable, Sendable
+  public var severity: LogSeverity
+  public var event: LogEvent
+  public var code: Int64?
+  public var message: String
+  public init(severity: LogSeverity, event: LogEvent, code: Int64? = nil, message: String)
+public enum Logging
+  public static func messages(platformSeverities: LogSeverities) throws(MapLibreError) -> EventStream<LogMessage>
+  public static func clearCallback()
+  public static func setAsyncSeverityMask(_ mask: LogSeverities)
+
+// Generated/Map.swift
+
+public struct OfflineTilePyramidRegionDefinition: Hashable, Sendable
+  public var styleURL: String
+  public var bounds: LatLngBounds
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var pixelRatio: Float
+  public var includeIdeographs: Bool
+  public init(styleURL: String, bounds: LatLngBounds, minZoom: Double, maxZoom: Double, pixelRatio: Float, includeIdeographs: Bool)
+public struct OfflineGeometryRegionDefinition: Hashable, Sendable
+  public var styleURL: String
+  public var geometry: String
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var pixelRatio: Float
+  public var includeIdeographs: Bool
+  public init(styleURL: String, geometry: String, minZoom: Double, maxZoom: Double, pixelRatio: Float, includeIdeographs: Bool)
+public enum OfflineRegionDefinition: Hashable, Sendable
+  case tilePyramid(OfflineTilePyramidRegionDefinition)
+  case geometry(OfflineGeometryRegionDefinition)
+public struct OfflineRegionInfo: Hashable, Sendable
+  public var id: OfflineRegionID
+  public var definition: OfflineRegionDefinition
+  public var metadata: [UInt8]
+  public init(id: OfflineRegionID, definition: OfflineRegionDefinition, metadata: [UInt8] = [])
+public struct OfflineRegionExpiry: Hashable, Sendable
+  public var staleAfterUnixMs: Int64?
+  public var usableOfflineUntilUnixMs: Int64?
+  public var staleResourceCount: UInt64
+  public var unusableResourceCount: UInt64
+  public init(staleAfterUnixMs: Int64? = nil, usableOfflineUntilUnixMs: Int64? = nil, staleResourceCount: UInt64, unusableResourceCount: UInt64)
+public struct LogicalSize: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public init(width: UInt32, height: UInt32)
+public struct LatLng: Hashable, Sendable
+  public var latitude: Double
+  public var longitude: Double
+  public init(latitude: Double, longitude: Double)
+public struct LogicalExtent: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public init(width: UInt32, height: UInt32, scaleFactor: Double)
+public struct ScreenPoint: Hashable, Sendable
+  public var x: Double
+  public var y: Double
+  public init(x: Double, y: Double)
+public struct ScreenBox: Hashable, Sendable
+  public var min: ScreenPoint
+  public var max: ScreenPoint
+  public init(min: ScreenPoint, max: ScreenPoint)
+public struct EdgeInsets: Hashable, Sendable
+  public var top: Double
+  public var left: Double
+  public var bottom: Double
+  public var right: Double
+  public init(top: Double, left: Double, bottom: Double, right: Double)
+public struct LatLngBounds: Hashable, Sendable
+  public var southwest: LatLng
+  public var northeast: LatLng
+  public init(southwest: LatLng, northeast: LatLng)
+public struct Vec3: Hashable, Sendable
+  public var x: Double
+  public var y: Double
+  public var z: Double
+  public init(x: Double, y: Double, z: Double)
+public struct Vec4: Hashable, Sendable
+  public var x: Double
+  public var y: Double
+  public var z: Double
+  public var w: Double
+  public init(x: Double, y: Double, z: Double, w: Double)
+public struct Mat4: Hashable, Sendable
+  public var x: Vec4
+  public var y: Vec4
+  public var z: Vec4
+  public var w: Vec4
+  public init(x: Vec4, y: Vec4, z: Vec4, w: Vec4)
+public struct Quaternion: Hashable, Sendable
+  public var x: Double
+  public var y: Double
+  public var z: Double
+  public var w: Double
+  public init(x: Double, y: Double, z: Double, w: Double)
+public struct UnitBezier: Hashable, Sendable
+  public var x1: Double
+  public var y1: Double
+  public var x2: Double
+  public var y2: Double
+  public init(x1: Double, y1: Double, x2: Double, y2: Double)
+public struct Camera: Hashable, Sendable
+  public var center: LatLng
+  public var centerAltitude: Double
+  public var padding: EdgeInsets
+  public var zoom: Double
+  public var bearing: Double
+  public var pitch: Double
+  public var roll: Double
+  public var fieldOfView: Double
+  public init(center: LatLng, centerAltitude: Double, padding: EdgeInsets, zoom: Double, bearing: Double, pitch: Double, roll: Double, fieldOfView: Double)
+public struct CameraOptions: Hashable, Sendable
+  public var center: LatLng?
+  public var centerAltitude: Double?
+  public var padding: EdgeInsets?
+  public var anchor: ScreenPoint?
+  public var zoom: Double?
+  public var bearing: Double?
+  public var pitch: Double?
+  public var roll: Double?
+  public var fieldOfView: Double?
+  public init(center: LatLng? = nil, centerAltitude: Double? = nil, padding: EdgeInsets? = nil, anchor: ScreenPoint? = nil, zoom: Double? = nil, bearing: Double? = nil, pitch: Double? = nil, roll: Double? = nil, fieldOfView: Double? = nil)
+public struct NorthOrientation: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let up = NorthOrientation(rawValue: 0)
+  public static let right = NorthOrientation(rawValue: 1)
+  public static let down = NorthOrientation(rawValue: 2)
+  public static let left = NorthOrientation(rawValue: 3)
+public struct ConstrainMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let none = ConstrainMode(rawValue: 0)
+  public static let heightOnly = ConstrainMode(rawValue: 1)
+  public static let widthAndHeight = ConstrainMode(rawValue: 2)
+  public static let screen = ConstrainMode(rawValue: 3)
+public struct MapViewport: Hashable, Sendable
+  public var northOrientation: NorthOrientation
+  public var constrainMode: ConstrainMode
+  public var frustumOffset: EdgeInsets
+  public var centerClampedToGround: Bool
+  public var globeFreeBearing: Bool
+  public init(northOrientation: NorthOrientation, constrainMode: ConstrainMode, frustumOffset: EdgeInsets, centerClampedToGround: Bool, globeFreeBearing: Bool)
+public struct ProjectionMode: Hashable, Sendable
+  public var axonometric: Bool
+  public var xSkew: Double
+  public var ySkew: Double
+  public init(axonometric: Bool, xSkew: Double, ySkew: Double)
+public struct ProjectionType: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mercator = ProjectionType(rawValue: 0)
+  public static let verticalPerspective = ProjectionType(rawValue: 1)
+  public static let globe = ProjectionType(rawValue: 2)
+public struct ProjectionDefinition: Hashable, Sendable
+  public var from: ProjectionType
+  public var to: ProjectionType
+  public var transition: Double
+  public init(from: ProjectionType, to: ProjectionType, transition: Double)
+public struct MapView: Hashable, Sendable
+  public var camera: Camera
+  public var extent: LogicalExtent
+  public var projectionMode: ProjectionMode
+  public var viewport: MapViewport
+  public var projection: ProjectionDefinition
+  public init(camera: Camera, extent: LogicalExtent, projectionMode: ProjectionMode, viewport: MapViewport, projection: ProjectionDefinition)
+public struct ClipDepthRange: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let zeroToOne = ClipDepthRange(rawValue: 1)
+  public static let negativeOneToOne = ClipDepthRange(rawValue: 2)
+public struct FrameProjection: Hashable, Sendable
+  public var matrix: Mat4
+  public var clipDepthRange: ClipDepthRange
+  public var nearDistance: Double
+  public var farDistance: Double
+  public var farDepth: Double
+  public var globe: Bool
+  public init(matrix: Mat4, clipDepthRange: ClipDepthRange, nearDistance: Double, farDistance: Double, farDepth: Double, globe: Bool)
+public struct MapMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let continuous = MapMode(rawValue: 0)
+  public static let `static` = MapMode(rawValue: 1)
+  public static let tile = MapMode(rawValue: 2)
+public struct TerrainSkirtLength: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let auto = TerrainSkirtLength(rawValue: 0)
+  public static let none = TerrainSkirtLength(rawValue: 1)
+public struct MapOptions: Hashable, Sendable
+  public var initialExtent: LogicalExtent
+  public var mapMode: MapMode
+  public var eventMask: RuntimeEvents?
+  public var tileCacheEnabled: Bool?
+  public var fallbackFontFaces: String?
+  public var systemFontsEnabled: Bool?
+  public var localIdeographsEnabled: Bool?
+  public var terrainSkirtLength: TerrainSkirtLength?
+  public var terrainDrapeMemoryLimit: UInt64?
+  public init(initialExtent: LogicalExtent, mapMode: MapMode, eventMask: RuntimeEvents? = nil, tileCacheEnabled: Bool? = nil, fallbackFontFaces: String? = nil, systemFontsEnabled: Bool? = nil, localIdeographsEnabled: Bool? = nil, terrainSkirtLength: TerrainSkirtLength? = nil, terrainDrapeMemoryLimit: UInt64? = nil)
+public struct MapUpdate: Hashable, Sendable
+  public var generation: UInt64
+  public var renderUpdateGeneration: UInt64
+  public init(generation: UInt64, renderUpdateGeneration: UInt64)
+public final class Map: Hashable, Sendable
+  public static func == (lhs: Map, rhs: Map) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func release() async throws(MapLibreError)
+  public func dispose() throws(MapLibreError)
+  public func snapshot() throws(MapLibreError) -> MapSnapshot
+  public func resize(_ extent: LogicalExtent) throws(MapLibreError) -> Pending<MapUpdate>
+  public func requestRepaint() throws(MapLibreError) -> Pending<MapUpdate>
+  public func beginCommandGroup() throws(MapLibreError) -> Pending<MapUpdate>
+  public func endCommandGroup() throws(MapLibreError) -> Pending<MapUpdate>
+  public func setFeatureState(_ selector: FeatureStateSelector, state: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func featureState(_ selector: FeatureStateSelector) async throws(MapLibreError) -> String
+  public func removeFeatureState(_ selector: FeatureStateSelector) throws(MapLibreError) -> Pending<MapUpdate>
+  public func requestStillImage() async throws(MapLibreError)
+  public func setStyleURL(_ url: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setStyleJSON(_ json: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func loadedStyleJSON() async throws(MapLibreError) -> String
+  public func styleURL() async throws(MapLibreError) -> String
+  public func setEvents(_ events: RuntimeEvents) throws(MapLibreError) -> Pending<MapUpdate>
+public struct TileLodMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let `default` = TileLodMode(rawValue: 0)
+  public static let distance = TileLodMode(rawValue: 1)
+public struct MapTileSettings: Hashable, Sendable
+  public var prefetchZoomDelta: UInt32
+  public var lodMinRadius: Double
+  public var lodScale: Double
+  public var lodPitchThreshold: Double
+  public var lodZoomShift: Double
+  public var lodMode: TileLodMode
+  public init(prefetchZoomDelta: UInt32, lodMinRadius: Double, lodScale: Double, lodPitchThreshold: Double, lodZoomShift: Double, lodMode: TileLodMode)
+public struct CameraBounds: Hashable, Sendable
+  public var bounds: LatLngBounds
+  public var unbounded: Bool
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var minPitch: Double
+  public var maxPitch: Double
+  public init(bounds: LatLngBounds, unbounded: Bool, minZoom: Double, maxZoom: Double, minPitch: Double, maxPitch: Double)
+public struct FreeCamera: Hashable, Sendable
+  public var position: Vec3
+  public var orientation: Quaternion
+  public init(position: Vec3, orientation: Quaternion)
+public struct MapSnapshot: Hashable, Sendable
+  public var generation: UInt64
+  public var fullyLoaded: Bool
+  public var gestureInProgress: Bool
+  public var transitionInProgress: Bool
+  public var eventMask: RuntimeEvents
+  public var latestRenderUpdateGeneration: UInt64
+  public var tile: MapTileSettings
+  public var bounds: CameraBounds
+  public var freeCamera: FreeCamera
+  public var view: MapView
+  public var globeRendering: Bool
+  public init(generation: UInt64, fullyLoaded: Bool, gestureInProgress: Bool, transitionInProgress: Bool, eventMask: RuntimeEvents, latestRenderUpdateGeneration: UInt64, tile: MapTileSettings, bounds: CameraBounds, freeCamera: FreeCamera, view: MapView, globeRendering: Bool)
+public enum FeatureID: Hashable, Sendable
+  case string(String)
+  case unsignedInteger(UInt64)
+  case signedInteger(Int64)
+  case number(Double)
+public struct FeatureStateSelector: Hashable, Sendable
+  public var sourceID: String
+  public var sourceLayerID: String?
+  public var featureID: FeatureID?
+  public var stateKey: String?
+  public init(sourceID: String, sourceLayerID: String? = nil, featureID: FeatureID? = nil, stateKey: String? = nil)
+extension Runtime
+  public func createOfflineRegion(_ definition: OfflineRegionDefinition, metadata: [UInt8]) async throws(MapLibreError) -> OfflineRegionInfo
+  public func offlineRegion(_ regionID: OfflineRegionID) async throws(MapLibreError) -> OfflineRegionInfo?
+  public func listOfflineRegions() async throws(MapLibreError) -> [OfflineRegionInfo]
+  public func mergeOfflineRegions(sideDatabasePath: String) async throws(MapLibreError) -> [OfflineRegionInfo]
+  public func updateOfflineRegionMetadata(_ regionID: OfflineRegionID, metadata: [UInt8]) async throws(MapLibreError) -> OfflineRegionInfo
+  public func offlineRegionStatus(_ regionID: OfflineRegionID) async throws(MapLibreError) -> OfflineRegionStatus
+  public func offlineRegionExpiry(_ regionID: OfflineRegionID) async throws(MapLibreError) -> OfflineRegionExpiry
+  public func setOfflineRegionObserved(_ regionID: OfflineRegionID, events: RuntimeEvents) async throws(MapLibreError)
+  public func setOfflineRegionDownloadState(_ regionID: OfflineRegionID, state: OfflineRegionDownloadState) async throws(MapLibreError)
+  public func invalidateOfflineRegion(_ regionID: OfflineRegionID) async throws(MapLibreError)
+  public func deleteOfflineRegion(_ regionID: OfflineRegionID) async throws(MapLibreError)
+  public func createMap(_ options: MapOptions) throws(MapLibreError) -> Started<Map>
+
+// Generated/PluginSource.swift
+
+public struct PluginTileScheme: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let xyz = PluginTileScheme(rawValue: 0)
+  public static let tms = PluginTileScheme(rawValue: 1)
+public struct PluginTileNecessity: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let required = PluginTileNecessity(rawValue: 0)
+  public static let optional = PluginTileNecessity(rawValue: 1)
+public struct PluginGeometrySourceOptions: Hashable, Sendable
+  public var buffer: UInt32?
+  public var tolerance: Double?
+  public var clip: Bool?
+  public var wrap: Bool?
+  public init(buffer: UInt32? = nil, tolerance: Double? = nil, clip: Bool? = nil, wrap: Bool? = nil)
+public struct PluginRasterDemSourceOptions: Hashable, Sendable
+  public var encoding: StyleRasterDemEncoding?
+  public init(encoding: StyleRasterDemEncoding? = nil)
+public enum PluginSourceKindOptions: Hashable, Sendable
+  case geometry(PluginGeometrySourceOptions)
+  case raster
+  case rasterDem(PluginRasterDemSourceOptions)
+public struct PluginSourceTypeOptions: Hashable, Sendable
+  public var name: String
+  public var kind: PluginSourceKindOptions
+  public var minZoom: Double?
+  public var maxZoom: Double?
+  public var tileSize: UInt32?
+  public var scheme: PluginTileScheme?
+  public var bounds: LatLngBounds?
+  public var attribution: String?
+  public var fetchesOptional: Bool?
+  public init(name: String = "", kind: PluginSourceKindOptions, minZoom: Double? = nil, maxZoom: Double? = nil, tileSize: UInt32? = nil, scheme: PluginTileScheme? = nil, bounds: LatLngBounds? = nil, attribution: String? = nil, fetchesOptional: Bool? = nil)
+public struct PluginTileFetchInfo: Hashable, Sendable
+  public var sourceID: String
+  public var optionsJSON: String
+  public var tileID: CanonicalTileID
+  public var necessity: PluginTileNecessity
+  public var projectionName: String
+  public var tileBounds: CrsBounds
+  public init(sourceID: String, optionsJSON: String, tileID: CanonicalTileID, necessity: PluginTileNecessity, projectionName: String, tileBounds: CrsBounds)
+public struct PluginTileTimes: Hashable, Sendable
+  public var modifiedUnixMs: Int64?
+  public var expiresUnixMs: Int64?
+  public init(modifiedUnixMs: Int64? = nil, expiresUnixMs: Int64? = nil)
+public struct PluginTileJSON: Hashable, Sendable
+  public var json: String
+  public var times: PluginTileTimes
+  public init(json: String, times: PluginTileTimes)
+public struct PluginTileBytes: Hashable, Sendable
+  public var bytes: [UInt8]
+  public var times: PluginTileTimes
+  public init(bytes: [UInt8] = [], times: PluginTileTimes)
+public struct PluginTileError: Hashable, Sendable
+  public var message: String
+  public var retrying: Bool
+  public init(message: String, retrying: Bool)
+public enum PluginTileResponse: Hashable, Sendable
+  case geoJSON(PluginTileJSON)
+  case mvt(PluginTileBytes)
+  case mlt(PluginTileBytes)
+  case encodedImage(PluginTileBytes)
+  case empty(PluginTileTimes)
+  case missing
+  case error(PluginTileError)
+public final class TileRequest: Hashable, Sendable
+  public static func == (lhs: TileRequest, rhs: TileRequest) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func deliver(_ response: PluginTileResponse) throws(MapLibreError)
+  public func waitForCancellation() async throws(MapLibreError) -> Bool
+public struct TileRequested: Hashable, Sendable
+  public var info: PluginTileFetchInfo
+  public var request: TileRequest
+  public init(info: PluginTileFetchInfo, request: TileRequest)
+extension Map
+  public func invalidateSourceTile(sourceID: String, tileID: CanonicalTileID) throws(MapLibreError) -> Pending<MapUpdate>
+  public func invalidateSourceRegion(sourceID: String, bounds: LatLngBounds) throws(MapLibreError) -> Pending<MapUpdate>
+  public func clearSourceTiles(sourceID: String) throws(MapLibreError) -> Pending<MapUpdate>
+extension RegistryBuilder
+  public func tileRequests(_ options: PluginSourceTypeOptions) throws(MapLibreError) -> EventStream<TileRequested>
+
+// Generated/Projection.swift
+
+public struct ProjectedMeters: Hashable, Sendable
+  public var northing: Double
+  public var easting: Double
+  public init(northing: Double, easting: Double)
+public struct CrsPoint: Hashable, Sendable
+  public var x: Double
+  public var y: Double
+  public init(x: Double, y: Double)
+public struct CrsBounds: Hashable, Sendable
+  public var min: CrsPoint
+  public var max: CrsPoint
+  public init(min: CrsPoint, max: CrsPoint)
+public final class MapProjection: Hashable, Sendable
+  public static func == (lhs: MapProjection, rhs: MapProjection) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init(forMap: Map, view: MapView? = nil) throws(MapLibreError)
+  public func camera() throws(MapLibreError) -> Camera
+  public func setCamera(_ options: CameraOptions = .init()) throws(MapLibreError)
+  public func pixelForLatLng(coordinate: LatLng) throws(MapLibreError) -> ScreenPoint
+  public func isLocationOccluded(coordinate: LatLng) throws(MapLibreError) -> Bool
+  public func latLngForPixel(_ point: ScreenPoint) throws(MapLibreError) -> LatLng
+  public func latLngForPixelUnwrapped(_ point: ScreenPoint) throws(MapLibreError) -> LatLng
+  public func pixelsForLatLngs(coordinates: [LatLng]) throws(MapLibreError) -> [ScreenPoint]
+  public func latLngsForPixels(points: [ScreenPoint]) throws(MapLibreError) -> [LatLng]
+  public func latLngsForPixelsUnwrapped(points: [ScreenPoint]) throws(MapLibreError) -> [LatLng]
+  public func terrainElevation(coordinate: LatLng) throws(MapLibreError) -> Double?
+  public func metersPerPixelAtLatitude(_ latitude: Double) throws(MapLibreError) -> Double
+public enum Projection
+  public static func projectLatLng(coordinate: LatLng) throws(MapLibreError) -> ProjectedMeters
+  public static func unprojectMeters(_ meters: ProjectedMeters) throws(MapLibreError) -> LatLng
+
+// Generated/Query.swift
+
+public struct ScreenLineString: Hashable, Sendable
+  public var points: [ScreenPoint]
+  public init(points: [ScreenPoint] = [])
+public enum RenderedQueryGeometry: Hashable, Sendable
+  case point(ScreenPoint)
+  case box(ScreenBox)
+  case lineString(ScreenLineString)
+public struct RenderedFeatureQueryOptions: Hashable, Sendable
+  public var layerIds: [String]
+  public var filter: String?
+  public init(layerIds: [String] = [], filter: String? = nil)
+public struct SourceFeatureQueryOptions: Hashable, Sendable
+  public var sourceLayerIds: [String]
+  public var filter: String?
+  public init(sourceLayerIds: [String] = [], filter: String? = nil)
+public struct RenderedFeature: Hashable, Sendable
+  public var feature: String
+  public var layerID: String
+  public var sourceID: String
+  public var sourceLayerID: String?
+  public var state: String?
+  public init(feature: String, layerID: String, sourceID: String, sourceLayerID: String? = nil, state: String? = nil)
+public struct SourceFeature: Hashable, Sendable
+  public var feature: String
+  public var sourceLayerID: String?
+  public init(feature: String, sourceLayerID: String? = nil)
+extension RenderSession
+  public func queryRenderedFeatures(_ geometry: RenderedQueryGeometry, options: RenderedFeatureQueryOptions = .init()) async throws(MapLibreError) -> [RenderedFeature]
+  public func querySourceFeatures(sourceID: String, options: SourceFeatureQueryOptions = .init()) async throws(MapLibreError) -> [SourceFeature]
+  public func clusterChildren(sourceID: String, clusterID: UInt32) async throws(MapLibreError) -> String
+  public func clusterLeaves(sourceID: String, clusterID: UInt32, limit: UInt32, offset: UInt32) async throws(MapLibreError) -> String
+  public func clusterExpansionZoom(sourceID: String, clusterID: UInt32) async throws(MapLibreError) -> UInt32
+
+// Generated/Registry.swift
+
+public final class Registry: Hashable, Sendable
+  public static func == (lhs: Registry, rhs: Registry) -> Bool
+  public func hash(into hasher: inout Hasher)
+public final class RegistryBuilder: Hashable, Sendable
+  public static func == (lhs: RegistryBuilder, rhs: RegistryBuilder) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init()
+  public func registerBuiltins() throws(MapLibreError)
+  public func build() throws(MapLibreError) -> Registry
+  public func loadPlugin(_ plugin: PluginModule) throws(MapLibreError)
+public enum PluginModule: Hashable, Sendable
+  case libraryPath(PluginLibraryPathModule)
+  case entryPoint(PluginEntryPointModule)
+  case webModule(PluginWebModule)
+public struct PluginLibraryPathModule: Hashable, Sendable
+  public var path: String
+  public var symbol: String?
+  public var config: [UInt8]
+  public init(path: String, symbol: String? = nil, config: [UInt8] = [])
+public struct PluginEntryPointModule: Hashable, Sendable
+  public var entry: NativePointer
+  public var userData: NativePointer?
+  public var config: [UInt8]
+  public init(entry: NativePointer, userData: NativePointer? = nil, config: [UInt8] = [])
+public struct PluginWebModule: Hashable, Sendable
+  public var module: WebObject
+  public var config: [UInt8]
+  public init(module: WebObject, config: [UInt8] = [])
+
+// Generated/RenderSession.swift
+
+public let frameDemandTokenStillImage: UInt64 = 18446744073709551615
+public struct RenderSessionAttachOptions: Hashable, Sendable
+  public var driver: RenderDriverKind
+  public var producerSyncKinds: GPUSyncKinds
+  public var frameWake: Signal?
+  public var redrawWake: Signal?
+  public var driverWorkWake: Signal?
+  public var keepDepth: Bool
+  public init(driver: RenderDriverKind, producerSyncKinds: GPUSyncKinds, frameWake: Signal? = nil, redrawWake: Signal? = nil, driverWorkWake: Signal? = nil, keepDepth: Bool)
+public final class RenderSession: Hashable, Sendable
+  public static func == (lhs: RenderSession, rhs: RenderSession) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func detach() async throws(MapLibreError)
+  public func release() async throws(MapLibreError)
+  public func dispose() throws(MapLibreError)
+  public func setTarget(_ target: RenderTarget) async throws(MapLibreError) -> GPUSync?
+  public func serviceDriverWork() throws(MapLibreError)
+  public func abandon() throws(MapLibreError) -> RenderAbandonResult
+  public func capabilities() throws(MapLibreError) -> RenderSessionCapabilities
+  public func snapshot() throws(MapLibreError) -> RenderSessionSnapshot
+  public func failure() throws(MapLibreError) -> String
+  public func demandFrame(_ demand: FrameDemand) throws(MapLibreError)
+  public func setFramePacing(_ options: FramePacingOptions = .init()) throws(MapLibreError)
+  public func stopFramePacing() throws(MapLibreError)
+  public func drainFrameResults() throws(MapLibreError) -> [RenderFrameResult]
+  public func resize(_ extent: LogicalExtent) throws(MapLibreError) -> Pending<MapUpdate>
+  public func releaseTarget() async throws(MapLibreError) -> GPUSync?
+  public func barrier() async throws(MapLibreError)
+  public func reduceMemoryUse() async throws(MapLibreError)
+  public func clearData() async throws(MapLibreError)
+  public func dumpDebugLogs() async throws(MapLibreError)
+  public func acquireFrame() throws(MapLibreError) -> AcquiredFrame?
+public struct RenderAbandonDisposition: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let clean = RenderAbandonDisposition(rawValue: 0)
+  public static let quarantined = RenderAbandonDisposition(rawValue: 1)
+public struct RenderAbandonResult: Hashable, Sendable
+  public var disposition: RenderAbandonDisposition
+  public var quarantinedResourceCount: UInt32
+  public init(disposition: RenderAbandonDisposition, quarantinedResourceCount: UInt32)
+public struct RenderSessionState: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let attaching = RenderSessionState(rawValue: 1)
+  public static let attached = RenderSessionState(rawValue: 2)
+  public static let detaching = RenderSessionState(rawValue: 3)
+  public static let detached = RenderSessionState(rawValue: 4)
+  public static let failed = RenderSessionState(rawValue: 5)
+  public static let abandoned = RenderSessionState(rawValue: 6)
+public struct FrameDemandFlags: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let force = FrameDemandFlags(rawValue: 1 << 0)
+  public static let waitForUpdate = FrameDemandFlags(rawValue: 1 << 1)
+public struct FrameDemand: Hashable, Sendable
+  public var flags: FrameDemandFlags
+  public var token: UInt64
+  public init(flags: FrameDemandFlags, token: UInt64)
+public struct FramePacingOptions: Hashable, Sendable
+  public var maximumFramesPerSecond: UInt32?
+  public var view: NativePointer?
+  public init(maximumFramesPerSecond: UInt32? = nil, view: NativePointer? = nil)
+public struct RenderResult: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let rendered = RenderResult(rawValue: 0)
+  public static let noUpdate = RenderResult(rawValue: 1)
+  public static let targetNotReady = RenderResult(rawValue: 2)
+  public static let superseded = RenderResult(rawValue: 3)
+  public static let failed = RenderResult(rawValue: 4)
+public struct RenderFrameResult: Hashable, Sendable
+  public var disposition: RenderResult
+  public var token: UInt64
+  public var mapUpdateGeneration: UInt64
+  public var generation: UInt64
+  public var frameGeneration: UInt64
+  public var needsRepaint: Bool
+  public var view: MapView?
+  public var frameProjection: FrameProjection?
+  public var mode: RenderMode
+  public init(disposition: RenderResult, token: UInt64, mapUpdateGeneration: UInt64, generation: UInt64, frameGeneration: UInt64, needsRepaint: Bool, view: MapView? = nil, frameProjection: FrameProjection? = nil, mode: RenderMode)
+public struct RenderSessionSnapshot: Hashable, Sendable
+  public var state: RenderSessionState
+  public var extent: LogicalExtent
+  public var generation: UInt64
+  public var frameGeneration: UInt64
+  public var acquiredFrameCount: UInt32
+  public var failure: MapLibreError.Kind?
+  public var hasTarget: Bool
+  public init(state: RenderSessionState, extent: LogicalExtent, generation: UInt64, frameGeneration: UInt64, acquiredFrameCount: UInt32, failure: MapLibreError.Kind? = nil, hasTarget: Bool)
+public final class AcquiredFrame: Hashable, Sendable
+  public static func == (lhs: AcquiredFrame, rhs: AcquiredFrame) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func result() throws(MapLibreError) -> RenderFrameResult
+  public func producerSync() throws(MapLibreError) -> GPUSync
+  public func release(consumerCompletion: GPUSync) throws(MapLibreError)
+  public func discard() throws(MapLibreError)
+  public func viewBegin() throws(MapLibreError) -> AcquiredFrameView
+public final class AcquiredFrameView: Hashable, Sendable
+  public static func == (lhs: AcquiredFrameView, rhs: AcquiredFrameView) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func close()
+extension Map
+  public func attach(_ target: RenderTarget, device: GPUDevice? = nil, options: RenderSessionAttachOptions) throws(MapLibreError) -> Started<RenderSession>
+
+// Generated/RenderTarget.swift
+
+public let textureRingMaxDepth: UInt32 = 8
+public struct VulkanNonDispatchableHandle: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt64
+  public init?(rawValue: UInt64)
+public struct PhysicalSize: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public init(width: UInt32, height: UInt32)
+public struct RenderBackend: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let metal = RenderBackend(rawValue: 1)
+  public static let vulkan = RenderBackend(rawValue: 2)
+  public static let openGL = RenderBackend(rawValue: 3)
+  public static let webGPU = RenderBackend(rawValue: 4)
+  public static let d3d12 = RenderBackend(rawValue: 5)
+public struct RenderBackends: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let metal = RenderBackends(rawValue: 1 << 0)
+  public static let vulkan = RenderBackends(rawValue: 1 << 1)
+  public static let openGL = RenderBackends(rawValue: 1 << 2)
+  public static let webGPU = RenderBackends(rawValue: 1 << 3)
+  public static let d3d12 = RenderBackends(rawValue: 1 << 4)
+public struct RenderDriverKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let coreWorker = RenderDriverKind(rawValue: 1)
+  public static let callerGraphicsThread = RenderDriverKind(rawValue: 2)
+public struct RenderSessionCapabilityFlags: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let frameAcquisition = RenderSessionCapabilityFlags(rawValue: 1 << 0)
+  public static let readback = RenderSessionCapabilityFlags(rawValue: 1 << 1)
+  public static let presentation = RenderSessionCapabilityFlags(rawValue: 1 << 2)
+public struct GPUSyncKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let cpuComplete = GPUSyncKind(rawValue: 0)
+  public static let openGLFence = GPUSyncKind(rawValue: 1)
+  public static let queueOrder = GPUSyncKind(rawValue: 2)
+  public static let vulkanTimelineSemaphore = GPUSyncKind(rawValue: 3)
+  public static let syncFd = GPUSyncKind(rawValue: 4)
+  public static let metalSharedEvent = GPUSyncKind(rawValue: 5)
+  public static let d3d12Fence = GPUSyncKind(rawValue: 6)
+public struct GPUSyncKinds: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let cpuComplete = GPUSyncKinds(rawValue: 1 << 0)
+  public static let openGLFence = GPUSyncKinds(rawValue: 1 << 1)
+  public static let queueOrder = GPUSyncKinds(rawValue: 1 << 2)
+  public static let vulkanTimelineSemaphore = GPUSyncKinds(rawValue: 1 << 3)
+  public static let syncFd = GPUSyncKinds(rawValue: 1 << 4)
+  public static let metalSharedEvent = GPUSyncKinds(rawValue: 1 << 5)
+  public static let d3d12Fence = GPUSyncKinds(rawValue: 1 << 6)
+public struct RenderSessionCapabilities: Hashable, Sendable
+  public var driver: RenderDriverKind
+  public var textureRingDepth: UInt32
+  public var flags: RenderSessionCapabilityFlags
+  public var producerSyncKind: GPUSyncKind
+  public var consumerSyncKinds: GPUSyncKinds
+  public var exportKind: GPUExportKind
+  public init(driver: RenderDriverKind, textureRingDepth: UInt32, flags: RenderSessionCapabilityFlags, producerSyncKind: GPUSyncKind, consumerSyncKinds: GPUSyncKinds, exportKind: GPUExportKind)
+public struct GPUSync: Hashable, Sendable
+  public var kind: GPUSyncKind
+  public var handle: UInt64
+  public var value: UInt64
+  public init(kind: GPUSyncKind, handle: UInt64, value: UInt64)
+public struct DepthStencilFormats: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let depth24Stencil8 = DepthStencilFormats(rawValue: 1 << 0)
+  public static let depth32FloatStencil8 = DepthStencilFormats(rawValue: 1 << 1)
+public struct RenderTargetKinds: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let offscreen = RenderTargetKinds(rawValue: 1 << 0)
+  public static let metalLayer = RenderTargetKinds(rawValue: 1 << 1)
+  public static let win32Window = RenderTargetKinds(rawValue: 1 << 2)
+  public static let xlibWindow = RenderTargetKinds(rawValue: 1 << 3)
+  public static let waylandSurface = RenderTargetKinds(rawValue: 1 << 4)
+  public static let androidWindow = RenderTargetKinds(rawValue: 1 << 5)
+  public static let ohosWindow = RenderTargetKinds(rawValue: 1 << 6)
+  public static let vulkanSurface = RenderTargetKinds(rawValue: 1 << 9)
+  public static let openGLSurface = RenderTargetKinds(rawValue: 1 << 10)
+  public static let metalBorrowedTextures = RenderTargetKinds(rawValue: 1 << 11)
+  public static let vulkanBorrowedTextures = RenderTargetKinds(rawValue: 1 << 12)
+  public static let openGLBorrowedTextures = RenderTargetKinds(rawValue: 1 << 13)
+  public static let webGPUBorrowedTextures = RenderTargetKinds(rawValue: 1 << 14)
+  public static let exportedRing = RenderTargetKinds(rawValue: 1 << 15)
+  public static let webCanvas = RenderTargetKinds(rawValue: 1 << 16)
+  public static let d3d12BorrowedTextures = RenderTargetKinds(rawValue: 1 << 17)
+  public static let d3d12Composition = RenderTargetKinds(rawValue: 1 << 18)
+  public static let webGLBorrowedTextures = RenderTargetKinds(rawValue: 1 << 19)
+public struct OpenGLClientAPI: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let unspecified = OpenGLClientAPI(rawValue: 0)
+  public static let gl = OpenGLClientAPI(rawValue: 1)
+  public static let gles = OpenGLClientAPI(rawValue: 2)
+public struct OpenGLContextProviders: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let wgl = OpenGLContextProviders(rawValue: 1 << 0)
+  public static let egl = OpenGLContextProviders(rawValue: 1 << 1)
+  public static let webGL = OpenGLContextProviders(rawValue: 1 << 2)
+public struct QueueLock: Sendable
+  public var callback: @Sendable (Bool) -> Void
+  public init(callback: @escaping @Sendable (Bool) -> Void)
+public struct WglContextDescriptor: Hashable, Sendable
+  public var deviceContext: NativePointer
+  public var shareContext: NativePointer
+  public var getProcAddress: NativePointer?
+  public init(deviceContext: NativePointer, shareContext: NativePointer, getProcAddress: NativePointer? = nil)
+public struct EGLContextDescriptor: Hashable, Sendable
+  public var display: NativePointer
+  public var config: NativePointer
+  public var shareContext: NativePointer
+  public var getProcAddress: NativePointer?
+  public init(display: NativePointer, config: NativePointer, shareContext: NativePointer, getProcAddress: NativePointer? = nil)
+public struct WebGLContextDescriptor: Hashable, Sendable
+  public var context: WebObject
+  public init(context: WebObject)
+public enum OpenGLContextDescriptor: Hashable, Sendable
+  case wgl(WglContextDescriptor)
+  case egl(EGLContextDescriptor)
+  case webGL(WebGLContextDescriptor)
+public struct GPUExportKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let none = GPUExportKind(rawValue: 0)
+  public static let ioSurface = GPUExportKind(rawValue: 1)
+  public static let dmaBuf = GPUExportKind(rawValue: 2)
+  public static let androidHardwareBuffer = GPUExportKind(rawValue: 3)
+  public static let dxgiSharedHandle = GPUExportKind(rawValue: 4)
+  public static let opaqueFd = GPUExportKind(rawValue: 5)
+public struct GPUExportKinds: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let ioSurface = GPUExportKinds(rawValue: 1 << 0)
+  public static let dmaBuf = GPUExportKinds(rawValue: 1 << 1)
+  public static let androidHardwareBuffer = GPUExportKinds(rawValue: 1 << 2)
+  public static let dxgiSharedHandle = GPUExportKinds(rawValue: 1 << 3)
+  public static let opaqueFd = GPUExportKinds(rawValue: 1 << 4)
+public enum RenderTarget: Hashable, Sendable
+  case offscreen(OffscreenTarget)
+  case metalLayer(MetalLayerTarget)
+  case win32Window(Win32WindowTarget)
+  case xlibWindow(XlibWindowTarget)
+  case waylandSurface(WaylandSurfaceTarget)
+  case androidWindow(AndroidWindowTarget)
+  case ohosWindow(OhosWindowTarget)
+  case vulkanSurface(VulkanSurfaceTarget)
+  case openGLSurface(OpenGLSurfaceTarget)
+  case metalBorrowedTextures(MetalBorrowedTexturesTarget)
+  case vulkanBorrowedTextures(VulkanBorrowedTexturesTarget)
+  case openGLBorrowedTextures(OpenGLBorrowedTexturesTarget)
+  case webGPUBorrowedTextures(WebGPUBorrowedTexturesTarget)
+  case exportedRing(ExportedRingTarget)
+  case webCanvas(WebCanvasTarget)
+  case d3d12BorrowedTextures(D3D12BorrowedTexturesTarget)
+  case d3d12Composition(D3D12CompositionTarget)
+  case webGLBorrowedTextures(WebGLBorrowedTexturesTarget)
+public struct OffscreenTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public init(logicalSize: LogicalSize)
+public struct MetalLayerTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var layer: NativePointer
+  public init(logicalSize: LogicalSize, layer: NativePointer)
+public struct Win32WindowTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var window: NativePointer
+  public init(logicalSize: LogicalSize, window: NativePointer)
+public struct XlibWindowTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var display: NativePointer
+  public var window: UInt64
+  public init(logicalSize: LogicalSize, display: NativePointer, window: UInt64)
+public struct WaylandSurfaceTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var display: NativePointer
+  public var surface: NativePointer
+  public init(logicalSize: LogicalSize, display: NativePointer, surface: NativePointer)
+public struct AndroidWindowTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var window: NativePointer
+  public init(logicalSize: LogicalSize, window: NativePointer)
+public struct OhosWindowTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var window: NativePointer
+  public init(logicalSize: LogicalSize, window: NativePointer)
+public struct WebCanvasTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var canvas: WebObject
+  public var format: String?
+  public init(logicalSize: LogicalSize, canvas: WebObject, format: String? = nil)
+public struct VulkanSurfaceTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var surface: VulkanNonDispatchableHandle
+  public init(logicalSize: LogicalSize, surface: VulkanNonDispatchableHandle)
+public struct OpenGLSurfaceTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var surface: NativePointer
+  public init(logicalSize: LogicalSize, surface: NativePointer)
+public struct MetalBorrowedTexture: Hashable, Sendable
+  public var texture: NativePointer
+  public init(texture: NativePointer)
+public struct MetalBorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [MetalBorrowedTexture]
+  public var depthTextures: [MetalBorrowedTexture]
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [MetalBorrowedTexture] = [], depthTextures: [MetalBorrowedTexture] = [])
+public struct VulkanBorrowedTexture: Hashable, Sendable
+  public var image: VulkanNonDispatchableHandle
+  public var imageView: VulkanNonDispatchableHandle
+  public init(image: VulkanNonDispatchableHandle, imageView: VulkanNonDispatchableHandle)
+public struct VulkanImageOwner: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let graphicsQueue = VulkanImageOwner(rawValue: 0)
+  public static let external = VulkanImageOwner(rawValue: 1)
+  public static let foreign = VulkanImageOwner(rawValue: 2)
+public struct VulkanBorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [VulkanBorrowedTexture]
+  public var format: UInt32
+  public var finalLayout: UInt32
+  public var owner: VulkanImageOwner
+  public var depthTextures: [VulkanBorrowedTexture]
+  public var depthFormat: UInt32
+  public var depthFinalLayout: UInt32
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [VulkanBorrowedTexture] = [], format: UInt32, finalLayout: UInt32, owner: VulkanImageOwner, depthTextures: [VulkanBorrowedTexture] = [], depthFormat: UInt32, depthFinalLayout: UInt32)
+public struct OpenGLBorrowedTexture: Hashable, Sendable
+  public var texture: UInt32
+  public init(texture: UInt32)
+public struct OpenGLBorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [OpenGLBorrowedTexture]
+  public var target: UInt32
+  public var depthTextures: [OpenGLBorrowedTexture]
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [OpenGLBorrowedTexture] = [], target: UInt32, depthTextures: [OpenGLBorrowedTexture] = [])
+public struct WebGLBorrowedTexture: Hashable, Sendable
+  public var texture: WebObject
+  public init(texture: WebObject)
+public struct WebGLBorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [WebGLBorrowedTexture]
+  public var depthTextures: [WebGLBorrowedTexture]
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [WebGLBorrowedTexture] = [], depthTextures: [WebGLBorrowedTexture] = [])
+public struct WebGPUBorrowedTexture: Hashable, Sendable
+  public var texture: WebObject
+  public init(texture: WebObject)
+public struct WebGPUBorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [WebGPUBorrowedTexture]
+  public var format: String
+  public var depthTextures: [WebGPUBorrowedTexture]
+  public var depthFormat: String?
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [WebGPUBorrowedTexture] = [], format: String, depthTextures: [WebGPUBorrowedTexture] = [], depthFormat: String? = nil)
+public struct D3D12BorrowedTexture: Hashable, Sendable
+  public var resource: NativePointer
+  public init(resource: NativePointer)
+public struct D3D12BorrowedTexturesTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var physicalWidth: UInt32
+  public var physicalHeight: UInt32
+  public var textures: [D3D12BorrowedTexture]
+  public var state: UInt32
+  public var depthTextures: [D3D12BorrowedTexture]
+  public var depthState: UInt32
+  public init(logicalSize: LogicalSize, physicalWidth: UInt32, physicalHeight: UInt32, textures: [D3D12BorrowedTexture] = [], state: UInt32, depthTextures: [D3D12BorrowedTexture] = [], depthState: UInt32)
+public struct D3D12CompositionKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let visual = D3D12CompositionKind(rawValue: 1)
+  public static let swapChainPanel = D3D12CompositionKind(rawValue: 2)
+public struct D3D12CompositionTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var kind: D3D12CompositionKind
+  public var object: NativePointer
+  public init(logicalSize: LogicalSize, kind: D3D12CompositionKind, object: NativePointer)
+public struct DMABufFormat: Hashable, Sendable
+  public var fourcc: UInt32
+  public var modifier: UInt64
+  public init(fourcc: UInt32, modifier: UInt64)
+public struct ExportedRingTarget: Hashable, Sendable
+  public var logicalSize: LogicalSize
+  public var textureCount: UInt32
+  public var exportKinds: GPUExportKinds
+  public var dmaBufFormats: [DMABufFormat]
+  public var androidHardwareBufferUsage: UInt64
+  public init(logicalSize: LogicalSize, textureCount: UInt32, exportKinds: GPUExportKinds, dmaBufFormats: [DMABufFormat] = [], androidHardwareBufferUsage: UInt64)
+extension RenderTarget
+  public static func computePhysicalSize(_ extent: LogicalExtent) throws(MapLibreError) -> PhysicalSize
+  public static func supportedRenderBackends() -> RenderBackends
+  public static func openGLSupportedContextProviders() -> OpenGLContextProviders
+
+// Generated/Runtime.swift
+
+public struct CameraChangeMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let immediate = CameraChangeMode(rawValue: 0)
+  public static let animated = CameraChangeMode(rawValue: 1)
+public struct CameraChangeSource: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let command = CameraChangeSource(rawValue: 0)
+  public static let gesture = CameraChangeSource(rawValue: 1)
+  public static let momentum = CameraChangeSource(rawValue: 2)
+public struct CameraChangeParts: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let pan = CameraChangeParts(rawValue: 1 << 0)
+  public static let zoom = CameraChangeParts(rawValue: 1 << 1)
+  public static let bearing = CameraChangeParts(rawValue: 1 << 2)
+  public static let pitch = CameraChangeParts(rawValue: 1 << 3)
+public struct MapLoadError: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let unknown = MapLoadError(rawValue: 0)
+  public static let styleParse = MapLoadError(rawValue: 1)
+  public static let styleLoad = MapLoadError(rawValue: 2)
+public struct TileOperation: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let requestedFromCache = TileOperation(rawValue: 0)
+  public static let requestedFromNetwork = TileOperation(rawValue: 1)
+  public static let loadFromNetwork = TileOperation(rawValue: 2)
+  public static let loadFromCache = TileOperation(rawValue: 3)
+  public static let startParse = TileOperation(rawValue: 4)
+  public static let endParse = TileOperation(rawValue: 5)
+  public static let error = TileOperation(rawValue: 6)
+  public static let cancelled = TileOperation(rawValue: 7)
+  public static let nullOp = TileOperation(rawValue: 8)
+public struct RenderingStats: Hashable, Sendable
+  public var encodingTimeMs: Double
+  public var renderingTimeMs: Double
+  public var frameCount: Int64
+  public var drawCallCount: Int64
+  public var totalDrawCallCount: Int64
+  public init(encodingTimeMs: Double, renderingTimeMs: Double, frameCount: Int64, drawCallCount: Int64, totalDrawCallCount: Int64)
+public struct RuntimeEventRenderFrame: Hashable, Sendable
+  public var mode: RenderMode
+  public var needsRepaint: Bool
+  public var placementChanged: Bool
+  public var stats: RenderingStats
+  public init(mode: RenderMode, needsRepaint: Bool, placementChanged: Bool, stats: RenderingStats)
+public struct RuntimeEventCameraChange: Hashable, Sendable
+  public var mode: CameraChangeMode
+  public var source: CameraChangeSource
+  public var parts: CameraChangeParts
+  public init(mode: CameraChangeMode, source: CameraChangeSource, parts: CameraChangeParts)
+public struct RuntimeEventLoadingFailed: Hashable, Sendable
+  public var error: MapLoadError
+  public init(error: MapLoadError)
+public struct RuntimeEventStyleImage: Hashable, Sendable
+  public var imageID: String
+  public init(imageID: String)
+public struct RuntimeEventSourceChanged: Hashable, Sendable
+  public var sourceID: String
+  public init(sourceID: String)
+public struct TileID: Hashable, Sendable
+  public var overscaledZ: UInt32
+  public var wrap: Int32
+  public var canonicalZ: UInt32
+  public var canonicalX: UInt32
+  public var canonicalY: UInt32
+  public init(overscaledZ: UInt32, wrap: Int32, canonicalZ: UInt32, canonicalX: UInt32, canonicalY: UInt32)
+public struct RuntimeEventTileAction: Hashable, Sendable
+  public var sourceID: String
+  public var operation: TileOperation
+  public var tileID: TileID
+  public init(sourceID: String, operation: TileOperation, tileID: TileID)
+public struct RuntimeEventGlyphs: Hashable, Sendable
+  public var fontStack: [String]
+  public var first: UInt32
+  public var last: UInt32
+  public var fontFace: Bool
+  public init(fontStack: [String] = [], first: UInt32, last: UInt32, fontFace: Bool)
+public struct RuntimeEventSprite: Hashable, Sendable
+  public var id: String
+  public var url: String
+  public init(id: String, url: String)
+public struct RuntimeEventOfflineRegionStatus: Hashable, Sendable
+  public var regionID: OfflineRegionID
+  public var status: OfflineRegionStatus
+  public init(regionID: OfflineRegionID, status: OfflineRegionStatus)
+public struct RuntimeEventOfflineRegionResponseError: Hashable, Sendable
+  public var regionID: OfflineRegionID
+  public var reason: ResourceErrorReason
+  public init(regionID: OfflineRegionID, reason: ResourceErrorReason)
+public enum RuntimeEventPayload: Hashable, Sendable
+  case none
+  case cameraChange(RuntimeEventCameraChange)
+  case loadingFailed(RuntimeEventLoadingFailed)
+  case renderFrame(RuntimeEventRenderFrame)
+  case styleImage(RuntimeEventStyleImage)
+  case tileAction(RuntimeEventTileAction)
+  case sourceChanged(RuntimeEventSourceChanged)
+  case offlineRegionStatus(RuntimeEventOfflineRegionStatus)
+  case offlineRegionResponseError(RuntimeEventOfflineRegionResponseError)
+  case glyphs(RuntimeEventGlyphs)
+  case sprite(RuntimeEventSprite)
+public struct RuntimeEvent: Hashable, Sendable
+  public var eventType: RuntimeEventType
+  public var source: Map?
+  public var generation: UInt64
+  public var message: String?
+  public var payload: RuntimeEventPayload
+  public init(eventType: RuntimeEventType, source: Map? = nil, generation: UInt64, message: String? = nil, payload: RuntimeEventPayload)
+public struct NetworkStatus: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let online = NetworkStatus(rawValue: 1)
+  public static let offline = NetworkStatus(rawValue: 2)
+public struct OfflineRegionID: RawRepresentable, Hashable, Sendable
+  public var rawValue: Int64
+  public init(rawValue: Int64)
+public struct OfflineRegionDownloadState: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let inactive = OfflineRegionDownloadState(rawValue: 0)
+  public static let active = OfflineRegionDownloadState(rawValue: 1)
+public struct OfflineRegionStatus: Hashable, Sendable
+  public var downloadState: OfflineRegionDownloadState
+  public var completedResourceCount: UInt64
+  public var completedResourceSize: UInt64
+  public var completedTileCount: UInt64
+  public var requiredTileCount: UInt64
+  public var completedTileSize: UInt64
+  public var requiredResourceCount: UInt64
+  public var requiredResourceCountIsPrecise: Bool
+  public var complete: Bool
+  public init(downloadState: OfflineRegionDownloadState, completedResourceCount: UInt64, completedResourceSize: UInt64, completedTileCount: UInt64, requiredTileCount: UInt64, completedTileSize: UInt64, requiredResourceCount: UInt64, requiredResourceCountIsPrecise: Bool, complete: Bool)
+public struct ResourceKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let unknown = ResourceKind(rawValue: 0)
+  public static let style = ResourceKind(rawValue: 1)
+  public static let source = ResourceKind(rawValue: 2)
+  public static let tile = ResourceKind(rawValue: 3)
+  public static let glyphs = ResourceKind(rawValue: 4)
+  public static let spriteImage = ResourceKind(rawValue: 5)
+  public static let spriteJSON = ResourceKind(rawValue: 6)
+  public static let image = ResourceKind(rawValue: 7)
+  public static let plugin = ResourceKind(rawValue: 8)
+public struct ResourceKinds: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let unknown = ResourceKinds(rawValue: 1 << 0)
+  public static let style = ResourceKinds(rawValue: 1 << 1)
+  public static let source = ResourceKinds(rawValue: 1 << 2)
+  public static let tile = ResourceKinds(rawValue: 1 << 3)
+  public static let glyphs = ResourceKinds(rawValue: 1 << 4)
+  public static let spriteImage = ResourceKinds(rawValue: 1 << 5)
+  public static let spriteJSON = ResourceKinds(rawValue: 1 << 6)
+  public static let image = ResourceKinds(rawValue: 1 << 7)
+  public static let plugin = ResourceKinds(rawValue: 1 << 8)
+  public static let all: ResourceKinds = [.unknown, .style, .source, .tile, .glyphs, .spriteImage, .spriteJSON, .image, .plugin]
+public struct URLMatchFlags: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let glob = URLMatchFlags(rawValue: 1 << 0)
+public struct ResourceLoadingMethod: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let all = ResourceLoadingMethod(rawValue: 0)
+  public static let cacheOnly = ResourceLoadingMethod(rawValue: 1)
+  public static let networkOnly = ResourceLoadingMethod(rawValue: 2)
+public struct ResourcePriority: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let regular = ResourcePriority(rawValue: 0)
+  public static let low = ResourcePriority(rawValue: 1)
+public struct ResourceUsage: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let online = ResourceUsage(rawValue: 0)
+  public static let offline = ResourceUsage(rawValue: 1)
+public struct ResourceStoragePolicy: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let permanent = ResourceStoragePolicy(rawValue: 0)
+  public static let volatile = ResourceStoragePolicy(rawValue: 1)
+public struct ResourceResponseStatus: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let ok = ResourceResponseStatus(rawValue: 0)
+  public static let error = ResourceResponseStatus(rawValue: 1)
+  public static let noContent = ResourceResponseStatus(rawValue: 2)
+  public static let notModified = ResourceResponseStatus(rawValue: 3)
+public struct ResourceErrorReason: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let other = ResourceErrorReason(rawValue: 0)
+  public static let notFound = ResourceErrorReason(rawValue: 1)
+  public static let server = ResourceErrorReason(rawValue: 2)
+  public static let connection = ResourceErrorReason(rawValue: 3)
+  public static let rateLimit = ResourceErrorReason(rawValue: 4)
+public struct ResourceRange: Hashable, Sendable
+  public var start: UInt64
+  public var end: UInt64
+  public init(start: UInt64, end: UInt64)
+public struct ResourceRequestInfo: Hashable, Sendable
+  public var requestedURL: String
+  public var resolvedURL: String
+  public var kind: ResourceKind
+  public var loadingMethod: ResourceLoadingMethod
+  public var priority: ResourcePriority
+  public var usage: ResourceUsage
+  public var storagePolicy: ResourceStoragePolicy
+  public var range: ResourceRange?
+  public var priorModifiedUnixMs: Int64?
+  public var priorExpiresUnixMs: Int64?
+  public var priorEtag: String?
+  public var priorData: [UInt8]
+  public init(requestedURL: String, resolvedURL: String, kind: ResourceKind, loadingMethod: ResourceLoadingMethod, priority: ResourcePriority, usage: ResourceUsage, storagePolicy: ResourceStoragePolicy, range: ResourceRange? = nil, priorModifiedUnixMs: Int64? = nil, priorExpiresUnixMs: Int64? = nil, priorEtag: String? = nil, priorData: [UInt8] = [])
+public struct ResourceResponse: Hashable, Sendable
+  public var status: ResourceResponseStatus
+  public var errorReason: ResourceErrorReason
+  public var bytes: [UInt8]
+  public var errorMessage: String?
+  public var mustRevalidate: Bool
+  public var modifiedUnixMs: Int64?
+  public var expiresUnixMs: Int64?
+  public var etag: String?
+  public var retryAfterUnixMs: Int64?
+  public var noStore: Bool
+  public init(status: ResourceResponseStatus, errorReason: ResourceErrorReason, bytes: [UInt8] = [], errorMessage: String? = nil, mustRevalidate: Bool, modifiedUnixMs: Int64? = nil, expiresUnixMs: Int64? = nil, etag: String? = nil, retryAfterUnixMs: Int64? = nil, noStore: Bool)
+public final class ResourceRequest: Hashable, Sendable
+  public static func == (lhs: ResourceRequest, rhs: ResourceRequest) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func complete(_ response: ResourceResponse) throws(MapLibreError)
+  public func passThrough() throws(MapLibreError)
+  public func isCancelled() -> Bool
+  public func waitForCancellation() async throws(MapLibreError) -> Bool
+public struct ResourceRoute: Hashable, Sendable
+  public var kinds: ResourceKinds
+  public var flags: URLMatchFlags
+  public var url: String
+  public init(kinds: ResourceKinds, flags: URLMatchFlags, url: String)
+public struct ResourceRequested: Hashable, Sendable
+  public var info: ResourceRequestInfo
+  public var request: ResourceRequest
+  public init(info: ResourceRequestInfo, request: ResourceRequest)
+public struct URLQueryParameter: Hashable, Sendable
+  public var name: String
+  public var value: String
+  public init(name: String, value: String)
+public struct ResourceTransformRule: Hashable, Sendable
+  public var kinds: ResourceKinds
+  public var flags: URLMatchFlags
+  public var url: String
+  public var parameters: [URLQueryParameter]
+  public init(kinds: ResourceKinds, flags: URLMatchFlags, url: String, parameters: [URLQueryParameter] = [])
+public struct ResourceTransform: Sendable
+  public var callback: (@Sendable (ResourceKind, String) -> String?)?
+  public var rules: [ResourceTransformRule]
+  public init(callback: (@Sendable (ResourceKind, String) -> String?)? = nil, rules: [ResourceTransformRule] = [])
+public struct HTTPHeader: Hashable, Sendable
+  public var name: String
+  public var value: String
+  public init(name: String, value: String)
+public struct HTTPHeaderRule: Hashable, Sendable
+  public var kinds: ResourceKinds
+  public var flags: URLMatchFlags
+  public var url: String
+  public var headers: [HTTPHeader]
+  public init(kinds: ResourceKinds, flags: URLMatchFlags, url: String, headers: [HTTPHeader] = [])
+public struct HTTPHeaderTransform: Sendable
+  public var callback: (@Sendable (ResourceKind, String) -> [HTTPHeader])?
+  public var rules: [HTTPHeaderRule]
+  public init(callback: (@Sendable (ResourceKind, String) -> [HTTPHeader])? = nil, rules: [HTTPHeaderRule] = [])
+public struct RuntimeEventType: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mapCameraWillChange = RuntimeEventType(rawValue: 1)
+  public static let mapCameraIsChanging = RuntimeEventType(rawValue: 2)
+  public static let mapCameraDidChange = RuntimeEventType(rawValue: 3)
+  public static let mapStyleLoaded = RuntimeEventType(rawValue: 4)
+  public static let mapLoadingStarted = RuntimeEventType(rawValue: 5)
+  public static let mapLoadingFinished = RuntimeEventType(rawValue: 6)
+  public static let mapLoadingFailed = RuntimeEventType(rawValue: 7)
+  public static let mapIdle = RuntimeEventType(rawValue: 8)
+  public static let mapRenderError = RuntimeEventType(rawValue: 9)
+  public static let mapRenderFrameStarted = RuntimeEventType(rawValue: 10)
+  public static let mapRenderFrameFinished = RuntimeEventType(rawValue: 11)
+  public static let mapRenderMapStarted = RuntimeEventType(rawValue: 12)
+  public static let mapRenderMapFinished = RuntimeEventType(rawValue: 13)
+  public static let mapStyleImageMissing = RuntimeEventType(rawValue: 14)
+  public static let mapTileAction = RuntimeEventType(rawValue: 15)
+  public static let mapSourceChanged = RuntimeEventType(rawValue: 16)
+  public static let offlineRegionStatusChanged = RuntimeEventType(rawValue: 17)
+  public static let offlineRegionResponseError = RuntimeEventType(rawValue: 18)
+  public static let mapGlyphsRequested = RuntimeEventType(rawValue: 19)
+  public static let mapGlyphsLoaded = RuntimeEventType(rawValue: 20)
+  public static let mapGlyphsError = RuntimeEventType(rawValue: 21)
+  public static let mapSpriteRequested = RuntimeEventType(rawValue: 22)
+  public static let mapSpriteLoaded = RuntimeEventType(rawValue: 23)
+  public static let mapSpriteError = RuntimeEventType(rawValue: 24)
+public struct RuntimeEvents: OptionSet, Hashable, Sendable
+  public let rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mapCameraWillChange = RuntimeEvents(rawValue: 1 << 1)
+  public static let mapCameraIsChanging = RuntimeEvents(rawValue: 1 << 2)
+  public static let mapCameraDidChange = RuntimeEvents(rawValue: 1 << 3)
+  public static let mapStyleLoaded = RuntimeEvents(rawValue: 1 << 4)
+  public static let mapLoadingStarted = RuntimeEvents(rawValue: 1 << 5)
+  public static let mapLoadingFinished = RuntimeEvents(rawValue: 1 << 6)
+  public static let mapLoadingFailed = RuntimeEvents(rawValue: 1 << 7)
+  public static let mapIdle = RuntimeEvents(rawValue: 1 << 8)
+  public static let mapRenderError = RuntimeEvents(rawValue: 1 << 9)
+  public static let mapRenderFrameStarted = RuntimeEvents(rawValue: 1 << 10)
+  public static let mapRenderFrameFinished = RuntimeEvents(rawValue: 1 << 11)
+  public static let mapRenderMapStarted = RuntimeEvents(rawValue: 1 << 12)
+  public static let mapRenderMapFinished = RuntimeEvents(rawValue: 1 << 13)
+  public static let mapStyleImageMissing = RuntimeEvents(rawValue: 1 << 14)
+  public static let mapTileAction = RuntimeEvents(rawValue: 1 << 15)
+  public static let mapSourceChanged = RuntimeEvents(rawValue: 1 << 16)
+  public static let offlineRegionStatusChanged = RuntimeEvents(rawValue: 1 << 17)
+  public static let offlineRegionResponseError = RuntimeEvents(rawValue: 1 << 18)
+  public static let mapGlyphsRequested = RuntimeEvents(rawValue: 1 << 19)
+  public static let mapGlyphsLoaded = RuntimeEvents(rawValue: 1 << 20)
+  public static let mapGlyphsError = RuntimeEvents(rawValue: 1 << 21)
+  public static let mapSpriteRequested = RuntimeEvents(rawValue: 1 << 22)
+  public static let mapSpriteLoaded = RuntimeEvents(rawValue: 1 << 23)
+  public static let mapSpriteError = RuntimeEvents(rawValue: 1 << 24)
+  public static let allMapEvents: RuntimeEvents = [.mapCameraWillChange, .mapCameraIsChanging, .mapCameraDidChange, .mapStyleLoaded, .mapLoadingStarted, .mapLoadingFinished, .mapLoadingFailed, .mapIdle, .mapRenderError, .mapRenderFrameStarted, .mapRenderFrameFinished, .mapRenderMapStarted, .mapRenderMapFinished, .mapStyleImageMissing, .mapTileAction, .mapSourceChanged, .mapGlyphsRequested, .mapGlyphsLoaded, .mapGlyphsError, .mapSpriteRequested, .mapSpriteLoaded, .mapSpriteError]
+  public static let allRuntimeEvents: RuntimeEvents = [.offlineRegionStatusChanged, .offlineRegionResponseError]
+  public static let all: RuntimeEvents = [.mapCameraWillChange, .mapCameraIsChanging, .mapCameraDidChange, .mapStyleLoaded, .mapLoadingStarted, .mapLoadingFinished, .mapLoadingFailed, .mapIdle, .mapRenderError, .mapRenderFrameStarted, .mapRenderFrameFinished, .mapRenderMapStarted, .mapRenderMapFinished, .mapStyleImageMissing, .mapTileAction, .mapSourceChanged, .offlineRegionStatusChanged, .offlineRegionResponseError, .mapGlyphsRequested, .mapGlyphsLoaded, .mapGlyphsError, .mapSpriteRequested, .mapSpriteLoaded, .mapSpriteError]
+public struct RenderMode: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let partial = RenderMode(rawValue: 0)
+  public static let full = RenderMode(rawValue: 1)
+public struct CacheDatabaseOperation: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let clear = CacheDatabaseOperation(rawValue: 1)
+  public static let invalidate = CacheDatabaseOperation(rawValue: 2)
+  public static let pack = CacheDatabaseOperation(rawValue: 3)
+  public static let reset = CacheDatabaseOperation(rawValue: 4)
+public struct RuntimeOptions: Hashable, Sendable
+  public var assetPath: String?
+  public var cachePath: String?
+  public var registry: Registry?
+  public var userAgent: String?
+  public init(assetPath: String? = nil, cachePath: String? = nil, registry: Registry? = nil, userAgent: String? = nil)
+public final class Runtime: Hashable, Sendable
+  public static func == (lhs: Runtime, rhs: Runtime) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public func events() throws(MapLibreError) -> EventStream<RuntimeEvent>
+  public func resourceRequests(routes: [ResourceRoute] = []) throws(MapLibreError) -> EventStream<ResourceRequested>
+  public func clearResourceProvider() throws(MapLibreError) -> Pending<Void>
+  public func setResourceTransform(_ transform: ResourceTransform) throws(MapLibreError) -> Pending<Void>
+  public func clearResourceTransform() throws(MapLibreError) -> Pending<Void>
+  public func setHTTPHeaderTransform(_ transform: HTTPHeaderTransform) throws(MapLibreError) -> Pending<Void>
+  public func clearHTTPHeaderTransform() throws(MapLibreError) -> Pending<Void>
+  public convenience init(_ options: RuntimeOptions = .init()) throws(MapLibreError)
+  public func runCacheDatabaseOperation(_ operation: CacheDatabaseOperation) async throws(MapLibreError)
+  public func setMaximumAmbientCacheSize(_ size: UInt64) async throws(MapLibreError)
+  public func clearEventHandler() throws(MapLibreError) -> Pending<Void>
+  public func release() async throws(MapLibreError)
+  public func dispose() throws(MapLibreError)
+extension Runtime
+  public static func networkStatus() -> NetworkStatus
+  public static func setNetworkStatus(_ status: NetworkStatus)
+
+// Generated/Style.swift
+
+public struct CanonicalTileID: Hashable, Sendable
+  public var z: UInt32
+  public var x: UInt32
+  public var y: UInt32
+  public init(z: UInt32, x: UInt32, y: UInt32)
+public struct StyleSourceType: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let unknown = StyleSourceType(rawValue: 0)
+  public static let vector = StyleSourceType(rawValue: 1)
+  public static let raster = StyleSourceType(rawValue: 2)
+  public static let rasterDem = StyleSourceType(rawValue: 3)
+  public static let geoJSON = StyleSourceType(rawValue: 4)
+  public static let image = StyleSourceType(rawValue: 5)
+  public static let video = StyleSourceType(rawValue: 6)
+public struct StyleTileScheme: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let xyz = StyleTileScheme(rawValue: 0)
+  public static let tms = StyleTileScheme(rawValue: 1)
+public struct StyleVectorTileEncoding: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mvt = StyleVectorTileEncoding(rawValue: 0)
+  public static let mlt = StyleVectorTileEncoding(rawValue: 1)
+public struct StyleRasterDemEncoding: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let mapbox = StyleRasterDemEncoding(rawValue: 0)
+  public static let terrarium = StyleRasterDemEncoding(rawValue: 1)
+public struct ImageStretch: Hashable, Sendable
+  public var from: Float
+  public var to: Float
+  public init(from: Float, to: Float)
+public struct ImageContent: Hashable, Sendable
+  public var left: Float
+  public var top: Float
+  public var right: Float
+  public var bottom: Float
+  public init(left: Float, top: Float, right: Float, bottom: Float)
+public struct StyleImageTextFit: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let stretchOrShrink = StyleImageTextFit(rawValue: 0)
+  public static let stretchOnly = StyleImageTextFit(rawValue: 1)
+  public static let proportional = StyleImageTextFit(rawValue: 2)
+public struct StyleLayerVisibility: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let visible = StyleLayerVisibility(rawValue: 0)
+  public static let none = StyleLayerVisibility(rawValue: 1)
+public struct StyleSourceTileInfo: Hashable, Sendable
+  public var tileUrls: [String]
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var scheme: StyleTileScheme
+  public init(tileUrls: [String] = [], minZoom: Double, maxZoom: Double, scheme: StyleTileScheme)
+public struct GeoJSONSourceOptions: Hashable, Sendable
+  public var minZoom: Double?
+  public var maxZoom: Double?
+  public var tolerance: Double?
+  public var clusterMaxZoom: Double?
+  public var clusterProperties: String?
+  public var buffer: UInt32?
+  public var clusterRadius: UInt32?
+  public var clusterMinPoints: UInt64?
+  public var lineMetrics: Bool?
+  public var cluster: Bool?
+  public init(minZoom: Double? = nil, maxZoom: Double? = nil, tolerance: Double? = nil, clusterMaxZoom: Double? = nil, clusterProperties: String? = nil, buffer: UInt32? = nil, clusterRadius: UInt32? = nil, clusterMinPoints: UInt64? = nil, lineMetrics: Bool? = nil, cluster: Bool? = nil)
+public struct GeoJSONSourceInfo: Hashable, Sendable
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var tolerance: Double
+  public var clusterMaxZoom: Double
+  public var clusterProperties: String?
+  public var buffer: UInt32
+  public var clusterRadius: UInt32
+  public var clusterMinPoints: UInt64
+  public var lineMetrics: Bool
+  public var cluster: Bool
+  public init(minZoom: Double, maxZoom: Double, tolerance: Double, clusterMaxZoom: Double, clusterProperties: String? = nil, buffer: UInt32, clusterRadius: UInt32, clusterMinPoints: UInt64, lineMetrics: Bool, cluster: Bool)
+public struct StyleSourceInfo: Hashable, Sendable
+  public var id: String
+  public var sourceType: StyleSourceType
+  public var isVolatile: Bool
+  public var attribution: String?
+  public var url: String?
+  public var tileJSON: StyleSourceTileInfo?
+  public var bounds: LatLngBounds?
+  public var tileSize: UInt32?
+  public var vectorEncoding: StyleVectorTileEncoding?
+  public var rasterEncoding: StyleRasterDemEncoding?
+  public var geoJSON: GeoJSONSourceInfo?
+  public init(id: String, sourceType: StyleSourceType, isVolatile: Bool, attribution: String? = nil, url: String? = nil, tileJSON: StyleSourceTileInfo? = nil, bounds: LatLngBounds? = nil, tileSize: UInt32? = nil, vectorEncoding: StyleVectorTileEncoding? = nil, rasterEncoding: StyleRasterDemEncoding? = nil, geoJSON: GeoJSONSourceInfo? = nil)
+public struct StyleLayerInfo: Hashable, Sendable
+  public var id: String
+  public var layerType: String
+  public var sourceID: String?
+  public var sourceLayer: String?
+  public var minZoom: Double
+  public var maxZoom: Double
+  public var visibility: StyleLayerVisibility
+  public init(id: String, layerType: String, sourceID: String? = nil, sourceLayer: String? = nil, minZoom: Double, maxZoom: Double, visibility: StyleLayerVisibility)
+public struct PremultipliedRGBA8Image: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var stride: UInt32
+  public var pixels: [UInt8]
+  public init(width: UInt32, height: UInt32, stride: UInt32, pixels: [UInt8] = [])
+public struct StyleImageOptions: Hashable, Sendable
+  public var stretchX: [ImageStretch]
+  public var stretchY: [ImageStretch]
+  public var content: ImageContent?
+  public var textFitWidth: StyleImageTextFit?
+  public var textFitHeight: StyleImageTextFit?
+  public var pixelRatio: Float?
+  public var sdf: Bool?
+  public var keepUnused: Bool?
+  public init(stretchX: [ImageStretch] = [], stretchY: [ImageStretch] = [], content: ImageContent? = nil, textFitWidth: StyleImageTextFit? = nil, textFitHeight: StyleImageTextFit? = nil, pixelRatio: Float? = nil, sdf: Bool? = nil, keepUnused: Bool? = nil)
+public struct StyleImageInfo: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var pixels: [UInt8]
+  public var stretchX: [ImageStretch]
+  public var stretchY: [ImageStretch]
+  public var content: ImageContent?
+  public var textFitWidth: StyleImageTextFit?
+  public var textFitHeight: StyleImageTextFit?
+  public var pixelRatio: Float
+  public var sdf: Bool
+  public var keepUnused: Bool
+  public init(width: UInt32, height: UInt32, pixels: [UInt8] = [], stretchX: [ImageStretch] = [], stretchY: [ImageStretch] = [], content: ImageContent? = nil, textFitWidth: StyleImageTextFit? = nil, textFitHeight: StyleImageTextFit? = nil, pixelRatio: Float, sdf: Bool, keepUnused: Bool)
+public struct StyleTransitionOptions: Hashable, Sendable
+  public var durationMs: Double?
+  public var delayMs: Double?
+  public var enablePlacementTransitions: Bool?
+  public var easing: UnitBezier?
+  public init(durationMs: Double? = nil, delayMs: Double? = nil, enablePlacementTransitions: Bool? = nil, easing: UnitBezier? = nil)
+extension Map
+  public func setGlobalStateProperty(propertyName: String, propertyValue: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func globalState() async throws(MapLibreError) -> String
+  public func addStyleSourceJSON(sourceID: String, sourceJSON: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func removeStyleSource(sourceID: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleSource(sourceID: String) async throws(MapLibreError) -> StyleSourceInfo?
+  public func setStyleSourceVolatile(sourceID: String, isVolatile: Bool) throws(MapLibreError) -> Pending<MapUpdate>
+  public func listStyleSources() async throws(MapLibreError) -> [StyleSourceInfo]
+  public func addGeoJSONSource(sourceID: String, options: GeoJSONSourceOptions = .init(), attribution: String? = nil) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setGeoJSONSourceURL(sourceID: String, url: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setGeoJSONSourceData(sourceID: String, data: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setGeoJSONSourceSynchronousTiling(sourceID: String, enabled: Bool) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setStyleImage(imageID: String, image: PremultipliedRGBA8Image, options: StyleImageOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func removeStyleImage(imageID: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleImage(imageID: String) async throws(MapLibreError) -> StyleImageInfo?
+  public func addImageSourceImage(sourceID: String, coordinates: [LatLng], image: PremultipliedRGBA8Image) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setImageSourceURL(sourceID: String, url: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setImageSourceImage(sourceID: String, image: PremultipliedRGBA8Image) throws(MapLibreError) -> Pending<MapUpdate>
+  public func setImageSourceCoordinates(sourceID: String, coordinates: [LatLng]) throws(MapLibreError) -> Pending<MapUpdate>
+  public func imageSourceCoordinates(sourceID: String) async throws(MapLibreError) -> [LatLng]
+  public func addStyleLayerJSON(_ layerJSON: String, beforeLayerID: String? = nil) throws(MapLibreError) -> Pending<MapUpdate>
+  public func removeStyleLayer(layerID: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleLayer(layerID: String) async throws(MapLibreError) -> StyleLayerInfo?
+  public func listStyleLayers() async throws(MapLibreError) -> [StyleLayerInfo]
+  public func moveStyleLayer(layerID: String, beforeLayerID: String? = nil) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleLayerJSON(layerID: String) async throws(MapLibreError) -> String?
+  public func setStyleRootProperty(propertyName: String, propertyValue: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleRootProperty(propertyName: String) async throws(MapLibreError) -> String?
+  public func setStyleTransitionOptions(_ options: StyleTransitionOptions = .init()) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleTransitionOptions() async throws(MapLibreError) -> StyleTransitionOptions
+  public func setStyleLayerProperty(layerID: String, propertyName: String, propertyValue: String) throws(MapLibreError) -> Pending<MapUpdate>
+  public func styleLayerProperty(layerID: String, propertyName: String) async throws(MapLibreError) -> String?
+  public func invalidateExpressionFunctions(functionNames: [String]) throws(MapLibreError) -> Pending<MapUpdate>
+
+// Generated/StyleExpression.swift
+
+public struct StyleExpressionTypeKind: RawRepresentable, Hashable, Sendable
+  public var rawValue: UInt32
+  public init(rawValue: UInt32)
+  public static let value = StyleExpressionTypeKind(rawValue: 0)
+  public static let number = StyleExpressionTypeKind(rawValue: 1)
+  public static let string = StyleExpressionTypeKind(rawValue: 2)
+  public static let boolean = StyleExpressionTypeKind(rawValue: 3)
+  public static let color = StyleExpressionTypeKind(rawValue: 4)
+  public static let object = StyleExpressionTypeKind(rawValue: 5)
+  public static let formatted = StyleExpressionTypeKind(rawValue: 6)
+  public static let image = StyleExpressionTypeKind(rawValue: 7)
+  public static let padding = StyleExpressionTypeKind(rawValue: 8)
+  public static let variableAnchorOffsetCollection = StyleExpressionTypeKind(rawValue: 9)
+  public static let array = StyleExpressionTypeKind(rawValue: 10)
+public struct StyleExpressionType: Hashable, Sendable
+  public var kind: StyleExpressionTypeKind
+  public var itemKind: StyleExpressionTypeKind
+  public var itemCount: UInt32
+  public init(kind: StyleExpressionTypeKind, itemKind: StyleExpressionTypeKind, itemCount: UInt32)
+public struct StyleExpressionOptions: Hashable, Sendable
+  public var expectedType: StyleExpressionType?
+  public var registry: Registry?
+  public init(expectedType: StyleExpressionType? = nil, registry: Registry? = nil)
+public struct StyleExpressionCamera: Hashable, Sendable
+  public var zoom: Double
+  public var bearing: Double
+  public var pitch: Double
+  public var roll: Double
+  public var fieldOfView: Double
+  public var center: LatLng
+  public var centerAltitude: Double
+  public var viewportWidth: Double
+  public var viewportHeight: Double
+  public var metersPerPixel: Double
+  public var isGlobe: Bool
+  public init(zoom: Double, bearing: Double, pitch: Double, roll: Double, fieldOfView: Double, center: LatLng, centerAltitude: Double, viewportWidth: Double, viewportHeight: Double, metersPerPixel: Double, isGlobe: Bool)
+public struct StyleExpressionInputs: Hashable, Sendable
+  public var zoom: Double?
+  public var colorRampParameter: Double?
+  public var feature: String?
+  public var featureState: String?
+  public var globalState: String?
+  public var canonicalTileID: CanonicalTileID?
+  public var availableImages: [String]
+  public var camera: StyleExpressionCamera?
+  public init(zoom: Double? = nil, colorRampParameter: Double? = nil, feature: String? = nil, featureState: String? = nil, globalState: String? = nil, canonicalTileID: CanonicalTileID? = nil, availableImages: [String] = [], camera: StyleExpressionCamera? = nil)
+public struct StyleExpressionInfo: Hashable, Sendable
+  public var isFeatureConstant: Bool
+  public var isZoomConstant: Bool
+  public init(isFeatureConstant: Bool, isZoomConstant: Bool)
+public final class StyleExpression: Hashable, Sendable
+  public static func == (lhs: StyleExpression, rhs: StyleExpression) -> Bool
+  public func hash(into hasher: inout Hasher)
+  public convenience init(_ expression: String, options: StyleExpressionOptions = .init()) throws(MapLibreError)
+  public func info() throws(MapLibreError) -> StyleExpressionInfo
+  public func evaluate(_ inputs: StyleExpressionInputs = .init()) throws(MapLibreError) -> String
+
+// Generated/Texture.swift
+
+public struct MetalTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var texture: NativePointer
+  public var device: NativePointer
+  public var pixelFormat: UInt64
+  public var depthTexture: NativePointer?
+  public var depthPixelFormat: UInt64
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: NativePointer, device: NativePointer, pixelFormat: UInt64, depthTexture: NativePointer? = nil, depthPixelFormat: UInt64)
+public struct VulkanTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var image: VulkanNonDispatchableHandle
+  public var imageView: VulkanNonDispatchableHandle
+  public var device: NativePointer
+  public var format: UInt32
+  public var layout: UInt32
+  public var depthImage: VulkanNonDispatchableHandle?
+  public var depthImageView: VulkanNonDispatchableHandle?
+  public var depthFormat: UInt32
+  public var depthLayout: UInt32
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, image: VulkanNonDispatchableHandle, imageView: VulkanNonDispatchableHandle, device: NativePointer, format: UInt32, layout: UInt32, depthImage: VulkanNonDispatchableHandle? = nil, depthImageView: VulkanNonDispatchableHandle? = nil, depthFormat: UInt32, depthLayout: UInt32)
+public struct WebGPUTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var texture: WebObject
+  public var device: WebObject
+  public var format: String
+  public var depthTexture: WebObject?
+  public var depthFormat: String?
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: WebObject, device: WebObject, format: String, depthTexture: WebObject? = nil, depthFormat: String? = nil)
+public struct OpenGLTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var texture: UInt32
+  public var target: UInt32
+  public var depthTexture: UInt32?
+  public var depthInternalFormat: UInt32
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: UInt32, target: UInt32, depthTexture: UInt32? = nil, depthInternalFormat: UInt32)
+public struct WebGLTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var texture: WebObject
+  public var target: UInt32
+  public var depthTexture: WebObject?
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, texture: WebObject, target: UInt32, depthTexture: WebObject? = nil)
+public struct IOSurfaceFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var surface: NativePointer
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, surface: NativePointer)
+public struct DMABufPlane: Hashable, Sendable
+  public var fd: Int32
+  public var offset: UInt32
+  public var stride: UInt32
+  public init(fd: Int32, offset: UInt32, stride: UInt32)
+public struct DMABufFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var fourcc: UInt32
+  public var modifier: UInt64
+  public var planes: [DMABufPlane]
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, fourcc: UInt32, modifier: UInt64, planes: [DMABufPlane] = [])
+public struct AndroidHardwareBufferFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var buffer: NativePointer
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, buffer: NativePointer)
+public struct D3D12TextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var resource: NativePointer
+  public var device: NativePointer
+  public var format: UInt32
+  public var state: UInt32
+  public var depthResource: NativePointer?
+  public var depthFormat: UInt32
+  public var depthState: UInt32
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, resource: NativePointer, device: NativePointer, format: UInt32, state: UInt32, depthResource: NativePointer? = nil, depthFormat: UInt32, depthState: UInt32)
+public struct DXGISharedTextureFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var format: UInt32
+  public var handle: NativePointer
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, format: UInt32, handle: NativePointer)
+public struct OpaqueFdFrame: Hashable, Sendable
+  public var width: UInt32
+  public var height: UInt32
+  public var scaleFactor: Double
+  public var slot: UInt32
+  public var fd: Int32
+  public var allocationSize: UInt64
+  public var dedicated: Bool
+  public var format: UInt32
+  public var depth: OpaqueFdDepth?
+  public init(width: UInt32, height: UInt32, scaleFactor: Double, slot: UInt32, fd: Int32, allocationSize: UInt64, dedicated: Bool, format: UInt32, depth: OpaqueFdDepth? = nil)
+public struct OpaqueFdDepth: Hashable, Sendable
+  public var fd: Int32
+  public var allocationSize: UInt64
+  public var dedicated: Bool
+  public var format: UInt32
+  public init(fd: Int32, allocationSize: UInt64, dedicated: Bool, format: UInt32)
+extension RenderSession
+  public func readTexture() async throws(MapLibreError) -> PremultipliedRGBA8Image
+extension AcquiredFrame
+  public func metalTexture() throws(MapLibreError) -> MetalTextureFrame
+  public func vulkanTexture() throws(MapLibreError) -> VulkanTextureFrame
+  public func openGLTexture() throws(MapLibreError) -> OpenGLTextureFrame
+  public func webGLTexture() throws(MapLibreError) -> WebGLTextureFrame
+  public func webGPUTexture() throws(MapLibreError) -> WebGPUTextureFrame
+  public func ioSurface() throws(MapLibreError) -> IOSurfaceFrame
+  public func dmaBuf() throws(MapLibreError) -> DMABufFrame
+  public func androidHardwareBuffer() throws(MapLibreError) -> AndroidHardwareBufferFrame
+  public func d3d12Texture() throws(MapLibreError) -> D3D12TextureFrame
+  public func dxgiSharedTexture() throws(MapLibreError) -> DXGISharedTextureFrame
+  public func opaqueFd() throws(MapLibreError) -> OpaqueFdFrame
+
+// Generated/MapLibreError+Kind.swift
+
+extension MapLibreError
+  public enum Kind: Hashable, Sendable
+    case invalidArgument
+    case invalidState
+    case wrongThread
+    case unsupported
+    case failed
+    case cancelled
+    case busy
+    case targetLost
+    case notFound
+    case alreadyExists
+    case streamOverflow
+    public var category: Category
+  public enum Category: Hashable, Sendable
+    case argument
+    case state
+    case lookup
+    case unsupported
+    case cancelled
+    case failure

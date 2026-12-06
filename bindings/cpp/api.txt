@@ -1,0 +1,3471 @@
+// The public API of the C++ binding, from `binding-gen emit cpp`: the
+// declarations of its handwritten runtime, of its generated errors and of its
+// generated header, without their bodies or docs.
+
+// The handwritten runtime, maplibre_native/support.hpp.
+
+namespace mln {
+  class Error : public std::system_error {
+    Error(Errc code, const std::string& message);
+    [[nodiscard]] Errc errc() const noexcept;
+    [[nodiscard]] const std::string& message() const noexcept;
+  };
+  inline void check_version();
+  struct Adopt {
+    explicit Adopt() = default;
+  };
+  inline constexpr Adopt adopt{};
+  enum class WebObject : mln_web_object {
+  };
+  using Wake = std::function<void()>;
+  class Arena {
+    Arena() = default;
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+    Arena(Arena&&) = delete;
+    Arena& operator=(Arena&&) = delete;
+    ~Arena();
+    template <class T> T* make(std::size_t count);
+    template <class T> const T* keep(const T& value);
+    template <class Items, class Encode> auto list(const Items& items, Encode encode);
+    void* hold(void* user_data);
+    void commit() noexcept;
+  };
+  class DeliveryQueue {
+    using c_type = mln_delivery_queue;
+    DeliveryQueue();
+    explicit DeliveryQueue(const Wake& wake);
+    DeliveryQueue(Adopt, mln_delivery_queue handle) noexcept;
+    void dispatch() const;
+    [[nodiscard]] mln_delivery_queue handle() const noexcept;
+    [[nodiscard]] mln_delivery_queue into_handle() && noexcept;
+  };
+  template <class Derived, class Bits> class FlagSet {
+    using c_type = Bits;
+    static constexpr Derived from_bits(Bits bits) noexcept;
+    static constexpr Derived from_c(Bits raw) noexcept;
+    [[nodiscard]] constexpr Bits bits() const noexcept;
+    [[nodiscard]] constexpr Bits to_c() const noexcept;
+    [[nodiscard]] constexpr bool empty() const noexcept;
+    [[nodiscard]] constexpr bool contains(const Derived& other) const noexcept;
+    friend constexpr Derived operator|(const Derived& a, const Derived& b);
+    friend constexpr Derived operator&(const Derived& a, const Derived& b);
+    friend constexpr Derived operator^(const Derived& a, const Derived& b);
+    friend constexpr Derived operator-(const Derived& a, const Derived& b);
+    friend constexpr Derived& operator|=(Derived& a, const Derived& b);
+    friend constexpr Derived& operator&=(Derived& a, const Derived& b);
+    friend constexpr bool operator==(const Derived& a, const Derived& b);
+  };
+  template <class T> class Result {
+    Result(T value);
+    Result(Error error);
+    [[nodiscard]] bool has_value() const noexcept;
+    explicit operator bool() const noexcept;
+    T& value() &;
+    const T& value() const&;
+    T&& value() &&;
+    T& operator*() &;
+    const T& operator*() const&;
+    T* operator->();
+    const T* operator->() const;
+    [[nodiscard]] const Error* error() const noexcept;
+  };
+  template <> class Result<void> {
+    Result() = default;
+    Result(Error error);
+    [[nodiscard]] bool has_value() const noexcept;
+    explicit operator bool() const noexcept;
+    void value() const;
+    [[nodiscard]] const Error* error() const noexcept;
+  };
+  template <class T> class Strided {
+    class Iterator {
+      using value_type = T;
+      using difference_type = std::ptrdiff_t;
+      using iterator_concept = std::forward_iterator_tag;
+      Iterator() = default;
+      Iterator(const Strided* list, std::size_t index) noexcept;
+      T operator*() const;
+      Iterator& operator++() noexcept;
+      Iterator operator++(int) noexcept;
+      friend bool operator==(const Iterator& a, const Iterator& b) noexcept;
+    };
+    Strided() = default;
+    Strided(const void* items, std::size_t item_size, std::size_t size) noexcept;
+    template <class List> static Strided from_list(const List& raw) noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    T operator[](std::size_t index) const;
+    [[nodiscard]] T at(std::size_t index) const;
+    [[nodiscard]] Iterator begin() const noexcept;
+    [[nodiscard]] Iterator end() const noexcept;
+    [[nodiscard]] std::vector<T> to_vector() const;
+  };
+  template <class T, std::size_t Capacity> class FixedList {
+    FixedList() = default;
+    FixedList(std::span<const T> items);
+    FixedList(std::initializer_list<T> items);
+    [[nodiscard]] static constexpr std::size_t capacity() noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    const T& operator[](std::size_t index) const noexcept;
+    [[nodiscard]] const T* begin() const noexcept;
+    [[nodiscard]] const T* end() const noexcept;
+    [[nodiscard]] std::span<const T> items() const noexcept;
+    template <class Raw> static FixedList from_c(const Raw* raw, std::size_t count);
+    template <class Raw, class Encode> std::size_t to_c(Raw* raw, Encode encode) const;
+    friend bool operator==(const FixedList& a, const FixedList& b);
+  };
+  template <class T> class Borrowed {
+    using c_type = typename T::c_type;
+    explicit Borrowed(c_type handle) noexcept;
+    Borrowed(const T& object) noexcept;
+    Borrowed(const Borrowed& other) noexcept;
+    Borrowed(Borrowed&& other) noexcept;
+    Borrowed& operator=(const Borrowed& other) noexcept;
+    Borrowed& operator=(Borrowed&& other) noexcept;
+    ~Borrowed();
+    static Borrowed from_c(c_type raw) noexcept;
+    const T& operator*() const noexcept;
+    const T* operator->() const noexcept;
+    friend bool operator==(const Borrowed& a, const Borrowed& b) noexcept;
+  };
+  template <class T> class Completion {
+    using Callback = std::function<void(Result<T>)>;
+    Completion() = default;
+    template <class F> requires std::constructible_from<Callback, F> && (!std::same_as<std::remove_cvref_t<F>, Completion>) Completion(F&& callback);
+    template <class F> requires std::constructible_from<Callback, F> Completion(const DeliveryQueue& queue, F&& callback);
+    explicit operator bool() const noexcept;
+    mln_completion to_c(Arena& arena) &&;
+  };
+}
+
+// The errors, maplibre_native/errors.hpp.
+
+namespace mln {
+  enum class Errc : std::int32_t {
+    invalid_argument = MLN_STATUS_INVALID_ARGUMENT,
+    invalid_state = MLN_STATUS_INVALID_STATE,
+    wrong_thread = MLN_STATUS_WRONG_THREAD,
+    unsupported = MLN_STATUS_UNSUPPORTED,
+    failed = MLN_STATUS_NATIVE_ERROR,
+    cancelled = MLN_STATUS_CANCELLED,
+    busy = MLN_STATUS_BUSY,
+    target_lost = MLN_STATUS_TARGET_LOST,
+    not_found = MLN_STATUS_NOT_FOUND,
+    already_exists = MLN_STATUS_ALREADY_EXISTS,
+  };
+  enum class ErrorCategory : std::int32_t {
+    argument = 1,
+    state = 2,
+    lookup = 3,
+    unsupported = 4,
+    cancelled = 5,
+    failure = 6,
+  };
+}
+template <> struct std::is_error_code_enum<mln::Errc> : std::true_type {
+};
+template <> struct std::is_error_condition_enum<mln::ErrorCategory> : std::true_type {
+};
+namespace mln {
+  inline const std::error_category& errc_category() noexcept;
+  inline const std::error_category& error_category_category() noexcept;
+  inline std::error_code make_error_code(Errc code) noexcept;
+  inline std::error_condition make_error_condition(ErrorCategory category) noexcept;
+}
+
+// The generated header, maplibre_native.hpp.
+
+namespace mln {
+  inline constexpr std::uint32_t gesture_result_event_capacity = MLN_GESTURE_RESULT_EVENT_CAPACITY;
+  inline constexpr std::uint64_t frame_demand_token_still_image = MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE;
+  inline constexpr std::uint32_t texture_ring_max_depth = MLN_TEXTURE_RING_MAX_DEPTH;
+  enum class CameraUpdateMode : std::uint32_t {
+    jump = MLN_CAMERA_UPDATE_MODE_JUMP,
+    ease = MLN_CAMERA_UPDATE_MODE_EASE,
+    fly = MLN_CAMERA_UPDATE_MODE_FLY,
+  };
+  enum class CameraTransitionOutcome : std::uint32_t {
+    completed = MLN_CAMERA_TRANSITION_OUTCOME_COMPLETED,
+    cancelled = MLN_CAMERA_TRANSITION_OUTCOME_CANCELLED,
+    closed = MLN_CAMERA_TRANSITION_OUTCOME_CLOSED,
+    replaced = MLN_CAMERA_TRANSITION_OUTCOME_REPLACED,
+  };
+  enum class MomentumDecayModel : std::uint32_t {
+    friction = MLN_MOMENTUM_DECAY_MODEL_FRICTION,
+    curve = MLN_MOMENTUM_DECAY_MODEL_CURVE,
+  };
+  enum class GestureAnchor : std::uint32_t {
+    focal_point = MLN_GESTURE_ANCHOR_FOCAL_POINT,
+    camera_center = MLN_GESTURE_ANCHOR_CAMERA_CENTER,
+  };
+  enum class PointerKind : std::uint32_t {
+    mouse = MLN_POINTER_KIND_MOUSE,
+    touch = MLN_POINTER_KIND_TOUCH,
+    pen = MLN_POINTER_KIND_PEN,
+  };
+  enum class GestureDragAction : std::uint32_t {
+    pan = MLN_GESTURE_DRAG_ACTION_PAN,
+    none = MLN_GESTURE_DRAG_ACTION_NONE,
+    rotate = MLN_GESTURE_DRAG_ACTION_ROTATE,
+    box_zoom = MLN_GESTURE_DRAG_ACTION_BOX_ZOOM,
+    defer = MLN_GESTURE_DRAG_ACTION_DEFER,
+  };
+  enum class GestureAxis : std::uint32_t {
+    zoom = MLN_GESTURE_AXIS_ZOOM,
+    bearing = MLN_GESTURE_AXIS_BEARING,
+    pitch = MLN_GESTURE_AXIS_PITCH,
+  };
+  enum class GestureNextTick : std::uint32_t {
+    none = MLN_GESTURE_NEXT_TICK_NONE,
+    frame = MLN_GESTURE_NEXT_TICK_FRAME,
+    at = MLN_GESTURE_NEXT_TICK_AT,
+  };
+  enum class LogSeverity : std::uint32_t {
+    info = MLN_LOG_SEVERITY_INFO,
+    warning = MLN_LOG_SEVERITY_WARNING,
+    error = MLN_LOG_SEVERITY_ERROR,
+  };
+  enum class LogEvent : std::uint32_t {
+    general = MLN_LOG_EVENT_GENERAL,
+    setup = MLN_LOG_EVENT_SETUP,
+    parse_style = MLN_LOG_EVENT_PARSE_STYLE,
+    parse_tile = MLN_LOG_EVENT_PARSE_TILE,
+    render = MLN_LOG_EVENT_RENDER,
+    style = MLN_LOG_EVENT_STYLE,
+    database = MLN_LOG_EVENT_DATABASE,
+    http_request = MLN_LOG_EVENT_HTTP_REQUEST,
+    sprite = MLN_LOG_EVENT_SPRITE,
+    image = MLN_LOG_EVENT_IMAGE,
+    graphics_backend = MLN_LOG_EVENT_GRAPHICS_BACKEND,
+    crash = MLN_LOG_EVENT_CRASH,
+    glyph = MLN_LOG_EVENT_GLYPH,
+    timing = MLN_LOG_EVENT_TIMING,
+  };
+  enum class NorthOrientation : std::uint32_t {
+    up = MLN_NORTH_ORIENTATION_UP,
+    right = MLN_NORTH_ORIENTATION_RIGHT,
+    down = MLN_NORTH_ORIENTATION_DOWN,
+    left = MLN_NORTH_ORIENTATION_LEFT,
+  };
+  enum class ConstrainMode : std::uint32_t {
+    none = MLN_CONSTRAIN_MODE_NONE,
+    height_only = MLN_CONSTRAIN_MODE_HEIGHT_ONLY,
+    width_and_height = MLN_CONSTRAIN_MODE_WIDTH_AND_HEIGHT,
+    screen = MLN_CONSTRAIN_MODE_SCREEN,
+  };
+  enum class ProjectionType : std::uint32_t {
+    mercator = MLN_PROJECTION_TYPE_MERCATOR,
+    vertical_perspective = MLN_PROJECTION_TYPE_VERTICAL_PERSPECTIVE,
+    globe = MLN_PROJECTION_TYPE_GLOBE,
+  };
+  enum class ClipDepthRange : std::uint32_t {
+    zero_to_one = MLN_CLIP_DEPTH_RANGE_ZERO_TO_ONE,
+    negative_one_to_one = MLN_CLIP_DEPTH_RANGE_NEGATIVE_ONE_TO_ONE,
+  };
+  enum class MapMode : std::uint32_t {
+    continuous = MLN_MAP_MODE_CONTINUOUS,
+    static_ = MLN_MAP_MODE_STATIC,
+    tile = MLN_MAP_MODE_TILE,
+  };
+  enum class TerrainSkirtLength : std::uint32_t {
+    auto_ = MLN_TERRAIN_SKIRT_LENGTH_AUTO,
+    none = MLN_TERRAIN_SKIRT_LENGTH_NONE,
+  };
+  enum class TileLodMode : std::uint32_t {
+    default_ = MLN_TILE_LOD_MODE_DEFAULT,
+    distance = MLN_TILE_LOD_MODE_DISTANCE,
+  };
+  enum class PluginTileScheme : std::uint32_t {
+    xyz = MLN_PLUGIN_TILE_SCHEME_XYZ,
+    tms = MLN_PLUGIN_TILE_SCHEME_TMS,
+  };
+  enum class PluginTileNecessity : std::uint32_t {
+    required = MLN_PLUGIN_TILE_NECESSITY_REQUIRED,
+    optional = MLN_PLUGIN_TILE_NECESSITY_OPTIONAL,
+  };
+  enum class RenderAbandonDisposition : std::uint32_t {
+    clean = MLN_RENDER_ABANDON_DISPOSITION_CLEAN,
+    quarantined = MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED,
+  };
+  enum class RenderSessionState : std::uint32_t {
+    attaching = MLN_RENDER_SESSION_STATE_ATTACHING,
+    attached = MLN_RENDER_SESSION_STATE_ATTACHED,
+    detaching = MLN_RENDER_SESSION_STATE_DETACHING,
+    detached = MLN_RENDER_SESSION_STATE_DETACHED,
+    failed = MLN_RENDER_SESSION_STATE_FAILED,
+    abandoned = MLN_RENDER_SESSION_STATE_ABANDONED,
+  };
+  enum class RenderResult : std::uint32_t {
+    rendered = MLN_RENDER_RESULT_RENDERED,
+    no_update = MLN_RENDER_RESULT_NO_UPDATE,
+    target_not_ready = MLN_RENDER_RESULT_TARGET_NOT_READY,
+    superseded = MLN_RENDER_RESULT_SUPERSEDED,
+    failed = MLN_RENDER_RESULT_FAILED,
+  };
+  enum class RenderBackend : std::uint32_t {
+    metal = MLN_RENDER_BACKEND_METAL,
+    vulkan = MLN_RENDER_BACKEND_VULKAN,
+    open_gl = MLN_RENDER_BACKEND_OPEN_GL,
+    web_gpu = MLN_RENDER_BACKEND_WEB_GPU,
+    d3d12 = MLN_RENDER_BACKEND_D3D12,
+  };
+  enum class RenderDriverKind : std::uint32_t {
+    core_worker = MLN_RENDER_DRIVER_KIND_CORE_WORKER,
+    caller_graphics_thread = MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
+  };
+  enum class GpuSyncKind : std::uint32_t {
+    cpu_complete = MLN_GPU_SYNC_KIND_CPU_COMPLETE,
+    open_gl_fence = MLN_GPU_SYNC_KIND_OPEN_GL_FENCE,
+    queue_order = MLN_GPU_SYNC_KIND_QUEUE_ORDER,
+    vulkan_timeline_semaphore = MLN_GPU_SYNC_KIND_VULKAN_TIMELINE_SEMAPHORE,
+    sync_fd = MLN_GPU_SYNC_KIND_SYNC_FD,
+    metal_shared_event = MLN_GPU_SYNC_KIND_METAL_SHARED_EVENT,
+    d3d12_fence = MLN_GPU_SYNC_KIND_D3D12_FENCE,
+  };
+  enum class OpenGlClientApi : std::uint32_t {
+    unspecified = MLN_OPEN_GL_CLIENT_API_UNSPECIFIED,
+    gl = MLN_OPEN_GL_CLIENT_API_GL,
+    gles = MLN_OPEN_GL_CLIENT_API_GLES,
+  };
+  enum class GpuExportKind : std::uint32_t {
+    none = MLN_GPU_EXPORT_KIND_NONE,
+    io_surface = MLN_GPU_EXPORT_KIND_IO_SURFACE,
+    dma_buf = MLN_GPU_EXPORT_KIND_DMA_BUF,
+    android_hardware_buffer = MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
+    dxgi_shared_handle = MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
+    opaque_fd = MLN_GPU_EXPORT_KIND_OPAQUE_FD,
+  };
+  enum class VulkanImageOwner : std::uint32_t {
+    graphics_queue = MLN_VULKAN_IMAGE_OWNER_GRAPHICS_QUEUE,
+    external = MLN_VULKAN_IMAGE_OWNER_EXTERNAL,
+    foreign = MLN_VULKAN_IMAGE_OWNER_FOREIGN,
+  };
+  enum class D3d12CompositionKind : std::uint32_t {
+    visual = MLN_D3D12_COMPOSITION_KIND_VISUAL,
+    swap_chain_panel = MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL,
+  };
+  enum class CameraChangeMode : std::uint32_t {
+    immediate = MLN_CAMERA_CHANGE_MODE_IMMEDIATE,
+    animated = MLN_CAMERA_CHANGE_MODE_ANIMATED,
+  };
+  enum class CameraChangeSource : std::uint32_t {
+    command = MLN_CAMERA_CHANGE_SOURCE_COMMAND,
+    gesture = MLN_CAMERA_CHANGE_SOURCE_GESTURE,
+    momentum = MLN_CAMERA_CHANGE_SOURCE_MOMENTUM,
+  };
+  enum class MapLoadError : std::uint32_t {
+    unknown = MLN_MAP_LOAD_ERROR_UNKNOWN,
+    style_parse = MLN_MAP_LOAD_ERROR_STYLE_PARSE,
+    style_load = MLN_MAP_LOAD_ERROR_STYLE_LOAD,
+  };
+  enum class TileOperation : std::uint32_t {
+    requested_from_cache = MLN_TILE_OPERATION_REQUESTED_FROM_CACHE,
+    requested_from_network = MLN_TILE_OPERATION_REQUESTED_FROM_NETWORK,
+    load_from_network = MLN_TILE_OPERATION_LOAD_FROM_NETWORK,
+    load_from_cache = MLN_TILE_OPERATION_LOAD_FROM_CACHE,
+    start_parse = MLN_TILE_OPERATION_START_PARSE,
+    end_parse = MLN_TILE_OPERATION_END_PARSE,
+    error = MLN_TILE_OPERATION_ERROR,
+    cancelled = MLN_TILE_OPERATION_CANCELLED,
+    null_op = MLN_TILE_OPERATION_NULL_OP,
+  };
+  enum class NetworkStatus : std::uint32_t {
+    online = MLN_NETWORK_STATUS_ONLINE,
+    offline = MLN_NETWORK_STATUS_OFFLINE,
+  };
+  enum class OfflineRegionDownloadState : std::uint32_t {
+    inactive = MLN_OFFLINE_REGION_DOWNLOAD_STATE_INACTIVE,
+    active = MLN_OFFLINE_REGION_DOWNLOAD_STATE_ACTIVE,
+  };
+  enum class ResourceKind : std::uint32_t {
+    unknown = MLN_RESOURCE_KIND_UNKNOWN,
+    style = MLN_RESOURCE_KIND_STYLE,
+    source = MLN_RESOURCE_KIND_SOURCE,
+    tile = MLN_RESOURCE_KIND_TILE,
+    glyphs = MLN_RESOURCE_KIND_GLYPHS,
+    sprite_image = MLN_RESOURCE_KIND_SPRITE_IMAGE,
+    sprite_json = MLN_RESOURCE_KIND_SPRITE_JSON,
+    image = MLN_RESOURCE_KIND_IMAGE,
+    plugin = MLN_RESOURCE_KIND_PLUGIN,
+  };
+  enum class ResourceLoadingMethod : std::uint32_t {
+    all = MLN_RESOURCE_LOADING_METHOD_ALL,
+    cache_only = MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
+    network_only = MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY,
+  };
+  enum class ResourcePriority : std::uint32_t {
+    regular = MLN_RESOURCE_PRIORITY_REGULAR,
+    low = MLN_RESOURCE_PRIORITY_LOW,
+  };
+  enum class ResourceUsage : std::uint32_t {
+    online = MLN_RESOURCE_USAGE_ONLINE,
+    offline = MLN_RESOURCE_USAGE_OFFLINE,
+  };
+  enum class ResourceStoragePolicy : std::uint32_t {
+    permanent = MLN_RESOURCE_STORAGE_POLICY_PERMANENT,
+    volatile_ = MLN_RESOURCE_STORAGE_POLICY_VOLATILE,
+  };
+  enum class ResourceResponseStatus : std::uint32_t {
+    ok = MLN_RESOURCE_RESPONSE_STATUS_OK,
+    error = MLN_RESOURCE_RESPONSE_STATUS_ERROR,
+    no_content = MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
+    not_modified = MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED,
+  };
+  enum class ResourceErrorReason : std::uint32_t {
+    other = MLN_RESOURCE_ERROR_REASON_OTHER,
+    not_found = MLN_RESOURCE_ERROR_REASON_NOT_FOUND,
+    server = MLN_RESOURCE_ERROR_REASON_SERVER,
+    connection = MLN_RESOURCE_ERROR_REASON_CONNECTION,
+    rate_limit = MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
+  };
+  enum class RuntimeEventType : std::uint32_t {
+    map_camera_will_change = MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE,
+    map_camera_is_changing = MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_IS_CHANGING,
+    map_camera_did_change = MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE,
+    map_style_loaded = MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED,
+    map_loading_started = MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_STARTED,
+    map_loading_finished = MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED,
+    map_loading_failed = MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED,
+    map_idle = MLN_RUNTIME_EVENT_TYPE_MAP_IDLE,
+    map_render_error = MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_ERROR,
+    map_render_frame_started = MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_STARTED,
+    map_render_frame_finished = MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_FRAME_FINISHED,
+    map_render_map_started = MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_STARTED,
+    map_render_map_finished = MLN_RUNTIME_EVENT_TYPE_MAP_RENDER_MAP_FINISHED,
+    map_style_image_missing = MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_IMAGE_MISSING,
+    map_tile_action = MLN_RUNTIME_EVENT_TYPE_MAP_TILE_ACTION,
+    map_source_changed = MLN_RUNTIME_EVENT_TYPE_MAP_SOURCE_CHANGED,
+    offline_region_status_changed = MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_STATUS_CHANGED,
+    offline_region_response_error = MLN_RUNTIME_EVENT_TYPE_OFFLINE_REGION_RESPONSE_ERROR,
+    map_glyphs_requested = MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_REQUESTED,
+    map_glyphs_loaded = MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_LOADED,
+    map_glyphs_error = MLN_RUNTIME_EVENT_TYPE_MAP_GLYPHS_ERROR,
+    map_sprite_requested = MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_REQUESTED,
+    map_sprite_loaded = MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_LOADED,
+    map_sprite_error = MLN_RUNTIME_EVENT_TYPE_MAP_SPRITE_ERROR,
+  };
+  enum class RenderMode : std::uint32_t {
+    partial = MLN_RENDER_MODE_PARTIAL,
+    full = MLN_RENDER_MODE_FULL,
+  };
+  enum class CacheDatabaseOperation : std::uint32_t {
+    clear = MLN_CACHE_DATABASE_OPERATION_CLEAR,
+    invalidate = MLN_CACHE_DATABASE_OPERATION_INVALIDATE,
+    pack = MLN_CACHE_DATABASE_OPERATION_PACK,
+    reset = MLN_CACHE_DATABASE_OPERATION_RESET,
+  };
+  enum class StyleSourceType : std::uint32_t {
+    unknown = MLN_STYLE_SOURCE_TYPE_UNKNOWN,
+    vector = MLN_STYLE_SOURCE_TYPE_VECTOR,
+    raster = MLN_STYLE_SOURCE_TYPE_RASTER,
+    raster_dem = MLN_STYLE_SOURCE_TYPE_RASTER_DEM,
+    geo_json = MLN_STYLE_SOURCE_TYPE_GEO_JSON,
+    image = MLN_STYLE_SOURCE_TYPE_IMAGE,
+    video = MLN_STYLE_SOURCE_TYPE_VIDEO,
+  };
+  enum class StyleTileScheme : std::uint32_t {
+    xyz = MLN_STYLE_TILE_SCHEME_XYZ,
+    tms = MLN_STYLE_TILE_SCHEME_TMS,
+  };
+  enum class StyleVectorTileEncoding : std::uint32_t {
+    mvt = MLN_STYLE_VECTOR_TILE_ENCODING_MVT,
+    mlt = MLN_STYLE_VECTOR_TILE_ENCODING_MLT,
+  };
+  enum class StyleRasterDemEncoding : std::uint32_t {
+    mapbox = MLN_STYLE_RASTER_DEM_ENCODING_MAPBOX,
+    terrarium = MLN_STYLE_RASTER_DEM_ENCODING_TERRARIUM,
+  };
+  enum class StyleImageTextFit : std::uint32_t {
+    stretch_or_shrink = MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_OR_SHRINK,
+    stretch_only = MLN_STYLE_IMAGE_TEXT_FIT_STRETCH_ONLY,
+    proportional = MLN_STYLE_IMAGE_TEXT_FIT_PROPORTIONAL,
+  };
+  enum class StyleLayerVisibility : std::uint32_t {
+    visible = MLN_STYLE_LAYER_VISIBILITY_VISIBLE,
+    none = MLN_STYLE_LAYER_VISIBILITY_NONE,
+  };
+  enum class StyleExpressionTypeKind : std::uint32_t {
+    value = MLN_STYLE_EXPRESSION_TYPE_KIND_VALUE,
+    number = MLN_STYLE_EXPRESSION_TYPE_KIND_NUMBER,
+    string = MLN_STYLE_EXPRESSION_TYPE_KIND_STRING,
+    boolean = MLN_STYLE_EXPRESSION_TYPE_KIND_BOOLEAN,
+    color = MLN_STYLE_EXPRESSION_TYPE_KIND_COLOR,
+    object = MLN_STYLE_EXPRESSION_TYPE_KIND_OBJECT,
+    formatted = MLN_STYLE_EXPRESSION_TYPE_KIND_FORMATTED,
+    image = MLN_STYLE_EXPRESSION_TYPE_KIND_IMAGE,
+    padding = MLN_STYLE_EXPRESSION_TYPE_KIND_PADDING,
+    variable_anchor_offset_collection = MLN_STYLE_EXPRESSION_TYPE_KIND_VARIABLE_ANCHOR_OFFSET_COLLECTION,
+    array = MLN_STYLE_EXPRESSION_TYPE_KIND_ARRAY,
+  };
+  enum class VulkanNonDispatchableHandle : std::uint64_t {
+  };
+  enum class OfflineRegionId : std::int64_t {
+  };
+  class GesturePointerFlags : public FlagSet<GesturePointerFlags, mln_gesture_pointer_flags> {
+    constexpr GesturePointerFlags() noexcept = default;
+    static const GesturePointerFlags allow_pinch;
+    static const GesturePointerFlags allow_tap_drag;
+    static const GesturePointerFlags zoom_out;
+  };
+  class GestureModes : public FlagSet<GestureModes, mln_gesture_mode_flags> {
+    constexpr GestureModes() noexcept = default;
+    static const GestureModes rotate;
+    static const GestureModes box_zoom;
+    static const GestureModes zoom_out;
+  };
+  class LogSeverities : public FlagSet<LogSeverities, mln_log_severity_flags> {
+    constexpr LogSeverities() noexcept = default;
+    constexpr LogSeverities(LogSeverity value) noexcept;
+    static const LogSeverities default_;
+    static const LogSeverities all;
+  };
+  constexpr LogSeverities operator|(LogSeverity a, LogSeverity b) noexcept;
+  class FrameDemandFlags : public FlagSet<FrameDemandFlags, mln_frame_demand_flags> {
+    constexpr FrameDemandFlags() noexcept = default;
+    static const FrameDemandFlags force;
+    static const FrameDemandFlags wait_for_update;
+  };
+  class RenderBackends : public FlagSet<RenderBackends, mln_render_backend_flags> {
+    constexpr RenderBackends() noexcept = default;
+    constexpr RenderBackends(RenderBackend value) noexcept;
+  };
+  constexpr RenderBackends operator|(RenderBackend a, RenderBackend b) noexcept;
+  class RenderSessionCapabilityFlags : public FlagSet<RenderSessionCapabilityFlags, mln_render_session_capability_flags> {
+    constexpr RenderSessionCapabilityFlags() noexcept = default;
+    static const RenderSessionCapabilityFlags frame_acquisition;
+    static const RenderSessionCapabilityFlags readback;
+    static const RenderSessionCapabilityFlags presentation;
+  };
+  class GpuSyncKinds : public FlagSet<GpuSyncKinds, mln_gpu_sync_kind_flags> {
+    constexpr GpuSyncKinds() noexcept = default;
+    constexpr GpuSyncKinds(GpuSyncKind value) noexcept;
+  };
+  constexpr GpuSyncKinds operator|(GpuSyncKind a, GpuSyncKind b) noexcept;
+  class DepthStencilFormats : public FlagSet<DepthStencilFormats, mln_depth_stencil_format_flags> {
+    constexpr DepthStencilFormats() noexcept = default;
+    static const DepthStencilFormats depth24_stencil8;
+    static const DepthStencilFormats depth32_float_stencil8;
+  };
+  class RenderTargetKinds : public FlagSet<RenderTargetKinds, mln_render_target_kind_flags> {
+    constexpr RenderTargetKinds() noexcept = default;
+    static const RenderTargetKinds offscreen;
+    static const RenderTargetKinds metal_layer;
+    static const RenderTargetKinds win32_window;
+    static const RenderTargetKinds xlib_window;
+    static const RenderTargetKinds wayland_surface;
+    static const RenderTargetKinds android_window;
+    static const RenderTargetKinds ohos_window;
+    static const RenderTargetKinds vulkan_surface;
+    static const RenderTargetKinds open_gl_surface;
+    static const RenderTargetKinds metal_borrowed_textures;
+    static const RenderTargetKinds vulkan_borrowed_textures;
+    static const RenderTargetKinds open_gl_borrowed_textures;
+    static const RenderTargetKinds web_gpu_borrowed_textures;
+    static const RenderTargetKinds exported_ring;
+    static const RenderTargetKinds web_canvas;
+    static const RenderTargetKinds d3d12_borrowed_textures;
+    static const RenderTargetKinds d3d12_composition;
+    static const RenderTargetKinds web_gl_borrowed_textures;
+  };
+  class OpenGlContextProviders : public FlagSet<OpenGlContextProviders, mln_open_gl_context_provider_flags> {
+    constexpr OpenGlContextProviders() noexcept = default;
+    static const OpenGlContextProviders wgl;
+    static const OpenGlContextProviders egl;
+    static const OpenGlContextProviders web_gl;
+  };
+  class GpuExportKinds : public FlagSet<GpuExportKinds, mln_gpu_export_kind_flags> {
+    constexpr GpuExportKinds() noexcept = default;
+    constexpr GpuExportKinds(GpuExportKind value) noexcept;
+  };
+  constexpr GpuExportKinds operator|(GpuExportKind a, GpuExportKind b) noexcept;
+  class CameraChangeParts : public FlagSet<CameraChangeParts, mln_camera_change_part_flags> {
+    constexpr CameraChangeParts() noexcept = default;
+    static const CameraChangeParts pan;
+    static const CameraChangeParts zoom;
+    static const CameraChangeParts bearing;
+    static const CameraChangeParts pitch;
+  };
+  class ResourceKinds : public FlagSet<ResourceKinds, mln_resource_kind_flags> {
+    constexpr ResourceKinds() noexcept = default;
+    constexpr ResourceKinds(ResourceKind value) noexcept;
+    static const ResourceKinds all;
+  };
+  constexpr ResourceKinds operator|(ResourceKind a, ResourceKind b) noexcept;
+  class UrlMatchFlags : public FlagSet<UrlMatchFlags, mln_url_match_flags> {
+    constexpr UrlMatchFlags() noexcept = default;
+    static const UrlMatchFlags glob;
+  };
+  class RuntimeEvents : public FlagSet<RuntimeEvents, mln_runtime_event_flags> {
+    constexpr RuntimeEvents() noexcept = default;
+    constexpr RuntimeEvents(RuntimeEventType value) noexcept;
+    static const RuntimeEvents all_map_events;
+    static const RuntimeEvents all_runtime_events;
+    static const RuntimeEvents all;
+  };
+  constexpr RuntimeEvents operator|(RuntimeEventType a, RuntimeEventType b) noexcept;
+  struct AnimationOptions;
+  struct CameraTransitionEnd;
+  struct CameraDelta;
+  struct CameraFitOptions;
+  struct BoundOptions;
+  struct FreeCameraOptions;
+  struct ProjectionModeOptions;
+  struct MapViewportOptions;
+  struct MapTileOptions;
+  struct CameraQueryResult;
+  struct MomentumDecay;
+  struct MomentumSnap;
+  struct GestureNotch;
+  struct GesturePanOptions;
+  struct GestureAxisOptions;
+  struct GestureAxes;
+  struct GestureDragOptions;
+  struct GesturePinchOptions;
+  struct GestureTapDragOptions;
+  struct GestureTapZoomOptions;
+  struct GestureBoxZoomOptions;
+  struct GestureDeltaOptions;
+  struct GestureBehaviorOptions;
+  struct GestureMetrics;
+  struct GestureOptions;
+  struct GesturePointerDown;
+  struct GesturePointer;
+  struct GestureDelta;
+  struct GestureFling;
+  struct GestureDeltaEnd;
+  struct GestureDragDecision;
+  class GestureInput;
+  struct GestureTap;
+  struct GestureNotchEvent;
+  struct GestureDragPending;
+  class GestureEvent;
+  struct GestureResult;
+  class GestureRecognizer;
+  class GpuDevice;
+  struct GpuDeviceOptions;
+  struct VulkanDeviceOptions;
+  struct VulkanDeviceDescriptor;
+  struct WebGpuDeviceDescriptor;
+  struct MetalDeviceDescriptor;
+  struct D3d12DeviceDescriptor;
+  struct GpuDeviceCapabilities;
+  struct LogHandler;
+  struct OfflineTilePyramidRegionDefinition;
+  struct OfflineGeometryRegionDefinition;
+  class OfflineRegionDefinition;
+  struct OfflineRegionInfo;
+  struct OfflineRegionExpiry;
+  struct LogicalSize;
+  struct LatLng;
+  struct LogicalExtent;
+  struct ScreenPoint;
+  struct ScreenBox;
+  struct EdgeInsets;
+  struct LatLngBounds;
+  struct Vec3;
+  struct Vec4;
+  struct Mat4;
+  struct Quaternion;
+  struct UnitBezier;
+  struct Camera;
+  struct CameraOptions;
+  struct MapViewport;
+  struct ProjectionMode;
+  struct ProjectionDefinition;
+  struct MapView;
+  struct FrameProjection;
+  struct MapOptions;
+  struct MapUpdate;
+  class Map;
+  struct MapTileSettings;
+  struct CameraBounds;
+  struct FreeCamera;
+  struct MapSnapshot;
+  class FeatureId;
+  struct FeatureStateSelector;
+  struct PluginGeometrySourceOptions;
+  struct PluginRasterDemSourceOptions;
+  class PluginSourceKindOptions;
+  struct PluginSourceTypeOptions;
+  struct PluginTileFetchInfo;
+  struct PluginTileTimes;
+  struct PluginTileJson;
+  struct PluginTileBytes;
+  struct PluginTileError;
+  class PluginTileResponse;
+  class TileRequest;
+  struct PluginSourceHandler;
+  struct ProjectedMeters;
+  struct CrsPoint;
+  struct CrsBounds;
+  class MapProjection;
+  struct ScreenLineString;
+  class RenderedQueryGeometry;
+  struct RenderedFeatureQueryOptions;
+  struct SourceFeatureQueryOptions;
+  struct RenderedFeature;
+  struct SourceFeature;
+  class Registry;
+  class RegistryBuilder;
+  class PluginModule;
+  struct PluginLibraryPathModule;
+  struct PluginEntryPointModule;
+  struct PluginWebModule;
+  struct RenderSessionAttachOptions;
+  class RenderSession;
+  struct RenderAbandonResult;
+  struct FrameDemand;
+  struct FramePacingOptions;
+  struct RenderFrameResult;
+  struct RenderSessionSnapshot;
+  class AcquiredFrame;
+  class AcquiredFrameView;
+  struct PhysicalSize;
+  struct RenderSessionCapabilities;
+  struct GpuSync;
+  struct QueueLock;
+  struct WglContextDescriptor;
+  struct EglContextDescriptor;
+  struct WebGlContextDescriptor;
+  class OpenGlContextDescriptor;
+  class RenderTarget;
+  struct OffscreenTarget;
+  struct MetalLayerTarget;
+  struct Win32WindowTarget;
+  struct XlibWindowTarget;
+  struct WaylandSurfaceTarget;
+  struct AndroidWindowTarget;
+  struct OhosWindowTarget;
+  struct WebCanvasTarget;
+  struct VulkanSurfaceTarget;
+  struct OpenGlSurfaceTarget;
+  struct MetalBorrowedTexture;
+  struct MetalBorrowedTexturesTarget;
+  struct VulkanBorrowedTexture;
+  struct VulkanBorrowedTexturesTarget;
+  struct OpenGlBorrowedTexture;
+  struct OpenGlBorrowedTexturesTarget;
+  struct WebGlBorrowedTexture;
+  struct WebGlBorrowedTexturesTarget;
+  struct WebGpuBorrowedTexture;
+  struct WebGpuBorrowedTexturesTarget;
+  struct D3d12BorrowedTexture;
+  struct D3d12BorrowedTexturesTarget;
+  struct D3d12CompositionTarget;
+  struct DmaBufFormat;
+  struct ExportedRingTarget;
+  struct RenderingStats;
+  struct RuntimeEventRenderFrame;
+  struct RuntimeEventCameraChange;
+  struct RuntimeEventLoadingFailed;
+  struct RuntimeEventStyleImage;
+  struct RuntimeEventSourceChanged;
+  struct TileId;
+  struct RuntimeEventTileAction;
+  struct RuntimeEventGlyphs;
+  struct RuntimeEventSprite;
+  struct RuntimeEventOfflineRegionStatus;
+  struct RuntimeEventOfflineRegionResponseError;
+  class RuntimeEventPayload;
+  struct RuntimeEvent;
+  struct RuntimeEventHandler;
+  struct OfflineRegionStatus;
+  struct ResourceRange;
+  struct ResourceRequestInfo;
+  struct ResourceResponse;
+  class ResourceRequest;
+  struct ResourceRoute;
+  struct ResourceProvider;
+  struct UrlQueryParameter;
+  struct ResourceTransformRule;
+  struct ResourceTransform;
+  struct HttpHeader;
+  struct HttpHeaderRule;
+  struct HttpHeaderTransform;
+  struct RuntimeOptions;
+  class Runtime;
+  struct CanonicalTileId;
+  struct ImageStretch;
+  struct ImageContent;
+  struct StyleSourceTileInfo;
+  struct GeoJsonSourceOptions;
+  struct GeoJsonSourceInfo;
+  struct StyleSourceInfo;
+  struct StyleLayerInfo;
+  struct PremultipliedRgba8Image;
+  struct StyleImageOptions;
+  struct StyleImageInfo;
+  struct StyleTransitionOptions;
+  struct StyleExpressionType;
+  struct StyleExpressionOptions;
+  struct StyleExpressionCamera;
+  struct StyleExpressionInputs;
+  struct StyleExpressionInfo;
+  class StyleExpression;
+  struct MetalTextureFrame;
+  struct VulkanTextureFrame;
+  struct WebGpuTextureFrame;
+  struct OpenGlTextureFrame;
+  struct WebGlTextureFrame;
+  struct IoSurfaceFrame;
+  struct DmaBufPlane;
+  struct DmaBufFrame;
+  struct AndroidHardwareBufferFrame;
+  struct D3d12TextureFrame;
+  struct DxgiSharedTextureFrame;
+  struct OpaqueFdFrame;
+  struct OpaqueFdDepth;
+  using LogCallback = std::function<void(LogSeverity severity, LogEvent event, std::optional<std::int64_t> code, std::string_view message)>;
+  using PluginSourceFetchTileCallback = std::function<void(const PluginTileFetchInfo& info, TileRequest request)>;
+  using QueueLockCallback = std::function<void(bool locked)>;
+  using RuntimeEventCallback = std::function<void(Strided<RuntimeEvent> events)>;
+  using ResourceProviderCallback = std::function<void(const ResourceRequestInfo& info, ResourceRequest request)>;
+  using ResourceTransformCallback = std::function<std::optional<std::string>(ResourceKind kind, std::string_view url)>;
+  using HttpHeaderTransformCallback = std::function<std::vector<HttpHeader>(ResourceKind kind, std::string_view url)>;
+  struct UnitBezier {
+    using c_type = mln_unit_bezier;
+    double x1{};
+    double y1{};
+    double x2{};
+    double y2{};
+    [[nodiscard]] mln_unit_bezier to_c() const;
+    [[nodiscard]] static UnitBezier from_c(const mln_unit_bezier& raw);
+    friend bool operator==(const UnitBezier&, const UnitBezier&) = default;
+  };
+  struct AnimationOptions {
+    using c_type = mln_animation_options;
+    std::optional<double> duration_ms;
+    std::optional<double> velocity;
+    std::optional<double> min_zoom;
+    std::optional<double> max_duration_ms;
+    std::optional<UnitBezier> easing;
+    std::optional<std::uint64_t> transition_id;
+    [[nodiscard]] mln_animation_options to_c() const;
+    friend bool operator==(const AnimationOptions&, const AnimationOptions&) = default;
+  };
+  struct CameraTransitionEnd {
+    using c_type = mln_camera_transition_end;
+    CameraTransitionOutcome outcome{};
+    std::uint64_t generation{};
+    [[nodiscard]] static CameraTransitionEnd from_c(const mln_camera_transition_end& raw);
+    friend bool operator==(const CameraTransitionEnd&, const CameraTransitionEnd&) = default;
+  };
+  struct ScreenPoint {
+    using c_type = mln_screen_point;
+    double x{};
+    double y{};
+    [[nodiscard]] mln_screen_point to_c() const;
+    [[nodiscard]] static ScreenPoint from_c(const mln_screen_point& raw);
+    friend bool operator==(const ScreenPoint&, const ScreenPoint&) = default;
+  };
+  struct CameraDelta {
+    using c_type = mln_camera_delta;
+    std::optional<ScreenPoint> offset;
+    std::optional<double> scale;
+    std::optional<double> bearing;
+    std::optional<double> pitch;
+    std::optional<ScreenPoint> anchor;
+    [[nodiscard]] mln_camera_delta to_c() const;
+    friend bool operator==(const CameraDelta&, const CameraDelta&) = default;
+  };
+  struct EdgeInsets {
+    using c_type = mln_edge_insets;
+    double top{};
+    double left{};
+    double bottom{};
+    double right{};
+    [[nodiscard]] mln_edge_insets to_c() const;
+    [[nodiscard]] static EdgeInsets from_c(const mln_edge_insets& raw);
+    friend bool operator==(const EdgeInsets&, const EdgeInsets&) = default;
+  };
+  struct CameraFitOptions {
+    using c_type = mln_camera_fit_options;
+    std::optional<EdgeInsets> margin;
+    std::optional<EdgeInsets> padding;
+    std::optional<double> bearing;
+    std::optional<double> pitch;
+    std::optional<double> max_zoom;
+    [[nodiscard]] mln_camera_fit_options to_c() const;
+    friend bool operator==(const CameraFitOptions&, const CameraFitOptions&) = default;
+  };
+  struct LatLng {
+    using c_type = mln_lat_lng;
+    double latitude{};
+    double longitude{};
+    [[nodiscard]] mln_lat_lng to_c() const;
+    [[nodiscard]] static LatLng from_c(const mln_lat_lng& raw);
+    friend bool operator==(const LatLng&, const LatLng&) = default;
+  };
+  struct LatLngBounds {
+    using c_type = mln_lat_lng_bounds;
+    LatLng southwest;
+    LatLng northeast;
+    [[nodiscard]] mln_lat_lng_bounds to_c() const;
+    [[nodiscard]] static LatLngBounds from_c(const mln_lat_lng_bounds& raw);
+    friend bool operator==(const LatLngBounds&, const LatLngBounds&) = default;
+  };
+  struct BoundOptions {
+    using c_type = mln_bound_options;
+    std::optional<LatLngBounds> bounds;
+    std::optional<double> min_zoom;
+    std::optional<double> max_zoom;
+    std::optional<double> min_pitch;
+    std::optional<double> max_pitch;
+    std::optional<bool> unbounded;
+    [[nodiscard]] mln_bound_options to_c() const;
+    friend bool operator==(const BoundOptions&, const BoundOptions&) = default;
+  };
+  struct Quaternion {
+    using c_type = mln_quaternion;
+    double x{};
+    double y{};
+    double z{};
+    double w{};
+    [[nodiscard]] mln_quaternion to_c() const;
+    [[nodiscard]] static Quaternion from_c(const mln_quaternion& raw);
+    friend bool operator==(const Quaternion&, const Quaternion&) = default;
+  };
+  struct Vec3 {
+    using c_type = mln_vec3;
+    double x{};
+    double y{};
+    double z{};
+    [[nodiscard]] mln_vec3 to_c() const;
+    [[nodiscard]] static Vec3 from_c(const mln_vec3& raw);
+    friend bool operator==(const Vec3&, const Vec3&) = default;
+  };
+  struct FreeCameraOptions {
+    using c_type = mln_free_camera_options;
+    std::optional<Vec3> position;
+    std::optional<Quaternion> orientation;
+    [[nodiscard]] mln_free_camera_options to_c() const;
+    friend bool operator==(const FreeCameraOptions&, const FreeCameraOptions&) = default;
+  };
+  struct ProjectionModeOptions {
+    using c_type = mln_projection_mode_options;
+    std::optional<bool> axonometric;
+    std::optional<double> x_skew;
+    std::optional<double> y_skew;
+    [[nodiscard]] mln_projection_mode_options to_c() const;
+    friend bool operator==(const ProjectionModeOptions&, const ProjectionModeOptions&) = default;
+  };
+  struct MapViewportOptions {
+    using c_type = mln_map_viewport_options;
+    std::optional<NorthOrientation> north_orientation;
+    std::optional<ConstrainMode> constrain_mode;
+    std::optional<EdgeInsets> frustum_offset;
+    std::optional<bool> center_clamped_to_ground;
+    std::optional<bool> globe_free_bearing;
+    [[nodiscard]] mln_map_viewport_options to_c() const;
+    friend bool operator==(const MapViewportOptions&, const MapViewportOptions&) = default;
+  };
+  struct MapTileOptions {
+    using c_type = mln_map_tile_options;
+    std::optional<std::uint32_t> prefetch_zoom_delta;
+    std::optional<double> lod_min_radius;
+    std::optional<double> lod_scale;
+    std::optional<double> lod_pitch_threshold;
+    std::optional<double> lod_zoom_shift;
+    std::optional<TileLodMode> lod_mode;
+    [[nodiscard]] mln_map_tile_options to_c() const;
+    friend bool operator==(const MapTileOptions&, const MapTileOptions&) = default;
+  };
+  struct Camera {
+    using c_type = mln_camera;
+    LatLng center;
+    double center_altitude{};
+    EdgeInsets padding;
+    double zoom{};
+    double bearing{};
+    double pitch{};
+    double roll{};
+    double field_of_view{};
+    [[nodiscard]] mln_camera to_c() const;
+    [[nodiscard]] static Camera from_c(const mln_camera& raw);
+    friend bool operator==(const Camera&, const Camera&) = default;
+  };
+  struct CameraQueryResult {
+    using c_type = mln_camera_query_result;
+    std::uint64_t generation{};
+    Camera camera;
+    [[nodiscard]] static CameraQueryResult from_c(const mln_camera_query_result& raw);
+    friend bool operator==(const CameraQueryResult&, const CameraQueryResult&) = default;
+  };
+  struct MomentumDecay {
+    using c_type = mln_momentum_decay;
+    std::optional<MomentumDecayModel> model;
+    std::optional<double> half_life_ms;
+    std::optional<double> stop_speed;
+    std::optional<double> reference_speed;
+    std::optional<double> duration_ms;
+    std::optional<double> duration_exponent;
+    std::optional<UnitBezier> easing;
+    std::optional<double> min_speed;
+    std::optional<double> max_speed;
+    std::optional<double> max_distance;
+    [[nodiscard]] mln_momentum_decay to_c() const;
+    friend bool operator==(const MomentumDecay&, const MomentumDecay&) = default;
+  };
+  struct MomentumSnap {
+    using c_type = mln_momentum_snap;
+    std::optional<double> spacing;
+    std::optional<double> offset;
+    std::optional<double> tolerance;
+    std::optional<double> duration_ms;
+    [[nodiscard]] mln_momentum_snap to_c() const;
+    friend bool operator==(const MomentumSnap&, const MomentumSnap&) = default;
+  };
+  struct GestureNotch {
+    using c_type = mln_gesture_notch;
+    double spacing{};
+    double offset{};
+    std::uint32_t kind{};
+    [[nodiscard]] mln_gesture_notch to_c() const;
+    friend bool operator==(const GestureNotch&, const GestureNotch&) = default;
+  };
+  struct GesturePanOptions {
+    using c_type = mln_gesture_pan_options;
+    std::optional<bool> enabled;
+    std::optional<bool> glides;
+    std::optional<MomentumDecay> momentum;
+    [[nodiscard]] mln_gesture_pan_options to_c() const;
+    friend bool operator==(const GesturePanOptions&, const GesturePanOptions&) = default;
+  };
+  struct GestureAxisOptions {
+    using c_type = mln_gesture_axis_options;
+    std::optional<bool> enabled;
+    std::optional<bool> glides;
+    std::optional<MomentumDecay> momentum;
+    std::optional<bool> snaps;
+    std::optional<MomentumSnap> snap;
+    std::optional<std::vector<GestureNotch>> notches;
+    [[nodiscard]] mln_gesture_axis_options to_c(Arena& arena) const;
+    friend bool operator==(const GestureAxisOptions&, const GestureAxisOptions&) = default;
+  };
+  struct GestureAxes {
+    using c_type = mln_gesture_axes;
+    GesturePanOptions pan;
+    GestureAxisOptions zoom;
+    GestureAxisOptions bearing;
+    GestureAxisOptions pitch;
+    [[nodiscard]] mln_gesture_axes to_c(Arena& arena) const;
+    friend bool operator==(const GestureAxes&, const GestureAxes&) = default;
+  };
+  struct GestureDragOptions {
+    using c_type = mln_gesture_drag_options;
+    std::optional<bool> pan;
+    std::optional<double> rotate_bearing_per_px;
+    std::optional<double> rotate_pitch_per_px;
+    std::optional<GestureAnchor> rotate_anchor;
+    [[nodiscard]] mln_gesture_drag_options to_c() const;
+    friend bool operator==(const GestureDragOptions&, const GestureDragOptions&) = default;
+  };
+  struct GesturePinchOptions {
+    using c_type = mln_gesture_pinch_options;
+    std::optional<bool> pan;
+    std::optional<bool> zoom;
+    std::optional<bool> rotate;
+    std::optional<bool> pitch;
+    std::optional<bool> rotate_during_zoom;
+    std::optional<GestureAnchor> zoom_anchor;
+    std::optional<GestureAnchor> rotate_anchor;
+    std::optional<double> pitch_per_px;
+    [[nodiscard]] mln_gesture_pinch_options to_c() const;
+    friend bool operator==(const GesturePinchOptions&, const GesturePinchOptions&) = default;
+  };
+  struct GestureTapDragOptions {
+    using c_type = mln_gesture_tap_drag_options;
+    std::optional<bool> enabled;
+    std::optional<double> zoom_per_px;
+    std::optional<GestureAnchor> anchor;
+    [[nodiscard]] mln_gesture_tap_drag_options to_c() const;
+    friend bool operator==(const GestureTapDragOptions&, const GestureTapDragOptions&) = default;
+  };
+  struct GestureTapZoomOptions {
+    using c_type = mln_gesture_tap_zoom_options;
+    std::optional<bool> enabled;
+    std::optional<double> zoom_levels;
+    std::optional<GestureAnchor> anchor;
+    [[nodiscard]] mln_gesture_tap_zoom_options to_c() const;
+    friend bool operator==(const GestureTapZoomOptions&, const GestureTapZoomOptions&) = default;
+  };
+  struct GestureBoxZoomOptions {
+    using c_type = mln_gesture_box_zoom_options;
+    std::optional<bool> enabled;
+    std::optional<double> duration_ms;
+    [[nodiscard]] mln_gesture_box_zoom_options to_c() const;
+    friend bool operator==(const GestureBoxZoomOptions&, const GestureBoxZoomOptions&) = default;
+  };
+  struct GestureDeltaOptions {
+    using c_type = mln_gesture_delta_options;
+    std::optional<double> step_duration_ms;
+    std::optional<double> max_step_zoom;
+    std::optional<double> idle_ms;
+    [[nodiscard]] mln_gesture_delta_options to_c() const;
+    friend bool operator==(const GestureDeltaOptions&, const GestureDeltaOptions&) = default;
+  };
+  struct GestureBehaviorOptions {
+    using c_type = mln_gesture_behavior_options;
+    GestureDragOptions drag;
+    GesturePinchOptions pinch;
+    GestureTapDragOptions tap_drag;
+    GestureTapZoomOptions double_tap;
+    GestureTapZoomOptions two_finger_tap;
+    GestureBoxZoomOptions box_zoom;
+    GestureDeltaOptions deltas;
+    [[nodiscard]] mln_gesture_behavior_options to_c() const;
+    friend bool operator==(const GestureBehaviorOptions&, const GestureBehaviorOptions&) = default;
+  };
+  struct GestureMetrics {
+    using c_type = mln_gesture_metrics;
+    std::optional<double> touch_slop;
+    std::optional<double> pointer_slop;
+    std::optional<double> double_tap_slop;
+    std::optional<double> double_tap_interval_ms;
+    std::optional<double> long_press_ms;
+    std::optional<double> pinch_zoom_threshold;
+    std::optional<double> pinch_rotate_threshold;
+    std::optional<double> pinch_pitch_slop;
+    [[nodiscard]] mln_gesture_metrics to_c() const;
+    friend bool operator==(const GestureMetrics&, const GestureMetrics&) = default;
+  };
+  struct GestureOptions {
+    using c_type = mln_gesture_options;
+    GestureAxes axes;
+    GestureBehaviorOptions gestures;
+    GestureMetrics metrics;
+    [[nodiscard]] mln_gesture_options to_c(Arena& arena) const;
+    friend bool operator==(const GestureOptions&, const GestureOptions&) = default;
+  };
+  struct GesturePointerDown {
+    using c_type = mln_gesture_pointer_down;
+    std::uint32_t id{};
+    PointerKind kind{};
+    ScreenPoint position;
+    GestureDragAction drag_action{};
+    GesturePointerFlags flags;
+    [[nodiscard]] mln_gesture_pointer_down to_c() const;
+    friend bool operator==(const GesturePointerDown&, const GesturePointerDown&) = default;
+  };
+  struct GesturePointer {
+    using c_type = mln_gesture_pointer;
+    std::uint32_t id{};
+    ScreenPoint position;
+    [[nodiscard]] mln_gesture_pointer to_c() const;
+    friend bool operator==(const GesturePointer&, const GesturePointer&) = default;
+  };
+  struct GestureDelta {
+    using c_type = mln_gesture_delta;
+    std::optional<ScreenPoint> anchor;
+    bool discrete{};
+    ScreenPoint pan;
+    double zoom{};
+    double bearing{};
+    double pitch{};
+    [[nodiscard]] mln_gesture_delta to_c() const;
+    friend bool operator==(const GestureDelta&, const GestureDelta&) = default;
+  };
+  struct GestureFling {
+    using c_type = mln_gesture_fling;
+    std::optional<ScreenPoint> anchor;
+    ScreenPoint pan;
+    double zoom{};
+    double bearing{};
+    double pitch{};
+    [[nodiscard]] mln_gesture_fling to_c() const;
+    friend bool operator==(const GestureFling&, const GestureFling&) = default;
+  };
+  struct GestureDeltaEnd {
+    using c_type = mln_gesture_delta_end;
+    std::optional<GestureFling> fling;
+    [[nodiscard]] mln_gesture_delta_end to_c() const;
+    friend bool operator==(const GestureDeltaEnd&, const GestureDeltaEnd&) = default;
+  };
+  struct GestureDragDecision {
+    using c_type = mln_gesture_drag_decision;
+    std::uint32_t id{};
+    GestureDragAction drag_action{};
+    [[nodiscard]] mln_gesture_drag_decision to_c() const;
+    friend bool operator==(const GestureDragDecision&, const GestureDragDecision&) = default;
+  };
+  class GestureInput {
+    using c_type = mln_gesture_input;
+    enum class Kind : std::uint32_t {
+      pointer_down = MLN_GESTURE_INPUT_KIND_POINTER_DOWN,
+      pointer_move = MLN_GESTURE_INPUT_KIND_POINTER_MOVE,
+      pointer_up = MLN_GESTURE_INPUT_KIND_POINTER_UP,
+      pointer_cancel = MLN_GESTURE_INPUT_KIND_POINTER_CANCEL,
+      modes = MLN_GESTURE_INPUT_KIND_MODES,
+      delta = MLN_GESTURE_INPUT_KIND_DELTA,
+      delta_end = MLN_GESTURE_INPUT_KIND_DELTA_END,
+      delta_cancel = MLN_GESTURE_INPUT_KIND_DELTA_CANCEL,
+      drag_decision = MLN_GESTURE_INPUT_KIND_DRAG_DECISION,
+    };
+    struct PointerDown {
+      static constexpr Kind kind = Kind::pointer_down;
+      GesturePointerDown value;
+      friend bool operator==(const PointerDown&, const PointerDown&) = default;
+    };
+    struct PointerMove {
+      static constexpr Kind kind = Kind::pointer_move;
+      GesturePointer value;
+      friend bool operator==(const PointerMove&, const PointerMove&) = default;
+    };
+    struct PointerUp {
+      static constexpr Kind kind = Kind::pointer_up;
+      GesturePointer value;
+      friend bool operator==(const PointerUp&, const PointerUp&) = default;
+    };
+    struct PointerCancel {
+      static constexpr Kind kind = Kind::pointer_cancel;
+      GesturePointer value;
+      friend bool operator==(const PointerCancel&, const PointerCancel&) = default;
+    };
+    struct Modes {
+      static constexpr Kind kind = Kind::modes;
+      GestureModes value;
+      friend bool operator==(const Modes&, const Modes&) = default;
+    };
+    struct Delta {
+      static constexpr Kind kind = Kind::delta;
+      GestureDelta value;
+      friend bool operator==(const Delta&, const Delta&) = default;
+    };
+    struct DeltaEnd {
+      static constexpr Kind kind = Kind::delta_end;
+      GestureDeltaEnd value;
+      friend bool operator==(const DeltaEnd&, const DeltaEnd&) = default;
+    };
+    struct DeltaCancel {
+      static constexpr Kind kind = Kind::delta_cancel;
+      friend bool operator==(const DeltaCancel&, const DeltaCancel&) = default;
+    };
+    struct DragDecision {
+      static constexpr Kind kind = Kind::drag_decision;
+      GestureDragDecision value;
+      friend bool operator==(const DragDecision&, const DragDecision&) = default;
+    };
+    using Variant = std::variant<PointerDown, PointerMove, PointerUp, PointerCancel, Modes, Delta, DeltaEnd, DeltaCancel, DragDecision>;
+    GestureInput() = default;
+    GestureInput(PointerDown alternative);
+    GestureInput(PointerMove alternative);
+    GestureInput(PointerUp alternative);
+    GestureInput(PointerCancel alternative);
+    GestureInput(Modes alternative);
+    GestureInput(Delta alternative);
+    GestureInput(DeltaEnd alternative);
+    GestureInput(DeltaCancel alternative);
+    GestureInput(DragDecision alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_gesture_input to_c() const;
+    friend bool operator==(const GestureInput&, const GestureInput&) = default;
+  };
+  struct GestureTap {
+    using c_type = mln_gesture_tap;
+    std::uint32_t id{};
+    ScreenPoint position;
+    [[nodiscard]] static GestureTap from_c(const mln_gesture_tap& raw);
+    friend bool operator==(const GestureTap&, const GestureTap&) = default;
+  };
+  struct GestureNotchEvent {
+    using c_type = mln_gesture_notch_event;
+    GestureAxis axis{};
+    std::uint32_t kind{};
+    double value{};
+    [[nodiscard]] static GestureNotchEvent from_c(const mln_gesture_notch_event& raw);
+    friend bool operator==(const GestureNotchEvent&, const GestureNotchEvent&) = default;
+  };
+  struct GestureDragPending {
+    using c_type = mln_gesture_drag_pending;
+    std::uint32_t id{};
+    ScreenPoint origin;
+    ScreenPoint position;
+    [[nodiscard]] static GestureDragPending from_c(const mln_gesture_drag_pending& raw);
+    friend bool operator==(const GestureDragPending&, const GestureDragPending&) = default;
+  };
+  class GestureEvent {
+    using c_type = mln_gesture_event;
+    enum class Kind : std::uint32_t {
+      tap = MLN_GESTURE_EVENT_KIND_TAP,
+      double_tap = MLN_GESTURE_EVENT_KIND_DOUBLE_TAP,
+      two_finger_tap = MLN_GESTURE_EVENT_KIND_TWO_FINGER_TAP,
+      notch = MLN_GESTURE_EVENT_KIND_NOTCH,
+      long_press = MLN_GESTURE_EVENT_KIND_LONG_PRESS,
+      single_tap = MLN_GESTURE_EVENT_KIND_SINGLE_TAP,
+      drag_pending = MLN_GESTURE_EVENT_KIND_DRAG_PENDING,
+    };
+    struct Tap {
+      static constexpr Kind kind = Kind::tap;
+      GestureTap value;
+      friend bool operator==(const Tap&, const Tap&) = default;
+    };
+    struct DoubleTap {
+      static constexpr Kind kind = Kind::double_tap;
+      GestureTap value;
+      friend bool operator==(const DoubleTap&, const DoubleTap&) = default;
+    };
+    struct TwoFingerTap {
+      static constexpr Kind kind = Kind::two_finger_tap;
+      GestureTap value;
+      friend bool operator==(const TwoFingerTap&, const TwoFingerTap&) = default;
+    };
+    struct Notch {
+      static constexpr Kind kind = Kind::notch;
+      GestureNotchEvent value;
+      friend bool operator==(const Notch&, const Notch&) = default;
+    };
+    struct LongPress {
+      static constexpr Kind kind = Kind::long_press;
+      GestureTap value;
+      friend bool operator==(const LongPress&, const LongPress&) = default;
+    };
+    struct SingleTap {
+      static constexpr Kind kind = Kind::single_tap;
+      GestureTap value;
+      friend bool operator==(const SingleTap&, const SingleTap&) = default;
+    };
+    struct DragPending {
+      static constexpr Kind kind = Kind::drag_pending;
+      GestureDragPending value;
+      friend bool operator==(const DragPending&, const DragPending&) = default;
+    };
+    using Variant = std::variant<Tap, DoubleTap, TwoFingerTap, Notch, LongPress, SingleTap, DragPending>;
+    GestureEvent() = default;
+    GestureEvent(Tap alternative);
+    GestureEvent(DoubleTap alternative);
+    GestureEvent(TwoFingerTap alternative);
+    GestureEvent(Notch alternative);
+    GestureEvent(LongPress alternative);
+    GestureEvent(SingleTap alternative);
+    GestureEvent(DragPending alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] static GestureEvent from_c(const mln_gesture_event& raw);
+    friend bool operator==(const GestureEvent&, const GestureEvent&) = default;
+  };
+  struct ScreenBox {
+    using c_type = mln_screen_box;
+    ScreenPoint min;
+    ScreenPoint max;
+    [[nodiscard]] mln_screen_box to_c() const;
+    [[nodiscard]] static ScreenBox from_c(const mln_screen_box& raw);
+    friend bool operator==(const ScreenBox&, const ScreenBox&) = default;
+  };
+  struct GestureResult {
+    using c_type = mln_gesture_result;
+    bool handled{};
+    GestureNextTick next_tick{};
+    double next_tick_ms{};
+    std::optional<ScreenBox> box_zoom;
+    FixedList<GestureEvent, MLN_GESTURE_RESULT_EVENT_CAPACITY> events;
+    bool pointer_gesture_active{};
+    [[nodiscard]] static GestureResult from_c(const mln_gesture_result& raw);
+    friend bool operator==(const GestureResult&, const GestureResult&) = default;
+  };
+  class GestureRecognizer {
+    using c_type = mln_gesture_recognizer;
+    void set_options(const GestureOptions& options = {}) const;
+    [[nodiscard]] GestureResult handle_input(const GestureInput& gesture_input, double time_ms) const;
+    [[nodiscard]] GestureResult tick(double time_ms) const;
+    GestureRecognizer(Adopt, mln_gesture_recognizer handle) noexcept;
+    [[nodiscard]] mln_gesture_recognizer handle() const noexcept;
+    [[nodiscard]] mln_gesture_recognizer into_handle() && noexcept;
+  };
+  struct QueueLock {
+    using c_type = mln_queue_lock;
+    QueueLockCallback callback;
+    [[nodiscard]] mln_queue_lock to_c(Arena& arena) const;
+  };
+  struct GpuDeviceOptions {
+    using c_type = mln_gpu_device_options;
+    std::optional<RenderBackend> backend;
+    std::optional<std::uint32_t> adapter_index;
+    std::vector<std::uint8_t> adapter_uuid;
+    std::vector<std::uint8_t> adapter_luid;
+    std::optional<OpenGlClientApi> open_gl_client_api;
+    std::optional<bool> open_gl_single_context;
+    std::optional<QueueLock> queue_lock;
+    [[nodiscard]] mln_gpu_device_options to_c(Arena& arena) const;
+  };
+  struct VulkanDeviceOptions {
+    using c_type = mln_vulkan_device_options;
+    std::vector<std::string> enabled_extensions;
+    std::optional<QueueLock> queue_lock;
+    [[nodiscard]] mln_vulkan_device_options to_c(Arena& arena) const;
+  };
+  class GpuDevice {
+    using c_type = mln_gpu_device;
+    [[nodiscard]] static GpuDevice create(const GpuDeviceOptions& options = {});
+    [[nodiscard]] static GpuDevice wrap_vulkan(const VulkanDeviceDescriptor& descriptor, const VulkanDeviceOptions& options = {});
+    [[nodiscard]] static GpuDevice wrap_metal(const MetalDeviceDescriptor& descriptor);
+    [[nodiscard]] static GpuDevice wrap_d3d12(const D3d12DeviceDescriptor& descriptor);
+    [[nodiscard]] static GpuDevice wrap_open_gl(const OpenGlContextDescriptor& descriptor);
+    [[nodiscard]] static GpuDevice wrap_web_gpu(const WebGpuDeviceDescriptor& descriptor);
+    [[nodiscard]] GpuDeviceCapabilities get_capabilities() const;
+    [[nodiscard]] VulkanDeviceDescriptor get_vulkan_context() const;
+    [[nodiscard]] D3d12DeviceDescriptor get_d3d12_context() const;
+    GpuDevice(Adopt, mln_gpu_device handle) noexcept;
+    [[nodiscard]] mln_gpu_device handle() const noexcept;
+    [[nodiscard]] mln_gpu_device into_handle() && noexcept;
+  };
+  struct VulkanDeviceDescriptor {
+    using c_type = mln_vulkan_device_descriptor;
+    void* instance = nullptr;
+    void* physical_device = nullptr;
+    void* device = nullptr;
+    void* graphics_queue = nullptr;
+    std::uint32_t graphics_queue_family_index{};
+    void* get_instance_proc_addr = nullptr;
+    void* get_device_proc_addr = nullptr;
+    [[nodiscard]] mln_vulkan_device_descriptor to_c() const;
+    [[nodiscard]] static VulkanDeviceDescriptor from_c(const mln_vulkan_device_descriptor& raw);
+    friend bool operator==(const VulkanDeviceDescriptor&, const VulkanDeviceDescriptor&) = default;
+  };
+  struct WebGpuDeviceDescriptor {
+    using c_type = mln_web_gpu_device_descriptor;
+    WebObject device{};
+    [[nodiscard]] mln_web_gpu_device_descriptor to_c() const;
+    friend bool operator==(const WebGpuDeviceDescriptor&, const WebGpuDeviceDescriptor&) = default;
+  };
+  struct MetalDeviceDescriptor {
+    using c_type = mln_metal_device_descriptor;
+    void* device = nullptr;
+    void* command_queue = nullptr;
+    [[nodiscard]] mln_metal_device_descriptor to_c() const;
+    friend bool operator==(const MetalDeviceDescriptor&, const MetalDeviceDescriptor&) = default;
+  };
+  struct D3d12DeviceDescriptor {
+    using c_type = mln_d3d12_device_descriptor;
+    void* device = nullptr;
+    void* command_queue = nullptr;
+    [[nodiscard]] mln_d3d12_device_descriptor to_c() const;
+    [[nodiscard]] static D3d12DeviceDescriptor from_c(const mln_d3d12_device_descriptor& raw);
+    friend bool operator==(const D3d12DeviceDescriptor&, const D3d12DeviceDescriptor&) = default;
+  };
+  struct GpuDeviceCapabilities {
+    using c_type = mln_gpu_device_capabilities;
+    RenderBackend backend{};
+    RenderTargetKinds target_kinds;
+    GpuExportKinds export_kinds;
+    GpuSyncKinds sync_kinds;
+    DepthStencilFormats depth_stencil_formats;
+    GpuExportKinds depth_export_kinds;
+    [[nodiscard]] static GpuDeviceCapabilities from_c(const mln_gpu_device_capabilities& raw);
+    friend bool operator==(const GpuDeviceCapabilities&, const GpuDeviceCapabilities&) = default;
+  };
+  struct LogHandler {
+    using c_type = mln_log_handler;
+    LogCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    LogSeverities platform_severities;
+    [[nodiscard]] mln_log_handler to_c(Arena& arena) const;
+  };
+  struct OfflineTilePyramidRegionDefinition {
+    using c_type = mln_offline_tile_pyramid_region_definition;
+    std::string style_url;
+    LatLngBounds bounds;
+    double min_zoom{};
+    double max_zoom{};
+    float pixel_ratio{};
+    bool include_ideographs{};
+    [[nodiscard]] mln_offline_tile_pyramid_region_definition to_c() const;
+    [[nodiscard]] static OfflineTilePyramidRegionDefinition from_c(const mln_offline_tile_pyramid_region_definition& raw);
+    friend bool operator==(const OfflineTilePyramidRegionDefinition&, const OfflineTilePyramidRegionDefinition&) = default;
+  };
+  struct OfflineGeometryRegionDefinition {
+    using c_type = mln_offline_geometry_region_definition;
+    std::string style_url;
+    std::string geometry;
+    double min_zoom{};
+    double max_zoom{};
+    float pixel_ratio{};
+    bool include_ideographs{};
+    [[nodiscard]] mln_offline_geometry_region_definition to_c() const;
+    [[nodiscard]] static OfflineGeometryRegionDefinition from_c(const mln_offline_geometry_region_definition& raw);
+    friend bool operator==(const OfflineGeometryRegionDefinition&, const OfflineGeometryRegionDefinition&) = default;
+  };
+  class OfflineRegionDefinition {
+    using c_type = mln_offline_region_definition;
+    enum class Kind : std::uint32_t {
+      tile_pyramid = MLN_OFFLINE_REGION_DEFINITION_KIND_TILE_PYRAMID,
+      geometry = MLN_OFFLINE_REGION_DEFINITION_KIND_GEOMETRY,
+    };
+    struct TilePyramid {
+      static constexpr Kind kind = Kind::tile_pyramid;
+      OfflineTilePyramidRegionDefinition value;
+      friend bool operator==(const TilePyramid&, const TilePyramid&) = default;
+    };
+    struct Geometry {
+      static constexpr Kind kind = Kind::geometry;
+      OfflineGeometryRegionDefinition value;
+      friend bool operator==(const Geometry&, const Geometry&) = default;
+    };
+    using Variant = std::variant<TilePyramid, Geometry>;
+    OfflineRegionDefinition() = default;
+    OfflineRegionDefinition(TilePyramid alternative);
+    OfflineRegionDefinition(Geometry alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_offline_region_definition to_c() const;
+    [[nodiscard]] static OfflineRegionDefinition from_c(const mln_offline_region_definition& raw);
+    friend bool operator==(const OfflineRegionDefinition&, const OfflineRegionDefinition&) = default;
+  };
+  struct OfflineRegionInfo {
+    using c_type = mln_offline_region_info;
+    OfflineRegionId id{};
+    OfflineRegionDefinition definition;
+    std::vector<std::uint8_t> metadata;
+    [[nodiscard]] static OfflineRegionInfo from_c(const mln_offline_region_info& raw);
+    friend bool operator==(const OfflineRegionInfo&, const OfflineRegionInfo&) = default;
+  };
+  struct OfflineRegionExpiry {
+    using c_type = mln_offline_region_expiry;
+    std::optional<std::int64_t> stale_after_unix_ms;
+    std::optional<std::int64_t> usable_offline_until_unix_ms;
+    std::uint64_t stale_resource_count{};
+    std::uint64_t unusable_resource_count{};
+    [[nodiscard]] static OfflineRegionExpiry from_c(const mln_offline_region_expiry& raw);
+    friend bool operator==(const OfflineRegionExpiry&, const OfflineRegionExpiry&) = default;
+  };
+  struct LogicalSize {
+    using c_type = mln_logical_size;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    [[nodiscard]] mln_logical_size to_c() const;
+    friend bool operator==(const LogicalSize&, const LogicalSize&) = default;
+  };
+  struct LogicalExtent {
+    using c_type = mln_logical_extent;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    [[nodiscard]] mln_logical_extent to_c() const;
+    [[nodiscard]] static LogicalExtent from_c(const mln_logical_extent& raw);
+    friend bool operator==(const LogicalExtent&, const LogicalExtent&) = default;
+  };
+  struct Vec4 {
+    using c_type = mln_vec4;
+    double x{};
+    double y{};
+    double z{};
+    double w{};
+    [[nodiscard]] static Vec4 from_c(const mln_vec4& raw);
+    friend bool operator==(const Vec4&, const Vec4&) = default;
+  };
+  struct Mat4 {
+    using c_type = mln_mat4;
+    Vec4 x;
+    Vec4 y;
+    Vec4 z;
+    Vec4 w;
+    [[nodiscard]] static Mat4 from_c(const mln_mat4& raw);
+    friend bool operator==(const Mat4&, const Mat4&) = default;
+  };
+  struct CameraOptions {
+    using c_type = mln_camera_options;
+    std::optional<LatLng> center;
+    std::optional<double> center_altitude;
+    std::optional<EdgeInsets> padding;
+    std::optional<ScreenPoint> anchor;
+    std::optional<double> zoom;
+    std::optional<double> bearing;
+    std::optional<double> pitch;
+    std::optional<double> roll;
+    std::optional<double> field_of_view;
+    [[nodiscard]] mln_camera_options to_c() const;
+    [[nodiscard]] static CameraOptions from_c(const mln_camera_options& raw);
+    friend bool operator==(const CameraOptions&, const CameraOptions&) = default;
+  };
+  struct MapViewport {
+    using c_type = mln_map_viewport;
+    NorthOrientation north_orientation{};
+    ConstrainMode constrain_mode{};
+    EdgeInsets frustum_offset;
+    bool center_clamped_to_ground{};
+    bool globe_free_bearing{};
+    [[nodiscard]] mln_map_viewport to_c() const;
+    [[nodiscard]] static MapViewport from_c(const mln_map_viewport& raw);
+    friend bool operator==(const MapViewport&, const MapViewport&) = default;
+  };
+  struct ProjectionMode {
+    using c_type = mln_projection_mode;
+    bool axonometric{};
+    double x_skew{};
+    double y_skew{};
+    [[nodiscard]] mln_projection_mode to_c() const;
+    [[nodiscard]] static ProjectionMode from_c(const mln_projection_mode& raw);
+    friend bool operator==(const ProjectionMode&, const ProjectionMode&) = default;
+  };
+  struct ProjectionDefinition {
+    using c_type = mln_projection_definition;
+    ProjectionType from{};
+    ProjectionType to{};
+    double transition{};
+    [[nodiscard]] mln_projection_definition to_c() const;
+    [[nodiscard]] static ProjectionDefinition from_c(const mln_projection_definition& raw);
+    friend bool operator==(const ProjectionDefinition&, const ProjectionDefinition&) = default;
+  };
+  struct MapView {
+    using c_type = mln_map_view;
+    Camera camera;
+    LogicalExtent extent;
+    ProjectionMode projection_mode;
+    MapViewport viewport;
+    ProjectionDefinition projection;
+    [[nodiscard]] mln_map_view to_c() const;
+    [[nodiscard]] static MapView from_c(const mln_map_view& raw);
+    friend bool operator==(const MapView&, const MapView&) = default;
+  };
+  struct FrameProjection {
+    using c_type = mln_frame_projection;
+    Mat4 matrix;
+    ClipDepthRange clip_depth_range{};
+    double near_distance{};
+    double far_distance{};
+    double far_depth{};
+    bool globe{};
+    [[nodiscard]] static FrameProjection from_c(const mln_frame_projection& raw);
+    friend bool operator==(const FrameProjection&, const FrameProjection&) = default;
+  };
+  struct MapOptions {
+    using c_type = mln_map_options;
+    LogicalExtent initial_extent;
+    MapMode map_mode{};
+    std::optional<RuntimeEvents> event_mask;
+    std::optional<bool> tile_cache_enabled;
+    std::optional<std::string> fallback_font_faces;
+    std::optional<bool> system_fonts_enabled;
+    std::optional<bool> local_ideographs_enabled;
+    std::optional<TerrainSkirtLength> terrain_skirt_length;
+    std::optional<std::uint64_t> terrain_drape_memory_limit;
+    [[nodiscard]] mln_map_options to_c() const;
+    friend bool operator==(const MapOptions&, const MapOptions&) = default;
+  };
+  struct MapUpdate {
+    using c_type = mln_map_update;
+    std::uint64_t generation{};
+    std::uint64_t render_update_generation{};
+    [[nodiscard]] static MapUpdate from_c(const mln_map_update& raw);
+    friend bool operator==(const MapUpdate&, const MapUpdate&) = default;
+  };
+  struct ImageContent {
+    using c_type = mln_image_content;
+    float left{};
+    float top{};
+    float right{};
+    float bottom{};
+    [[nodiscard]] mln_image_content to_c() const;
+    [[nodiscard]] static ImageContent from_c(const mln_image_content& raw);
+    friend bool operator==(const ImageContent&, const ImageContent&) = default;
+  };
+  struct ImageStretch {
+    using c_type = mln_image_stretch;
+    float from{};
+    float to{};
+    [[nodiscard]] mln_image_stretch to_c() const;
+    [[nodiscard]] static ImageStretch from_c(const mln_image_stretch& raw);
+    friend bool operator==(const ImageStretch&, const ImageStretch&) = default;
+  };
+  struct StyleImageOptions {
+    using c_type = mln_style_image_options;
+    std::vector<ImageStretch> stretch_x;
+    std::vector<ImageStretch> stretch_y;
+    std::optional<ImageContent> content;
+    std::optional<StyleImageTextFit> text_fit_width;
+    std::optional<StyleImageTextFit> text_fit_height;
+    std::optional<float> pixel_ratio;
+    std::optional<bool> sdf;
+    std::optional<bool> keep_unused;
+    [[nodiscard]] mln_style_image_options to_c(Arena& arena) const;
+    friend bool operator==(const StyleImageOptions&, const StyleImageOptions&) = default;
+  };
+  struct StyleTransitionOptions {
+    using c_type = mln_style_transition_options;
+    std::optional<double> duration_ms;
+    std::optional<double> delay_ms;
+    std::optional<bool> enable_placement_transitions;
+    std::optional<UnitBezier> easing;
+    [[nodiscard]] mln_style_transition_options to_c() const;
+    [[nodiscard]] static StyleTransitionOptions from_c(const mln_style_transition_options& raw);
+    friend bool operator==(const StyleTransitionOptions&, const StyleTransitionOptions&) = default;
+  };
+  class Map {
+    using c_type = mln_map;
+    void release(Completion<void> completion) const;
+    void dispose() const;
+    [[nodiscard]] MapSnapshot get_snapshot() const;
+    void resize(const LogicalExtent& extent, Completion<MapUpdate> completion = {}) const;
+    void request_repaint(Completion<MapUpdate> completion = {}) const;
+    void begin_command_group(Completion<MapUpdate> completion = {}) const;
+    void end_command_group(Completion<MapUpdate> completion = {}) const;
+    void set_feature_state(const FeatureStateSelector& selector, std::string_view state, Completion<MapUpdate> completion = {}) const;
+    void get_feature_state(const FeatureStateSelector& selector, Completion<std::string> completion) const;
+    void remove_feature_state(const FeatureStateSelector& selector, Completion<MapUpdate> completion = {}) const;
+    void request_still_image(Completion<void> completion) const;
+    void set_style_url(std::string_view url, Completion<MapUpdate> completion = {}) const;
+    void set_style_json(std::string_view json, Completion<MapUpdate> completion = {}) const;
+    void get_loaded_style_json(Completion<std::string> completion) const;
+    void get_style_url(Completion<std::string> completion) const;
+    void set_events(RuntimeEvents events, Completion<MapUpdate> completion = {}) const;
+    void dump_debug_logs(Completion<MapUpdate> completion = {}) const;
+    void set_viewport_options(const MapViewportOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void set_tile_options(const MapTileOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void update_camera(CameraUpdateMode mode, const CameraOptions& options = {}, const AnimationOptions& animation = {}, Completion<CameraTransitionEnd> completion = {}) const;
+    void apply_camera_delta(const CameraDelta& delta = {}, const AnimationOptions& animation = {}, Completion<CameraTransitionEnd> completion = {}) const;
+    void cancel_camera_transitions(Completion<MapUpdate> completion = {}) const;
+    void cancel_camera_transitions_with_id(std::uint64_t transition_id, Completion<MapUpdate> completion = {}) const;
+    void get_camera(Completion<CameraQueryResult> completion) const;
+    void camera_for_lat_lng_bounds(const LatLngBounds& bounds, const CameraFitOptions& fit_options, Completion<CameraOptions> completion) const;
+    void camera_for_lat_lngs(std::span<const LatLng> coordinates, const CameraFitOptions& fit_options, Completion<CameraOptions> completion) const;
+    void camera_for_geometry(std::string_view geometry, const CameraFitOptions& fit_options, Completion<CameraOptions> completion) const;
+    void fit_camera_to_lat_lng_bounds(const LatLngBounds& bounds, CameraUpdateMode mode, const CameraFitOptions& fit_options = {}, const AnimationOptions& animation = {}, Completion<CameraTransitionEnd> completion = {}) const;
+    void fit_camera_to_lat_lngs(std::span<const LatLng> coordinates, CameraUpdateMode mode, const CameraFitOptions& fit_options = {}, const AnimationOptions& animation = {}, Completion<CameraTransitionEnd> completion = {}) const;
+    void fit_camera_to_geometry(std::string_view geometry, CameraUpdateMode mode, const CameraFitOptions& fit_options = {}, const AnimationOptions& animation = {}, Completion<CameraTransitionEnd> completion = {}) const;
+    void lat_lng_bounds_for_camera(const CameraOptions& options, Completion<LatLngBounds> completion) const;
+    void set_bounds(const BoundOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void set_free_camera_options(const FreeCameraOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void set_projection_mode(const ProjectionModeOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    [[nodiscard]] GestureRecognizer create_gesture_recognizer(const GestureOptions& options = {}) const;
+    void invalidate_source_tile(std::string_view source_id, const CanonicalTileId& tile_id, Completion<MapUpdate> completion = {}) const;
+    void invalidate_source_region(std::string_view source_id, const LatLngBounds& bounds, Completion<MapUpdate> completion = {}) const;
+    void clear_source_tiles(std::string_view source_id, Completion<MapUpdate> completion = {}) const;
+    [[nodiscard]] RenderSession attach(const RenderTarget& target, const GpuDevice* device, const RenderSessionAttachOptions& options, Completion<void> completion) const;
+    void set_global_state_property(std::string_view property_name, std::string_view property_value, Completion<MapUpdate> completion = {}) const;
+    void get_global_state(Completion<std::string> completion) const;
+    void add_style_source_json(std::string_view source_id, std::string_view source_json, Completion<MapUpdate> completion = {}) const;
+    void remove_style_source(std::string_view source_id, Completion<MapUpdate> completion = {}) const;
+    void get_style_source(std::string_view source_id, Completion<std::optional<StyleSourceInfo>> completion) const;
+    void set_style_source_volatile(std::string_view source_id, bool is_volatile, Completion<MapUpdate> completion = {}) const;
+    void list_style_sources(Completion<std::vector<StyleSourceInfo>> completion) const;
+    void add_geo_json_source(std::string_view source_id, const GeoJsonSourceOptions& options, std::optional<std::string_view> attribution, Completion<MapUpdate> completion = {}) const;
+    void set_geo_json_source_url(std::string_view source_id, std::string_view url, Completion<MapUpdate> completion = {}) const;
+    void set_geo_json_source_data(std::string_view source_id, std::string_view data, Completion<MapUpdate> completion = {}) const;
+    void set_geo_json_source_synchronous_tiling(std::string_view source_id, bool enabled, Completion<MapUpdate> completion = {}) const;
+    void set_style_image(std::string_view image_id, const PremultipliedRgba8Image& image, const StyleImageOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void remove_style_image(std::string_view image_id, Completion<MapUpdate> completion = {}) const;
+    void get_style_image(std::string_view image_id, Completion<std::optional<StyleImageInfo>> completion) const;
+    void add_image_source_image(std::string_view source_id, std::span<const LatLng> coordinates, const PremultipliedRgba8Image& image, Completion<MapUpdate> completion = {}) const;
+    void set_image_source_url(std::string_view source_id, std::string_view url, Completion<MapUpdate> completion = {}) const;
+    void set_image_source_image(std::string_view source_id, const PremultipliedRgba8Image& image, Completion<MapUpdate> completion = {}) const;
+    void set_image_source_coordinates(std::string_view source_id, std::span<const LatLng> coordinates, Completion<MapUpdate> completion = {}) const;
+    void get_image_source_coordinates(std::string_view source_id, Completion<std::vector<LatLng>> completion) const;
+    void add_style_layer_json(std::string_view layer_json, std::optional<std::string_view> before_layer_id, Completion<MapUpdate> completion = {}) const;
+    void remove_style_layer(std::string_view layer_id, Completion<MapUpdate> completion = {}) const;
+    void get_style_layer(std::string_view layer_id, Completion<std::optional<StyleLayerInfo>> completion) const;
+    void list_style_layers(Completion<std::vector<StyleLayerInfo>> completion) const;
+    void move_style_layer(std::string_view layer_id, std::optional<std::string_view> before_layer_id, Completion<MapUpdate> completion = {}) const;
+    void get_style_layer_json(std::string_view layer_id, Completion<std::optional<std::string>> completion) const;
+    void set_style_root_property(std::string_view property_name, std::string_view property_value, Completion<MapUpdate> completion = {}) const;
+    void get_style_root_property(std::string_view property_name, Completion<std::optional<std::string>> completion) const;
+    void set_style_transition_options(const StyleTransitionOptions& options = {}, Completion<MapUpdate> completion = {}) const;
+    void get_style_transition_options(Completion<StyleTransitionOptions> completion) const;
+    void set_style_layer_property(std::string_view layer_id, std::string_view property_name, std::string_view property_value, Completion<MapUpdate> completion = {}) const;
+    void get_style_layer_property(std::string_view layer_id, std::string_view property_name, Completion<std::optional<std::string>> completion) const;
+    void invalidate_expression_functions(std::span<const std::string> function_names, Completion<MapUpdate> completion = {}) const;
+    Map(Adopt, mln_map handle) noexcept;
+    [[nodiscard]] mln_map handle() const noexcept;
+    [[nodiscard]] mln_map into_handle() && noexcept;
+  };
+  struct MapTileSettings {
+    using c_type = mln_map_tile_settings;
+    std::uint32_t prefetch_zoom_delta{};
+    double lod_min_radius{};
+    double lod_scale{};
+    double lod_pitch_threshold{};
+    double lod_zoom_shift{};
+    TileLodMode lod_mode{};
+    [[nodiscard]] static MapTileSettings from_c(const mln_map_tile_settings& raw);
+    friend bool operator==(const MapTileSettings&, const MapTileSettings&) = default;
+  };
+  struct CameraBounds {
+    using c_type = mln_camera_bounds;
+    LatLngBounds bounds;
+    bool unbounded{};
+    double min_zoom{};
+    double max_zoom{};
+    double min_pitch{};
+    double max_pitch{};
+    [[nodiscard]] static CameraBounds from_c(const mln_camera_bounds& raw);
+    friend bool operator==(const CameraBounds&, const CameraBounds&) = default;
+  };
+  struct FreeCamera {
+    using c_type = mln_free_camera;
+    Vec3 position;
+    Quaternion orientation;
+    [[nodiscard]] static FreeCamera from_c(const mln_free_camera& raw);
+    friend bool operator==(const FreeCamera&, const FreeCamera&) = default;
+  };
+  struct MapSnapshot {
+    using c_type = mln_map_snapshot;
+    std::uint64_t generation{};
+    bool fully_loaded{};
+    bool gesture_in_progress{};
+    bool transition_in_progress{};
+    RuntimeEvents event_mask;
+    std::uint64_t latest_render_update_generation{};
+    MapTileSettings tile;
+    CameraBounds bounds;
+    FreeCamera free_camera;
+    MapView view;
+    bool globe_rendering{};
+    [[nodiscard]] static MapSnapshot from_c(const mln_map_snapshot& raw);
+    friend bool operator==(const MapSnapshot&, const MapSnapshot&) = default;
+  };
+  class FeatureId {
+    using c_type = mln_feature_id;
+    enum class Kind : std::uint32_t {
+      string = MLN_FEATURE_ID_TYPE_STRING,
+      unsigned_integer = MLN_FEATURE_ID_TYPE_UNSIGNED_INTEGER,
+      signed_integer = MLN_FEATURE_ID_TYPE_SIGNED_INTEGER,
+      number = MLN_FEATURE_ID_TYPE_NUMBER,
+    };
+    struct String {
+      static constexpr Kind kind = Kind::string;
+      std::string value;
+      friend bool operator==(const String&, const String&) = default;
+    };
+    struct UnsignedInteger {
+      static constexpr Kind kind = Kind::unsigned_integer;
+      std::uint64_t value{};
+      friend bool operator==(const UnsignedInteger&, const UnsignedInteger&) = default;
+    };
+    struct SignedInteger {
+      static constexpr Kind kind = Kind::signed_integer;
+      std::int64_t value{};
+      friend bool operator==(const SignedInteger&, const SignedInteger&) = default;
+    };
+    struct Number {
+      static constexpr Kind kind = Kind::number;
+      double value{};
+      friend bool operator==(const Number&, const Number&) = default;
+    };
+    using Variant = std::variant<String, UnsignedInteger, SignedInteger, Number>;
+    FeatureId() = default;
+    FeatureId(String alternative);
+    FeatureId(UnsignedInteger alternative);
+    FeatureId(SignedInteger alternative);
+    FeatureId(Number alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_feature_id to_c() const;
+    friend bool operator==(const FeatureId&, const FeatureId&) = default;
+  };
+  struct FeatureStateSelector {
+    using c_type = mln_feature_state_selector;
+    std::string source_id;
+    std::optional<std::string> source_layer_id;
+    std::optional<FeatureId> feature_id;
+    std::optional<std::string> state_key;
+    [[nodiscard]] mln_feature_state_selector to_c() const;
+    friend bool operator==(const FeatureStateSelector&, const FeatureStateSelector&) = default;
+  };
+  struct PluginGeometrySourceOptions {
+    using c_type = mln_plugin_geometry_source_options;
+    std::optional<std::uint32_t> buffer;
+    std::optional<double> tolerance;
+    std::optional<bool> clip;
+    std::optional<bool> wrap;
+    [[nodiscard]] mln_plugin_geometry_source_options to_c() const;
+    friend bool operator==(const PluginGeometrySourceOptions&, const PluginGeometrySourceOptions&) = default;
+  };
+  struct PluginRasterDemSourceOptions {
+    using c_type = mln_plugin_raster_dem_source_options;
+    std::optional<StyleRasterDemEncoding> encoding;
+    [[nodiscard]] mln_plugin_raster_dem_source_options to_c() const;
+    friend bool operator==(const PluginRasterDemSourceOptions&, const PluginRasterDemSourceOptions&) = default;
+  };
+  class PluginSourceKindOptions {
+    using c_type = mln_plugin_source_kind_options;
+    enum class Kind : std::uint32_t {
+      geometry = MLN_PLUGIN_SOURCE_KIND_GEOMETRY,
+      raster = MLN_PLUGIN_SOURCE_KIND_RASTER,
+      raster_dem = MLN_PLUGIN_SOURCE_KIND_RASTER_DEM,
+    };
+    struct Geometry {
+      static constexpr Kind kind = Kind::geometry;
+      PluginGeometrySourceOptions value;
+      friend bool operator==(const Geometry&, const Geometry&) = default;
+    };
+    struct Raster {
+      static constexpr Kind kind = Kind::raster;
+      friend bool operator==(const Raster&, const Raster&) = default;
+    };
+    struct RasterDem {
+      static constexpr Kind kind = Kind::raster_dem;
+      PluginRasterDemSourceOptions value;
+      friend bool operator==(const RasterDem&, const RasterDem&) = default;
+    };
+    using Variant = std::variant<Geometry, Raster, RasterDem>;
+    PluginSourceKindOptions() = default;
+    PluginSourceKindOptions(Geometry alternative);
+    PluginSourceKindOptions(Raster alternative);
+    PluginSourceKindOptions(RasterDem alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_plugin_source_kind_options to_c() const;
+    friend bool operator==(const PluginSourceKindOptions&, const PluginSourceKindOptions&) = default;
+  };
+  struct PluginSourceTypeOptions {
+    using c_type = mln_plugin_source_type_options;
+    std::string name;
+    PluginSourceKindOptions kind;
+    std::optional<double> min_zoom;
+    std::optional<double> max_zoom;
+    std::optional<std::uint32_t> tile_size;
+    std::optional<PluginTileScheme> scheme;
+    std::optional<LatLngBounds> bounds;
+    std::optional<std::string> attribution;
+    std::optional<bool> fetches_optional;
+    [[nodiscard]] mln_plugin_source_type_options to_c() const;
+    friend bool operator==(const PluginSourceTypeOptions&, const PluginSourceTypeOptions&) = default;
+  };
+  struct CanonicalTileId {
+    using c_type = mln_canonical_tile_id;
+    std::uint32_t z{};
+    std::uint32_t x{};
+    std::uint32_t y{};
+    [[nodiscard]] mln_canonical_tile_id to_c() const;
+    [[nodiscard]] static CanonicalTileId from_c(const mln_canonical_tile_id& raw);
+    friend bool operator==(const CanonicalTileId&, const CanonicalTileId&) = default;
+  };
+  struct CrsPoint {
+    using c_type = mln_crs_point;
+    double x{};
+    double y{};
+    [[nodiscard]] static CrsPoint from_c(const mln_crs_point& raw);
+    friend bool operator==(const CrsPoint&, const CrsPoint&) = default;
+  };
+  struct CrsBounds {
+    using c_type = mln_crs_bounds;
+    CrsPoint min;
+    CrsPoint max;
+    [[nodiscard]] static CrsBounds from_c(const mln_crs_bounds& raw);
+    friend bool operator==(const CrsBounds&, const CrsBounds&) = default;
+  };
+  struct PluginTileFetchInfo {
+    using c_type = mln_plugin_tile_fetch_info;
+    std::string source_id;
+    std::string options_json;
+    CanonicalTileId tile_id;
+    PluginTileNecessity necessity{};
+    std::string projection_name;
+    CrsBounds tile_bounds;
+    [[nodiscard]] static PluginTileFetchInfo from_c(const mln_plugin_tile_fetch_info& raw);
+    friend bool operator==(const PluginTileFetchInfo&, const PluginTileFetchInfo&) = default;
+  };
+  struct PluginTileTimes {
+    using c_type = mln_plugin_tile_times;
+    std::optional<std::int64_t> modified_unix_ms;
+    std::optional<std::int64_t> expires_unix_ms;
+    [[nodiscard]] mln_plugin_tile_times to_c() const;
+    friend bool operator==(const PluginTileTimes&, const PluginTileTimes&) = default;
+  };
+  struct PluginTileJson {
+    using c_type = mln_plugin_tile_json;
+    std::string json;
+    PluginTileTimes times;
+    [[nodiscard]] mln_plugin_tile_json to_c() const;
+    friend bool operator==(const PluginTileJson&, const PluginTileJson&) = default;
+  };
+  struct PluginTileBytes {
+    using c_type = mln_plugin_tile_bytes;
+    std::vector<std::uint8_t> bytes;
+    PluginTileTimes times;
+    [[nodiscard]] mln_plugin_tile_bytes to_c() const;
+    friend bool operator==(const PluginTileBytes&, const PluginTileBytes&) = default;
+  };
+  struct PluginTileError {
+    using c_type = mln_plugin_tile_error;
+    std::string message;
+    bool retrying{};
+    [[nodiscard]] mln_plugin_tile_error to_c() const;
+    friend bool operator==(const PluginTileError&, const PluginTileError&) = default;
+  };
+  class PluginTileResponse {
+    using c_type = mln_plugin_tile_response;
+    enum class Kind : std::uint32_t {
+      geo_json = MLN_PLUGIN_TILE_RESPONSE_KIND_GEO_JSON,
+      mvt = MLN_PLUGIN_TILE_RESPONSE_KIND_MVT,
+      mlt = MLN_PLUGIN_TILE_RESPONSE_KIND_MLT,
+      encoded_image = MLN_PLUGIN_TILE_RESPONSE_KIND_ENCODED_IMAGE,
+      empty = MLN_PLUGIN_TILE_RESPONSE_KIND_EMPTY,
+      missing = MLN_PLUGIN_TILE_RESPONSE_KIND_MISSING,
+      error = MLN_PLUGIN_TILE_RESPONSE_KIND_ERROR,
+    };
+    struct GeoJson {
+      static constexpr Kind kind = Kind::geo_json;
+      PluginTileJson value;
+      friend bool operator==(const GeoJson&, const GeoJson&) = default;
+    };
+    struct Mvt {
+      static constexpr Kind kind = Kind::mvt;
+      PluginTileBytes value;
+      friend bool operator==(const Mvt&, const Mvt&) = default;
+    };
+    struct Mlt {
+      static constexpr Kind kind = Kind::mlt;
+      PluginTileBytes value;
+      friend bool operator==(const Mlt&, const Mlt&) = default;
+    };
+    struct EncodedImage {
+      static constexpr Kind kind = Kind::encoded_image;
+      PluginTileBytes value;
+      friend bool operator==(const EncodedImage&, const EncodedImage&) = default;
+    };
+    struct Empty {
+      static constexpr Kind kind = Kind::empty;
+      PluginTileTimes value;
+      friend bool operator==(const Empty&, const Empty&) = default;
+    };
+    struct Missing {
+      static constexpr Kind kind = Kind::missing;
+      friend bool operator==(const Missing&, const Missing&) = default;
+    };
+    struct Error {
+      static constexpr Kind kind = Kind::error;
+      PluginTileError value;
+      friend bool operator==(const Error&, const Error&) = default;
+    };
+    using Variant = std::variant<GeoJson, Mvt, Mlt, EncodedImage, Empty, Missing, Error>;
+    PluginTileResponse() = default;
+    PluginTileResponse(GeoJson alternative);
+    PluginTileResponse(Mvt alternative);
+    PluginTileResponse(Mlt alternative);
+    PluginTileResponse(EncodedImage alternative);
+    PluginTileResponse(Empty alternative);
+    PluginTileResponse(Missing alternative);
+    PluginTileResponse(Error alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_plugin_tile_response to_c() const;
+    friend bool operator==(const PluginTileResponse&, const PluginTileResponse&) = default;
+  };
+  class TileRequest {
+    using c_type = mln_tile_request;
+    void deliver(const PluginTileResponse& response) &&;
+    void wait_for_cancellation(Completion<bool> completion) const;
+    TileRequest(Adopt, mln_tile_request handle) noexcept;
+    [[nodiscard]] mln_tile_request handle() const noexcept;
+    [[nodiscard]] mln_tile_request into_handle() && noexcept;
+  };
+  struct PluginSourceHandler {
+    using c_type = mln_plugin_source_handler;
+    PluginSourceFetchTileCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    [[nodiscard]] mln_plugin_source_handler to_c(Arena& arena) const;
+  };
+  struct ProjectedMeters {
+    using c_type = mln_projected_meters;
+    double northing{};
+    double easting{};
+    [[nodiscard]] mln_projected_meters to_c() const;
+    [[nodiscard]] static ProjectedMeters from_c(const mln_projected_meters& raw);
+    friend bool operator==(const ProjectedMeters&, const ProjectedMeters&) = default;
+  };
+  class MapProjection {
+    using c_type = mln_map_projection;
+    MapProjection(const Map& for_map, const std::optional<MapView>& view);
+    [[nodiscard]] Camera get_camera() const;
+    void set_camera(const CameraOptions& options = {}) const;
+    [[nodiscard]] ScreenPoint pixel_for_lat_lng(const LatLng& coordinate) const;
+    [[nodiscard]] bool is_location_occluded(const LatLng& coordinate) const;
+    [[nodiscard]] LatLng lat_lng_for_pixel(const ScreenPoint& point) const;
+    [[nodiscard]] LatLng lat_lng_for_pixel_unwrapped(const ScreenPoint& point) const;
+    [[nodiscard]] std::vector<ScreenPoint> pixels_for_lat_lngs(std::span<const LatLng> coordinates) const;
+    [[nodiscard]] std::vector<LatLng> lat_lngs_for_pixels(std::span<const ScreenPoint> points) const;
+    [[nodiscard]] std::vector<LatLng> lat_lngs_for_pixels_unwrapped(std::span<const ScreenPoint> points) const;
+    [[nodiscard]] std::optional<double> get_terrain_elevation(const LatLng& coordinate) const;
+    [[nodiscard]] double meters_per_pixel_at_latitude(double latitude) const;
+    MapProjection(Adopt, mln_map_projection handle) noexcept;
+    [[nodiscard]] mln_map_projection handle() const noexcept;
+    [[nodiscard]] mln_map_projection into_handle() && noexcept;
+  };
+  struct ScreenLineString {
+    using c_type = mln_screen_line_string;
+    std::vector<ScreenPoint> points;
+    [[nodiscard]] mln_screen_line_string to_c(Arena& arena) const;
+    friend bool operator==(const ScreenLineString&, const ScreenLineString&) = default;
+  };
+  class RenderedQueryGeometry {
+    using c_type = mln_rendered_query_geometry;
+    enum class Kind : std::uint32_t {
+      point = MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
+      box = MLN_RENDERED_QUERY_GEOMETRY_TYPE_BOX,
+      line_string = MLN_RENDERED_QUERY_GEOMETRY_TYPE_LINE_STRING,
+    };
+    struct Point {
+      static constexpr Kind kind = Kind::point;
+      ScreenPoint value;
+      friend bool operator==(const Point&, const Point&) = default;
+    };
+    struct Box {
+      static constexpr Kind kind = Kind::box;
+      ScreenBox value;
+      friend bool operator==(const Box&, const Box&) = default;
+    };
+    struct LineString {
+      static constexpr Kind kind = Kind::line_string;
+      ScreenLineString value;
+      friend bool operator==(const LineString&, const LineString&) = default;
+    };
+    using Variant = std::variant<Point, Box, LineString>;
+    RenderedQueryGeometry() = default;
+    RenderedQueryGeometry(Point alternative);
+    RenderedQueryGeometry(Box alternative);
+    RenderedQueryGeometry(LineString alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_rendered_query_geometry to_c(Arena& arena) const;
+    friend bool operator==(const RenderedQueryGeometry&, const RenderedQueryGeometry&) = default;
+  };
+  struct RenderedFeatureQueryOptions {
+    using c_type = mln_rendered_feature_query_options;
+    std::vector<std::string> layer_ids;
+    std::optional<std::string> filter;
+    [[nodiscard]] mln_rendered_feature_query_options to_c(Arena& arena) const;
+    friend bool operator==(const RenderedFeatureQueryOptions&, const RenderedFeatureQueryOptions&) = default;
+  };
+  struct SourceFeatureQueryOptions {
+    using c_type = mln_source_feature_query_options;
+    std::vector<std::string> source_layer_ids;
+    std::optional<std::string> filter;
+    [[nodiscard]] mln_source_feature_query_options to_c(Arena& arena) const;
+    friend bool operator==(const SourceFeatureQueryOptions&, const SourceFeatureQueryOptions&) = default;
+  };
+  struct RenderedFeature {
+    using c_type = mln_rendered_feature;
+    std::string feature;
+    std::string layer_id;
+    std::string source_id;
+    std::optional<std::string> source_layer_id;
+    std::optional<std::string> state;
+    [[nodiscard]] static RenderedFeature from_c(const mln_rendered_feature& raw);
+    friend bool operator==(const RenderedFeature&, const RenderedFeature&) = default;
+  };
+  struct SourceFeature {
+    using c_type = mln_source_feature;
+    std::string feature;
+    std::optional<std::string> source_layer_id;
+    [[nodiscard]] static SourceFeature from_c(const mln_source_feature& raw);
+    friend bool operator==(const SourceFeature&, const SourceFeature&) = default;
+  };
+  class Registry {
+    using c_type = mln_registry;
+    Registry(Adopt, mln_registry handle) noexcept;
+    [[nodiscard]] mln_registry handle() const noexcept;
+    [[nodiscard]] mln_registry into_handle() && noexcept;
+  };
+  class RegistryBuilder {
+    using c_type = mln_registry_builder;
+    RegistryBuilder();
+    void register_builtins() const;
+    [[nodiscard]] Registry build() const;
+    void load_plugin(const PluginModule& plugin) const;
+    void register_source_type(const PluginSourceTypeOptions& options, const PluginSourceHandler& handler) const;
+    RegistryBuilder(Adopt, mln_registry_builder handle) noexcept;
+    [[nodiscard]] mln_registry_builder handle() const noexcept;
+    [[nodiscard]] mln_registry_builder into_handle() && noexcept;
+  };
+  struct PluginEntryPointModule {
+    using c_type = mln_plugin_entry_point_module;
+    void* entry = nullptr;
+    void* user_data = nullptr;
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_entry_point_module to_c() const;
+    friend bool operator==(const PluginEntryPointModule&, const PluginEntryPointModule&) = default;
+  };
+  struct PluginLibraryPathModule {
+    using c_type = mln_plugin_library_path_module;
+    std::string path;
+    std::optional<std::string> symbol;
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_library_path_module to_c() const;
+    friend bool operator==(const PluginLibraryPathModule&, const PluginLibraryPathModule&) = default;
+  };
+  struct PluginWebModule {
+    using c_type = mln_plugin_web_module;
+    WebObject module{};
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_web_module to_c() const;
+    friend bool operator==(const PluginWebModule&, const PluginWebModule&) = default;
+  };
+  class PluginModule {
+    using c_type = mln_plugin_module;
+    enum class Kind : std::uint32_t {
+      library_path = MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
+      entry_point = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+      web_module = MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
+    };
+    struct LibraryPath {
+      static constexpr Kind kind = Kind::library_path;
+      PluginLibraryPathModule value;
+      friend bool operator==(const LibraryPath&, const LibraryPath&) = default;
+    };
+    struct EntryPoint {
+      static constexpr Kind kind = Kind::entry_point;
+      PluginEntryPointModule value;
+      friend bool operator==(const EntryPoint&, const EntryPoint&) = default;
+    };
+    struct WebModule {
+      static constexpr Kind kind = Kind::web_module;
+      PluginWebModule value;
+      friend bool operator==(const WebModule&, const WebModule&) = default;
+    };
+    using Variant = std::variant<LibraryPath, EntryPoint, WebModule>;
+    PluginModule() = default;
+    PluginModule(LibraryPath alternative);
+    PluginModule(EntryPoint alternative);
+    PluginModule(WebModule alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_plugin_module to_c() const;
+    friend bool operator==(const PluginModule&, const PluginModule&) = default;
+  };
+  struct RenderSessionAttachOptions {
+    using c_type = mln_render_session_attach_options;
+    RenderDriverKind driver{};
+    GpuSyncKinds producer_sync_kinds;
+    Wake frame_wake;
+    Wake redraw_wake;
+    Wake driver_work_wake;
+    bool keep_depth{};
+    [[nodiscard]] mln_render_session_attach_options to_c(Arena& arena) const;
+  };
+  struct FramePacingOptions {
+    using c_type = mln_frame_pacing_options;
+    std::optional<std::uint32_t> maximum_frames_per_second;
+    void* view = nullptr;
+    [[nodiscard]] mln_frame_pacing_options to_c() const;
+    friend bool operator==(const FramePacingOptions&, const FramePacingOptions&) = default;
+  };
+  class RenderSession {
+    using c_type = mln_render_session;
+    void detach(Completion<void> completion) const;
+    void release(Completion<void> completion) const;
+    void dispose() const;
+    void set_target(const RenderTarget& target, Completion<std::optional<GpuSync>> completion) const;
+    void service_driver_work() const;
+    [[nodiscard]] RenderAbandonResult abandon() const;
+    [[nodiscard]] RenderSessionCapabilities get_capabilities() const;
+    [[nodiscard]] RenderSessionSnapshot get_snapshot() const;
+    [[nodiscard]] std::string get_failure() const;
+    void demand_frame(const FrameDemand& demand) const;
+    void set_frame_pacing(const FramePacingOptions& options = {}) const;
+    void stop_frame_pacing() const;
+    [[nodiscard]] std::vector<RenderFrameResult> drain_frame_results() const;
+    void resize(const LogicalExtent& extent, Completion<MapUpdate> completion = {}) const;
+    void release_target(Completion<std::optional<GpuSync>> completion) const;
+    void barrier(Completion<void> completion) const;
+    void reduce_memory_use(Completion<void> completion) const;
+    void clear_data(Completion<void> completion) const;
+    void dump_debug_logs(Completion<void> completion) const;
+    [[nodiscard]] std::optional<AcquiredFrame> acquire_frame() const;
+    void query_rendered_features(const RenderedQueryGeometry& geometry, const RenderedFeatureQueryOptions& options, Completion<std::vector<RenderedFeature>> completion) const;
+    void query_source_features(std::string_view source_id, const SourceFeatureQueryOptions& options, Completion<std::vector<SourceFeature>> completion) const;
+    void get_cluster_children(std::string_view source_id, std::uint32_t cluster_id, Completion<std::string> completion) const;
+    void get_cluster_leaves(std::string_view source_id, std::uint32_t cluster_id, std::uint32_t limit, std::uint32_t offset, Completion<std::string> completion) const;
+    void get_cluster_expansion_zoom(std::string_view source_id, std::uint32_t cluster_id, Completion<std::uint32_t> completion) const;
+    void read_texture(Completion<PremultipliedRgba8Image> completion) const;
+    RenderSession(Adopt, mln_render_session handle) noexcept;
+    [[nodiscard]] mln_render_session handle() const noexcept;
+    [[nodiscard]] mln_render_session into_handle() && noexcept;
+  };
+  struct RenderAbandonResult {
+    using c_type = mln_render_abandon_result;
+    RenderAbandonDisposition disposition{};
+    std::uint32_t quarantined_resource_count{};
+    [[nodiscard]] static RenderAbandonResult from_c(const mln_render_abandon_result& raw);
+    friend bool operator==(const RenderAbandonResult&, const RenderAbandonResult&) = default;
+  };
+  struct FrameDemand {
+    using c_type = mln_frame_demand;
+    FrameDemandFlags flags;
+    std::uint64_t token{};
+    [[nodiscard]] mln_frame_demand to_c() const;
+    friend bool operator==(const FrameDemand&, const FrameDemand&) = default;
+  };
+  struct RenderFrameResult {
+    using c_type = mln_render_frame_result;
+    RenderResult disposition{};
+    std::uint64_t token{};
+    std::uint64_t map_update_generation{};
+    std::uint64_t generation{};
+    std::uint64_t frame_generation{};
+    bool needs_repaint{};
+    std::optional<MapView> view;
+    std::optional<FrameProjection> frame_projection;
+    RenderMode mode{};
+    [[nodiscard]] static RenderFrameResult from_c(const mln_render_frame_result& raw);
+    friend bool operator==(const RenderFrameResult&, const RenderFrameResult&) = default;
+  };
+  struct RenderSessionSnapshot {
+    using c_type = mln_render_session_snapshot;
+    RenderSessionState state{};
+    LogicalExtent extent;
+    std::uint64_t generation{};
+    std::uint64_t frame_generation{};
+    std::uint32_t acquired_frame_count{};
+    std::optional<Errc> failure;
+    bool has_target{};
+    [[nodiscard]] static RenderSessionSnapshot from_c(const mln_render_session_snapshot& raw);
+    friend bool operator==(const RenderSessionSnapshot&, const RenderSessionSnapshot&) = default;
+  };
+  class AcquiredFrame {
+    using c_type = mln_acquired_frame;
+    [[nodiscard]] RenderFrameResult get_result() const;
+    [[nodiscard]] GpuSync get_producer_sync() const;
+    void release(const GpuSync& consumer_completion);
+    void discard();
+    [[nodiscard]] AcquiredFrameView view_begin() const;
+    [[nodiscard]] MetalTextureFrame get_metal_texture() const;
+    [[nodiscard]] VulkanTextureFrame get_vulkan_texture() const;
+    [[nodiscard]] OpenGlTextureFrame get_open_gl_texture() const;
+    [[nodiscard]] WebGlTextureFrame get_web_gl_texture() const;
+    [[nodiscard]] WebGpuTextureFrame get_web_gpu_texture() const;
+    [[nodiscard]] IoSurfaceFrame get_io_surface() const;
+    [[nodiscard]] DmaBufFrame get_dma_buf() const;
+    [[nodiscard]] AndroidHardwareBufferFrame get_android_hardware_buffer() const;
+    [[nodiscard]] D3d12TextureFrame get_d3d12_texture() const;
+    [[nodiscard]] DxgiSharedTextureFrame get_dxgi_shared_texture() const;
+    [[nodiscard]] OpaqueFdFrame get_opaque_fd() const;
+    AcquiredFrame(Adopt, mln_acquired_frame handle) noexcept;
+    [[nodiscard]] mln_acquired_frame handle() const noexcept;
+    [[nodiscard]] mln_acquired_frame into_handle() && noexcept;
+  };
+  class AcquiredFrameView {
+    using c_type = mln_acquired_frame_view;
+    AcquiredFrameView(Adopt, mln_acquired_frame_view handle) noexcept;
+    [[nodiscard]] mln_acquired_frame_view handle() const noexcept;
+    [[nodiscard]] mln_acquired_frame_view into_handle() && noexcept;
+  };
+  struct PhysicalSize {
+    using c_type = mln_physical_size;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    [[nodiscard]] static PhysicalSize from_c(const mln_physical_size& raw);
+    friend bool operator==(const PhysicalSize&, const PhysicalSize&) = default;
+  };
+  struct RenderSessionCapabilities {
+    using c_type = mln_render_session_capabilities;
+    RenderDriverKind driver{};
+    std::uint32_t texture_ring_depth{};
+    RenderSessionCapabilityFlags flags;
+    GpuSyncKind producer_sync_kind{};
+    GpuSyncKinds consumer_sync_kinds;
+    GpuExportKind export_kind{};
+    [[nodiscard]] static RenderSessionCapabilities from_c(const mln_render_session_capabilities& raw);
+    friend bool operator==(const RenderSessionCapabilities&, const RenderSessionCapabilities&) = default;
+  };
+  struct GpuSync {
+    using c_type = mln_gpu_sync;
+    GpuSyncKind kind{};
+    std::uint64_t handle{};
+    std::uint64_t value{};
+    [[nodiscard]] mln_gpu_sync to_c() const;
+    [[nodiscard]] static GpuSync from_c(const mln_gpu_sync& raw);
+    friend bool operator==(const GpuSync&, const GpuSync&) = default;
+  };
+  struct WglContextDescriptor {
+    using c_type = mln_wgl_context_descriptor;
+    void* device_context = nullptr;
+    void* share_context = nullptr;
+    void* get_proc_address = nullptr;
+    [[nodiscard]] mln_wgl_context_descriptor to_c() const;
+    friend bool operator==(const WglContextDescriptor&, const WglContextDescriptor&) = default;
+  };
+  struct EglContextDescriptor {
+    using c_type = mln_egl_context_descriptor;
+    void* display = nullptr;
+    void* config = nullptr;
+    void* share_context = nullptr;
+    void* get_proc_address = nullptr;
+    [[nodiscard]] mln_egl_context_descriptor to_c() const;
+    friend bool operator==(const EglContextDescriptor&, const EglContextDescriptor&) = default;
+  };
+  struct WebGlContextDescriptor {
+    using c_type = mln_web_gl_context_descriptor;
+    WebObject context{};
+    [[nodiscard]] mln_web_gl_context_descriptor to_c() const;
+    friend bool operator==(const WebGlContextDescriptor&, const WebGlContextDescriptor&) = default;
+  };
+  class OpenGlContextDescriptor {
+    using c_type = mln_open_gl_context_descriptor;
+    enum class Kind : std::uint32_t {
+      wgl = MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
+      egl = MLN_OPEN_GL_CONTEXT_PLATFORM_EGL,
+      web_gl = MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL,
+    };
+    struct Wgl {
+      static constexpr Kind kind = Kind::wgl;
+      WglContextDescriptor value;
+      friend bool operator==(const Wgl&, const Wgl&) = default;
+    };
+    struct Egl {
+      static constexpr Kind kind = Kind::egl;
+      EglContextDescriptor value;
+      friend bool operator==(const Egl&, const Egl&) = default;
+    };
+    struct WebGl {
+      static constexpr Kind kind = Kind::web_gl;
+      WebGlContextDescriptor value;
+      friend bool operator==(const WebGl&, const WebGl&) = default;
+    };
+    using Variant = std::variant<Wgl, Egl, WebGl>;
+    OpenGlContextDescriptor() = default;
+    OpenGlContextDescriptor(Wgl alternative);
+    OpenGlContextDescriptor(Egl alternative);
+    OpenGlContextDescriptor(WebGl alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_open_gl_context_descriptor to_c() const;
+    friend bool operator==(const OpenGlContextDescriptor&, const OpenGlContextDescriptor&) = default;
+  };
+  struct AndroidWindowTarget {
+    using c_type = mln_android_window_target;
+    LogicalSize logical_size;
+    void* window = nullptr;
+    [[nodiscard]] mln_android_window_target to_c() const;
+    friend bool operator==(const AndroidWindowTarget&, const AndroidWindowTarget&) = default;
+  };
+  struct D3d12BorrowedTexture {
+    using c_type = mln_d3d12_borrowed_texture;
+    void* resource = nullptr;
+    [[nodiscard]] mln_d3d12_borrowed_texture to_c() const;
+    friend bool operator==(const D3d12BorrowedTexture&, const D3d12BorrowedTexture&) = default;
+  };
+  struct D3d12BorrowedTexturesTarget {
+    using c_type = mln_d3d12_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<D3d12BorrowedTexture> textures;
+    std::uint32_t state{};
+    std::vector<D3d12BorrowedTexture> depth_textures;
+    std::uint32_t depth_state{};
+    [[nodiscard]] mln_d3d12_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const D3d12BorrowedTexturesTarget&, const D3d12BorrowedTexturesTarget&) = default;
+  };
+  struct D3d12CompositionTarget {
+    using c_type = mln_d3d12_composition_target;
+    LogicalSize logical_size;
+    D3d12CompositionKind kind{};
+    void* object = nullptr;
+    [[nodiscard]] mln_d3d12_composition_target to_c() const;
+    friend bool operator==(const D3d12CompositionTarget&, const D3d12CompositionTarget&) = default;
+  };
+  struct DmaBufFormat {
+    using c_type = mln_dma_buf_format;
+    std::uint32_t fourcc{};
+    std::uint64_t modifier{};
+    [[nodiscard]] mln_dma_buf_format to_c() const;
+    friend bool operator==(const DmaBufFormat&, const DmaBufFormat&) = default;
+  };
+  struct ExportedRingTarget {
+    using c_type = mln_exported_ring_target;
+    LogicalSize logical_size;
+    std::uint32_t texture_count{};
+    GpuExportKinds export_kinds;
+    std::vector<DmaBufFormat> dma_buf_formats;
+    std::uint64_t android_hardware_buffer_usage{};
+    [[nodiscard]] mln_exported_ring_target to_c(Arena& arena) const;
+    friend bool operator==(const ExportedRingTarget&, const ExportedRingTarget&) = default;
+  };
+  struct MetalBorrowedTexture {
+    using c_type = mln_metal_borrowed_texture;
+    void* texture = nullptr;
+    [[nodiscard]] mln_metal_borrowed_texture to_c() const;
+    friend bool operator==(const MetalBorrowedTexture&, const MetalBorrowedTexture&) = default;
+  };
+  struct MetalBorrowedTexturesTarget {
+    using c_type = mln_metal_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<MetalBorrowedTexture> textures;
+    std::vector<MetalBorrowedTexture> depth_textures;
+    [[nodiscard]] mln_metal_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const MetalBorrowedTexturesTarget&, const MetalBorrowedTexturesTarget&) = default;
+  };
+  struct MetalLayerTarget {
+    using c_type = mln_metal_layer_target;
+    LogicalSize logical_size;
+    void* layer = nullptr;
+    [[nodiscard]] mln_metal_layer_target to_c() const;
+    friend bool operator==(const MetalLayerTarget&, const MetalLayerTarget&) = default;
+  };
+  struct OffscreenTarget {
+    using c_type = mln_offscreen_target;
+    LogicalSize logical_size;
+    [[nodiscard]] mln_offscreen_target to_c() const;
+    friend bool operator==(const OffscreenTarget&, const OffscreenTarget&) = default;
+  };
+  struct OhosWindowTarget {
+    using c_type = mln_ohos_window_target;
+    LogicalSize logical_size;
+    void* window = nullptr;
+    [[nodiscard]] mln_ohos_window_target to_c() const;
+    friend bool operator==(const OhosWindowTarget&, const OhosWindowTarget&) = default;
+  };
+  struct OpenGlBorrowedTexture {
+    using c_type = mln_open_gl_borrowed_texture;
+    std::uint32_t texture{};
+    [[nodiscard]] mln_open_gl_borrowed_texture to_c() const;
+    friend bool operator==(const OpenGlBorrowedTexture&, const OpenGlBorrowedTexture&) = default;
+  };
+  struct OpenGlBorrowedTexturesTarget {
+    using c_type = mln_open_gl_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<OpenGlBorrowedTexture> textures;
+    std::uint32_t target{};
+    std::vector<OpenGlBorrowedTexture> depth_textures;
+    [[nodiscard]] mln_open_gl_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const OpenGlBorrowedTexturesTarget&, const OpenGlBorrowedTexturesTarget&) = default;
+  };
+  struct OpenGlSurfaceTarget {
+    using c_type = mln_open_gl_surface_target;
+    LogicalSize logical_size;
+    void* surface = nullptr;
+    [[nodiscard]] mln_open_gl_surface_target to_c() const;
+    friend bool operator==(const OpenGlSurfaceTarget&, const OpenGlSurfaceTarget&) = default;
+  };
+  struct VulkanBorrowedTexture {
+    using c_type = mln_vulkan_borrowed_texture;
+    VulkanNonDispatchableHandle image{};
+    VulkanNonDispatchableHandle image_view{};
+    [[nodiscard]] mln_vulkan_borrowed_texture to_c() const;
+    friend bool operator==(const VulkanBorrowedTexture&, const VulkanBorrowedTexture&) = default;
+  };
+  struct VulkanBorrowedTexturesTarget {
+    using c_type = mln_vulkan_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<VulkanBorrowedTexture> textures;
+    std::uint32_t format{};
+    std::uint32_t final_layout{};
+    VulkanImageOwner owner{};
+    std::vector<VulkanBorrowedTexture> depth_textures;
+    std::uint32_t depth_format{};
+    std::uint32_t depth_final_layout{};
+    [[nodiscard]] mln_vulkan_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const VulkanBorrowedTexturesTarget&, const VulkanBorrowedTexturesTarget&) = default;
+  };
+  struct VulkanSurfaceTarget {
+    using c_type = mln_vulkan_surface_target;
+    LogicalSize logical_size;
+    VulkanNonDispatchableHandle surface{};
+    [[nodiscard]] mln_vulkan_surface_target to_c() const;
+    friend bool operator==(const VulkanSurfaceTarget&, const VulkanSurfaceTarget&) = default;
+  };
+  struct WaylandSurfaceTarget {
+    using c_type = mln_wayland_surface_target;
+    LogicalSize logical_size;
+    void* display = nullptr;
+    void* surface = nullptr;
+    [[nodiscard]] mln_wayland_surface_target to_c() const;
+    friend bool operator==(const WaylandSurfaceTarget&, const WaylandSurfaceTarget&) = default;
+  };
+  struct WebCanvasTarget {
+    using c_type = mln_web_canvas_target;
+    LogicalSize logical_size;
+    WebObject canvas{};
+    std::optional<std::string> format;
+    [[nodiscard]] mln_web_canvas_target to_c() const;
+    friend bool operator==(const WebCanvasTarget&, const WebCanvasTarget&) = default;
+  };
+  struct WebGlBorrowedTexture {
+    using c_type = mln_web_gl_borrowed_texture;
+    WebObject texture{};
+    [[nodiscard]] mln_web_gl_borrowed_texture to_c() const;
+    friend bool operator==(const WebGlBorrowedTexture&, const WebGlBorrowedTexture&) = default;
+  };
+  struct WebGlBorrowedTexturesTarget {
+    using c_type = mln_web_gl_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<WebGlBorrowedTexture> textures;
+    std::vector<WebGlBorrowedTexture> depth_textures;
+    [[nodiscard]] mln_web_gl_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const WebGlBorrowedTexturesTarget&, const WebGlBorrowedTexturesTarget&) = default;
+  };
+  struct WebGpuBorrowedTexture {
+    using c_type = mln_web_gpu_borrowed_texture;
+    WebObject texture{};
+    [[nodiscard]] mln_web_gpu_borrowed_texture to_c() const;
+    friend bool operator==(const WebGpuBorrowedTexture&, const WebGpuBorrowedTexture&) = default;
+  };
+  struct WebGpuBorrowedTexturesTarget {
+    using c_type = mln_web_gpu_borrowed_textures_target;
+    LogicalSize logical_size;
+    std::uint32_t physical_width{};
+    std::uint32_t physical_height{};
+    std::vector<WebGpuBorrowedTexture> textures;
+    std::string format;
+    std::vector<WebGpuBorrowedTexture> depth_textures;
+    std::optional<std::string> depth_format;
+    [[nodiscard]] mln_web_gpu_borrowed_textures_target to_c(Arena& arena) const;
+    friend bool operator==(const WebGpuBorrowedTexturesTarget&, const WebGpuBorrowedTexturesTarget&) = default;
+  };
+  struct Win32WindowTarget {
+    using c_type = mln_win32_window_target;
+    LogicalSize logical_size;
+    void* window = nullptr;
+    [[nodiscard]] mln_win32_window_target to_c() const;
+    friend bool operator==(const Win32WindowTarget&, const Win32WindowTarget&) = default;
+  };
+  struct XlibWindowTarget {
+    using c_type = mln_xlib_window_target;
+    LogicalSize logical_size;
+    void* display = nullptr;
+    std::uint64_t window{};
+    [[nodiscard]] mln_xlib_window_target to_c() const;
+    friend bool operator==(const XlibWindowTarget&, const XlibWindowTarget&) = default;
+  };
+  class RenderTarget {
+    using c_type = mln_render_target;
+    enum class Kind : std::uint32_t {
+      offscreen = MLN_RENDER_TARGET_KIND_OFFSCREEN,
+      metal_layer = MLN_RENDER_TARGET_KIND_METAL_LAYER,
+      win32_window = MLN_RENDER_TARGET_KIND_WIN32_WINDOW,
+      xlib_window = MLN_RENDER_TARGET_KIND_XLIB_WINDOW,
+      wayland_surface = MLN_RENDER_TARGET_KIND_WAYLAND_SURFACE,
+      android_window = MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
+      ohos_window = MLN_RENDER_TARGET_KIND_OHOS_WINDOW,
+      vulkan_surface = MLN_RENDER_TARGET_KIND_VULKAN_SURFACE,
+      open_gl_surface = MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
+      metal_borrowed_textures = MLN_RENDER_TARGET_KIND_METAL_BORROWED_TEXTURES,
+      vulkan_borrowed_textures = MLN_RENDER_TARGET_KIND_VULKAN_BORROWED_TEXTURES,
+      open_gl_borrowed_textures = MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES,
+      web_gpu_borrowed_textures = MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
+      exported_ring = MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+      web_canvas = MLN_RENDER_TARGET_KIND_WEB_CANVAS,
+      d3d12_borrowed_textures = MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
+      d3d12_composition = MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION,
+      web_gl_borrowed_textures = MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES,
+    };
+    struct Offscreen {
+      static constexpr Kind kind = Kind::offscreen;
+      OffscreenTarget value;
+      friend bool operator==(const Offscreen&, const Offscreen&) = default;
+    };
+    struct MetalLayer {
+      static constexpr Kind kind = Kind::metal_layer;
+      MetalLayerTarget value;
+      friend bool operator==(const MetalLayer&, const MetalLayer&) = default;
+    };
+    struct Win32Window {
+      static constexpr Kind kind = Kind::win32_window;
+      Win32WindowTarget value;
+      friend bool operator==(const Win32Window&, const Win32Window&) = default;
+    };
+    struct XlibWindow {
+      static constexpr Kind kind = Kind::xlib_window;
+      XlibWindowTarget value;
+      friend bool operator==(const XlibWindow&, const XlibWindow&) = default;
+    };
+    struct WaylandSurface {
+      static constexpr Kind kind = Kind::wayland_surface;
+      WaylandSurfaceTarget value;
+      friend bool operator==(const WaylandSurface&, const WaylandSurface&) = default;
+    };
+    struct AndroidWindow {
+      static constexpr Kind kind = Kind::android_window;
+      AndroidWindowTarget value;
+      friend bool operator==(const AndroidWindow&, const AndroidWindow&) = default;
+    };
+    struct OhosWindow {
+      static constexpr Kind kind = Kind::ohos_window;
+      OhosWindowTarget value;
+      friend bool operator==(const OhosWindow&, const OhosWindow&) = default;
+    };
+    struct VulkanSurface {
+      static constexpr Kind kind = Kind::vulkan_surface;
+      VulkanSurfaceTarget value;
+      friend bool operator==(const VulkanSurface&, const VulkanSurface&) = default;
+    };
+    struct OpenGlSurface {
+      static constexpr Kind kind = Kind::open_gl_surface;
+      OpenGlSurfaceTarget value;
+      friend bool operator==(const OpenGlSurface&, const OpenGlSurface&) = default;
+    };
+    struct MetalBorrowedTextures {
+      static constexpr Kind kind = Kind::metal_borrowed_textures;
+      MetalBorrowedTexturesTarget value;
+      friend bool operator==(const MetalBorrowedTextures&, const MetalBorrowedTextures&) = default;
+    };
+    struct VulkanBorrowedTextures {
+      static constexpr Kind kind = Kind::vulkan_borrowed_textures;
+      VulkanBorrowedTexturesTarget value;
+      friend bool operator==(const VulkanBorrowedTextures&, const VulkanBorrowedTextures&) = default;
+    };
+    struct OpenGlBorrowedTextures {
+      static constexpr Kind kind = Kind::open_gl_borrowed_textures;
+      OpenGlBorrowedTexturesTarget value;
+      friend bool operator==(const OpenGlBorrowedTextures&, const OpenGlBorrowedTextures&) = default;
+    };
+    struct WebGpuBorrowedTextures {
+      static constexpr Kind kind = Kind::web_gpu_borrowed_textures;
+      WebGpuBorrowedTexturesTarget value;
+      friend bool operator==(const WebGpuBorrowedTextures&, const WebGpuBorrowedTextures&) = default;
+    };
+    struct ExportedRing {
+      static constexpr Kind kind = Kind::exported_ring;
+      ExportedRingTarget value;
+      friend bool operator==(const ExportedRing&, const ExportedRing&) = default;
+    };
+    struct WebCanvas {
+      static constexpr Kind kind = Kind::web_canvas;
+      WebCanvasTarget value;
+      friend bool operator==(const WebCanvas&, const WebCanvas&) = default;
+    };
+    struct D3d12BorrowedTextures {
+      static constexpr Kind kind = Kind::d3d12_borrowed_textures;
+      D3d12BorrowedTexturesTarget value;
+      friend bool operator==(const D3d12BorrowedTextures&, const D3d12BorrowedTextures&) = default;
+    };
+    struct D3d12Composition {
+      static constexpr Kind kind = Kind::d3d12_composition;
+      D3d12CompositionTarget value;
+      friend bool operator==(const D3d12Composition&, const D3d12Composition&) = default;
+    };
+    struct WebGlBorrowedTextures {
+      static constexpr Kind kind = Kind::web_gl_borrowed_textures;
+      WebGlBorrowedTexturesTarget value;
+      friend bool operator==(const WebGlBorrowedTextures&, const WebGlBorrowedTextures&) = default;
+    };
+    using Variant = std::variant<Offscreen, MetalLayer, Win32Window, XlibWindow, WaylandSurface, AndroidWindow, OhosWindow, VulkanSurface, OpenGlSurface, MetalBorrowedTextures, VulkanBorrowedTextures, OpenGlBorrowedTextures, WebGpuBorrowedTextures, ExportedRing, WebCanvas, D3d12BorrowedTextures, D3d12Composition, WebGlBorrowedTextures>;
+    RenderTarget() = default;
+    RenderTarget(Offscreen alternative);
+    RenderTarget(MetalLayer alternative);
+    RenderTarget(Win32Window alternative);
+    RenderTarget(XlibWindow alternative);
+    RenderTarget(WaylandSurface alternative);
+    RenderTarget(AndroidWindow alternative);
+    RenderTarget(OhosWindow alternative);
+    RenderTarget(VulkanSurface alternative);
+    RenderTarget(OpenGlSurface alternative);
+    RenderTarget(MetalBorrowedTextures alternative);
+    RenderTarget(VulkanBorrowedTextures alternative);
+    RenderTarget(OpenGlBorrowedTextures alternative);
+    RenderTarget(WebGpuBorrowedTextures alternative);
+    RenderTarget(ExportedRing alternative);
+    RenderTarget(WebCanvas alternative);
+    RenderTarget(D3d12BorrowedTextures alternative);
+    RenderTarget(D3d12Composition alternative);
+    RenderTarget(WebGlBorrowedTextures alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_render_target to_c(Arena& arena) const;
+    friend bool operator==(const RenderTarget&, const RenderTarget&) = default;
+  };
+  struct RenderingStats {
+    using c_type = mln_rendering_stats;
+    double encoding_time_ms{};
+    double rendering_time_ms{};
+    std::int64_t frame_count{};
+    std::int64_t draw_call_count{};
+    std::int64_t total_draw_call_count{};
+    [[nodiscard]] static RenderingStats from_c(const mln_rendering_stats& raw);
+    friend bool operator==(const RenderingStats&, const RenderingStats&) = default;
+  };
+  struct RuntimeEventRenderFrame {
+    using c_type = mln_runtime_event_render_frame;
+    RenderMode mode{};
+    bool needs_repaint{};
+    bool placement_changed{};
+    RenderingStats stats;
+    [[nodiscard]] static RuntimeEventRenderFrame from_c(const mln_runtime_event_render_frame& raw);
+    friend bool operator==(const RuntimeEventRenderFrame&, const RuntimeEventRenderFrame&) = default;
+  };
+  struct RuntimeEventCameraChange {
+    using c_type = mln_runtime_event_camera_change;
+    CameraChangeMode mode{};
+    CameraChangeSource source{};
+    CameraChangeParts parts;
+    [[nodiscard]] static RuntimeEventCameraChange from_c(const mln_runtime_event_camera_change& raw);
+    friend bool operator==(const RuntimeEventCameraChange&, const RuntimeEventCameraChange&) = default;
+  };
+  struct RuntimeEventLoadingFailed {
+    using c_type = mln_runtime_event_loading_failed;
+    MapLoadError error{};
+    [[nodiscard]] static RuntimeEventLoadingFailed from_c(const mln_runtime_event_loading_failed& raw);
+    friend bool operator==(const RuntimeEventLoadingFailed&, const RuntimeEventLoadingFailed&) = default;
+  };
+  struct RuntimeEventStyleImage {
+    using c_type = mln_runtime_event_style_image;
+    std::string image_id;
+    [[nodiscard]] static RuntimeEventStyleImage from_c(const mln_runtime_event_style_image& raw);
+    friend bool operator==(const RuntimeEventStyleImage&, const RuntimeEventStyleImage&) = default;
+  };
+  struct RuntimeEventSourceChanged {
+    using c_type = mln_runtime_event_source_changed;
+    std::string source_id;
+    [[nodiscard]] static RuntimeEventSourceChanged from_c(const mln_runtime_event_source_changed& raw);
+    friend bool operator==(const RuntimeEventSourceChanged&, const RuntimeEventSourceChanged&) = default;
+  };
+  struct TileId {
+    using c_type = mln_tile_id;
+    std::uint32_t overscaled_z{};
+    std::int32_t wrap{};
+    std::uint32_t canonical_z{};
+    std::uint32_t canonical_x{};
+    std::uint32_t canonical_y{};
+    [[nodiscard]] static TileId from_c(const mln_tile_id& raw);
+    friend bool operator==(const TileId&, const TileId&) = default;
+  };
+  struct RuntimeEventTileAction {
+    using c_type = mln_runtime_event_tile_action;
+    std::string source_id;
+    TileOperation operation{};
+    TileId tile_id;
+    [[nodiscard]] static RuntimeEventTileAction from_c(const mln_runtime_event_tile_action& raw);
+    friend bool operator==(const RuntimeEventTileAction&, const RuntimeEventTileAction&) = default;
+  };
+  struct RuntimeEventGlyphs {
+    using c_type = mln_runtime_event_glyphs;
+    std::vector<std::string> font_stack;
+    std::uint32_t first{};
+    std::uint32_t last{};
+    bool font_face{};
+    [[nodiscard]] static RuntimeEventGlyphs from_c(const mln_runtime_event_glyphs& raw);
+    friend bool operator==(const RuntimeEventGlyphs&, const RuntimeEventGlyphs&) = default;
+  };
+  struct RuntimeEventSprite {
+    using c_type = mln_runtime_event_sprite;
+    std::string id;
+    std::string url;
+    [[nodiscard]] static RuntimeEventSprite from_c(const mln_runtime_event_sprite& raw);
+    friend bool operator==(const RuntimeEventSprite&, const RuntimeEventSprite&) = default;
+  };
+  struct OfflineRegionStatus {
+    using c_type = mln_offline_region_status;
+    OfflineRegionDownloadState download_state{};
+    std::uint64_t completed_resource_count{};
+    std::uint64_t completed_resource_size{};
+    std::uint64_t completed_tile_count{};
+    std::uint64_t required_tile_count{};
+    std::uint64_t completed_tile_size{};
+    std::uint64_t required_resource_count{};
+    bool required_resource_count_is_precise{};
+    bool complete{};
+    [[nodiscard]] static OfflineRegionStatus from_c(const mln_offline_region_status& raw);
+    friend bool operator==(const OfflineRegionStatus&, const OfflineRegionStatus&) = default;
+  };
+  struct RuntimeEventOfflineRegionStatus {
+    using c_type = mln_runtime_event_offline_region_status;
+    OfflineRegionId region_id{};
+    OfflineRegionStatus status;
+    [[nodiscard]] static RuntimeEventOfflineRegionStatus from_c(const mln_runtime_event_offline_region_status& raw);
+    friend bool operator==(const RuntimeEventOfflineRegionStatus&, const RuntimeEventOfflineRegionStatus&) = default;
+  };
+  struct RuntimeEventOfflineRegionResponseError {
+    using c_type = mln_runtime_event_offline_region_response_error;
+    OfflineRegionId region_id{};
+    ResourceErrorReason reason{};
+    [[nodiscard]] static RuntimeEventOfflineRegionResponseError from_c(const mln_runtime_event_offline_region_response_error& raw);
+    friend bool operator==(const RuntimeEventOfflineRegionResponseError&, const RuntimeEventOfflineRegionResponseError&) = default;
+  };
+  class RuntimeEventPayload {
+    using c_type = mln_runtime_event_payload;
+    enum class Kind : std::uint32_t {
+      none = MLN_RUNTIME_EVENT_PAYLOAD_KIND_NONE,
+      camera_change = MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE,
+      loading_failed = MLN_RUNTIME_EVENT_PAYLOAD_KIND_LOADING_FAILED,
+      render_frame = MLN_RUNTIME_EVENT_PAYLOAD_KIND_RENDER_FRAME,
+      style_image = MLN_RUNTIME_EVENT_PAYLOAD_KIND_STYLE_IMAGE,
+      tile_action = MLN_RUNTIME_EVENT_PAYLOAD_KIND_TILE_ACTION,
+      source_changed = MLN_RUNTIME_EVENT_PAYLOAD_KIND_SOURCE_CHANGED,
+      offline_region_status = MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_STATUS,
+      offline_region_response_error = MLN_RUNTIME_EVENT_PAYLOAD_KIND_OFFLINE_REGION_RESPONSE_ERROR,
+      glyphs = MLN_RUNTIME_EVENT_PAYLOAD_KIND_GLYPHS,
+      sprite = MLN_RUNTIME_EVENT_PAYLOAD_KIND_SPRITE,
+    };
+    struct None {
+      static constexpr Kind kind = Kind::none;
+      friend bool operator==(const None&, const None&) = default;
+    };
+    struct CameraChange {
+      static constexpr Kind kind = Kind::camera_change;
+      RuntimeEventCameraChange value;
+      friend bool operator==(const CameraChange&, const CameraChange&) = default;
+    };
+    struct LoadingFailed {
+      static constexpr Kind kind = Kind::loading_failed;
+      RuntimeEventLoadingFailed value;
+      friend bool operator==(const LoadingFailed&, const LoadingFailed&) = default;
+    };
+    struct RenderFrame {
+      static constexpr Kind kind = Kind::render_frame;
+      RuntimeEventRenderFrame value;
+      friend bool operator==(const RenderFrame&, const RenderFrame&) = default;
+    };
+    struct StyleImage {
+      static constexpr Kind kind = Kind::style_image;
+      RuntimeEventStyleImage value;
+      friend bool operator==(const StyleImage&, const StyleImage&) = default;
+    };
+    struct TileAction {
+      static constexpr Kind kind = Kind::tile_action;
+      RuntimeEventTileAction value;
+      friend bool operator==(const TileAction&, const TileAction&) = default;
+    };
+    struct SourceChanged {
+      static constexpr Kind kind = Kind::source_changed;
+      RuntimeEventSourceChanged value;
+      friend bool operator==(const SourceChanged&, const SourceChanged&) = default;
+    };
+    struct OfflineRegionStatus {
+      static constexpr Kind kind = Kind::offline_region_status;
+      RuntimeEventOfflineRegionStatus value;
+      friend bool operator==(const OfflineRegionStatus&, const OfflineRegionStatus&) = default;
+    };
+    struct OfflineRegionResponseError {
+      static constexpr Kind kind = Kind::offline_region_response_error;
+      RuntimeEventOfflineRegionResponseError value;
+      friend bool operator==(const OfflineRegionResponseError&, const OfflineRegionResponseError&) = default;
+    };
+    struct Glyphs {
+      static constexpr Kind kind = Kind::glyphs;
+      RuntimeEventGlyphs value;
+      friend bool operator==(const Glyphs&, const Glyphs&) = default;
+    };
+    struct Sprite {
+      static constexpr Kind kind = Kind::sprite;
+      RuntimeEventSprite value;
+      friend bool operator==(const Sprite&, const Sprite&) = default;
+    };
+    using Variant = std::variant<None, CameraChange, LoadingFailed, RenderFrame, StyleImage, TileAction, SourceChanged, OfflineRegionStatus, OfflineRegionResponseError, Glyphs, Sprite>;
+    RuntimeEventPayload() = default;
+    RuntimeEventPayload(None alternative);
+    RuntimeEventPayload(CameraChange alternative);
+    RuntimeEventPayload(LoadingFailed alternative);
+    RuntimeEventPayload(RenderFrame alternative);
+    RuntimeEventPayload(StyleImage alternative);
+    RuntimeEventPayload(TileAction alternative);
+    RuntimeEventPayload(SourceChanged alternative);
+    RuntimeEventPayload(OfflineRegionStatus alternative);
+    RuntimeEventPayload(OfflineRegionResponseError alternative);
+    RuntimeEventPayload(Glyphs alternative);
+    RuntimeEventPayload(Sprite alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] static RuntimeEventPayload from_c(const mln_runtime_event_payload& raw);
+    friend bool operator==(const RuntimeEventPayload&, const RuntimeEventPayload&) = default;
+  };
+  struct RuntimeEvent {
+    using c_type = mln_runtime_event;
+    RuntimeEventType event_type{};
+    std::optional<Borrowed<Map>> source;
+    std::uint64_t generation{};
+    std::optional<std::string> message;
+    RuntimeEventPayload payload;
+    [[nodiscard]] static RuntimeEvent from_c(const mln_runtime_event& raw);
+    friend bool operator==(const RuntimeEvent&, const RuntimeEvent&) = default;
+  };
+  struct RuntimeEventHandler {
+    using c_type = mln_runtime_event_handler;
+    RuntimeEventCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    [[nodiscard]] mln_runtime_event_handler to_c(Arena& arena) const;
+  };
+  struct ResourceRange {
+    using c_type = mln_resource_range;
+    std::uint64_t start{};
+    std::uint64_t end{};
+    [[nodiscard]] static ResourceRange from_c(const mln_resource_range& raw);
+    friend bool operator==(const ResourceRange&, const ResourceRange&) = default;
+  };
+  struct ResourceRequestInfo {
+    using c_type = mln_resource_request_info;
+    std::string requested_url;
+    std::string resolved_url;
+    ResourceKind kind{};
+    ResourceLoadingMethod loading_method{};
+    ResourcePriority priority{};
+    ResourceUsage usage{};
+    ResourceStoragePolicy storage_policy{};
+    std::optional<ResourceRange> range;
+    std::optional<std::int64_t> prior_modified_unix_ms;
+    std::optional<std::int64_t> prior_expires_unix_ms;
+    std::optional<std::string> prior_etag;
+    std::vector<std::uint8_t> prior_data;
+    [[nodiscard]] static ResourceRequestInfo from_c(const mln_resource_request_info& raw);
+    friend bool operator==(const ResourceRequestInfo&, const ResourceRequestInfo&) = default;
+  };
+  struct ResourceResponse {
+    using c_type = mln_resource_response;
+    ResourceResponseStatus status{};
+    ResourceErrorReason error_reason{};
+    std::vector<std::uint8_t> bytes;
+    std::optional<std::string> error_message;
+    bool must_revalidate{};
+    std::optional<std::int64_t> modified_unix_ms;
+    std::optional<std::int64_t> expires_unix_ms;
+    std::optional<std::string> etag;
+    std::optional<std::int64_t> retry_after_unix_ms;
+    bool no_store{};
+    [[nodiscard]] mln_resource_response to_c() const;
+    friend bool operator==(const ResourceResponse&, const ResourceResponse&) = default;
+  };
+  class ResourceRequest {
+    using c_type = mln_resource_request;
+    void complete(const ResourceResponse& response) &&;
+    void pass_through() &&;
+    [[nodiscard]] bool is_cancelled() const;
+    void wait_for_cancellation(Completion<bool> completion) const;
+    ResourceRequest(Adopt, mln_resource_request handle) noexcept;
+    [[nodiscard]] mln_resource_request handle() const noexcept;
+    [[nodiscard]] mln_resource_request into_handle() && noexcept;
+  };
+  struct ResourceRoute {
+    using c_type = mln_resource_route;
+    ResourceKinds kinds;
+    UrlMatchFlags flags;
+    std::string url;
+    [[nodiscard]] mln_resource_route to_c() const;
+    friend bool operator==(const ResourceRoute&, const ResourceRoute&) = default;
+  };
+  struct ResourceProvider {
+    using c_type = mln_resource_provider;
+    ResourceProviderCallback callback;
+    const DeliveryQueue* queue = nullptr;
+    std::vector<ResourceRoute> routes;
+    [[nodiscard]] mln_resource_provider to_c(Arena& arena) const;
+  };
+  struct UrlQueryParameter {
+    using c_type = mln_url_query_parameter;
+    std::string name;
+    std::string value;
+    [[nodiscard]] mln_url_query_parameter to_c() const;
+    friend bool operator==(const UrlQueryParameter&, const UrlQueryParameter&) = default;
+  };
+  struct ResourceTransformRule {
+    using c_type = mln_resource_transform_rule;
+    ResourceKinds kinds;
+    UrlMatchFlags flags;
+    std::string url;
+    std::vector<UrlQueryParameter> parameters;
+    [[nodiscard]] mln_resource_transform_rule to_c(Arena& arena) const;
+    friend bool operator==(const ResourceTransformRule&, const ResourceTransformRule&) = default;
+  };
+  struct ResourceTransform {
+    using c_type = mln_resource_transform;
+    ResourceTransformCallback callback;
+    std::vector<ResourceTransformRule> rules;
+    [[nodiscard]] mln_resource_transform to_c(Arena& arena) const;
+  };
+  struct HttpHeader {
+    using c_type = mln_http_header;
+    std::string name;
+    std::string value;
+    [[nodiscard]] mln_http_header to_c() const;
+    friend bool operator==(const HttpHeader&, const HttpHeader&) = default;
+  };
+  struct HttpHeaderRule {
+    using c_type = mln_http_header_rule;
+    ResourceKinds kinds;
+    UrlMatchFlags flags;
+    std::string url;
+    std::vector<HttpHeader> headers;
+    [[nodiscard]] mln_http_header_rule to_c(Arena& arena) const;
+    friend bool operator==(const HttpHeaderRule&, const HttpHeaderRule&) = default;
+  };
+  struct HttpHeaderTransform {
+    using c_type = mln_http_header_transform;
+    HttpHeaderTransformCallback callback;
+    std::vector<HttpHeaderRule> rules;
+    [[nodiscard]] mln_http_header_transform to_c(Arena& arena) const;
+  };
+  struct RuntimeOptions {
+    using c_type = mln_runtime_options;
+    std::optional<std::string> asset_path;
+    std::optional<std::string> cache_path;
+    std::optional<Borrowed<Registry>> registry;
+    std::optional<std::string> user_agent;
+    [[nodiscard]] mln_runtime_options to_c() const;
+    friend bool operator==(const RuntimeOptions&, const RuntimeOptions&) = default;
+  };
+  class Runtime {
+    using c_type = mln_runtime;
+    void set_event_handler(const RuntimeEventHandler& handler, Completion<void> completion = {}) const;
+    void set_resource_provider(const ResourceProvider& provider, Completion<void> completion = {}) const;
+    void clear_resource_provider(Completion<void> completion = {}) const;
+    void set_resource_transform(const ResourceTransform& transform, Completion<void> completion = {}) const;
+    void clear_resource_transform(Completion<void> completion = {}) const;
+    void set_http_header_transform(const HttpHeaderTransform& transform, Completion<void> completion = {}) const;
+    void clear_http_header_transform(Completion<void> completion = {}) const;
+    explicit Runtime(const RuntimeOptions& options = {});
+    void run_cache_database_operation(CacheDatabaseOperation operation, Completion<void> completion) const;
+    void set_maximum_ambient_cache_size(std::uint64_t size, Completion<void> completion) const;
+    void clear_event_handler(Completion<void> completion = {}) const;
+    void release(Completion<void> completion) const;
+    void dispose() const;
+    void create_offline_region(const OfflineRegionDefinition& definition, std::span<const std::uint8_t> metadata, Completion<OfflineRegionInfo> completion) const;
+    void get_offline_region(OfflineRegionId region_id, Completion<std::optional<OfflineRegionInfo>> completion) const;
+    void list_offline_regions(Completion<std::vector<OfflineRegionInfo>> completion) const;
+    void merge_offline_regions(std::string_view side_database_path, Completion<std::vector<OfflineRegionInfo>> completion) const;
+    void update_offline_region_metadata(OfflineRegionId region_id, std::span<const std::uint8_t> metadata, Completion<OfflineRegionInfo> completion) const;
+    void get_offline_region_status(OfflineRegionId region_id, Completion<OfflineRegionStatus> completion) const;
+    void get_offline_region_expiry(OfflineRegionId region_id, Completion<OfflineRegionExpiry> completion) const;
+    void set_offline_region_observed(OfflineRegionId region_id, RuntimeEvents events, Completion<void> completion) const;
+    void set_offline_region_download_state(OfflineRegionId region_id, OfflineRegionDownloadState state, Completion<void> completion) const;
+    void invalidate_offline_region(OfflineRegionId region_id, Completion<void> completion) const;
+    void delete_offline_region(OfflineRegionId region_id, Completion<void> completion) const;
+    [[nodiscard]] Map create_map(const MapOptions& options, Completion<void> completion) const;
+    Runtime(Adopt, mln_runtime handle) noexcept;
+    [[nodiscard]] mln_runtime handle() const noexcept;
+    [[nodiscard]] mln_runtime into_handle() && noexcept;
+  };
+  struct StyleSourceTileInfo {
+    using c_type = mln_style_source_tile_info;
+    std::vector<std::string> tile_urls;
+    double min_zoom{};
+    double max_zoom{};
+    StyleTileScheme scheme{};
+    [[nodiscard]] static StyleSourceTileInfo from_c(const mln_style_source_tile_info& raw);
+    friend bool operator==(const StyleSourceTileInfo&, const StyleSourceTileInfo&) = default;
+  };
+  struct GeoJsonSourceOptions {
+    using c_type = mln_geo_json_source_options;
+    std::optional<double> min_zoom;
+    std::optional<double> max_zoom;
+    std::optional<double> tolerance;
+    std::optional<double> cluster_max_zoom;
+    std::optional<std::string> cluster_properties;
+    std::optional<std::uint32_t> buffer;
+    std::optional<std::uint32_t> cluster_radius;
+    std::optional<std::uint64_t> cluster_min_points;
+    std::optional<bool> line_metrics;
+    std::optional<bool> cluster;
+    [[nodiscard]] mln_geo_json_source_options to_c() const;
+    friend bool operator==(const GeoJsonSourceOptions&, const GeoJsonSourceOptions&) = default;
+  };
+  struct GeoJsonSourceInfo {
+    using c_type = mln_geo_json_source_info;
+    double min_zoom{};
+    double max_zoom{};
+    double tolerance{};
+    double cluster_max_zoom{};
+    std::optional<std::string> cluster_properties;
+    std::uint32_t buffer{};
+    std::uint32_t cluster_radius{};
+    std::uint64_t cluster_min_points{};
+    bool line_metrics{};
+    bool cluster{};
+    [[nodiscard]] static GeoJsonSourceInfo from_c(const mln_geo_json_source_info& raw);
+    friend bool operator==(const GeoJsonSourceInfo&, const GeoJsonSourceInfo&) = default;
+  };
+  struct StyleSourceInfo {
+    using c_type = mln_style_source_info;
+    std::string id;
+    StyleSourceType source_type{};
+    bool is_volatile{};
+    std::optional<std::string> attribution;
+    std::optional<std::string> url;
+    std::optional<StyleSourceTileInfo> tile_json;
+    std::optional<LatLngBounds> bounds;
+    std::optional<std::uint32_t> tile_size;
+    std::optional<StyleVectorTileEncoding> vector_encoding;
+    std::optional<StyleRasterDemEncoding> raster_encoding;
+    std::optional<GeoJsonSourceInfo> geo_json;
+    [[nodiscard]] static StyleSourceInfo from_c(const mln_style_source_info& raw);
+    friend bool operator==(const StyleSourceInfo&, const StyleSourceInfo&) = default;
+  };
+  struct StyleLayerInfo {
+    using c_type = mln_style_layer_info;
+    std::string id;
+    std::string layer_type;
+    std::optional<std::string> source_id;
+    std::optional<std::string> source_layer;
+    double min_zoom{};
+    double max_zoom{};
+    StyleLayerVisibility visibility{};
+    [[nodiscard]] static StyleLayerInfo from_c(const mln_style_layer_info& raw);
+    friend bool operator==(const StyleLayerInfo&, const StyleLayerInfo&) = default;
+  };
+  struct PremultipliedRgba8Image {
+    using c_type = mln_premultiplied_rgba8_image;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    std::uint32_t stride{};
+    std::vector<std::uint8_t> pixels;
+    [[nodiscard]] mln_premultiplied_rgba8_image to_c() const;
+    [[nodiscard]] static PremultipliedRgba8Image from_c(const mln_premultiplied_rgba8_image& raw);
+    friend bool operator==(const PremultipliedRgba8Image&, const PremultipliedRgba8Image&) = default;
+  };
+  struct StyleImageInfo {
+    using c_type = mln_style_image_info;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    std::vector<std::uint8_t> pixels;
+    std::vector<ImageStretch> stretch_x;
+    std::vector<ImageStretch> stretch_y;
+    std::optional<ImageContent> content;
+    std::optional<StyleImageTextFit> text_fit_width;
+    std::optional<StyleImageTextFit> text_fit_height;
+    float pixel_ratio{};
+    bool sdf{};
+    bool keep_unused{};
+    [[nodiscard]] static StyleImageInfo from_c(const mln_style_image_info& raw);
+    friend bool operator==(const StyleImageInfo&, const StyleImageInfo&) = default;
+  };
+  struct StyleExpressionType {
+    using c_type = mln_style_expression_type;
+    StyleExpressionTypeKind kind{};
+    StyleExpressionTypeKind item_kind{};
+    std::uint32_t item_count{};
+    [[nodiscard]] mln_style_expression_type to_c() const;
+    friend bool operator==(const StyleExpressionType&, const StyleExpressionType&) = default;
+  };
+  struct StyleExpressionOptions {
+    using c_type = mln_style_expression_options;
+    std::optional<StyleExpressionType> expected_type;
+    std::optional<Borrowed<Registry>> registry;
+    [[nodiscard]] mln_style_expression_options to_c() const;
+    friend bool operator==(const StyleExpressionOptions&, const StyleExpressionOptions&) = default;
+  };
+  struct StyleExpressionCamera {
+    using c_type = mln_style_expression_camera;
+    double zoom{};
+    double bearing{};
+    double pitch{};
+    double roll{};
+    double field_of_view{};
+    LatLng center;
+    double center_altitude{};
+    double viewport_width{};
+    double viewport_height{};
+    double meters_per_pixel{};
+    bool is_globe{};
+    [[nodiscard]] mln_style_expression_camera to_c() const;
+    friend bool operator==(const StyleExpressionCamera&, const StyleExpressionCamera&) = default;
+  };
+  struct StyleExpressionInputs {
+    using c_type = mln_style_expression_inputs;
+    std::optional<double> zoom;
+    std::optional<double> color_ramp_parameter;
+    std::optional<std::string> feature;
+    std::optional<std::string> feature_state;
+    std::optional<std::string> global_state;
+    std::optional<CanonicalTileId> canonical_tile_id;
+    std::vector<std::string> available_images;
+    std::optional<StyleExpressionCamera> camera;
+    [[nodiscard]] mln_style_expression_inputs to_c(Arena& arena) const;
+    friend bool operator==(const StyleExpressionInputs&, const StyleExpressionInputs&) = default;
+  };
+  struct StyleExpressionInfo {
+    using c_type = mln_style_expression_info;
+    bool is_feature_constant{};
+    bool is_zoom_constant{};
+    [[nodiscard]] static StyleExpressionInfo from_c(const mln_style_expression_info& raw);
+    friend bool operator==(const StyleExpressionInfo&, const StyleExpressionInfo&) = default;
+  };
+  class StyleExpression {
+    using c_type = mln_style_expression;
+    explicit StyleExpression(std::string_view expression, const StyleExpressionOptions& options = {});
+    [[nodiscard]] StyleExpressionInfo get_info() const;
+    [[nodiscard]] std::string evaluate(const StyleExpressionInputs& inputs = {}) const;
+    StyleExpression(Adopt, mln_style_expression handle) noexcept;
+    [[nodiscard]] mln_style_expression handle() const noexcept;
+    [[nodiscard]] mln_style_expression into_handle() && noexcept;
+  };
+  struct MetalTextureFrame {
+    using c_type = mln_metal_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    void* texture = nullptr;
+    void* device = nullptr;
+    std::uint64_t pixel_format{};
+    void* depth_texture = nullptr;
+    std::uint64_t depth_pixel_format{};
+    [[nodiscard]] static MetalTextureFrame from_c(const mln_metal_texture_frame& raw);
+    friend bool operator==(const MetalTextureFrame&, const MetalTextureFrame&) = default;
+  };
+  struct VulkanTextureFrame {
+    using c_type = mln_vulkan_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    VulkanNonDispatchableHandle image{};
+    VulkanNonDispatchableHandle image_view{};
+    void* device = nullptr;
+    std::uint32_t format{};
+    std::uint32_t layout{};
+    std::optional<VulkanNonDispatchableHandle> depth_image;
+    std::optional<VulkanNonDispatchableHandle> depth_image_view;
+    std::uint32_t depth_format{};
+    std::uint32_t depth_layout{};
+    [[nodiscard]] static VulkanTextureFrame from_c(const mln_vulkan_texture_frame& raw);
+    friend bool operator==(const VulkanTextureFrame&, const VulkanTextureFrame&) = default;
+  };
+  struct WebGpuTextureFrame {
+    using c_type = mln_web_gpu_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    WebObject texture{};
+    WebObject device{};
+    std::string format;
+    std::optional<WebObject> depth_texture;
+    std::optional<std::string> depth_format;
+    [[nodiscard]] static WebGpuTextureFrame from_c(const mln_web_gpu_texture_frame& raw);
+    friend bool operator==(const WebGpuTextureFrame&, const WebGpuTextureFrame&) = default;
+  };
+  struct OpenGlTextureFrame {
+    using c_type = mln_open_gl_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    std::uint32_t texture{};
+    std::uint32_t target{};
+    std::optional<std::uint32_t> depth_texture;
+    std::uint32_t depth_internal_format{};
+    [[nodiscard]] static OpenGlTextureFrame from_c(const mln_open_gl_texture_frame& raw);
+    friend bool operator==(const OpenGlTextureFrame&, const OpenGlTextureFrame&) = default;
+  };
+  struct WebGlTextureFrame {
+    using c_type = mln_web_gl_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    WebObject texture{};
+    std::uint32_t target{};
+    std::optional<WebObject> depth_texture;
+    [[nodiscard]] static WebGlTextureFrame from_c(const mln_web_gl_texture_frame& raw);
+    friend bool operator==(const WebGlTextureFrame&, const WebGlTextureFrame&) = default;
+  };
+  struct IoSurfaceFrame {
+    using c_type = mln_io_surface_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    void* surface = nullptr;
+    [[nodiscard]] static IoSurfaceFrame from_c(const mln_io_surface_frame& raw);
+    friend bool operator==(const IoSurfaceFrame&, const IoSurfaceFrame&) = default;
+  };
+  struct DmaBufPlane {
+    using c_type = mln_dma_buf_plane;
+    std::int32_t fd{};
+    std::uint32_t offset{};
+    std::uint32_t stride{};
+    [[nodiscard]] static DmaBufPlane from_c(const mln_dma_buf_plane& raw);
+    friend bool operator==(const DmaBufPlane&, const DmaBufPlane&) = default;
+  };
+  struct DmaBufFrame {
+    using c_type = mln_dma_buf_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    std::uint32_t fourcc{};
+    std::uint64_t modifier{};
+    std::vector<DmaBufPlane> planes;
+    [[nodiscard]] static DmaBufFrame from_c(const mln_dma_buf_frame& raw);
+    friend bool operator==(const DmaBufFrame&, const DmaBufFrame&) = default;
+  };
+  struct AndroidHardwareBufferFrame {
+    using c_type = mln_android_hardware_buffer_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    void* buffer = nullptr;
+    [[nodiscard]] static AndroidHardwareBufferFrame from_c(const mln_android_hardware_buffer_frame& raw);
+    friend bool operator==(const AndroidHardwareBufferFrame&, const AndroidHardwareBufferFrame&) = default;
+  };
+  struct D3d12TextureFrame {
+    using c_type = mln_d3d12_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    void* resource = nullptr;
+    void* device = nullptr;
+    std::uint32_t format{};
+    std::uint32_t state{};
+    void* depth_resource = nullptr;
+    std::uint32_t depth_format{};
+    std::uint32_t depth_state{};
+    [[nodiscard]] static D3d12TextureFrame from_c(const mln_d3d12_texture_frame& raw);
+    friend bool operator==(const D3d12TextureFrame&, const D3d12TextureFrame&) = default;
+  };
+  struct DxgiSharedTextureFrame {
+    using c_type = mln_dxgi_shared_texture_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    std::uint32_t format{};
+    void* handle = nullptr;
+    [[nodiscard]] static DxgiSharedTextureFrame from_c(const mln_dxgi_shared_texture_frame& raw);
+    friend bool operator==(const DxgiSharedTextureFrame&, const DxgiSharedTextureFrame&) = default;
+  };
+  struct OpaqueFdDepth {
+    using c_type = mln_opaque_fd_depth;
+    std::int32_t fd{};
+    std::uint64_t allocation_size{};
+    bool dedicated{};
+    std::uint32_t format{};
+    [[nodiscard]] static OpaqueFdDepth from_c(const mln_opaque_fd_depth& raw);
+    friend bool operator==(const OpaqueFdDepth&, const OpaqueFdDepth&) = default;
+  };
+  struct OpaqueFdFrame {
+    using c_type = mln_opaque_fd_frame;
+    std::uint32_t width{};
+    std::uint32_t height{};
+    double scale_factor{};
+    std::uint32_t slot{};
+    std::int32_t fd{};
+    std::uint64_t allocation_size{};
+    bool dedicated{};
+    std::uint32_t format{};
+    std::optional<OpaqueFdDepth> depth;
+    [[nodiscard]] static OpaqueFdFrame from_c(const mln_opaque_fd_frame& raw);
+    friend bool operator==(const OpaqueFdFrame&, const OpaqueFdFrame&) = default;
+  };
+  namespace camera {
+    [[nodiscard]] inline CameraOptions for_tile(const CanonicalTileId& tile, const LogicalSize& logical_size);
+  }
+  namespace logging {
+    inline void set_callback(const LogHandler& handler);
+    inline void clear_callback();
+    inline void set_async_severity_mask(LogSeverities mask);
+  }
+  namespace projection {
+    [[nodiscard]] inline ProjectedMeters project_lat_lng(const LatLng& coordinate);
+    [[nodiscard]] inline LatLng unproject_meters(const ProjectedMeters& meters);
+  }
+  namespace render_target {
+    [[nodiscard]] inline PhysicalSize compute_physical_size(const LogicalExtent& extent);
+    [[nodiscard]] inline RenderBackends supported_render_backends();
+    [[nodiscard]] inline OpenGlContextProviders open_gl_supported_context_providers();
+  }
+  namespace runtime {
+    [[nodiscard]] inline NetworkStatus get_network_status();
+    inline void set_network_status(NetworkStatus status);
+  }
+}

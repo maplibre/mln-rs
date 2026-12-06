@@ -1,19 +1,11 @@
-//! `platform/android.h`: the library's setup in an Android app, and the
-//! Android windows that window targets present to.
+//! `platform/android.h`: the library's setup in an Android app.
 
 use core::ffi::c_void;
-
-#[cfg(target_os = "android")]
-pub(crate) use window::Window;
 
 use crate::error::Error;
 use crate::generated::types::{mln_diagnostic, mln_status};
 
-/// `mln_android_init()`: what the library needs of the app is the Java VM,
-/// whose `HttpURLConnection` fetches HTTP(S) and whose `android.icu` formats
-/// numbers and compares strings for the locale-sensitive expressions, the
-/// context's assets, which `asset://` URLs load when the runtime has no asset
-/// path, and the app's languages, which the system fonts are looked up for.
+/// `mln_android_init()`: [`mln_ffi_runtime::platform::android_init`].
 ///
 /// # Safety
 ///
@@ -25,18 +17,8 @@ pub(crate) unsafe extern "C" fn mln_android_init(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        if jni_env.is_null() || context.is_null() {
-            return Err(Error::invalid_argument("jni_env and context must not be null"));
-        }
-        #[cfg(target_os = "android")]
-        {
-            // SAFETY: the caller's contract.
-            unsafe { mln_engine::text::system_fonts::android::init(jni_env) };
-            // SAFETY: the caller's contract.
-            unsafe { mln_engine::storage::android::init(jni_env, context) }.map_err(Error::from)
-        }
-        #[cfg(not(target_os = "android"))]
-        Err(Error::new(mln_style::error::ErrorKind::Unsupported, "Android initialization is not supported"))
+        // SAFETY: the caller's contract.
+        unsafe { mln_ffi_runtime::platform::android_init(jni_env, context) }.map_err(Error::from)
     })
 }
 
@@ -65,67 +47,6 @@ mod init_tests {
     }
 }
 
-#[cfg(target_os = "android")]
-mod window {
-    use core::ffi::c_void;
-    use core::ptr::NonNull;
-
-    use raw_window_handle::{
-        AndroidNdkWindowHandle, DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
-        WindowHandle,
-    };
-
-    #[link(name = "android")]
-    unsafe extern "C" {
-        fn ANativeWindow_acquire(window: *mut c_void);
-        fn ANativeWindow_release(window: *mut c_void);
-    }
-
-    /// A reference of the session's own to a host's `ANativeWindow`, which
-    /// keeps the window alive until the session lets go of its target.
-    pub(crate) struct Window(NonNull<c_void>);
-
-    // SAFETY: an `ANativeWindow`'s references may be taken and released on
-    // any thread, and the backends present to it from the session's.
-    unsafe impl Send for Window {}
-    // SAFETY: as for `Send`; nothing here changes the window.
-    unsafe impl Sync for Window {}
-
-    impl Window {
-        /// Takes a reference to `window`.
-        ///
-        /// # Safety
-        ///
-        /// `window` is a live `ANativeWindow*`.
-        pub(crate) unsafe fn acquire(window: NonNull<c_void>) -> Window {
-            // SAFETY: the caller's contract.
-            unsafe { ANativeWindow_acquire(window.as_ptr()) };
-            Window(window)
-        }
-    }
-
-    impl Drop for Window {
-        fn drop(&mut self) {
-            // SAFETY: the reference is this one's.
-            unsafe { ANativeWindow_release(self.0.as_ptr()) };
-        }
-    }
-
-    impl HasWindowHandle for Window {
-        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-            let handle = RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(self.0));
-            // SAFETY: the reference keeps the window alive.
-            Ok(unsafe { WindowHandle::borrow_raw(handle) })
-        }
-    }
-
-    impl HasDisplayHandle for Window {
-        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-            Ok(DisplayHandle::android())
-        }
-    }
-}
-
 // Windows and hardware buffers made without Java: an `AImageReader`'s
 // window, whose images the tests read back, and the hardware buffers of
 // exported rings, which they lock.
@@ -136,29 +57,28 @@ mod tests {
 
     use parking_lot::{Condvar, Mutex};
 
-    use crate::acquired_frame::{
-        mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
-        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_render_session_acquire_frame,
+    use crate::exports::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
+    use crate::exports::map::mln_map_set_style_json;
+    use crate::exports::render_session::{
+        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_attach,
+        mln_render_session_acquire_frame, mln_render_session_get_capabilities, mln_render_session_set_target,
     };
+    use crate::exports::texture::{mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf};
     use crate::generated::types::{
-        MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
-        MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_CPU_COMPLETE,
-        MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_SYNC_FD,
+        MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
+        MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_KIND_CPU_COMPLETE,
+        MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_KIND_SYNC_FD,
         MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
-        MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
+        MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION,
+        MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW, MLN_STATUS_INVALID_STATE,
         MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_android_hardware_buffer_frame, mln_android_window_target,
         mln_dma_buf_frame, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
         mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map, mln_render_session,
         mln_render_session_capabilities, mln_render_target, mln_render_target_data,
     };
-    use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
-    use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::render_session::mln_render_session_get_capabilities;
     use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
-    use crate::render_target::{mln_map_attach, mln_render_session_set_target};
     use crate::runtime::tests::{Waiter, create, release};
 
     #[link(name = "mediandk")]
@@ -373,7 +293,7 @@ mod tests {
     }
 
     fn rendered(session: mln_render_session, token: u64) {
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+        assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
         assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     }
 
@@ -388,7 +308,7 @@ mod tests {
         for device in devices {
             let first = Reader::new(64, 48);
             let session = attach(map, &window_target(first.window(), 64, 48), device, 0);
-            assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+            assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_PRESENTATION);
             rendered(session, 1);
             assert_eq!(first.center(), (64, 48, RED), "device {device}");
 
@@ -412,7 +332,7 @@ mod tests {
             // The platform destroys the window: its frames go nowhere, and
             // the session lets go of it.
             drop(second);
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 3), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 3), MLN_STATUS_OK);
             let disposition = wait_for_result(session).disposition;
             assert!(
                 matches!(disposition, MLN_RENDER_RESULT_RENDERED | MLN_RENDER_RESULT_TARGET_NOT_READY),
@@ -421,7 +341,7 @@ mod tests {
             let released = Waiter::new();
             // SAFETY: a local completion.
             let status = unsafe {
-                crate::render_session::mln_render_session_release_target(
+                crate::exports::render_session::mln_render_session_release_target(
                     session,
                     &raw const released.descriptor,
                     NO_DIAGNOSTIC,
@@ -464,7 +384,7 @@ mod tests {
 
     /// Waits for a frame's producer sync file, if it has one.
     fn wait_for_producer(sync: &mln_gpu_sync) {
-        if sync.kind != MLN_GPU_SYNC_SYNC_FD || (sync.handle as i64) < 0 {
+        if sync.kind != MLN_GPU_SYNC_KIND_SYNC_FD || (sync.handle as i64) < 0 {
             return;
         }
         let mut waiting = libc::pollfd { fd: sync.handle as i32, events: libc::POLLIN, revents: 0 };
@@ -554,9 +474,9 @@ mod tests {
         let session = attach(map, &target, device, producer);
         let capabilities = capabilities(session);
         assert_eq!(capabilities.export_kind, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, "device {device}");
-        assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+        assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FLAG_FRAME_ACQUISITION);
         // A sync file where the device has them.
-        assert!(matches!(capabilities.producer_sync_kind, MLN_GPU_SYNC_SYNC_FD | MLN_GPU_SYNC_CPU_COMPLETE));
+        assert!(matches!(capabilities.producer_sync_kind, MLN_GPU_SYNC_KIND_SYNC_FD | MLN_GPU_SYNC_KIND_CPU_COMPLETE));
         // Two rounds of a frame in each buffer, which the host holds until
         // the round ends.
         for round in 0..2 {
@@ -569,7 +489,7 @@ mod tests {
             slots.sort_unstable();
             assert_eq!(slots, [0, 1, 2], "round {round}");
             for (frame, _) in frames {
-                let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+                let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
                 // SAFETY: a local sync.
                 assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
             }

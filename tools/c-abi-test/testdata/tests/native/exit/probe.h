@@ -127,7 +127,7 @@ static const mln_completion probe_discarding_completion = {
 };
 
 static inline void probe_consume_log(
-  void* user_data, uint32_t severity, uint32_t event, int64_t code,
+  void* user_data, uint32_t severity, uint32_t event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)user_data;
@@ -181,11 +181,11 @@ static inline void probe_write_points(void) {
 // Serves the style and its GeoJSON data, and fails every other request, from
 // inside the callback on the file source thread that asks.
 static inline void probe_provide(
-  void* user_data, const mln_resource_request_info* request,
+  void* user_data, const mln_resource_request_info* info,
   mln_resource_request handle
 ) {
   (void)user_data;
-  const char* url = request->requested_url.data;
+  const char* url = info->requested_url.data;
   const char* body = NULL;
   if (strcmp(url, "custom://style.json") == 0) {
     body = probe_style_json;
@@ -216,7 +216,7 @@ static inline void probe_start(void) {
     mln_log_set_callback(&handler, NULL), "installing the log callback"
   );
   probe_require(
-    mln_log_set_async_severity_mask(MLN_LOG_SEVERITY_FLAG_ALL, NULL),
+    mln_log_set_async_severities(MLN_LOG_SEVERITY_FLAG_ALL, NULL),
     "making every log severity asynchronous"
   );
 }

@@ -63,12 +63,12 @@ static void record_event(const mln_runtime_event* event) {
   recorded_event* record = &recorder.events[recorder.count];
   recorder.count += 1;
   *record = (recorded_event){
-    .type = event->type,
+    .type = event->event_type,
     .source = event->source,
     .generation = event->generation,
     .camera_mode =
-      event->payload_type == MLN_RUNTIME_EVENT_PAYLOAD_CAMERA_CHANGE
-        ? event->payload.camera_change.mode
+      event->payload.kind == MLN_RUNTIME_EVENT_PAYLOAD_KIND_CAMERA_CHANGE
+        ? event->payload.data.camera_change.mode
         : 0,
   };
   const uint64_t map = atomic_load(&recorder.map);
@@ -109,13 +109,13 @@ static void recorder_drain(void) {
 }
 
 static void record_callback_events(
-  void* user_data, const mln_event_batch_view* events
+  void* user_data, const mln_runtime_event_list* events
 ) {
   (void)user_data;
   recorder_lock();
-  for (size_t index = 0; index < events->event_count; index += 1) {
+  for (size_t index = 0; index < events->count; index += 1) {
     record_event(MLN_STRIDED_AT(
-      mln_runtime_event, events->events, events->event_size, index
+      mln_runtime_event, events->items, events->item_size, index
     ));
   }
   recorder_unlock();
@@ -198,8 +198,14 @@ typedef struct probed_result {
   size_t end;
 } probed_result;
 
-static probed_result run_probed(mln_map map, map_command command) {
-  mln_test_completion completion = mln_test_completion_default(0);
+// Runs `command`, which completes with an mln_map_update, or with an
+// mln_camera_transition_end when it is a camera command.
+static probed_result run_probed(
+  mln_map map, map_command command, bool camera_command
+) {
+  mln_test_completion completion = mln_test_completion_default(
+    camera_command ? sizeof(mln_camera_transition_end) : 0
+  );
   completion_probe probe = {.inner = completion.descriptor};
   const mln_completion probed = {
     .size = sizeof(mln_completion),
@@ -209,13 +215,18 @@ static probed_result run_probed(mln_map map, map_command command) {
   };
   const size_t start = recorder_count();
   MLN_TEST_OK(command(map, &probed));
-  probed_result result = {
-    .status = mln_test_completion_finish(&completion),
-    .generation = mln_test_completion_generation(&completion),
-    .start = start,
-    .end = probe.count_at_completion,
-  };
-  mln_test_completion_destroy(&completion);
+  probed_result result = {.start = start};
+  if (camera_command) {
+    mln_camera_transition_end end = {0};
+    result.status =
+      mln_test_completion_finish_value(&completion, &end, sizeof(end));
+    result.generation = end.generation;
+  } else {
+    result.status = mln_test_completion_finish(&completion);
+    result.generation = mln_test_completion_generation(&completion);
+    mln_test_completion_destroy(&completion);
+  }
+  result.end = probe.count_at_completion;
   return result;
 }
 
@@ -236,14 +247,12 @@ static mln_status set_malformed_style(
 static mln_status jump_to_zoom_three(
   mln_map map, const mln_completion* completion
 ) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.mode = MLN_CAMERA_UPDATE_MODE_JUMP;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = 3.0;
-  return mln_map_update_camera(map, &update, completion, NULL);
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = 3.0;
+  return mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, completion, NULL
+  );
 }
 
 static size_t count_in_range(
@@ -276,11 +285,11 @@ static void assert_command_events_precede_completion(bool callbacks) {
   recorder_drain();
   const size_t creation_end = recorder_count();
 
-  const probed_result style = run_probed(map, set_background_style);
+  const probed_result style = run_probed(map, set_background_style, false);
   MLN_TEST_OK(style.status);
   TEST_ASSERT_GREATER_THAN_UINT64(0, style.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&style, map, MLN_RUNTIME_EVENT_MAP_STYLE_LOADED)
+    1, count_in_range(&style, map, MLN_RUNTIME_EVENT_TYPE_MAP_STYLE_LOADED)
   );
   assert_range_carries_generation(&style, map);
   for (size_t index = 0; index < creation_end; index += 1) {
@@ -289,14 +298,14 @@ static void assert_command_events_precede_completion(bool callbacks) {
     );
   }
 
-  const probed_result jump = run_probed(map, jump_to_zoom_three);
+  const probed_result jump = run_probed(map, jump_to_zoom_three, true);
   MLN_TEST_OK(jump.status);
   TEST_ASSERT_GREATER_THAN_UINT64(style.generation, jump.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_MAP_CAMERA_WILL_CHANGE)
+    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_WILL_CHANGE)
   );
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE)
+    1, count_in_range(&jump, map, MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE)
   );
   assert_range_carries_generation(&jump, map);
 
@@ -323,18 +332,24 @@ static void a_command_calls_back_with_its_events_before_it_completes(void) {
   assert_command_events_precede_completion(true);
 }
 
-static void a_failed_command_reports_the_generation_of_its_events(void) {
+static void a_failed_commands_events_carry_the_maps_latest_generation(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   MLN_TEST_OK(mln_test_map_fence(map));
   recorder_reset(runtime, false);
   recorder_drain();
 
-  const probed_result failed = run_probed(map, set_malformed_style);
+  probed_result failed = run_probed(map, set_malformed_style, false);
   MLN_TEST_STATUS(MLN_STATUS_INVALID_ARGUMENT, failed.status);
+  // A failure completes without an update, and its events carry the
+  // generation of the map's latest snapshot.
+  TEST_ASSERT_EQUAL_UINT64(0, failed.generation);
+  mln_map_snapshot snapshot = {.size = sizeof(snapshot)};
+  MLN_TEST_OK(mln_map_get_snapshot(map, &snapshot, NULL));
+  failed.generation = snapshot.generation;
   TEST_ASSERT_GREATER_THAN_UINT64(0, failed.generation);
   TEST_ASSERT_EQUAL_size_t(
-    1, count_in_range(&failed, map, MLN_RUNTIME_EVENT_MAP_LOADING_FAILED)
+    1, count_in_range(&failed, map, MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FAILED)
   );
   assert_range_carries_generation(&failed, map);
   assert_recorder_complete();
@@ -365,13 +380,13 @@ static bool recorded(uint32_t type, uint32_t camera_mode) {
 
 static bool idle_recorded(void* context) {
   (void)context;
-  return recorded(MLN_RUNTIME_EVENT_MAP_IDLE, 0);
+  return recorded(MLN_RUNTIME_EVENT_TYPE_MAP_IDLE, 0);
 }
 
 static bool animated_change_recorded(void* context) {
   (void)context;
   return recorded(
-    MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE, MLN_CAMERA_CHANGE_MODE_ANIMATED
+    MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE, MLN_CAMERA_CHANGE_MODE_ANIMATED
   );
 }
 
@@ -406,18 +421,17 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
     &fixture, idle_recorded, NULL, "the map never went idle"
   ));
 
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = target_zoom;
+  mln_animation_options update_animation = {
+    .size = sizeof(mln_animation_options)
   };
-  update.mode = MLN_CAMERA_UPDATE_MODE_EASE;
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = target_zoom;
-  update.animation.fields = MLN_ANIMATION_OPTION_DURATION;
-  update.animation.duration_ms = 100.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  update_animation.fields = MLN_ANIMATION_OPTION_DURATION_MS;
+  update_animation.duration_ms = 100.0;
+  MLN_TEST_OK(mln_test_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_EASE, &update, &update_animation
+  ));
   TEST_ASSERT_TRUE(mln_test_style_render_until(
     &fixture, animated_change_recorded, NULL,
     "the ease never reported its final camera change"
@@ -440,17 +454,17 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
     const recorded_event* event = &recorder.events[index];
     if (event->source != map) continue;
     switch (event->type) {
-      case MLN_RUNTIME_EVENT_MAP_LOADING_FINISHED:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_LOADING_FINISHED:
         loading_finished += 1;
         TEST_ASSERT_TRUE(event->snapshot_read);
         TEST_ASSERT_TRUE(event->fully_loaded);
         break;
-      case MLN_RUNTIME_EVENT_MAP_IDLE:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_IDLE:
         idle += 1;
         TEST_ASSERT_TRUE(event->snapshot_read);
         TEST_ASSERT_TRUE(event->fully_loaded);
         break;
-      case MLN_RUNTIME_EVENT_MAP_CAMERA_DID_CHANGE:
+      case MLN_RUNTIME_EVENT_TYPE_MAP_CAMERA_DID_CHANGE:
         final_change = event;
         break;
       default:
@@ -472,6 +486,6 @@ static void state_events_follow_a_snapshot_that_includes_them(void) {
 MLN_TEST_GROUP {
   RUN_TEST(a_command_queues_its_events_before_it_completes);
   RUN_TEST(a_command_calls_back_with_its_events_before_it_completes);
-  RUN_TEST(a_failed_command_reports_the_generation_of_its_events);
+  RUN_TEST(a_failed_commands_events_carry_the_maps_latest_generation);
   RUN_TEST(state_events_follow_a_snapshot_that_includes_them);
 }

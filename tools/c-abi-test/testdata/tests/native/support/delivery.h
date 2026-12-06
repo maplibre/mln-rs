@@ -129,7 +129,9 @@ static inline size_t mln_test_count_calls(char kind, void* user_data) {
 static inline void mln_test_record_completion(
   void* user_data, const mln_completion_result* result
 ) {
-  mln_test_record_call('c', user_data, result->status, result->generation);
+  mln_test_record_call(
+    'c', user_data, result->status, mln_test_map_update(result).generation
+  );
 }
 
 static inline void mln_test_record_release(void* user_data) {

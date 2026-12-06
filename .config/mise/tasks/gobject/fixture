@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+#MISE description="Introspect and test the GObject adapter that binding-gen generates for its fixture surface"
+# Builds tools/binding-gen/fixture-gobject, emits the fixture surface's header,
+# and checks the binding's whole path through introspection: g-ir-scanner
+# reads the header and the library with every warning as an error,
+# g-ir-compiler compiles the typelib, a C file that includes the header
+# compiles with every warning as an error and runs, and PyGObject's tests
+# (tools/binding-gen/fixture-gobject/tests) call the library through the
+# typelib, from the environment of bindings/gobject/uv.lock. Needs GLib 2.80
+# and GObject Introspection 1.80 or later, with pkg-config (bindings/gobject).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/gobject-fixture"
+lib="$target/debug"
+fixture="$PWD/tools/binding-gen/fixture-gobject"
+# The C compiler of GLib's own builds; sccache doesn't wrap g-ir-scanner's.
+export CC="${GOBJECT_CC:-$(command -v clang || command -v cc)}"
+
+cargo build -q --locked -p mln-rs-binding-fixture-gobject --features system-glib
+rm -rf "$out"
+mkdir -p "$out"
+cargo run -q --locked -p mln-rs-binding-gen -- emit gobject --out "$out" \
+  --model tools/binding-gen/tests/fixtures/surface/expected.json
+cp "$fixture/include/maplibre-gobject-fixture.h" "$out/"
+
+case "$(uname -s)" in
+  Darwin) library_path=DYLD_LIBRARY_PATH ;;
+  *) library_path=LD_LIBRARY_PATH ;;
+esac
+glib_libdir="$(pkg-config --variable=libdir glib-2.0)"
+export "$library_path=$lib:$glib_libdir${!library_path:+:${!library_path}}"
+
+(
+  cd "$out"
+  g-ir-scanner --quiet --warn-all --warn-error \
+    --namespace=MapLibre --nsversion=0 \
+    --identifier-prefix=MapLibre --symbol-prefix=maplibre \
+    --include=GObject-2.0 --include=Gio-2.0 --pkg=gio-2.0 \
+    --library=maplibre_gobject_fixture -L"$lib" \
+    --cflags-begin -I"$out" --cflags-end \
+    --output=MapLibre-0.gir maplibre-gobject.h maplibre-gobject-fixture.h
+  g-ir-compiler MapLibre-0.gir -o MapLibre-0.typelib
+  # shellcheck disable=SC2046
+  "$CC" -std=c11 -Wall -Wextra -Werror -I"$out" $(pkg-config --cflags gio-2.0) \
+    "$fixture/tests/header.c" -o header-test \
+    -L"$lib" -lmaplibre_gobject_fixture $(pkg-config --libs gio-2.0)
+  ./header-test
+)
+
+cd bindings/gobject
+UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system uv sync --locked --python python3
+ruff format --config pyproject.toml --check "$fixture/tests"
+ruff check --config pyproject.toml "$fixture/tests"
+# The environment's own Python, which keeps the library path that `uv run`
+# loses on macOS, where GLib's typelibs name their libraries without a path.
+GI_TYPELIB_PATH="$out" .venv/bin/python -m pytest -c pyproject.toml "$fixture/tests"

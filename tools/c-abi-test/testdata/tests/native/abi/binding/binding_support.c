@@ -136,7 +136,7 @@ typedef struct finalization_failure_probe {
 } finalization_failure_probe;
 
 static void record_finalization_failure(
-  void* user_data, mln_log_severity severity, mln_log_event event, int64_t code,
+  void* user_data, mln_log_severity severity, mln_log_event event, const int64_t* code,
   mln_buffer_view message
 ) {
   (void)code;
@@ -156,10 +156,13 @@ static void a_failed_finalization_logs_one_error(void) {
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.errors, 0);
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_untracked_map(runtime);
-  void* token = mln_binding_owner_token_create(map);
+  mln_map map = mln_test_create_map(runtime);
+  // A released projection's handle is stale, and releasing it again fails.
+  mln_map_projection projection = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_map_projection_create(map, NULL, &projection, NULL));
+  void* token = mln_binding_owner_token_create(projection);
   TEST_ASSERT_NOT_NULL(token);
-  mln_test_destroy_map(map);
+  mln_map_projection_release(projection);
 
   // Error records are synchronous under the default async mask.
   const mln_log_handler handler = {
@@ -176,9 +179,11 @@ static void a_failed_finalization_logs_one_error(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char expected[64];
   snprintf(
-    expected, sizeof(expected), "handle=%llu status=", (unsigned long long)map
+    expected, sizeof(expected), "handle=%llu status=",
+    (unsigned long long)projection
   );
   TEST_ASSERT_NOT_NULL(strstr(probe.message, expected));
+  mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 
@@ -195,8 +200,8 @@ static void an_acquired_frame_token_discards_before_or_after_its_session(void) {
     TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed(map, &fixture));
 
     mln_test_render_demand_forced(&fixture, 1);
-    mln_render_frame_batch batch = mln_test_render_wait_for_results(&fixture);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch batch = mln_test_render_wait_for_results(&fixture);
+    mln_test_frame_batch_release(batch);
 
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     MLN_TEST_OK(

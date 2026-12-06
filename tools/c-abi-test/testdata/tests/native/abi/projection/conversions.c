@@ -26,17 +26,15 @@ static void conversions_agree_singly_and_in_batches_and_invert(void) {
   options.initial_extent.width = 200;
   options.initial_extent.height = 100;
   mln_map map = mln_test_create_map_with_options(runtime, &options);
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
-  update.camera.center.latitude = 0.0;
-  update.camera.center.longitude = 0.0;
-  update.camera.zoom = 2.0;
-  MLN_TEST_AWAIT_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_CENTER | MLN_CAMERA_OPTION_ZOOM;
+  update.center.latitude = 0.0;
+  update.center.longitude = 0.0;
+  update.zoom = 2.0;
+  MLN_TEST_AWAIT_OK(mln_map_update_camera(
+    map, MLN_CAMERA_UPDATE_MODE_JUMP, &update, NULL, &completion.descriptor,
+    NULL
+  ));
 
   mln_map_projection projection = mln_test_map_create_projection(map);
 

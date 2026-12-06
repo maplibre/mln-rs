@@ -20,6 +20,20 @@
 extern "C" {
 #endif
 
+// The update that a map command's completion `result` points to, or zeros
+// when it points to none, as a failure's doesn't.
+static inline mln_map_update mln_test_map_update(
+  const mln_completion_result* result
+) {
+  mln_map_update update = {0, 0};
+  if (result->status == MLN_STATUS_OK && result->value != NULL &&
+      result->value_count == 1 &&
+      result->value_size >= sizeof(mln_map_update)) {
+    update = *(const mln_map_update*)result->value;
+  }
+  return update;
+}
+
 // A point in time a wait gives up at. The default is 10 s times the timeout
 // scale, the budget of any single wait.
 typedef struct mln_test_deadline {
@@ -141,6 +155,8 @@ mln_status mln_test_completion_finish_optional(
 );
 bool mln_test_completion_poll(mln_test_completion* completion);
 mln_status mln_test_completion_status(mln_test_completion* completion);
+// The generations of the mln_map_update that a map command completed with,
+// or 0 when it completed without one, as a failure does.
 uint64_t mln_test_completion_generation(mln_test_completion* completion);
 uint64_t mln_test_completion_render_update_generation(
   mln_test_completion* completion

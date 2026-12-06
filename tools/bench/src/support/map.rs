@@ -150,7 +150,7 @@ impl Frontend {
 }
 
 /// What wakes the scenario's thread while it waits: the session's driver
-/// work, and the completions it waits for.
+/// work, and the completions it waits for, as their waker.
 #[derive(Default)]
 struct Signal {
     woken: Mutex<bool>,
@@ -170,6 +170,16 @@ impl Signal {
             self.changed.wait_for(&mut woken, limit);
         }
         *woken = false;
+    }
+}
+
+impl std::task::Wake for Signal {
+    fn wake(self: Arc<Self>) {
+        Signal::wake(&self);
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        Signal::wake(self);
     }
 }
 
@@ -340,31 +350,38 @@ impl HeadlessMap {
         true
     }
 
+    /// `completion`'s result, if it has arrived. Otherwise the result's
+    /// arrival wakes `signal`. Polling the completion,
+    /// unlike attaching a callback, does the same work whether or not the
+    /// result arrived first, so a race with the runtime's thread doesn't
+    /// change what a scenario counts.
+    fn poll<T: Send + 'static>(&self, completion: &mut Completion<T>) -> Option<Result<T, mln_runtime::Error>> {
+        let waker = std::task::Waker::from(Arc::clone(&self.signal));
+        match std::pin::Pin::new(completion).poll(&mut std::task::Context::from_waker(&waker)) {
+            std::task::Poll::Ready(outcome) => Some(outcome),
+            std::task::Poll::Pending => None,
+        }
+    }
+
     /// The result of `completion`, running the session's driver work
     /// meanwhile, which a session's operation waits for, and with
     /// `run_pool` the map's background work, which some of the map's
     /// commands wait for.
-    fn wait<T: Send + 'static>(&self, completion: Completion<T>, run_pool: bool) -> Result<T, mln_runtime::Error> {
-        let slot = Arc::new(Mutex::new(None));
-        let (result, wake) = (Arc::clone(&slot), Arc::clone(&self.signal));
-        completion.on_complete(move |outcome| {
-            *result.lock() = Some(outcome);
-            wake.wake();
-        });
+    fn wait<T: Send + 'static>(&self, mut completion: Completion<T>, run_pool: bool) -> Result<T, mln_runtime::Error> {
         let start = Instant::now();
         loop {
-            let outcome = slot.lock().take();
-            if let Some(outcome) = outcome {
+            if let Some(outcome) = self.poll(&mut completion) {
                 return outcome;
             }
             self.service();
             if run_pool {
                 self.frontend.pool.run_all();
             }
-            if slot.lock().is_none() {
-                assert!(start.elapsed() < WAIT_LIMIT, "the runtime didn't answer within {WAIT_LIMIT:?}");
-                self.signal.wait(Duration::from_millis(50));
+            if let Some(outcome) = self.poll(&mut completion) {
+                return outcome;
             }
+            assert!(start.elapsed() < WAIT_LIMIT, "the runtime didn't answer within {WAIT_LIMIT:?}");
+            self.signal.wait(Duration::from_millis(50));
         }
     }
 
@@ -595,14 +612,10 @@ impl HeadlessMap {
     /// workers between the renderer's updates, and reads it back from the
     /// GPU.
     pub(crate) fn render_still(&mut self) -> mln_style::bitmap::PremultipliedImage {
-        let still = self.map.request_still_image().expect("a still image starts");
-        let slot = Arc::new(Mutex::new(None));
-        let result = Arc::clone(&slot);
-        still.on_complete(move |outcome| *result.lock() = Some(outcome));
+        let mut still = self.map.request_still_image().expect("a still image starts");
         let start = Instant::now();
         loop {
-            let outcome = slot.lock().take();
-            if let Some(outcome) = outcome {
+            if let Some(outcome) = self.poll(&mut still) {
                 outcome.expect("a still image");
                 return self.image();
             }

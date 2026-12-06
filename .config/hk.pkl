@@ -19,6 +19,106 @@ local fileSteps = new Mapping<String, Step> {
   }
   // The tasks in .config/mise/tasks/ and the scripts they source.
   ["shellcheck"] = Builtins.shellcheck
+  // The Go binding's handwritten sources. `mise run go:test` checks its
+  // generated ones, and lints the package (bindings/go/.golangci.yml).
+  ["gofmt"] {
+    glob = List("bindings/go/**/*.go")
+    exclude = List("**/*_gen.go")
+    check = "gofmt -d {{files}}"
+    fix = "gofmt -w {{files}}"
+  }
+  // The Swift binding's handwritten sources and the SwiftUI example's
+  // (bindings/swift/.swift-format), where a Swift toolchain is installed:
+  // CI's swift job checks the binding's with `mise run swift:test`.
+  ["swift-format"] {
+    glob = List("bindings/swift/**/*.swift", "examples/swiftui/**/*.swift")
+    exclude = List(
+      "bindings/swift/Sources/MapLibreNative/Generated/**",
+      "bindings/swift/.build/**",
+      "examples/swiftui/build/**"
+    )
+    check = "if command -v swift >/dev/null; then swift format lint --strict --configuration bindings/swift/.swift-format {{files}}; fi"
+    fix = "if command -v swift >/dev/null; then swift format --in-place --configuration bindings/swift/.swift-format {{files}}; fi"
+  }
+  // The SDL example's Zig, with the Zig that the Zig tasks pin (zig:fmt). `mise run
+  // sdl:build` checks it too.
+  ["zig-fmt"] {
+    glob = List("examples/sdl/**/*.zig")
+    exclude = List("examples/sdl/.zig-cache/**", "examples/sdl/zig-out/**", "examples/sdl/zig-pkg/**")
+    check = "mise run --quiet zig:fmt --check {{files}}"
+    fix = "mise run --quiet zig:fmt {{files}}"
+  }
+  // The Dart binding's handwritten Dart, which `mise run dart:test` also
+  // analyzes once binding-gen has generated the rest. The formatter's style
+  // follows the package's language version, which it reads from the package
+  // config that `pub get` writes; without one it formats for the SDK's. The
+  // Flutter example's Dart resolves only with the Flutter SDK, so `mise run
+  // flutter:build` checks its format instead.
+  ["dart-format"] {
+    glob = List("bindings/dart/**/*.dart")
+    exclude = List("bindings/dart/lib/src/generated/**", "bindings/dart/test/fixture/**")
+    check = "dart pub get --directory=bindings/dart >/dev/null && dart format --output=none --set-exit-if-changed {{files}}"
+    fix = "dart pub get --directory=bindings/dart >/dev/null && dart format {{files}}"
+  }
+  // The TypeScript binding's handwritten TypeScript
+  // (bindings/typescript/.oxlintrc.json); the tsc step type-checks it with
+  // the generated modules.
+  ["oxlint"] {
+    glob = List("bindings/typescript/**/*.ts")
+    exclude = List(
+      "bindings/typescript/src/generated/**",
+      "bindings/typescript/node_modules/**",
+      "bindings/typescript/build/**",
+      "bindings/typescript/api.d.ts"
+    )
+    check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings -c bindings/typescript/.oxlintrc.json {{files}}"
+    fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix -c bindings/typescript/.oxlintrc.json {{files}}"
+  }
+  // The examples over the TypeScript binding, each with the .oxlintrc.json
+  // in its directory, with the binding's oxlint. Their builds type-check
+  // them against the binding's packages.
+  ["oxlint-examples"] {
+    glob = List("examples/browser/**/*.ts", "examples/react-native/**/*.{js,ts,tsx}")
+    exclude = List(
+      "examples/*/node_modules/**",
+      "examples/*/dist/**",
+      "examples/react-native/android/**",
+      "examples/react-native/ios/**"
+    )
+    check = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings {{files}}"
+    fix = "bindings/typescript/node_modules/.bin/oxlint --deny-warnings --fix {{files}}"
+  }
+  // The Kotlin binding's handwritten Kotlin and its Gradle scripts, and the
+  // Compose example's (.editorconfig). `mise run kotlin:test` also checks the
+  // Kotlin that binding-gen generates.
+  ["ktlint"] {
+    glob = List("bindings/kotlin/**/*.kt", "bindings/kotlin/**/*.kts", "examples/compose/**/*.kt", "examples/compose/**/*.kts")
+    exclude = List(
+      "bindings/kotlin/**/build/**",
+      "bindings/kotlin/**/.gradle/**",
+      "bindings/kotlin/**/.kotlin/**",
+      "examples/compose/**/build/**",
+      "examples/compose/**/.gradle/**",
+      "examples/compose/**/.kotlin/**"
+    )
+    check = "ktlint --relative {{files}}"
+    fix = "ktlint --format {{files}}"
+  }
+  // The GObject binding's tests and its fixture's, with the ruff that mise
+  // pins and bindings/gobject/pyproject.toml configures, without the tests'
+  // environment and the GLib that it builds against.
+  ["ruff"] {
+    glob = List("bindings/gobject/tests/**/*.py", "tools/binding-gen/fixture-gobject/tests/**/*.py")
+    check = "ruff format --config bindings/gobject/pyproject.toml --check {{files}} && ruff check --config bindings/gobject/pyproject.toml {{files}}"
+    fix = "ruff format --config bindings/gobject/pyproject.toml {{files}} && ruff check --fix --config bindings/gobject/pyproject.toml {{files}}"
+  }
+  // The GTK example's Python (examples/gtk/pyproject.toml).
+  ["ruff-gtk"] {
+    glob = List("examples/gtk/**/*.py")
+    exclude = List("examples/gtk/.venv/**")
+    check = "ruff format --config examples/gtk/pyproject.toml --check {{files}} && ruff check --config examples/gtk/pyproject.toml {{files}}"
+    fix = "ruff format --config examples/gtk/pyproject.toml {{files}} && ruff check --fix --config examples/gtk/pyproject.toml {{files}}"
+  }
 }
 
 // The whole workspace at once: `check` and `fix` only.
@@ -31,6 +131,18 @@ local workspaceSteps = new Mapping<String, Step> {
   ["licenses"] {
     glob = List("**/Cargo.toml", "Cargo.lock", ".cargo/deny.toml")
     check = "mise run licenses"
+  }
+  // The TypeScript binding's package and binding-gen's fixture modules, with
+  // the modules that binding-gen generates for them.
+  ["tsc"] {
+    glob = List(
+      "bindings/typescript/**/*.ts",
+      "bindings/typescript/tsconfig*.json",
+      "tools/binding-gen/src/emit/typescript/**",
+      "tools/binding-gen/tests/fixtures/surface/typescript/**",
+      "ffi/runtime/api.json"
+    )
+    check = "mise run typescript:check"
   }
 }
 

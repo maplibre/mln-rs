@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Run the GTK example (examples/gtk) over the GObject binding that `mise run gobject:build` builds"
+#MISE depends=["gobject:build"]
+#USAGE arg "[args]..." var=#true help="The app's arguments, such as `--style positron` or `--screenshot map.png`"
+# Makes the app's environment from examples/gtk/uv.lock and runs the app with
+# the library and typelib in target/gobject. Needs GTK 4.20 or later
+# (examples/gtk/README.md).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+out="$target/gobject"
+
+# Homebrew's typelibs name their libraries without a path, which the dynamic
+# loader finds in Homebrew's library directory.
+case "$(uname -s)" in
+  Darwin)
+    homebrew="$(brew --prefix)"
+    export DYLD_LIBRARY_PATH="$out:$homebrew/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+    ;;
+  *) export LD_LIBRARY_PATH="$out${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+esac
+
+cd examples/gtk
+UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system uv sync --locked --python python3
+# The environment's own Python, which keeps the library path that `uv run`
+# loses on macOS.
+GI_TYPELIB_PATH="$out" exec .venv/bin/python -m maplibre_gtk_example "$@"

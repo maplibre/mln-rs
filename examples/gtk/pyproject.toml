@@ -1,0 +1,22 @@
+# The GTK example: a GTK 4 app in Python that shows a map through the GObject
+# binding's typelib (bindings/gobject), with PyGObject. uv makes its
+# environment from uv.lock; `mise run gtk:run` runs it (README.md).
+[project]
+name = "maplibre-gtk-example"
+version = "0"
+description = "A GTK 4 map app over mln-rs's GObject binding"
+requires-python = ">=3.12"
+dependencies = ["pygobject==3.58.1"]
+
+[project.scripts]
+maplibre-gtk-example = "maplibre_gtk_example.app:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["A", "B", "E", "F", "I", "UP", "W"]

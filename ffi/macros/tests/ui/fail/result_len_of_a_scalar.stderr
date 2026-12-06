@@ -1,0 +1,5 @@
+error: `result_len` names the list parameter whose length the returned list has
+  --> tests/ui/fail/result_len_of_a_scalar.rs:20:24
+   |
+20 |     #[ffi(result_len = count, c_result = "sizes")]
+   |                        ^^^^^

@@ -1,0 +1,32 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    // The example has no tests.
+    "types": [],
+    // The base's, with the binding's async iterators and disposables.
+    "lib": [
+      "es2019",
+      "es2020.bigint",
+      "es2020.date",
+      "es2020.number",
+      "es2020.promise",
+      "es2020.string",
+      "es2020.symbol.wellknown",
+      "es2021.promise",
+      "es2021.string",
+      "es2021.weakref",
+      "es2022.array",
+      "es2022.error",
+      "es2022.object",
+      "es2022.string",
+      "es2024.promise",
+      "esnext.promise",
+      "esnext.disposable"
+    ],
+    "noUncheckedIndexedAccess": true,
+    // The binding's packages are links, whose imports resolve from the app's
+    // node_modules, as Metro resolves them.
+    "preserveSymlinks": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}

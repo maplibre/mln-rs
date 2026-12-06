@@ -1,0 +1,9 @@
+{
+  // The map's Web Worker, which sees a worker's globals rather than a
+  // window's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024", "esnext.disposable", "webworker"]
+  },
+  "include": ["src/map.worker.ts"]
+}

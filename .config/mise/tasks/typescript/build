@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Build the TypeScript binding's native module and generated modules"
+# Writes the modules that binding-gen generates from api.json into
+# bindings/typescript/src/generated, compiles the package's JavaScript and
+# declarations for Node, Bun, Deno and React Native into dist/
+# (tsconfig.build.json), and copies the native module of Cargo's dev profile
+# to where the package's entry loads it from, build/mln_js.node
+# (bindings/typescript/README.md).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+cargo build -q --locked -p mln-rs-typescript
+cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out bindings/typescript/src/generated
+rm -rf bindings/typescript/dist
+bindings/typescript/node_modules/.bin/tsc -p bindings/typescript/tsconfig.build.json
+case "$(uname -s)" in
+Darwin) library=libmln_js.dylib ;;
+MINGW* | MSYS* | CYGWIN*) library=mln_js.dll ;;
+*) library=libmln_js.so ;;
+esac
+mkdir -p bindings/typescript/build
+cp "$target/debug/$library" bindings/typescript/build/mln_js.node

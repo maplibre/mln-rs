@@ -33,6 +33,34 @@ static void copy_text(mln_buffer_view view, char* out, size_t capacity) {
   snprintf(out, capacity, "%.*s", (int)view.size, (const char*)view.data);
 }
 
+// Options that set every field to what a source reports, without cluster
+// properties.
+static mln_geo_json_source_options options_of(
+  const mln_geo_json_source_info* info
+) {
+  return (mln_geo_json_source_options){
+    .size = sizeof(mln_geo_json_source_options),
+    .fields = MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM |
+              MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM |
+              MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE |
+              MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM |
+              MLN_GEO_JSON_SOURCE_OPTION_BUFFER |
+              MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS |
+              MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS |
+              MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS |
+              MLN_GEO_JSON_SOURCE_OPTION_CLUSTER,
+    .min_zoom = info->min_zoom,
+    .max_zoom = info->max_zoom,
+    .tolerance = info->tolerance,
+    .cluster_max_zoom = info->cluster_max_zoom,
+    .buffer = info->buffer,
+    .cluster_radius = info->cluster_radius,
+    .cluster_min_points = info->cluster_min_points,
+    .line_metrics = info->line_metrics,
+    .cluster = info->cluster,
+  };
+}
+
 static void copy_sources(void* user_data, const mln_completion_result* result) {
   source_probe* probe = user_data;
   probe->status = result->status;
@@ -213,31 +241,20 @@ static void a_geojson_source_reports_the_options_its_data_needs(void) {
     MLN_STYLE_SOURCE_INFO_GEO_JSON,
     probe.info.fields & MLN_STYLE_SOURCE_INFO_GEO_JSON
   );
-  mln_geo_json_source_options options = probe.info.geo_json;
-  TEST_ASSERT_EQUAL_UINT32(sizeof(mln_geo_json_source_options), options.size);
-  TEST_ASSERT_EQUAL_HEX32(
-    MLN_GEO_JSON_SOURCE_OPTION_MIN_ZOOM | MLN_GEO_JSON_SOURCE_OPTION_MAX_ZOOM |
-      MLN_GEO_JSON_SOURCE_OPTION_TOLERANCE |
-      MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MAX_ZOOM |
-      MLN_GEO_JSON_SOURCE_OPTION_BUFFER |
-      MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_RADIUS |
-      MLN_GEO_JSON_SOURCE_OPTION_CLUSTER_MIN_POINTS |
-      MLN_GEO_JSON_SOURCE_OPTION_LINE_METRICS |
-      MLN_GEO_JSON_SOURCE_OPTION_CLUSTER,
-    options.fields
-  );
-  TEST_ASSERT_EQUAL_DOUBLE(3.0, options.min_zoom);
-  TEST_ASSERT_EQUAL_DOUBLE(12.0, options.max_zoom);
-  TEST_ASSERT_EQUAL_DOUBLE(0.5, options.tolerance);
-  TEST_ASSERT_EQUAL_DOUBLE(10.0, options.cluster_max_zoom);
-  TEST_ASSERT_EQUAL_UINT32(64, options.buffer);
-  TEST_ASSERT_EQUAL_UINT32(40, options.cluster_radius);
-  TEST_ASSERT_EQUAL_UINT32(3, options.cluster_min_points);
-  TEST_ASSERT_FALSE(options.line_metrics);
-  TEST_ASSERT_TRUE(options.cluster);
+  const mln_geo_json_source_info* info = &probe.info.geo_json;
+  TEST_ASSERT_EQUAL_DOUBLE(3.0, info->min_zoom);
+  TEST_ASSERT_EQUAL_DOUBLE(12.0, info->max_zoom);
+  TEST_ASSERT_EQUAL_DOUBLE(0.5, info->tolerance);
+  TEST_ASSERT_EQUAL_DOUBLE(10.0, info->cluster_max_zoom);
+  TEST_ASSERT_EQUAL_UINT32(64, info->buffer);
+  TEST_ASSERT_EQUAL_UINT32(40, info->cluster_radius);
+  TEST_ASSERT_EQUAL_UINT32(3, info->cluster_min_points);
+  TEST_ASSERT_FALSE(info->line_metrics);
+  TEST_ASSERT_TRUE(info->cluster);
   TEST_ASSERT_NOT_NULL(strstr(probe.cluster_properties, "\"total\""));
 
   // The reported options add a source that reports them back.
+  mln_geo_json_source_options options = options_of(info);
   options.cluster_properties =
     mln_buffer_view_from_cstr(probe.cluster_properties);
   MLN_TEST_AWAIT_OK(mln_map_add_geo_json_source(
@@ -245,7 +262,7 @@ static void a_geojson_source_reports_the_options_its_data_needs(void) {
     &completion.descriptor, NULL
   ));
   const source_copy copy = read_source(map, "copy");
-  TEST_ASSERT_EQUAL_HEX32(options.fields, copy.info.geo_json.fields);
+  TEST_ASSERT_EQUAL_DOUBLE(0.5, copy.info.geo_json.tolerance);
   TEST_ASSERT_EQUAL_DOUBLE(3.0, copy.info.geo_json.min_zoom);
   TEST_ASSERT_EQUAL_UINT32(40, copy.info.geo_json.cluster_radius);
   TEST_ASSERT_NOT_NULL(strstr(copy.cluster_properties, "\"total\""));
@@ -307,8 +324,10 @@ static void a_geojson_source_reports_its_full_cluster_min_points(void) {
     MLN_STYLE_SOURCE_INFO_GEO_JSON,
     probe.info.fields & MLN_STYLE_SOURCE_INFO_GEO_JSON
   );
-  const mln_geo_json_source_options options = probe.info.geo_json;
-  TEST_ASSERT_EQUAL_UINT64(4294967296ULL, options.cluster_min_points);
+  TEST_ASSERT_EQUAL_UINT64(
+    4294967296ULL, probe.info.geo_json.cluster_min_points
+  );
+  const mln_geo_json_source_options options = options_of(&probe.info.geo_json);
 
   MLN_TEST_AWAIT_OK(mln_map_add_geo_json_source(
     map, MLN_BUFFER_LITERAL("copy"), &options, MLN_BUFFER_LITERAL(""),
@@ -329,7 +348,7 @@ static void assert_source_matches(
   const mln_style_source_info* want = &expected->info;
   const mln_style_source_info* got = &actual->info;
   TEST_ASSERT_EQUAL_STRING(expected->id, actual->id);
-  TEST_ASSERT_EQUAL_UINT32(want->type, got->type);
+  TEST_ASSERT_EQUAL_UINT32(want->source_type, got->source_type);
   TEST_ASSERT_EQUAL_HEX32(want->fields, got->fields);
   TEST_ASSERT_EQUAL_INT(want->is_volatile, got->is_volatile);
   TEST_ASSERT_EQUAL_STRING(expected->attribution, actual->attribution);
@@ -371,13 +390,13 @@ static void sources_list_in_style_order_with_their_info(void) {
   const source_copy* second = &list.sources[0];
   const source_copy* third = &list.sources[1];
   TEST_ASSERT_EQUAL_STRING("second", second->id);
-  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_GEO_JSON, second->info.type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_GEO_JSON, second->info.source_type);
   TEST_ASSERT_EQUAL_HEX32(
     0, second->info.fields & MLN_STYLE_SOURCE_INFO_TILE_JSON
   );
   TEST_ASSERT_EQUAL_STRING("", second->attribution);
   TEST_ASSERT_EQUAL_STRING("third", third->id);
-  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_VECTOR, third->info.type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_VECTOR, third->info.source_type);
   TEST_ASSERT_EQUAL_HEX32(
     MLN_STYLE_SOURCE_INFO_TILE_JSON,
     third->info.fields & MLN_STYLE_SOURCE_INFO_TILE_JSON
@@ -500,7 +519,7 @@ static void image_sources_take_corners_images_and_urls(void) {
   );
   const source_copy probe = read_source(map, "inline-image");
   TEST_ASSERT_TRUE(probe.found);
-  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_IMAGE, probe.info.type);
+  TEST_ASSERT_EQUAL_UINT32(MLN_STYLE_SOURCE_TYPE_IMAGE, probe.info.source_type);
 
   mln_lat_lng read[4];
   read_corners(map, "remote-image", read);
@@ -524,7 +543,7 @@ static void image_sources_take_corners_images_and_urls(void) {
     map, inline_image, moved, 3, &discard, NULL
   ));
   MLN_TEST_EXPECT_COMMAND_REJECTED(
-    "must be 4", mln_map_add_image_source_image(
+    "4 coordinates", mln_map_add_image_source_image(
                    map, MLN_BUFFER_LITERAL("one-corner"), moved, 1, &image,
                    &completion.descriptor, MLN_TEST_DIAGNOSTIC
                  )

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the SDL example (examples/sdl) and run it, with the app's arguments, such as `--style dark`"
+#USAGE arg "[args]..." var=#true help="Arguments to the app"
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+mise run sdl:build
+exec examples/sdl/zig-out/bin/maplibre-sdl-example "$@"

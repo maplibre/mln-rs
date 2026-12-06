@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="Build the TypeScript binding's browser package into bindings/typescript/build/web"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile, as for `web:build`"
+#USAGE arg "[backend]" default="all" help="The native module's builds: webgpu, webgl2, or all"
+# The package's browser entry and the modules that it shares with the other
+# hosts, compiled to JavaScript (tsconfig.web.json), beside the native
+# module's builds, one per backend, each wasm-bindgen's output in a
+# directory of its own (webgpu/, gl/), and the font-face shaper's module,
+# which both load (bindings/typescript/README.md).
+set -euo pipefail
+source tools/web-build.sh
+target="${CARGO_TARGET_DIR:-target}"
+package=bindings/typescript
+out="$package/build/web"
+case "$usage_backend" in
+    webgpu) builds=(webgpu) ;;
+    webgl2) builds=(gl) ;;
+    all) builds=(webgpu gl) ;;
+    *) echo "error: unknown backend $usage_backend" >&2; exit 1 ;;
+esac
+cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out "$package/src/generated"
+rm -rf "$out"
+for build in "${builds[@]}"; do
+    web_build . "$target" "$usage_profile" "ts-$build"
+    web_bind "$target" "$usage_profile" mln_js "$out/$build" --strip-debug
+done
+web_bind "$target" "$usage_profile" mln_web_shaper "$out" --strip-debug
+"$package/node_modules/.bin/tsc" -p "$package/tsconfig.web.json"

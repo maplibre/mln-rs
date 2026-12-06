@@ -31,47 +31,48 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, ShowWindow, TranslateMessage, WNDCLASSEXW, WS_POPUP,
 };
 
-use crate::acquired_frame::{
+use crate::exports::gpu_device::{
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
+    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
+};
+use crate::exports::map::mln_map_set_style_json;
+use crate::exports::registry::{
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
+    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
+};
+use crate::exports::render_session::{
+    mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_attach, mln_render_session_acquire_frame,
+};
+use crate::exports::runtime::mln_runtime_create;
+use crate::exports::style::mln_map_add_style_layer_json;
+use crate::exports::texture::{
     mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
-    mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
-    mln_render_session_acquire_frame,
+    mln_acquired_frame_get_vulkan_texture,
 };
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
-    MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+    MLN_FRAME_DEMAND_FLAG_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+    MLN_GPU_SYNC_KIND_CPU_COMPLETE, MLN_GPU_SYNC_KIND_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
+    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_KIND_QUEUE_ORDER, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+    MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD,
     MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
     MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION,
     MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
     MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_buffer_view, mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
+    mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
     mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame,
-    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result,
-    mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_plugin_entry_point_module, mln_plugin_host, mln_plugin_module, mln_plugin_module_data, mln_render_target,
-    mln_render_target_data, mln_runtime_options, mln_status, mln_vulkan_texture_frame,
+    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync,
+    mln_logical_size, mln_map, mln_plugin_entry_point_module, mln_plugin_module, mln_plugin_module_data,
+    mln_render_target, mln_render_target_data, mln_runtime_options, mln_status, mln_vulkan_device_descriptor,
+    mln_vulkan_texture_frame,
 };
-use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
-    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
-};
-use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
-    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
-};
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };
-use crate::render_target::mln_map_attach;
-use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, create, release};
-use crate::style::mln_map_add_style_layer_json;
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -99,7 +100,7 @@ fn d3d12_device() -> Option<mln_gpu_device> {
 
 /// The device's D3D12 device and queue.
 fn context(device: mln_gpu_device) -> (ID3D12Device, ID3D12CommandQueue) {
-    let mut result = sized::<mln_gpu_device_d3d12_context_result>();
+    let mut result = sized::<mln_d3d12_device_descriptor>();
     // SAFETY: local arguments.
     assert_eq!(unsafe { mln_gpu_device_get_d3d12_context(device, &raw mut result, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     // SAFETY: the device's live objects; the clones add references.
@@ -256,7 +257,7 @@ fn center_pixel(
 
 /// Renders a forced frame of `session` and acquires it.
 fn render_and_acquire(session: u64, token: u64) -> u64 {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     let mut frame = 0;
     // SAFETY: local outputs.
@@ -268,7 +269,7 @@ fn render_and_acquire(session: u64, token: u64) -> u64 {
 // its D3D12 objects, but no Vulkan ones.
 #[test]
 fn a_d3d12_device_reports_its_targets_and_objects() {
-    assert_ne!(0, crate::base::mln_supported_render_backend_mask() & MLN_RENDER_BACKEND_FLAG_D3D12);
+    assert_ne!(0, crate::exports::render_target::mln_supported_render_backends() & MLN_RENDER_BACKEND_FLAG_D3D12);
     let Some(device) = d3d12_device() else { return };
     let mut capabilities = sized::<mln_gpu_device_capabilities>();
     // SAFETY: local arguments.
@@ -294,7 +295,9 @@ fn a_d3d12_device_reports_its_targets_and_objects() {
     // SAFETY: a plain query of the device's queue.
     assert_eq!(D3D12_COMMAND_LIST_TYPE_DIRECT, unsafe { queue.GetDesc() }.Type);
     drop(d3d);
-    let mut vulkan = sized::<mln_gpu_device_vulkan_context_result>();
+    // SAFETY: zeros are a valid `mln_vulkan_device_descriptor`.
+    let mut vulkan: mln_vulkan_device_descriptor = unsafe { core::mem::zeroed() };
+    vulkan.size = size_of::<mln_vulkan_device_descriptor>() as u32;
     // SAFETY: local arguments.
     let status = unsafe { mln_gpu_device_get_vulkan_context(device, &raw mut vulkan, NO_DIAGNOSTIC) };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);
@@ -332,7 +335,7 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     assert_eq!(read_pixel(session), (MLN_STATUS_OK, Some((WIDTH, HEIGHT, RED))));
     release_session(session);
@@ -399,18 +402,18 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             });
             let resource = &textures[texture.slot as usize];
             let pixel = if producer == MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE {
-                assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
+                assert_eq!(MLN_GPU_SYNC_KIND_D3D12_FENCE, sync.kind);
                 let mut fence: Option<ID3D12Fence> = None;
                 // SAFETY: the session's live NT handle, which the call
                 // doesn't take.
                 unsafe { d3d.OpenSharedHandle(HANDLE(sync.handle as usize as *mut c_void), &raw mut fence) }.unwrap();
                 center_pixel(&d3d, &queue, resource, Some((&fence.unwrap(), sync.value)))
             } else {
-                assert_eq!(MLN_GPU_SYNC_QUEUE_ORDER, sync.kind);
+                assert_eq!(MLN_GPU_SYNC_KIND_QUEUE_ORDER, sync.kind);
                 center_pixel(&d3d, &queue, resource, None)
             };
             assert_eq!(RED, pixel);
-            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+            let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         }
@@ -465,8 +468,8 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         let mut sync = sized::<mln_gpu_sync>();
         // SAFETY: local outputs.
         unsafe { mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC) };
-        assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
-        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+        assert_eq!(MLN_GPU_SYNC_KIND_D3D12_FENCE, sync.kind);
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_KIND_CPU_COMPLETE, ..sized() };
         // SAFETY: the live frame, and a local sync.
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
@@ -593,7 +596,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
     );
     // The session presents from its core worker.
     let mut caller = attach_options();
-    caller.driver = MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
+    caller.driver = MLN_RENDER_DRIVER_KIND_CALLER_GRAPHICS_THREAD;
     let (mut refused, waiter) = (0, Waiter::new());
     let visual_target = target(MLN_D3D12_COMPOSITION_KIND_VISUAL, visual.as_raw());
     // SAFETY: local arguments.
@@ -616,7 +619,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
         unsafe { composition.Commit() }.unwrap();
         for token in 1..=2 {
             pump();
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, token), MLN_STATUS_OK);
             assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
         }
         release_session(session);
@@ -719,16 +722,16 @@ unsafe extern "C" fn d3d12_pass_invoke(
 }
 
 unsafe extern "C" fn d3d12_pass_entry(
-    host: *const mln_plugin_host,
+    host: *const mln_plugin_abi::raw::PluginHost,
     _user_data: *mut c_void,
-    _config: mln_buffer_view,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
+    _config: mln_plugin_abi::raw::BufferView,
+    out_diagnostic: *mut mln_plugin_abi::raw::Diagnostic,
+) -> mln_plugin_abi::raw::Status {
     use mln_plugin_abi::opcodes::HostOp;
-    use mln_plugin_abi::raw::{BufferView, Diagnostic, PluginHost, RegistrationCallbacks};
+    use mln_plugin_abi::raw::{BufferView, RegistrationCallbacks};
 
     // SAFETY: host pointer valid for the duration of `entry`.
-    let host_copy = unsafe { *host.cast::<PluginHost>() };
+    let host_copy = unsafe { *host };
     let call = host_copy.call.expect("host call");
     let boxed_host = Box::into_raw(Box::new(host_copy)).cast::<c_void>();
     let callbacks = RegistrationCallbacks {
@@ -748,7 +751,7 @@ unsafe extern "C" fn d3d12_pass_entry(
             BufferView::from_slice(desc),
             BufferView { data: (&raw const callbacks).cast(), size: size_of::<RegistrationCallbacks>() },
             core::ptr::null(),
-            out_diagnostic.cast::<Diagnostic>(),
+            out_diagnostic,
         )
     };
     if status != MLN_STATUS_OK {
@@ -768,9 +771,10 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
         kind: MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
         data: mln_plugin_module_data {
             entry_point: mln_plugin_entry_point_module {
-                entry: Some(d3d12_pass_entry),
+                entry: d3d12_pass_entry as *mut c_void,
                 user_data: core::ptr::null_mut(),
-                config: mln_buffer_view { data: core::ptr::null(), size: 0 },
+                config: core::ptr::null(),
+                config_size: 0,
             },
         },
     };
@@ -801,13 +805,13 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
     let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(demand(session, MLN_FRAME_DEMAND_FLAG_FORCE, 1), MLN_STATUS_OK);
     assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
     release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live handle.
-    unsafe { mln_registry_release(registry) };
+    mln_registry_release(registry);
     let passes = PASSES.lock();
     assert!(!passes.is_empty(), "the layer rendered");
     assert!(passes.iter().all(|&(backend, named)| backend == MLN_RENDER_BACKEND_D3D12 && named), "{passes:?}");

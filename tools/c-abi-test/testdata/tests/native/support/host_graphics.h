@@ -73,7 +73,7 @@ bool mln_test_render_fixture_create_vulkan_handoff_ring(
 
 // Attaches a borrowed ring of `depth` images with a depth image beside each,
 // in which the session keeps each frame's depth, and whose frames hand over
-// with MLN_GPU_SYNC_CPU_COMPLETE.
+// with MLN_GPU_SYNC_KIND_CPU_COMPLETE.
 bool mln_test_render_fixture_create_vulkan_depth_ring(
   mln_map map, mln_test_render_fixture* fixture, size_t depth
 );

@@ -1,0 +1,15 @@
+{
+  // The app's lints, which the hk check denies as errors: oxlint's correct
+  // and suspicious categories, as for the TypeScript binding, with React's.
+  "$schema": "../../bindings/typescript/node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "import", "oxc", "react"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    // React Native's JSX transform imports React's runtime itself.
+    "react/react-in-jsx-scope": "off"
+  },
+  "ignorePatterns": ["android/**", "ios/**"]
+}

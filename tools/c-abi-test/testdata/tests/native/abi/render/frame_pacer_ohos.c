@@ -7,20 +7,11 @@
 
 // Returns the render update generation that shows the change.
 static uint64_t move_camera(mln_map map, double zoom) {
-  mln_camera_update update = {
-    .size = sizeof(mln_camera_update),
-    .camera = {.size = sizeof(mln_camera_options)}
-  };
-  update.camera.fields = MLN_CAMERA_OPTION_ZOOM;
-  update.camera.zoom = zoom;
-  mln_test_completion completion = mln_test_completion_default(0);
-  MLN_TEST_OK(
-    mln_map_update_camera(map, &update, &completion.descriptor, NULL)
-  );
-  MLN_TEST_OK(mln_test_completion_finish(&completion));
-  const uint64_t generation =
-    mln_test_completion_render_update_generation(&completion);
-  mln_test_completion_destroy(&completion);
+  mln_camera_options update = {.size = sizeof(mln_camera_options)};
+  update.fields = MLN_CAMERA_OPTION_ZOOM;
+  update.zoom = zoom;
+  const uint64_t generation = mln_test_jump_camera(map, &update);
+  TEST_ASSERT_NOT_EQUAL_UINT64(0, generation);
   return generation;
 }
 

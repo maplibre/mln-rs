@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#MISE description="Build mln_js's static library into the TypeScript binding's React Native package (mise -E target-android or -E target-apple)"
+#USAGE arg "<platform>" help="android (arm64-v8a and x86_64) or ios (arm64 devices and simulators)"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile"
+#USAGE flag "--abi <abi>" var=#true help="For android, an ABI to build, arm64-v8a or x86_64; by default both"
+# Builds the TurboModule's native module, mln_js, as a static library: for
+# Android into bindings/typescript/react-native/android/libs/<abi>, with what
+# it links against, which the module's CMakeLists.txt reads; for iOS into the
+# XCFramework bindings/typescript/react-native/ios/MlnJs.xcframework, which
+# its podspec vendors. Writes the package's generated modules too, and
+# compiles @maplibre/native's JavaScript into dist/, which its React Native
+# entry names (bindings/typescript/react-native/README.md).
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-target}"
+[[ $target == /* ]] || target="$PWD/$target"
+package="$PWD/bindings/typescript"
+profile_dir=$usage_profile
+[[ $usage_profile == dev ]] && profile_dir=debug
+cargo run -q --locked -p mln-rs-binding-gen -- emit typescript --out "$package/src/generated"
+rm -rf "$package/dist"
+"$package/node_modules/.bin/tsc" -p "$package/tsconfig.build.json"
+
+# Builds mln_js's static library for `$1`, and writes what it links against
+# to `$target/$1/<profile>/mln_js-native-static-libs.txt`.
+build() {
+    cargo rustc -q --locked -p mln-rs-typescript --lib --crate-type=staticlib \
+        --target "$1" --profile "$usage_profile" \
+        -- "--print=native-static-libs=$target/$1/$profile_dir/mln_js-native-static-libs.txt"
+}
+
+case "$usage_platform" in
+android)
+    if [[ -z ${ANDROID_NDK_HOME:-} ]]; then
+        echo "error: run it in the target-android environment" >&2
+        exit 2
+    fi
+    eval "abis=(${usage_abi:-arm64-v8a x86_64})"
+    for abi in "${abis[@]}"; do
+        case "$abi" in
+        arm64-v8a) triple=aarch64-linux-android ;;
+        x86_64) triple=x86_64-linux-android ;;
+        *)
+            echo "error: the ABI is arm64-v8a or x86_64, not $abi" >&2
+            exit 2
+            ;;
+        esac
+        libs="$package/react-native/android/libs/$abi"
+        build "$triple"
+        mkdir -p "$libs"
+        cp "$target/$triple/$profile_dir/libmln_js.a" "$libs/"
+        cp "$target/$triple/$profile_dir/mln_js-native-static-libs.txt" "$libs/native-static-libs.txt"
+    done
+    ;;
+ios)
+    libraries=()
+    for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
+        build "$triple"
+        libraries+=(-library "$target/$triple/$profile_dir/libmln_js.a")
+    done
+    rm -rf "$package/react-native/ios/MlnJs.xcframework"
+    xcodebuild -create-xcframework "${libraries[@]}" \
+        -output "$package/react-native/ios/MlnJs.xcframework" >/dev/null
+    ;;
+*)
+    echo "error: the platform is android or ios, not $usage_platform" >&2
+    exit 2
+    ;;
+esac

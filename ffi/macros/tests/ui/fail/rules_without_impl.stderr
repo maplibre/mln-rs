@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `FilterRules: Filter` is not satisfied
+  --> tests/ui/fail/rules_without_impl.rs:11:38
+   |
+11 | #[ffi::callback(synchronous, rules = FilterRules)]
+   |                                      ^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `Filter` is not implemented for `FilterRules`
+  --> tests/ui/fail/rules_without_impl.rs:18:1
+   |
+18 | pub struct FilterRules {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+help: this trait has no implementations, consider adding one
+  --> tests/ui/fail/rules_without_impl.rs:12:1
+   |
+12 | pub trait Filter: Send + Sync {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `implements`
+  --> tests/ui/fail/rules_without_impl.rs:12:11
+   |
+11 | #[ffi::callback(synchronous, rules = FilterRules)]
+   | -------------------------------------------------- required by a bound in this function
+12 | pub trait Filter: Send + Sync {
+   |           ^^^^^^ required by this bound in `implements`

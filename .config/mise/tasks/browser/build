@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Build the browser example (examples/browser) into examples/browser/dist"
+#USAGE flag "--profile <profile>" default="dev-opt" help="The Cargo profile of the TypeScript binding's browser package, as for `typescript:web-build`"
+# Builds the TypeScript binding's browser package (typescript:web-build),
+# which the page serves as it is, then type-checks the page and builds it
+# with Vite.
+set -euo pipefail
+mise run typescript:web-build --profile "$usage_profile"
+pnpm -C examples/browser install --frozen-lockfile
+pnpm -C examples/browser build

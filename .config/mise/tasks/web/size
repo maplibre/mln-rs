@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 #MISE description="Report the browser build's size by crate and function, or compare it with another commit's"
-#USAGE flag "--module <module>" default="maplibre_native_c" help="The module: maplibre_native_c or maplibre_native_c_gl (the C library's browser package for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
+#USAGE flag "--module <module>" default="mln_js" help="The module: mln_js or mln_js_gl (the TypeScript binding's native module for WebGPU or WebGL2), mln_web_shaper, or mln_web or mln_web_webgl (the browser demo)"
 #USAGE flag "--top <n>" default="20" help="Rows per table"
 #USAGE flag "--open" help="Also open a zoomable treemap of it in the browser"
 #USAGE arg "[base]" help="A Git ref to compare with, uncommitted changes against it"
-# The module is built as `c-web:build --profile release` or `web:build
-# --profile release` builds it, but keeps its function names (wasm-opt -g),
-# which tools/binary-size reads. The C library's package is the default because
-# it exports the whole C API, so all of it is linked, as for a host that ships
-# it; the demo links only the parts it calls. The base is
-# checked out in a worktree under target/web-size, which the next comparison
-# reuses, and is built as this checkout builds (tools/web-build.sh), with its
-# wasm-bindgen and wasm-opt: a base whose wasm-bindgen crate differs from the
-# CLI's version fails to bind.
+# The module is built as `typescript:web-build --profile release` or
+# `web:build --profile release` builds it, but keeps its function names
+# (wasm-opt -g), which tools/binary-size reads. The TypeScript binding's module
+# is the default because it exports the whole binding surface, so all of it is
+# linked, as for an app that ships it; the demo links only the parts it calls.
+# The base is checked out in a worktree under target/web-size, which the next
+# comparison reuses, and is built as this checkout builds (tools/web-build.sh),
+# with its wasm-bindgen and wasm-opt: a base whose wasm-bindgen crate differs
+# from the CLI's version fails to bind.
 set -euo pipefail
 source tools/web-build.sh
-# The shaper as the C library's package ships it.
+# The shaper as the TypeScript binding's package ships it.
 case "$usage_module" in
-    maplibre_native_c) build=c-webgpu crate=maplibre_native_c ;;
-    maplibre_native_c_gl) build=c-gl crate=maplibre_native_c ;;
-    mln_web_shaper) build=c-webgpu crate=mln_web_shaper ;;
+    mln_js) build=ts-webgpu crate=mln_js ;;
+    mln_js_gl) build=ts-gl crate=mln_js ;;
+    mln_web_shaper) build=ts-webgpu crate=mln_web_shaper ;;
     mln_web) build=demo crate=mln_web ;;
     mln_web_webgl) build=demo-webgl crate=mln_web ;;
     *) echo "error: unknown module $usage_module" >&2; exit 1 ;;

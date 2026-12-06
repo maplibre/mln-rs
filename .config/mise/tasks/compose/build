@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Lint the Compose example and build its desktop app, and in the target-android environment its Android app, over this checkout's Kotlin binding"
+#MISE tools={"core:java"="temurin-25.0.5.1+2.0.LTS"}
+#USAGE arg "[args]..." var=#true help="Arguments to Gradle, such as `-Pmaplibre.mln.abis=x86_64`, the Android ABIs to package"
+# The example builds the Kotlin binding from this checkout, an included build
+# (examples/compose/README.md). Its Android app needs the binding's Android
+# target, which the target-android environment's NDK builds (`mise -E
+# target-android run compose:build`).
+set -euo pipefail
+eval "set -- ${usage_args:-}"
+cd examples/compose
+ktlint --relative '*/src/**/*.kt' '*.kts' '*/*.kts'
+tasks=(:desktopApp:jar)
+if [[ -n ${ANDROID_NDK_HOME:-} ]]; then
+  tasks+=(:androidApp:assembleDebug)
+fi
+gradle "${tasks[@]}" "$@"

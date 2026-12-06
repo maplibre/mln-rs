@@ -39,7 +39,7 @@ static mln_gpu_device create_device(bool single_context) {
 static mln_test_render_fixture attach_offscreen_session(
   mln_map map, mln_gpu_device device
 ) {
-  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_CORE_WORKER};
+  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_KIND_CORE_WORKER};
   mln_render_target descriptor = {
     .size = sizeof(mln_render_target),
     .kind = MLN_RENDER_TARGET_KIND_OFFSCREEN,
@@ -74,7 +74,7 @@ static void detach_offscreen_session(mln_test_render_fixture* fixture) {
 static void read_pixels(
   const mln_test_render_fixture* fixture, uint8_t* pixels
 ) {
-  mln_texture_image_info info = {0};
+  mln_test_image_info info = {0};
   MLN_TEST_OK(mln_test_render_read_back(fixture, &info, pixels, pixel_bytes));
   TEST_ASSERT_EQUAL_UINT32(extent, info.width);
   TEST_ASSERT_EQUAL_UINT32(extent, info.height);
@@ -94,12 +94,12 @@ static void render_again(
   const mln_test_render_fixture* fixture, uint64_t token, uint8_t* pixels
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   read_pixels(fixture, pixels);
 }
 

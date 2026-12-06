@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "frames.h"
@@ -30,14 +31,14 @@ void mln_test_render_demand_forced(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  demand.flags = MLN_FRAME_DEMAND_FORCE;
+  demand.flags = MLN_FRAME_DEMAND_FLAG_FORCE;
   demand.token = token;
   MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
 }
 
 typedef struct results_wait {
   const mln_test_render_fixture* fixture;
-  mln_render_frame_batch batch;
+  mln_test_frame_batch batch;
   bool failed;
 } results_wait;
 
@@ -59,7 +60,7 @@ typedef struct result_list_wait {
 
 static bool result_list_ready(void* context) {
   result_list_wait* wait = context;
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
     mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
   if (status != MLN_STATUS_OK) {
@@ -67,18 +68,18 @@ static bool result_list_ready(void* context) {
     return true;
   }
   if (batch == MLN_HANDLE_NULL) return false;
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
+  for (size_t index = 0; index < view.count; index += 1) {
     if (wait->received < wait->count) {
       wait->out[wait->received] = *mln_test_render_view_result(&view, index);
     }
     wait->received += 1;
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return wait->received >= wait->count;
 }
 
-mln_render_frame_batch mln_test_render_wait_for_results(
+mln_test_frame_batch mln_test_render_wait_for_results(
   const mln_test_render_fixture* fixture
 ) {
   results_wait wait = {.fixture = fixture, .batch = MLN_HANDLE_NULL};
@@ -110,7 +111,7 @@ typedef struct update_wait {
 
 static bool update_rendered(void* context) {
   update_wait* wait = context;
-  mln_render_frame_batch batch = MLN_HANDLE_NULL;
+  mln_test_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
     mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
   if (status != MLN_STATUS_OK) {
@@ -118,15 +119,15 @@ static bool update_rendered(void* context) {
     return true;
   }
   if (batch == MLN_HANDLE_NULL) return false;
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   bool rendered = false;
-  for (size_t index = 0; index < view.result_count; index += 1) {
+  for (size_t index = 0; index < view.count; index += 1) {
     const mln_render_frame_result* result =
       mln_test_render_view_result(&view, index);
     rendered = rendered || (result->disposition == MLN_RENDER_RESULT_RENDERED &&
                             result->map_update_generation >= wait->generation);
   }
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   return rendered;
 }
 
@@ -141,62 +142,86 @@ void mln_test_render_wait_for_update(
   TEST_ASSERT_FALSE(wait.failed);
 }
 
-// The views of recent drains, by batch. A case holds few batches at once.
+// The batches that a case holds. A case holds few batches at once.
 static struct {
-  mln_render_frame_batch batch;
-  mln_render_frame_batch_view view;
-} drained_views[64];
-static size_t next_drained_view = 0;
+  mln_test_frame_batch batch;
+  mln_render_frame_result_list list;
+} batches[64];
+static mln_test_frame_batch next_batch = 1;
 
-mln_status mln_test_drain_frame_results(
-  mln_render_session session, mln_render_frame_batch* out_batch,
-  mln_diagnostic* out_diagnostic
-) {
-  mln_render_frame_batch_view view = {
-    .size = sizeof(mln_render_frame_batch_view)
-  };
-  const mln_status status = mln_render_session_drain_frame_results(
-    session, out_batch, &view, out_diagnostic
-  );
-  if (status == MLN_STATUS_OK && *out_batch != MLN_HANDLE_NULL) {
-    const size_t slot =
-      next_drained_view++ % (sizeof(drained_views) / sizeof(*drained_views));
-    drained_views[slot].batch = *out_batch;
-    drained_views[slot].view = view;
-  }
-  return status;
-}
-
-mln_render_frame_batch_view mln_test_render_batch_view(
-  mln_render_frame_batch batch
-) {
-  for (size_t index = 0; index < sizeof(drained_views) / sizeof(*drained_views);
+void mln_test_frame_batch_release(mln_test_frame_batch batch) {
+  if (batch == 0) return;
+  for (size_t index = 0; index < sizeof(batches) / sizeof(*batches);
        index += 1) {
-    if (drained_views[index].batch == batch && batch != MLN_HANDLE_NULL) {
-      const mln_render_frame_batch_view view = drained_views[index].view;
-      TEST_ASSERT_GREATER_OR_EQUAL_UINT32(
-        sizeof(mln_render_frame_result), view.result_size
-      );
-      return view;
+    if (batches[index].batch == batch) {
+      free((void*)batches[index].list.items);
+      batches[index].batch = 0;
+      batches[index].list = (mln_render_frame_result_list){0};
+      return;
     }
   }
   TEST_FAIL_MESSAGE("the batch did not come from mln_test_drain_frame_results");
-  return (mln_render_frame_batch_view){0};
+}
+
+mln_status mln_test_drain_frame_results(
+  mln_render_session session, mln_test_frame_batch* out_batch,
+  mln_diagnostic* out_diagnostic
+) {
+  mln_render_frame_result_list list = {
+    .size = sizeof(mln_render_frame_result_list)
+  };
+  const mln_status status =
+    mln_render_session_drain_frame_results(session, &list, out_diagnostic);
+  *out_batch = 0;
+  if (status != MLN_STATUS_OK || list.count == 0) return status;
+  TEST_ASSERT_GREATER_OR_EQUAL_UINT32(
+    sizeof(mln_render_frame_result), list.item_size
+  );
+  const size_t bytes = list.count * list.item_size;
+  void* items = malloc(bytes);
+  TEST_ASSERT_NOT_NULL(items);
+  memcpy(items, list.items, bytes);
+  for (size_t index = 0; index < sizeof(batches) / sizeof(*batches);
+       index += 1) {
+    if (batches[index].batch == 0) {
+      batches[index].batch = next_batch++;
+      batches[index].list = list;
+      batches[index].list.items = items;
+      *out_batch = batches[index].batch;
+      return status;
+    }
+  }
+  free(items);
+  TEST_FAIL_MESSAGE("a case holds too many frame batches");
+  return status;
+}
+
+mln_render_frame_result_list mln_test_render_batch_view(
+  mln_test_frame_batch batch
+) {
+  for (size_t index = 0; index < sizeof(batches) / sizeof(*batches);
+       index += 1) {
+    if (batches[index].batch == batch && batch != 0) {
+      return batches[index].list;
+    }
+  }
+  TEST_FAIL_MESSAGE("the batch did not come from mln_test_drain_frame_results");
+  return (mln_render_frame_result_list){0};
 }
 
 const mln_render_frame_result* mln_test_render_view_result(
-  const mln_render_frame_batch_view* view, size_t index
+  const mln_render_frame_result_list* view, size_t index
 ) {
-  TEST_ASSERT_LESS_THAN_size_t(view->result_count, index);
+  TEST_ASSERT_LESS_THAN_size_t(view->count, index);
   return MLN_STRIDED_AT(
-    mln_render_frame_result, view->results, view->result_size, index
+    mln_render_frame_result, view->items, view->item_size, index
   );
 }
 
 mln_render_frame_result mln_test_render_batch_result(
-  mln_render_frame_batch batch, size_t index
+  mln_test_frame_batch batch, size_t index
 ) {
-  const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
+  const mln_render_frame_result_list view = mln_test_render_batch_view(batch);
   return *mln_test_render_view_result(&view, index);
 }
 
@@ -230,19 +255,19 @@ void mln_test_render_until_idle(
     MLN_TEST_OK(
       mln_render_session_demand_frame(fixture->session, &demand, NULL)
     );
-    const mln_render_frame_batch batch =
+    const mln_test_frame_batch batch =
       mln_test_render_wait_for_results(fixture);
     const mln_render_frame_result frame =
       mln_test_render_batch_result(batch, 0);
-    mln_render_frame_batch_release(batch);
+    mln_test_frame_batch_release(batch);
     (void)mln_test_drain_all(runtime);
     if (frame.disposition == MLN_RENDER_RESULT_RENDERED) {
       if (frame_shows_settled_map(map, &frame)) {
         return;
       }
-      flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
+      flags = MLN_FRAME_DEMAND_FLAG_WAIT_FOR_UPDATE;
     } else if (frame.disposition == MLN_RENDER_RESULT_NO_UPDATE) {
-      flags = MLN_FRAME_DEMAND_FORCE;
+      flags = MLN_FRAME_DEMAND_FLAG_FORCE;
     }
     TEST_ASSERT_FALSE_MESSAGE(
       mln_test_deadline_passed(deadline), "the map never settled"
@@ -254,10 +279,10 @@ mln_acquired_frame mln_test_render_and_acquire(
   const mln_test_render_fixture* fixture, uint64_t token
 ) {
   mln_test_render_demand_forced(fixture, token);
-  const mln_render_frame_batch batch =
+  const mln_test_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
-  mln_render_frame_batch_release(batch);
+  mln_test_frame_batch_release(batch);
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
@@ -268,14 +293,14 @@ mln_acquired_frame mln_test_render_and_acquire(
 
 void mln_test_render_release_frame(mln_acquired_frame* frame) {
   const mln_gpu_sync sync = {
-    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
+    .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_KIND_CPU_COMPLETE
   };
   MLN_TEST_OK(mln_acquired_frame_release(*frame, &sync, NULL));
   *frame = MLN_HANDLE_NULL;
 }
 
 mln_status mln_test_render_read_back(
-  const mln_test_render_fixture* fixture, mln_texture_image_info* out_info,
+  const mln_test_render_fixture* fixture, mln_test_image_info* out_info,
   uint8_t* out_pixels, size_t capacity
 ) {
   mln_test_completion readback = mln_test_completion_readback();
@@ -285,16 +310,21 @@ mln_status mln_test_render_read_back(
   const mln_status status =
     mln_test_render_fixture_finish_operation(fixture, &readback);
   if (status == MLN_STATUS_OK) {
-    mln_texture_readback_result result = {0};
+    mln_premultiplied_rgba8_image result = {0};
     TEST_ASSERT_TRUE(
       mln_test_completion_copy_value(&readback, &result, sizeof(result))
     );
-    TEST_ASSERT_EQUAL_size_t(result.info.byte_length, result.data.size);
-    *out_info = result.info;
+    TEST_ASSERT_EQUAL_UINT32(sizeof(result), result.size);
+    *out_info = (mln_test_image_info){
+      .width = result.width,
+      .height = result.height,
+      .stride = result.stride,
+      .byte_length = result.byte_length,
+    };
     if (out_pixels != NULL) {
       const size_t size =
-        result.data.size < capacity ? result.data.size : capacity;
-      memcpy(out_pixels, result.data.data, size);
+        result.byte_length < capacity ? result.byte_length : capacity;
+      memcpy(out_pixels, result.pixels, size);
     }
   }
   mln_test_completion_destroy(&readback);
