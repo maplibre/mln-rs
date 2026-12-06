@@ -706,19 +706,19 @@ fn expand_paint(set: &PropertySet) -> TokenStream2 {
             }
 
             fn evaluate_with_previous(
-                unevaluated: &mut Self::Transitioning,
+                transitioning: &mut Self::Transitioning,
                 parameters: &#parameters,
                 previous: &Self::PossiblyEvaluated,
             ) -> Self::PossiblyEvaluated {
-                unevaluated.evaluate_with_previous(parameters, previous)
+                transitioning.evaluate_with_previous(parameters, previous)
             }
 
-            fn has_transition(unevaluated: &Self::Transitioning) -> bool {
-                unevaluated.has_transition()
+            fn has_transition(transitioning: &Self::Transitioning) -> bool {
+                transitioning.has_transition()
             }
 
-            fn dependencies(unevaluated: &Self::Transitioning) -> #dependency {
-                unevaluated.dependencies()
+            fn dependencies(transitioning: &Self::Transitioning) -> #dependency {
+                transitioning.dependencies()
             }
 
             fn evaluated_dependencies(evaluated: &Self::PossiblyEvaluated) -> #dependency {

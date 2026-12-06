@@ -418,7 +418,7 @@ impl Layer for RenderFillExtrusionLayer {
     /// which their depth hides behind its surfaces as drawing over them did.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &*cx.evaluated;
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         if opacity(evaluated) <= 0.0 {
             Evaluation::NONE
         } else if opaque(evaluated, has_pattern) {
@@ -438,7 +438,7 @@ impl Layer for RenderFillExtrusionLayer {
     ) -> Option<ExtrusionTile> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let binders = render_data.bucket.paint_property_binders.get(cx.base.style.base().id.as_str())?;
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
         let (program, wall_program) = match (has_pattern, walls) {
             (false, Walls::Instanced) => (&programs::FILL_EXTRUSION, &programs::FILL_EXTRUSION_INSTANCED),
@@ -488,7 +488,7 @@ impl Layer for RenderFillExtrusionLayer {
         render_tiles: &[FrameTile<'_, RenderFillExtrusionLayer>],
         out: &mut Draws,
     ) {
-        let has_pattern = !cx.values.unevaluated.fill_extrusion_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.fill_extrusion_pattern.is_undefined();
         let walls = Walls::of(&cx.res, has_pattern);
         let layer = &*cx.values.evaluated;
         let opacity = opacity(layer);

@@ -105,19 +105,19 @@ pub trait PaintSet: Clone + Default + PartialEq + std::fmt::Debug + Wire + Send 
     /// The set's values, in transition from `prior`.
     fn transitioned(&self, parameters: &TransitionParameters, prior: Self::Transitioning) -> Self::Transitioning;
 
-    /// Evaluates `unevaluated` for a frame, copying from `previous`, the
+    /// Evaluates `transitioning` for a frame, copying from `previous`, the
     /// last frame's, each value that can't have changed.
     fn evaluate_with_previous(
-        unevaluated: &mut Self::Transitioning,
+        transitioning: &mut Self::Transitioning,
         parameters: &PropertyEvaluationParameters,
         previous: &Self::PossiblyEvaluated,
     ) -> Self::PossiblyEvaluated;
 
-    /// Whether a value of `unevaluated` is still in transition.
-    fn has_transition(unevaluated: &Self::Transitioning) -> bool;
+    /// Whether a value of `transitioning` is still in transition.
+    fn has_transition(transitioning: &Self::Transitioning) -> bool;
 
-    /// The combined dependencies of the values of `unevaluated`.
-    fn dependencies(unevaluated: &Self::Transitioning) -> Dependency;
+    /// The combined dependencies of the values of `transitioning`.
+    fn dependencies(transitioning: &Self::Transitioning) -> Dependency;
 
     /// The combined dependencies of the values in `evaluated` that still
     /// differ by feature.
@@ -169,18 +169,18 @@ impl PaintSet for NoProperties {
     }
 
     fn evaluate_with_previous(
-        _unevaluated: &mut NoProperties,
+        _transitioning: &mut NoProperties,
         _parameters: &PropertyEvaluationParameters,
         _previous: &NoProperties,
     ) -> NoProperties {
         NoProperties
     }
 
-    fn has_transition(_unevaluated: &NoProperties) -> bool {
+    fn has_transition(_transitioning: &NoProperties) -> bool {
         false
     }
 
-    fn dependencies(_unevaluated: &NoProperties) -> Dependency {
+    fn dependencies(_transitioning: &NoProperties) -> Dependency {
         Dependency::NONE
     }
 

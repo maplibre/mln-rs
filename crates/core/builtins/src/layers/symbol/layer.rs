@@ -741,7 +741,7 @@ impl Layer for RenderSymbolLayer {
             mln_style::layers::symbol_layer::set_overrides(
                 &cx.values.style.layout,
                 &mut cx.evaluated.paint,
-                &cx.values.unevaluated,
+                &cx.values.transitioning,
                 parameters.global_state.as_ref(),
             );
         }

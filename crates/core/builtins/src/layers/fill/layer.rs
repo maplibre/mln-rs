@@ -641,10 +641,10 @@ impl Layer for RenderFillLayer {
     /// where it is translated in the viewport.
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         let evaluated = &mut cx.evaluated.paint;
-        if cx.values.unevaluated.fill_outline_color.is_undefined() {
+        if cx.values.transitioning.fill_outline_color.is_undefined() {
             evaluated.fill_outline_color = evaluated.fill_color.clone();
         }
-        let opaque = fills_opaque(!cx.values.unevaluated.fill_pattern.is_undefined(), evaluated);
+        let opaque = fills_opaque(!cx.values.transitioning.fill_pattern.is_undefined(), evaluated);
         let shows = *evaluated.fill_layer_opacity.uniform() > 0.0;
         let evaluation = if shows && opaque {
             Evaluation::OPAQUE
@@ -657,7 +657,7 @@ impl Layer for RenderFillLayer {
             && *evaluated.fill_translate_anchor.uniform() == TranslateAnchorType::Viewport
             && *evaluated.fill_translate.uniform() != [0.0, 0.0];
         let drapes_by_zoom = shows
-            && (!cx.values.unevaluated.fill_pattern.is_undefined()
+            && (!cx.values.transitioning.fill_pattern.is_undefined()
                 || *evaluated.fill_translate.uniform() != [0.0, 0.0]
                 || (evaluated.fill_color.dependencies()
                     | evaluated.fill_outline_color.dependencies()
@@ -677,7 +677,7 @@ impl Layer for RenderFillLayer {
     ) -> Option<FillTile> {
         let render_data = tile.data_for_pass(RenderPass::TRANSLUCENT)?;
         let binders = render_data.bucket.paint_property_binders.get(&cx.base.style.base().id)?;
-        let pattern = !cx.values.unevaluated.fill_pattern.is_undefined();
+        let pattern = !cx.values.transitioning.fill_pattern.is_undefined();
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
         // The outlines draw as lines, or as quads on a device that draws no
         // `LINE_WIDTH` lines and rasterizes on the GPU.
@@ -702,7 +702,7 @@ impl Layer for RenderFillLayer {
             fill_program,
             outline_program,
             pattern,
-            outline_is_fill_color: cx.values.unevaluated.fill_outline_color.is_undefined(),
+            outline_is_fill_color: cx.values.transitioning.fill_outline_color.is_undefined(),
             projection_variant: cx.base.projection_variant,
             outline_quad: self.outline_quad.as_ref().filter(|_| outlines == Outlines::Instanced),
             pulled_indexes: self.pulled_indexes.as_ref().filter(|_| outlines == Outlines::Pulled),

@@ -17,7 +17,7 @@ use crate::layers::{Symbol, SymbolLayoutProperties, SymbolPaintProperties};
 use crate::property::convert::convert_property_value;
 use crate::property::evaluated::Evaluated;
 use crate::property::expression::PropertyExpression;
-use crate::property::set::{Transitionable, Transitioning};
+use crate::property::set;
 use crate::property::stage::{self, PossiblyEvaluated, Unevaluated};
 use crate::property::table::layout_properties_differ;
 use crate::property::value::PropertyValue;
@@ -136,7 +136,7 @@ fn per_feature_formatted(expression: PropertyExpression<Formatted>) -> Evaluated
 /// layout change.
 #[test]
 fn an_overridable_text_color_change_is_a_layout_change() {
-    let text_color = |color: Color| Transitionable::new(PropertyValue::Constant(color));
+    let text_color = |color: Color| set::Transitionable::new(PropertyValue::Constant(color));
     let mut current = LayerStyle::<Symbol>::new(String::new(), String::new());
     let mut updated = current.clone();
     current.paint.text_color = text_color(Color::green());
@@ -155,11 +155,11 @@ fn an_overridden_global_state_text_color_keeps_its_state() {
         text_color: Evaluated::Constant(Color::red()),
         ..SymbolPaintProperties::<PossiblyEvaluated>::default()
     };
-    let unevaluated = SymbolPaintProperties::<stage::Transitioning> {
-        text_color: Transitioning::new(PropertyValue::Expression(label_color_expression())),
+    let transitioning = SymbolPaintProperties::<stage::Transitioning> {
+        text_color: set::Transitioning::new(PropertyValue::Expression(label_color_expression())),
         ..SymbolPaintProperties::<stage::Transitioning>::default()
     };
-    set_overrides(&overridden_text_field(), &mut paint, &unevaluated, Some(&label_color_state()));
+    set_overrides(&overridden_text_field(), &mut paint, &transitioning, Some(&label_color_state()));
 
     let Evaluated::PerFeature { expression, .. } = &paint.text_color else {
         panic!("not per feature: {:?}", paint.text_color);

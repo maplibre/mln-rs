@@ -167,7 +167,7 @@ pub(crate) trait TestGeometry: StyleLayerType + Sized {
     /// Whether the layer draws a drape by the map's zoom beyond its evaluated
     /// paint properties.
     fn drapes_by_zoom(
-        _unevaluated: &<Self::PaintProperties as PaintSet>::Transitioning,
+        _transitioning: &<Self::PaintProperties as PaintSet>::Transitioning,
         _paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated,
     ) -> bool {
         true
@@ -250,10 +250,10 @@ impl TestGeometry for Fill {
     }
 
     fn drapes_by_zoom(
-        unevaluated: &<Self::PaintProperties as PaintSet>::Transitioning,
+        transitioning: &<Self::PaintProperties as PaintSet>::Transitioning,
         paint: &<Self::PaintProperties as PaintSet>::PossiblyEvaluated,
     ) -> bool {
-        !unevaluated.fill_pattern.is_undefined()
+        !transitioning.fill_pattern.is_undefined()
             || *paint.fill_translate.uniform() != [0.0, 0.0]
             || (paint.fill_color.dependencies()
                 | paint.fill_outline_color.dependencies()
@@ -421,7 +421,7 @@ impl<S: TestGeometry> Layer for TestFeatures<S> {
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         Evaluation {
             drapes_by_bearing: S::drapes_by_bearing(&cx.evaluated.paint),
-            drapes_by_zoom: S::drapes_by_zoom(&cx.values.unevaluated, &cx.evaluated.paint),
+            drapes_by_zoom: S::drapes_by_zoom(&cx.values.transitioning, &cx.evaluated.paint),
             ..Evaluation::TRANSLUCENT
         }
     }
@@ -580,7 +580,7 @@ impl Layer for TestBackground {
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
-        let pattern = !cx.values.unevaluated.background_pattern.is_undefined();
+        let pattern = !cx.values.transitioning.background_pattern.is_undefined();
         Evaluation { drapes_by_zoom: pattern, ..Evaluation::TRANSLUCENT }
     }
 

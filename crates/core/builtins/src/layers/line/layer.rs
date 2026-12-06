@@ -258,7 +258,7 @@ impl Layer for RenderLineLayer {
         // Check the ramp here rather than in transition(), which has no global
         // state. The next draw of a gradient builds it, where the device's
         // texture size is known.
-        if self.color_ramp_state.update(cx.values.unevaluated.line_gradient.value(), cx.parameters) {
+        if self.color_ramp_state.update(cx.values.transitioning.line_gradient.value(), cx.parameters) {
             self.color_ramp_texture = None;
         }
         let evaluated = &cx.evaluated.paint;
@@ -366,7 +366,7 @@ impl Layer for RenderLineLayer {
     /// with when its bucket has no per-feature patterns. A layer with a
     /// `line-pattern` draws no dashes.
     fn update(&mut self, cx: UpdateCx<'_, '_, Self>, tiles: &[FrameTile<'_, RenderLineLayer>]) {
-        if !cx.values.unevaluated.line_pattern.is_undefined() {
+        if !cx.values.transitioning.line_pattern.is_undefined() {
             return;
         }
         for tile in tiles {
@@ -471,7 +471,7 @@ impl RenderLineLayer {
         let paint = binders.paint(evaluated, paint.as_ref());
 
         // A pattern disables the dash array.
-        let has_pattern = !cx.values.unevaluated.line_pattern.is_undefined();
+        let has_pattern = !cx.values.transitioning.line_pattern.is_undefined();
         let has_dasharray = !has_pattern
             && (!evaluated.line_dasharray.is_constant() || !evaluated.line_dasharray.faded().from.is_empty());
         // A constant dash array's texture is the layer's, bound with the
@@ -481,7 +481,7 @@ impl RenderLineLayer {
         } else {
             None
         };
-        let has_gradient = !cx.values.unevaluated.line_gradient.value().is_undefined();
+        let has_gradient = !cx.values.transitioning.line_gradient.value().is_undefined();
 
         let mut textures = Textures::default();
         let mut atlases = None;
@@ -544,7 +544,7 @@ impl RenderLineLayer {
     /// [`STEP_RAMP_WIDTH`], so that each step lands where it should.
     fn color_ramp_texture(&mut self, res: &mut Resources<'_>, values: &LayerValues<Line>) -> Option<Texture> {
         if self.color_ramp_texture.is_none() {
-            let color_value = values.unevaluated.line_gradient.value();
+            let color_value = values.transitioning.line_gradient.value();
             let steps = color_ramp_steps(color_value);
             let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
             let image = color_ramp_image(

@@ -63,7 +63,7 @@ pub(crate) struct RenderHeatmapLayer {
 
 impl RenderHeatmapLayer {
     fn update_color_ramp(&mut self, values: &LayerValues<Heatmap>) {
-        let mut color_value = values.unevaluated.heatmap_color.value().clone();
+        let mut color_value = values.transitioning.heatmap_color.value().clone();
         if color_value.is_undefined() {
             color_value = default_heatmap_color();
         }
@@ -100,7 +100,7 @@ impl Layer for RenderHeatmapLayer {
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         // Build the ramp here rather than in transition(), which has no global state.
-        if self.color_ramp_state.update(cx.values.unevaluated.heatmap_color.value(), cx.parameters) {
+        if self.color_ramp_state.update(cx.values.transitioning.heatmap_color.value(), cx.parameters) {
             self.update_color_ramp(cx.values);
         }
         let evaluated = &*cx.evaluated;

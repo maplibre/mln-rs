@@ -199,7 +199,7 @@ pub(crate) fn format_section_override(default_value: Evaluated<crate::color::Col
 pub fn set_overrides(
     overrides: &SymbolLayoutProperties<Unevaluated>,
     overridable: &mut SymbolPaintProperties<PossiblyEvaluated>,
-    unevaluated: &SymbolPaintProperties<Transitioning>,
+    transitioning: &SymbolPaintProperties<Transitioning>,
     global_state: Option<&Arc<GlobalStateMap>>,
 ) {
     if !SymbolLayerPaintPropertyOverrides::has_overrides(&overrides.text_field) {
@@ -209,9 +209,9 @@ pub fn set_overrides(
     // Wrapping a folded constant would drop the GlobalState dependency from
     // the wrapper and exempt the bucket from relayout tracking.
     if value.is_constant() {
-        let unevaluated_value = unevaluated.text_color.value();
-        if let Some(expression) = unevaluated_value.as_expression()
-            && unevaluated_value.dependencies().intersects(Dependency::GLOBAL_STATE)
+        let transitioning_value = transitioning.text_color.value();
+        if let Some(expression) = transitioning_value.as_expression()
+            && transitioning_value.dependencies().intersects(Dependency::GLOBAL_STATE)
         {
             let mut retained = expression.clone();
             retained.capture_global_state(global_state.cloned());
