@@ -3784,12 +3784,14 @@ pub struct mln_dma_buf_format {
  session renders on the first of the platform's backends whose device exports
  one of `export_kinds`.
 
- Each frame hands over with MLN_GPU_SYNC_CPU_COMPLETE or with the sync kind
- that crosses APIs on its platform: MLN_GPU_SYNC_METAL_SHARED_EVENT for an
- IOSurface, MLN_GPU_SYNC_D3D12_FENCE for a DXGI shared texture, and
- MLN_GPU_SYNC_SYNC_FD for the others, where the device has them. For a reader
- that waits on neither, such as a Wayland compositor without explicit
- synchronization or Flutter's `copyPixelBuffer`, leave them out of
+ Each frame hands over with MLN_GPU_SYNC_CPU_COMPLETE, with
+ MLN_GPU_SYNC_QUEUE_ORDER on a D3D12 device or a Metal device that wraps your
+ command queue, or with the sync kind that crosses APIs on its platform:
+ MLN_GPU_SYNC_METAL_SHARED_EVENT for an IOSurface, MLN_GPU_SYNC_D3D12_FENCE
+ for a DXGI shared texture, and MLN_GPU_SYNC_SYNC_FD for the others, where
+ the device has them. For a reader that waits on none of them, such as a
+ Wayland compositor without explicit synchronization or Flutter's
+ `copyPixelBuffer`, leave them out of
  mln_render_session_attach_options.producer_sync_kinds, so that each frame
  finishes before you acquire it, and release each frame only once the
  reader is done with its texture. Give the ring 3 textures, so the session
@@ -3968,7 +3970,8 @@ pub struct mln_metal_device_descriptor {
     /// Your `MTLDevice`.
     pub device: *mut ::core::ffi::c_void,
     /** Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
- With your queue, borrowed rings can use MLN_GPU_SYNC_QUEUE_ORDER.*/
+ With your queue, borrowed and exported rings can use
+ MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
 /** Your D3D12 device and direct command queue, for
@@ -3980,8 +3983,8 @@ pub struct mln_d3d12_device_descriptor {
     /// Your `ID3D12Device`.
     pub device: *mut ::core::ffi::c_void,
     /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
- which sessions on the device submit to. Submit your reads of a borrowed
- ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
+ which sessions on the device submit to. Submit your reads of a borrowed or
+ exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
 /** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()

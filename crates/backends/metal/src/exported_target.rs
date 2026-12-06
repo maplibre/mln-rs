@@ -61,11 +61,11 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
 
 /// The kinds of sync with which the host waits for a frame (the
 /// producer's), and the target for the host's reads (the consumer's): a
-/// shared event, which other APIs import, or a finished frame.
+/// shared event, which other APIs import, a finished frame, or queue order
+/// when the device wraps the host's command queue.
 #[must_use]
-pub fn sync_kinds(_device: &Device) -> (SyncKinds, SyncKinds) {
-    let kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::MetalSharedEvent]);
-    (kinds, kinds)
+pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
+    BorrowedTextures::sync_kinds(device)
 }
 
 /// A new IOSurface of `size` pixels in the ring's pixel format.

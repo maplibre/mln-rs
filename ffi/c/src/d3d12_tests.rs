@@ -204,6 +204,7 @@ fn center_pixel(
         },
         D3D12_RESOURCE_STATE_COPY_DEST,
     );
+    let format = unsafe { texture.GetDesc() }.Format;
     let dst = D3D12_TEXTURE_COPY_LOCATION {
         // SAFETY: copies of the pointers without references, which the
         // locations' ManuallyDrop never releases.
@@ -213,7 +214,7 @@ fn center_pixel(
             PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
                 Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    Format: format,
                     Width: WIDTH,
                     Height: HEIGHT,
                     Depth: 1,
@@ -469,6 +470,53 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
         // SAFETY: the live frame, and a local sync.
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    }
+    release_session(session);
+    release_map(map);
+    release(runtime);
+}
+
+// An exported ring on a D3D12 device can hand frames over in queue order, so
+// a host submitting reads to the device's direct queue needs no fence.
+#[test]
+fn a_d3d12_exported_ring_hands_frames_over_in_queue_order() {
+    let Some(device) = d3d12_device() else { return };
+    let (d3d, queue) = context(device);
+    let ring = mln_exported_ring_target {
+        logical_size: mln_logical_size { width: WIDTH, height: HEIGHT },
+        texture_count: 3,
+        export_kinds: MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+        dma_buf_formats: core::ptr::null(),
+        dma_buf_format_count: 0,
+        android_hardware_buffer_usage: 0,
+    };
+    let target = mln_render_target {
+        kind: MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+        data: mln_render_target_data { exported_ring: ring },
+        ..sized()
+    };
+    let runtime = create();
+    let map = red_map(runtime);
+    let (status, session) = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER);
+    mln_gpu_device_release(device);
+    assert_eq!(MLN_STATUS_OK, status);
+    for token in 1..=4 {
+        let frame = render_and_acquire(session, token);
+        let mut texture = sized::<mln_d3d12_texture_frame>();
+        // SAFETY: local outputs.
+        assert_eq!(MLN_STATUS_OK, unsafe {
+            mln_acquired_frame_get_d3d12_texture(frame, &raw mut texture, NO_DIAGNOSTIC)
+        });
+        let mut sync = sized::<mln_gpu_sync>();
+        // SAFETY: local outputs.
+        assert_eq!(MLN_STATUS_OK, unsafe { mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC) });
+        assert_eq!(MLN_GPU_SYNC_QUEUE_ORDER, sync.kind);
+        // SAFETY: the acquired frame's live ID3D12Resource (BGRA8; red is [0, 0, 255, 255]).
+        let resource = unsafe { ID3D12Resource::from_raw_borrowed(&texture.resource).unwrap().clone() };
+        assert_eq!([0, 0, 255, 255], center_pixel(&d3d, &queue, &resource, None));
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_QUEUE_ORDER, ..sized() };
+        // SAFETY: the live frame, and a local sync.
+        assert_eq!(MLN_STATUS_OK, unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) });
     }
     release_session(session);
     release_map(map);

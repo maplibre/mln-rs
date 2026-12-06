@@ -834,6 +834,158 @@ mod win32 {
         detach(session);
     }
 
+    /// A D3D12 exported ring orders frames on the device's direct queue when
+    /// the host asks for queue order, and defers releasing a resized
+    /// generation's resources past the queue's work.
+    #[cfg(feature = "d3d12")]
+    #[test]
+    fn a_d3d12_dxgi_ring_hands_frames_over_in_queue_order() {
+        use windows::Win32::Graphics::Direct3D12::{
+            D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES,
+            D3D12_HEAP_TYPE_READBACK, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RESOURCE_DESC,
+            D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_SUBRESOURCE_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION, D3D12_TEXTURE_COPY_LOCATION_0,
+            D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            D3D12_TEXTURE_LAYOUT_ROW_MAJOR, ID3D12CommandAllocator, ID3D12CommandQueue, ID3D12Device, ID3D12Fence,
+            ID3D12GraphicsCommandList, ID3D12Resource,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+
+        struct PendingRead {
+            _allocator: ID3D12CommandAllocator,
+            readback: ID3D12Resource,
+            done: ID3D12Fence,
+            width: u32,
+            height: u32,
+            row_pitch: u32,
+        }
+        impl PendingRead {
+            fn finish(self) -> [u8; 4] {
+                // SAFETY: wait for the GPU copy to complete before reading back
+                // or dropping the command allocator that owns its commands.
+                unsafe {
+                    self.done.SetEventOnCompletion(1, HANDLE::default()).unwrap();
+                    let mut data = std::ptr::null_mut();
+                    self.readback.Map(0, None, Some(&raw mut data)).unwrap();
+                    let offset = ((self.height / 2) * self.row_pitch + (self.width / 2) * 4) as usize;
+                    let mut pixel = [0u8; 4];
+                    std::ptr::copy_nonoverlapping(data.cast::<u8>().add(offset), pixel.as_mut_ptr(), 4);
+                    self.readback.Unmap(0, None);
+                    pixel
+                }
+            }
+        }
+
+        let Some((library, _)) = dxgi_devices().into_iter().find(|(device, _)| device.backend() == BackendType::D3D12)
+        else {
+            return;
+        };
+        let (producer, consumer) = library.export_sync_kinds();
+        assert!(producer.contains(SyncKind::QueueOrder));
+        assert!(consumer.contains(SyncKind::QueueOrder));
+        let Device::D3d12(ref d3d_device) = library else { unreachable!() };
+        let (d3d, queue): (ID3D12Device, ID3D12CommandQueue) =
+            (d3d_device.device().clone(), d3d_device.queue().clone());
+
+        let submit_read = |frame: &AcquiredFrame| -> PendingRead {
+            let texture = frame.texture().expect("a texture");
+            let Some(FrameTextureKind::D3d12 { resource, .. }) = texture.native_kind() else {
+                panic!("the frame names no D3D12 texture: {texture:?}")
+            };
+            let (width, height) = (texture.size.width, texture.size.height);
+            let row_pitch = (width * 4).next_multiple_of(256);
+            // SAFETY: the frame's live ID3D12Resource and the shared direct queue.
+            unsafe {
+                let raw = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(*resource as usize);
+                let src_resource = ID3D12Resource::from_raw_borrowed(&raw).expect("non-null resource");
+                let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                    Width: u64::from(row_pitch * height),
+                    Height: 1,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: DXGI_FORMAT_UNKNOWN,
+                    SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                    Flags: D3D12_RESOURCE_FLAG_NONE,
+                    Alignment: 0,
+                };
+                let mut readback: Option<ID3D12Resource> = None;
+                d3d.CreateCommittedResource(
+                    &raw const heap,
+                    D3D12_HEAP_FLAG_NONE,
+                    &raw const desc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                    None,
+                    &raw mut readback,
+                )
+                .unwrap();
+                let readback = readback.unwrap();
+                let dst = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::transmute_copy(&readback),
+                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                            Offset: 0,
+                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                Width: width,
+                                Height: height,
+                                Depth: 1,
+                                RowPitch: row_pitch,
+                            },
+                        },
+                    },
+                };
+                let src = D3D12_TEXTURE_COPY_LOCATION {
+                    pResource: std::mem::transmute_copy(src_resource),
+                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                };
+                let allocator: ID3D12CommandAllocator =
+                    d3d.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+                let list: ID3D12GraphicsCommandList =
+                    d3d.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+                list.CopyTextureRegion(&raw const dst, 0, 0, 0, &raw const src, None);
+                list.Close().unwrap();
+                queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+                let done: ID3D12Fence = d3d.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+                queue.Signal(&done, 1).unwrap();
+                PendingRead { _allocator: allocator, readback, done, width, height, row_pitch }
+            }
+        };
+
+        let runtime = runtime();
+        let map = red_map(&runtime);
+        let queue_order = SyncKinds::of(&[SyncKind::QueueOrder]);
+        let session = attach(&map, ring(&[ExportKind::DxgiSharedHandle]), Some(library), queue_order).unwrap();
+        let capabilities = session.capabilities().unwrap();
+        assert_eq!(Some(SyncKind::QueueOrder), capabilities.producer_sync_kind);
+        assert!(capabilities.consumer_sync_kinds.contains(SyncKind::QueueOrder));
+        for token in 1..=DEPTH as u64 + 1 {
+            let frame = render_and_acquire(&session, token);
+            assert_eq!(GpuSync::of(SyncKind::QueueOrder), frame.producer_sync());
+            let pending = submit_read(&frame);
+            frame.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+            assert_eq!(BGRA_RED, pending.finish());
+        }
+        // Hold a frame across a resize, submit a read on the shared queue, and
+        // release it in queue order while the read is in flight so the retired
+        // generation tears down through deferred destruction.
+        let held = render_and_acquire(&session, 10);
+        wait(session.resize(LogicalExtent::new(Size::new(32, 24), 1.0)));
+        let pending_held = submit_read(&held);
+        held.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+        let resized = render_and_acquire(&session, 11);
+        assert_eq!(Size::new(32, 24), exported_image(&resized).0);
+        let pending_resized = submit_read(&resized);
+        resized.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+        assert_eq!(BGRA_RED, pending_held.finish());
+        assert_eq!(BGRA_RED, pending_resized.finish());
+        detach(session);
+    }
+
     /// Each frame hands over with the session's D3D12 fence, which the host
     /// waits for on its D3D11 device, and comes back with the host's, which
     /// the next frame into the texture waits for.
@@ -957,6 +1109,138 @@ mod apple {
                 frame.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn a_wrapped_metal_queue_hands_exported_frames_over_in_queue_order() {
+        use mln_mtl::objc2::rc::Retained;
+        use mln_mtl::objc2::runtime::ProtocolObject;
+        use mln_mtl::objc2_metal::{
+            MTLBlitCommandEncoder as _, MTLBuffer as _, MTLCommandBuffer as _, MTLCommandEncoder as _,
+            MTLCommandQueue as _, MTLCreateSystemDefaultDevice, MTLDevice as _, MTLOrigin, MTLResourceOptions, MTLSize,
+            MTLTexture,
+        };
+
+        struct PendingRead {
+            buffer: Retained<ProtocolObject<dyn mln_mtl::objc2_metal::MTLBuffer>>,
+            command: Retained<ProtocolObject<dyn mln_mtl::objc2_metal::MTLCommandBuffer>>,
+            width: usize,
+            height: usize,
+            bytes_per_row: usize,
+        }
+        impl PendingRead {
+            fn finish(self) -> [u8; 4] {
+                self.command.waitUntilCompleted();
+                let offset = (self.height / 2) * self.bytes_per_row + (self.width / 2) * 4;
+                let mut pixel = [0u8; 4];
+                // SAFETY: shared buffer is readable once waitUntilCompleted returns.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        self.buffer.contents().as_ptr().cast::<u8>().add(offset),
+                        pixel.as_mut_ptr(),
+                        4,
+                    );
+                }
+                pixel
+            }
+        }
+
+        let Some(mtl_device) = MTLCreateSystemDefaultDevice() else {
+            eprintln!("skipped: no Metal device");
+            return;
+        };
+        let Some(mtl_queue) = mtl_device.newCommandQueue() else {
+            eprintln!("skipped: Metal device made no command queue");
+            return;
+        };
+
+        // A library device owns its own command queue, so it offers no queue
+        // order for exported rings.
+        let library = Device::Metal(mln_mtl::Device::new(None).unwrap());
+        let (library_producer, library_consumer) = library.export_sync_kinds();
+        assert!(!library_producer.contains(SyncKind::QueueOrder));
+        assert!(!library_consumer.contains(SyncKind::QueueOrder));
+
+        let runtime = runtime();
+        let map = red_map(&runtime);
+        let queue_order = SyncKinds::of(&[SyncKind::QueueOrder]);
+        let error = attach(&map, ring(&[ExportKind::IoSurface]), Some(library), queue_order).unwrap_err();
+        assert_eq!(ErrorKind::Unsupported, error.kind);
+
+        // Wrapping the host's command queue lets an exported ring synchronize
+        // by queue order alone.
+        // SAFETY: live Metal device and command queue on it.
+        let wrapped = Device::Metal(
+            unsafe {
+                mln_mtl::Device::from_raw(
+                    Retained::as_ptr(&mtl_device) as *mut c_void,
+                    Retained::as_ptr(&mtl_queue) as *mut c_void,
+                )
+            }
+            .unwrap(),
+        );
+        let (producer, consumer) = wrapped.export_sync_kinds();
+        assert!(producer.contains(SyncKind::QueueOrder));
+        assert!(consumer.contains(SyncKind::QueueOrder));
+
+        let submit_read = |frame: &AcquiredFrame| {
+            let texture = frame.texture().expect("a texture");
+            let Some(FrameTextureKind::Metal { texture: ptr, .. }) = texture.native_kind() else {
+                panic!("the frame names no Metal texture: {texture:?}")
+            };
+            let (width, height) = (texture.size.width as usize, texture.size.height as usize);
+            let bytes_per_row = width * 4;
+            let buffer = mtl_device
+                .newBufferWithLength_options(bytes_per_row * height, MTLResourceOptions::StorageModeShared)
+                .expect("readback buffer");
+            let command = mtl_queue.commandBuffer().expect("command buffer");
+            let blit = command.blitCommandEncoder().expect("blit encoder");
+            // SAFETY: the frame's live MTLTexture on the same device and queue.
+            let mtl_texture =
+                unsafe { &*(std::ptr::with_exposed_provenance::<ProtocolObject<dyn MTLTexture>>(*ptr as usize)) };
+            // SAFETY: coordinates and buffer length match the texture's size.
+            unsafe {
+                blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage(
+                    mtl_texture,
+                    0,
+                    0,
+                    MTLOrigin { x: 0, y: 0, z: 0 },
+                    MTLSize { width, height, depth: 1 },
+                    &buffer,
+                    0,
+                    bytes_per_row,
+                    bytes_per_row * height,
+                );
+            }
+            blit.endEncoding();
+            command.commit();
+            PendingRead { buffer, command, width, height, bytes_per_row }
+        };
+
+        let session = attach(&map, ring(&[ExportKind::IoSurface]), Some(wrapped), queue_order).unwrap();
+        let capabilities = session.capabilities().unwrap();
+        assert_eq!(Some(SyncKind::QueueOrder), capabilities.producer_sync_kind);
+        assert!(capabilities.consumer_sync_kinds.contains(SyncKind::QueueOrder));
+        for token in 1..=DEPTH as u64 + 1 {
+            let frame = render_and_acquire(&session, token);
+            assert_eq!(GpuSync::of(SyncKind::QueueOrder), frame.producer_sync());
+            let pending = submit_read(&frame);
+            frame.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+            assert_eq!([0, 0, 255, 255], pending.finish());
+        }
+        // Hold a frame across a resize, submit a read on the shared queue, and
+        // release it in queue order while the read is still in flight.
+        let held = render_and_acquire(&session, 10);
+        wait(session.resize(LogicalExtent::new(Size::new(32, 24), 1.0)));
+        let pending_held = submit_read(&held);
+        held.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+        let resized = render_and_acquire(&session, 11);
+        assert_eq!(Size::new(32, 24), exported_image(&resized).0);
+        let pending_resized = submit_read(&resized);
+        resized.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
+        assert_eq!([0, 0, 255, 255], pending_held.finish());
+        assert_eq!([0, 0, 255, 255], pending_resized.finish());
+        detach(session);
     }
 }
 

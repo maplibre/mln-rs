@@ -164,7 +164,8 @@ typedef struct mln_metal_device_descriptor {
   void* device MLN_BINDING("required=true");
   /**
    * Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
-   * With your queue, borrowed rings can use MLN_GPU_SYNC_QUEUE_ORDER.
+   * With your queue, borrowed and exported rings can use
+   * MLN_GPU_SYNC_QUEUE_ORDER.
    */
   void* command_queue;
 } mln_metal_device_descriptor;
@@ -179,8 +180,8 @@ typedef struct mln_d3d12_device_descriptor {
   void* device MLN_BINDING("required=true");
   /**
    * Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
-   * which sessions on the device submit to. Submit your reads of a borrowed
-   * ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.
+   * which sessions on the device submit to. Submit your reads of a borrowed or
+   * exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.
    */
   void* command_queue MLN_BINDING("required=true");
 } mln_d3d12_device_descriptor;

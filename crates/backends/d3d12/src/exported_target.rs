@@ -27,6 +27,7 @@ use windows::core::Interface as _;
 
 use crate::borrowed_target::{BorrowedTextures, D3d12Ring, share};
 use crate::device::Device;
+use crate::gpu::D3d12Gpu;
 use crate::log_target;
 use crate::renderer_backend::RendererBackend;
 
@@ -72,11 +73,12 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
 
 /// The kinds of sync with which the host waits for a frame (the
 /// producer's), and the target for the host's reads (the consumer's): a
-/// shared fence, which other devices and APIs open, or a finished frame.
+/// shared fence, which other devices and APIs open, a finished frame, or
+/// the order of the device's direct queue, which the host submits to as
+/// well.
 #[must_use]
 pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
-    let kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::D3d12Fence]);
-    (kinds, kinds)
+    BorrowedTextures::sync_kinds()
 }
 
 /// A committed 2D texture of `size`, `format` and `flags`, in a heap with
@@ -154,6 +156,14 @@ pub struct SharedTextures {
 impl Exporter for D3d12Exporter {
     type Ring = D3d12Ring;
     type Images = SharedTextures;
+
+    /// Keeps the generation's resources and shared handles alive until the
+    /// work already submitted to the shared queue has finished — both the
+    /// session's frames and any queue-ordered reads the host submitted before
+    /// releasing its frame.
+    fn release_images(gpu: &mut D3d12Gpu, images: SharedTextures) {
+        gpu.destroy_later(Box::new(images));
+    }
 
     /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) for
     /// another kind than DXGI shared handles, or another producer kind than
