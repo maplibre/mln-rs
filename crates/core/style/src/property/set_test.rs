@@ -168,7 +168,7 @@ fn a_global_state_change_leaves_a_property_that_doesnt_read_the_key() {
     assert!(!property.has_transition());
     assert_eq!(evaluate_with(&mut property, width(1.0), 0), 1.0);
 
-    let mut light = LightProperties::Transitionable::default();
+    let mut light: LightProperties = LightProperties::default();
     light.light_intensity.value = global_state_value::<f32>(r#"["global-state", "width"]"#);
     let mut transitioning = light.transitioned(&untransitioned(), light.untransitioned());
     transitioning = light.transitioned(&state_change(width(0.0), "width", 0, true), transitioning);

@@ -1,24 +1,30 @@
 use std::sync::Arc;
 
+use crate::color::Color;
 use crate::conversion::{Convertible, Error};
 use crate::expression::Functions;
+use crate::property::stage::{PropertySet, Stage, Transitionable};
 use crate::property::table::{self, InPlace, OwnerSlot, SetPropertyError, StyleProperty};
+use crate::types::{LightAnchorType, Position};
 
-crate::properties!(
-    #[expect(non_snake_case, reason = "named like the layers' property sets")]
-    pub mod LightProperties: paint {
-        light_anchor: constant LightAnchorType = LightAnchorType::Viewport,
-        light_position: constant Position = Position::new([1.15_f32, 210.0_f32, 30.0_f32]),
-        light_color: constant Color = Color::white(),
-        light_intensity: constant f32 = 0.5_f32,
-    }
-    use crate::types::LightAnchorType, crate::types::Position, crate::color::Color;
-);
+/// The light's properties.
+#[derive(Clone, Debug, Default, PartialEq, PropertySet)]
+#[property_set(paint, crate = crate)]
+pub struct LightProperties<S: Stage = Transitionable> {
+    #[property(name = "anchor", default = LightAnchorType::Viewport)]
+    pub light_anchor: S::Of<LightAnchorType>,
+    #[property(name = "position", default = Position::new([1.15_f32, 210.0_f32, 30.0_f32]))]
+    pub light_position: S::Of<Position>,
+    #[property(name = "color", default = Color::white())]
+    pub light_color: S::Of<Color>,
+    #[property(name = "intensity", default = 0.5_f32)]
+    pub light_intensity: S::Of<f32>,
+}
 
 /// The style's light.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Light {
-    pub properties: LightProperties::Transitionable,
+    pub properties: LightProperties,
 }
 
 impl Light {
@@ -76,10 +82,8 @@ pub fn convert_light(value: &Convertible<'_>, functions: &Arc<Functions>, error:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::Color;
     use crate::property::value::StyleValue as _;
     use crate::tests::util::parse_json;
-    use crate::types::Position;
 
     fn convert(json: &str) -> Result<Light, String> {
         let mut error = Error::default();

@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use mln_style::expression::Dependency;
+use mln_style::property::stage::{PossiblyEvaluated, Transitioning};
 use mln_style::sky::{Sky, SkyProperties};
 use mln_style::{PropertyEvaluationParameters, TransitionParameters};
 
-pub(crate) type TransitioningSky = SkyProperties::Unevaluated;
-pub(crate) type EvaluatedSky = SkyProperties::PossiblyEvaluated;
+pub(crate) type TransitioningSky = SkyProperties<Transitioning>;
+pub(crate) type EvaluatedSky = SkyProperties<PossiblyEvaluated>;
 
 pub(crate) struct RenderSky {
     pub(crate) sky: Arc<Sky>,
