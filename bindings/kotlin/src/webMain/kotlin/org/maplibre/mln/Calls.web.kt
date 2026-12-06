@@ -14,8 +14,9 @@ import kotlin.js.Promise
 /** Makes the call of [block], and throws what the native module throws as its exception. */
 internal inline fun <T> call(block: () -> T): T =
     try {
-        block()
+        block().also { settleCallWakes(failed = false) }
     } catch (error: Throwable) {
+        settleCallWakes(failed = true)
         throw errorOf(error)
     }
 
@@ -85,14 +86,29 @@ internal fun <T> JsAny?.drainInto(
 
 /**
  * The native module's wake for [wake], whose every signal signals [wake], or none for none. Each
- * call makes a wake of its own, which signals the same [wake].
+ * call makes a single-use wake of its own, which ends once the library drops the wake that it took,
+ * or once the call that it goes in throws, so that its loop ends with the library's use of it.
  */
 internal fun jsWake(wake: Wake?): JsAny? {
     if (wake == null) return null
     val js = jsObject()
-    library.wakeCreate(js)
+    library.wakeCreate(js, singleUse = true)
+    callWakes.add(js)
     signal(js, wake)
     return js
+}
+
+/** The wakes that the call being made made, until it returns or throws. */
+private val callWakes = ArrayList<JsAny>()
+
+/**
+ * Settles the wakes that the call that just returned made: the library took them, or, where the
+ * call [failed], perhaps before the library took one, they end here.
+ */
+internal fun settleCallWakes(failed: Boolean) {
+    if (callWakes.isEmpty()) return
+    if (failed) callWakes.forEach { library.streamReturn(it) }
+    callWakes.clear()
 }
 
 /** Signals [wake] with each item of [js], the native module's wake, until it ends. */
@@ -117,11 +133,20 @@ internal external interface RuntimeModule : JsAny {
     /** Ends [target], a scoped object, now, as its `close` does. */
     fun objectClose(target: JsAny)
 
-    /** Makes [target] a wake, which an options field takes. */
-    fun wakeCreate(target: JsAny)
+    /**
+     * Makes [target] a wake, which an options field takes. A [singleUse] wake goes in one field, and
+     * ends once the library drops the wake that it took.
+     */
+    fun wakeCreate(
+        target: JsAny,
+        singleUse: Boolean,
+    )
 
     /** The next item of [iterator], a stream or wake, or a promise of it. */
     fun streamNext(iterator: JsAny): JsAny?
+
+    /** Ends [iterator], a stream or wake. */
+    fun streamReturn(iterator: JsAny): JsAny?
 }
 
 /** The next item of [iterator], a stream or wake of the native module's. */

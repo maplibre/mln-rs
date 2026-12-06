@@ -54,11 +54,8 @@ internal actual class ObjectHandle private constructor(
         if (retire()) dispose(js)
     }
 
-    /** Releases a single-phase object, once. */
-    fun close() {
-        val js = value ?: return
-        if (retire()) library.objectClose(js)
-    }
+    /** Releases a single-phase object, once, as soon as it's ready. */
+    fun close() = dispose { library.objectClose(it) }
 
     /** Gives a started object's handle its JavaScript object, once it's ready. */
     private fun ready(js: JsAny) {
@@ -68,7 +65,8 @@ internal actual class ObjectHandle private constructor(
             dispose(js)
             return
         }
-        target?.let { Objects.register(js, it) }
+        // A handle that a release retired before the object was ready lends it.
+        target?.takeIf { owned }?.let { Objects.register(js, it) }
         target = null
     }
 
