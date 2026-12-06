@@ -11,7 +11,6 @@ use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::transition::{TransitionOptions, TransitionParameters};
 use crate::tests::util::{StubGeometryTileFeature, parse_json, start};
 
-/// The property value that the style JSON `json` sets.
 fn parsed<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T> {
     let mut error = Error::default();
     let value = convert_property_value::<T>(
@@ -25,8 +24,6 @@ fn parsed<T: Converter + ValueConverter + Clone>(json: &str) -> PropertyValue<T>
     value.unwrap_or_else(|| panic!("{json}: {}", error.message))
 }
 
-/// The evaluation parameters at `zoom`, `millis` after the test's start,
-/// zoomed in to it.
 fn parameters_at(zoom: f64, millis: u64) -> PropertyEvaluationParameters {
     let now = start() + Duration::from_millis(millis);
     let mut zoom_history = ZoomHistory::default();
@@ -34,7 +31,6 @@ fn parameters_at(zoom: f64, millis: u64) -> PropertyEvaluationParameters {
     PropertyEvaluationParameters::with_zoom_history(zoom_history, Some(now), Duration::ZERO)
 }
 
-/// A transition that starts at the test's start and lasts one second.
 fn one_second_transition() -> TransitionParameters {
     TransitionParameters::new(
         Some(start()),
@@ -46,8 +42,6 @@ fn constant(value: f32) -> set::Transitionable<PropertyValue<f32>> {
     set::Transitionable::new(PropertyValue::Constant(value))
 }
 
-/// A paint set of one property, which the tests of transitions and of the
-/// wire share.
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
 #[property_set(paint, crate = crate)]
 struct Opacity<S: Stage = Transitionable> {
@@ -55,8 +49,6 @@ struct Opacity<S: Stage = Transitionable> {
     opacity: S::Of<f32>,
 }
 
-/// A paint value in transition is between its prior value and its new one
-/// until the transition ends.
 #[test]
 fn a_paint_value_goes_from_its_prior_value_to_its_new_one_over_its_transition() {
     for (millis, opacity) in [(500, 0.5), (1000, 0.0)] {
@@ -83,7 +75,6 @@ fn a_paint_set_has_a_transition_until_its_transition_ends() {
     assert!(!transitioning.has_transition());
 }
 
-/// A paint set without a prior one takes its values at once.
 #[test]
 fn an_untransitioned_paint_set_has_no_transition() {
     let paint = Opacity { opacity: constant(0.0) };
@@ -93,8 +84,6 @@ fn an_untransitioned_paint_set_has_no_transition() {
     assert!(!transitioning.has_transition());
 }
 
-/// Bit i of the mask is set when the set's i-th data-driven property is the
-/// same for every feature; a property that can't be data-driven has no bit.
 #[test]
 fn a_paint_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -152,8 +141,6 @@ fn a_layout_set_of_constants_crosses_the_wire() {
     assert_eq!(mln_wire::from_slice::<Layout>(&bytes).unwrap(), Layout { miter_limit: PropertyValue::Constant(4.0) });
 }
 
-/// Zooming in past 10, an image fades from the one of the integer zoom
-/// below to the one of the zoom.
 #[test]
 fn a_cross_faded_image_fades_from_the_lower_integer_zoom_s_image() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -170,8 +157,6 @@ fn a_cross_faded_image_fades_from_the_lower_integer_zoom_s_image() {
     assert_eq!(possibly_evaluated.pattern, evaluated::Evaluated::CrossFaded(faded));
 }
 
-/// A `cross_faded_or_data_driven` value that doesn't read the feature
-/// fades as a `cross_faded` one does.
 #[test]
 fn a_dash_array_that_doesnt_read_the_feature_cross_fades() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -197,8 +182,6 @@ fn a_derived_value_takes_no_room_as_the_style_sets_it() {
     assert_eq!(size_of::<<Transitionable as Stage>::Derived<f32>>(), 0);
 }
 
-/// `floor_width`, derived from `width` with `integer_zoom`, is `width` at
-/// the integer zoom below the parameters'.
 #[test]
 fn an_integer_zoom_value_derived_from_another_evaluates_its_source_at_the_integer_zoom_below() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -269,8 +252,6 @@ fn a_layout_value_reads_the_global_state() {
     assert_eq!(evaluated, Layout { sort_key: 3.0 });
 }
 
-/// Bit i of the mask is set when the set's i-th data-driven property is the
-/// same for every feature; a property that can't be data-driven has no bit.
 #[test]
 fn a_layout_set_s_constants_mask_clears_the_bit_of_a_value_that_reads_the_feature() {
     #[derive(Clone, Debug, Default, PartialEq, PropertySet)]

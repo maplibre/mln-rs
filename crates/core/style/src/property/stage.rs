@@ -1,6 +1,8 @@
-//! The stages of a property set: what its fields hold from the style's
-//! values to a feature's. A set is one struct, generic over the stage, that
-//! derives [`PropertySet`]:
+//! The stages a property set goes through, from the values the style sets
+//! to the value for a single feature.
+//!
+//! A set is a single struct with a type parameter for the stage, and it
+//! derives [`PropertySet`].
 //!
 //! ```ignore
 //! #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -12,11 +14,11 @@
 //! ```
 //!
 //! A paint set goes from [`Transitionable`] through [`Transitioning`] to
-//! [`PossiblyEvaluated`], and a layout set from [`Unevaluated`] to
-//! [`PossiblyEvaluated`] and [`Evaluated`].
+//! [`PossiblyEvaluated`]. A layout set goes from [`Unevaluated`] to
+//! [`PossiblyEvaluated`] and then [`Evaluated`].
 
-/// Derives a property set's stages: see `mln_style_derive` for its
-/// attributes.
+/// Derives a property set's stages. The `mln_style_derive` crate documents
+/// its attributes.
 pub use mln_style_derive::PropertySet;
 
 use crate::color::Color;
@@ -34,7 +36,7 @@ pub trait Stage {
     type Derived<T>;
 }
 
-/// Paint, as the style sets it: each value with its transition options.
+/// Paint as the style sets it, each value with its transition options.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Transitionable;
 
@@ -42,7 +44,7 @@ pub struct Transitionable;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Transitioning;
 
-/// Paint or layout, evaluated at a zoom: a value, or one per feature.
+/// Paint or layout evaluated at a zoom. A value can still differ by feature.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PossiblyEvaluated;
 

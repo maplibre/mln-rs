@@ -1,5 +1,8 @@
-//! `#[derive(PropertySet)]` for `mln_style`: the stages of a layer type's
-//! paint or layout properties, from one struct generic over the stage.
+//! Derives the stages of a property set from one struct.
+//!
+//! A layer type keeps its paint properties in one set and its layout
+//! properties in another. Each set is a struct with a type parameter for the
+//! stage, and each field holds one property at that stage.
 //!
 //! ```ignore
 //! #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -12,52 +15,56 @@
 //! }
 //! ```
 //!
-//! Each field holds what its stage makes of one property. A paint set's
-//! stages are `Transitionable`, as the style sets it, `Transitioning`, in
-//! transition from earlier values, and `PossiblyEvaluated`, evaluated at a
-//! zoom. A layout set's are `Unevaluated`, `PossiblyEvaluated` and
-//! `Evaluated`, the value for one feature. The struct has one type parameter,
-//! bounded by `Stage`, whose default is the home stage: `Transitionable` for
-//! paint, `Unevaluated` for layout. A field's type is one of:
+//! # Stages
 //!
-//! - `S::Of<T>`: a property whose values evaluate to `T`.
-//! - `S::ColorRamp`: a `color_ramp` property, which evaluates to `Color`.
-//!   Paint only.
-//! - `S::Derived<T>`: a value that the style doesn't set, which takes
-//!   another property's and transitions with the style's default
-//!   transition. Paint only, with `derived_from`. It holds nothing at
-//!   `Transitionable`.
+//! A paint set starts as `Transitionable`, the values the style sets. While
+//! it moves from earlier values it is `Transitioning`, and once evaluated at
+//! a zoom it is `PossiblyEvaluated`.
 //!
-//! The struct derives `Clone`, `Debug`, `Default` and `PartialEq` itself,
-//! which the traits that the derive implements need. It gets:
+//! A layout set starts as `Unevaluated`. It is `PossiblyEvaluated` at a zoom
+//! and `Evaluated` once evaluated for a single feature.
 //!
-//! - at its home stage, `default_<field>()`, the default of each property;
-//! - `mln_style::layer::PaintSet` or `LayoutSet` at its home stage;
-//! - `Wire` at `Transitionable` and `PossiblyEvaluated`, or `Unevaluated`
-//!   and `PossiblyEvaluated`;
-//! - the methods that evaluate it from one stage to the next.
+//! The stage parameter defaults to the first stage, `Transitionable` for
+//! paint and `Unevaluated` for layout.
 //!
-//! Attributes:
+//! # Fields
 //!
-//! - `#[property_set(paint)]` or `#[property_set(layout)]` on the struct
-//!   says which properties it holds.
-//! - `#[property_set(crate = path)]` names the `mln_style` crate by `path`.
-//!   Without it, the expansion names `mln_style` through the first of the
-//!   deriving package's dependencies that reaches it: `mln-rs-style`
-//!   itself, `mln-rs-engine` or `mln-rs`.
-//! - `#[property(default = expr)]` on each field gives the property's
-//!   default, a `T`, or a `Color` for a `color_ramp` property.
-//! - `#[property(kind)]` gives the property's style-spec kind: `constant`,
-//!   the default, `data_driven`, `integer_zoom` for a data-driven property
-//!   that evaluates at the integer zoom below, `cross_faded`,
-//!   `cross_faded_data_driven`, `cross_faded_or_data_driven`, which
-//!   cross-fades a value that doesn't read the feature, or `color_ramp`,
-//!   which an `S::ColorRamp` field has and no other.
-//! - `#[property(derived_from = field)]` on an `S::Derived<T>` field names
-//!   the property it takes its value from.
+//! - `S::Of<T>` holds a property whose values evaluate to `T`.
+//! - `S::ColorRamp` holds a colour ramp. Only paint sets have them.
+//! - `S::Derived<T>` holds a value the style doesn't set. It copies another
+//!   paint property, named with `derived_from`, and transitions with the
+//!   style's default transition. It takes no space at `Transitionable`.
 //!
-//! A set has at least one property and at most 64 data-driven ones, for
-//! `constants_mask`.
+//! # What the derive writes
+//!
+//! - a `default_<field>()` function for each property
+//! - an implementation of `PaintSet` or `LayoutSet`
+//! - `Wire` for the first stage and for `PossiblyEvaluated`
+//! - the methods that take the set from one stage to the next
+//!
+//! The struct also has to derive `Clone`, `Debug`, `Default` and
+//! `PartialEq`, because `PaintSet` and `LayoutSet` require them.
+//!
+//! # Attributes
+//!
+//! - `#[property_set(paint)]` or `#[property_set(layout)]` on the struct says
+//!   which kind of set it is.
+//! - `#[property_set(crate = path)]` tells the derive where to find
+//!   `mln_style`. Without it, the derive looks for mln-rs-style,
+//!   mln-rs-engine or mln-rs among the package's dependencies, in that order.
+//! - `#[property(default = expr)]` gives a property's default value. A
+//!   colour ramp's default is a `Color`.
+//! - `#[property(kind)]` gives the property's kind in the style spec. It is
+//!   `constant` unless you name another. The others are `data_driven`,
+//!   `integer_zoom` (data-driven, evaluated at the whole zoom level below),
+//!   `cross_faded`, `cross_faded_data_driven`, `cross_faded_or_data_driven`
+//!   (cross-fades when the value doesn't depend on the feature) and
+//!   `color_ramp` (an `S::ColorRamp` field, which needs no kind).
+//! - `#[property(derived_from = field)]` names the property that an
+//!   `S::Derived<T>` field copies.
+//!
+//! A set needs at least one property and can have at most 64 data-driven
+//! ones, because `constants_mask` has a bit for each.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
