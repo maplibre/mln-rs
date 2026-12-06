@@ -3838,8 +3838,10 @@ export declare class RegistryBuilder {
    * @throws {@link MapLibreError} with kind "invalid-state" when the builder
    *   was built, or another plugin's entry function is still running on it.
    * @throws {@link MapLibreError} with kind "unsupported" when this platform
-   *   can't load the module's kind: a library path in the browser, or a
-   *   WebAssembly module anywhere else.
+   *   can't load the module's kind: a library path in the browser, a
+   *   WebAssembly module anywhere else, or an entry point from a language that
+   *   can't link a plugin into the library's module, such as a browser's
+   *   JavaScript.
    * @throws {@link MapLibreError} with kind "not-found" when the library or its
    *   entry function is not found.
    * @throws {@link MapLibreError} with kind "already-exists" when a
@@ -3888,9 +3890,9 @@ export declare class RegistryBuilder {
  *   Only on Android, FreeBSD, iOS, Linux, macOS, OpenHarmony, tvOS, visionOS
  *   and Windows.
  * - `"entry-point"`: A plugin's entry function in this process. In the browser,
- *   only a plugin linked into the library's own module, whose registrations run
- *   only there, so that maps lay out their tiles on their own thread rather
- *   than in tile workers.
+ *   only a plugin linked into the library's own module, by an app that links
+ *   the library itself; its registrations run only there, so that maps lay out
+ *   their tiles on their own thread rather than in tile workers.
  * - `"web-module"`: A plugin's own WebAssembly module. Only on the web.
  */
 export type PluginModule =

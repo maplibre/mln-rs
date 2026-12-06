@@ -163,14 +163,17 @@ test("a plugin module that isn't one fails to load and leaves the builder as it 
       });
     }, "invalid-argument");
   }
-  // A shared library doesn't load in a browser.
-  throwsKind(() => {
-    builder.loadPlugin({
-      kind: "library-path",
-      path: "libdynamic_test_plugin.so",
-      config: CONFIG,
-    });
-  }, "unsupported");
+  // A shared library doesn't load in a browser, and its JavaScript can't
+  // name an entry function in the library's module.
+  const unsupported: PluginModule[] = [
+    { kind: "library-path", path: "libdynamic_test_plugin.so", config: CONFIG },
+    { kind: "entry-point", entry: 1n, config: CONFIG },
+  ];
+  for (const plugin of unsupported) {
+    throwsKind(() => {
+      builder.loadPlugin(plugin);
+    }, "unsupported");
+  }
   builder.loadPlugin({ kind: "web-module", module, config: CONFIG });
   const registry = builder.build();
   const doubled = new StyleExpression(["test.double", 2], { registry });

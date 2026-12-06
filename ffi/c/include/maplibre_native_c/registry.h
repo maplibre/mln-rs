@@ -74,9 +74,9 @@ typedef enum mln_plugin_module_kind : uint32_t {
   MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH = 1,
   /**
    * A plugin's entry function in this process. In the browser, only a plugin
-   * linked into the library's own module, whose registrations run only there,
-   * so that maps lay out their tiles on their own thread rather than in tile
-   * workers.
+   * linked into the library's own module, by an app that links the library
+   * itself; its registrations run only there, so that maps lay out their tiles
+   * on their own thread rather than in tile workers.
    */
   MLN_PLUGIN_MODULE_KIND_ENTRY_POINT = 2,
   /**
@@ -172,7 +172,9 @@ MLN_API mln_status mln_registry_builder_build(
  * - MLN_STATUS_INVALID_STATE when the builder was built, or another plugin's
  *   entry function is still running on it.
  * - MLN_STATUS_UNSUPPORTED when this platform can't load the module's kind: a
- *   library path in the browser, or a WebAssembly module anywhere else.
+ *   library path in the browser, a WebAssembly module anywhere else, or an
+ *   entry point from a language that can't link a plugin into the library's
+ *   module, such as a browser's JavaScript.
  * - MLN_STATUS_NOT_FOUND when the library or its entry function is not found.
  * - MLN_STATUS_ALREADY_EXISTS when a registration's name is taken. The builder
  *   is left as it was.

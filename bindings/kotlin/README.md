@@ -125,7 +125,8 @@ val registry =
   already, as a `Long`. Kotlin/Native on an iPhone links the C library
   statically, and the app's plugins with it: each plugin exports its entry
   function with a symbol of its own (`export_plugin!(my_plugin_entry, …)`),
-  whose address the app passes.
+  whose address the app passes. Kotlin/JS and Kotlin/Wasm can't link a plugin
+  into the browser's library, so there it fails as unsupported.
 - `WebModule` loads a plugin's own `WebAssembly.Module` in a browser, on
   Kotlin/JS and Kotlin/Wasm.
 

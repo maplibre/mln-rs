@@ -111,7 +111,8 @@ await using runtime = new Runtime({ registry: builder.build() });
   process links already. An app that links the library statically, as a React
   Native app on iOS does, links its plugin too, exported with a symbol of its
   own (`export_plugin!(my_plugin_entry, …)`), and its native code gives the
-  symbol's address to JavaScript.
+  symbol's address to JavaScript. A browser's JavaScript can't link a plugin
+  into the library's module, so there it throws "unsupported".
 - `"web-module"`: a plugin's own `WebAssembly.Module`, in a browser (below).
 
 ## Browsers

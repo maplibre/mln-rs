@@ -848,8 +848,9 @@ GType maplibre_rendered_query_geometry_kind_get_type(void);
  *   library opens by its path.
  * @MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT: A plugin's entry function in this
  *   process. In the browser, only a plugin linked into the library's own
- *   module, whose registrations run only there, so that maps lay out their
- *   tiles on their own thread rather than in tile workers.
+ *   module, by an app that links the library itself; its registrations run only
+ *   there, so that maps lay out their tiles on their own thread rather than in
+ *   tile workers.
  * @MAPLIBRE_PLUGIN_MODULE_KIND_WEB_MODULE: A plugin's own WebAssembly module.
  *
  * The kinds of [struct@MapLibre.PluginModule].
@@ -15923,7 +15924,9 @@ MapLibreRegistry* maplibre_registry_builder_build(
  * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built, or another
  *   plugin's entry function is still running on it.
  * - %MAPLIBRE_ERROR_UNSUPPORTED when this platform can't load the module's
- *   kind: a library path in the browser, or a WebAssembly module anywhere else.
+ *   kind: a library path in the browser, a WebAssembly module anywhere else, or
+ *   an entry point from a language that can't link a plugin into the library's
+ *   module, such as a browser's JavaScript.
  * - %MAPLIBRE_ERROR_NOT_FOUND when the library or its entry function is not
  *   found.
  * - %MAPLIBRE_ERROR_ALREADY_EXISTS when a registration's name is taken. The
@@ -15960,17 +15963,17 @@ MapLibrePluginModule* maplibre_plugin_module_new_library_path(
 /**
  * maplibre_plugin_module_new_entry_point:
  * @entry_point: A plugin's entry function in this process. In the browser,
- *   only a plugin linked into the library's own module, whose registrations run
- *   only there, so that maps lay out their tiles on their own thread rather
- *   than in tile workers.
+ *   only a plugin linked into the library's own module, by an app that links
+ *   the library itself; its registrations run only there, so that maps lay out
+ *   their tiles on their own thread rather than in tile workers.
  * @error: return location for a #GError, or %NULL
  *
  * Creates a plugin module of the kind %MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT.
  *
  * A plugin's entry function in this process. In the browser, only a plugin
- * linked into the library's own module, whose registrations run only there, so
- * that maps lay out their tiles on their own thread rather than in tile
- * workers.
+ * linked into the library's own module, by an app that links the library
+ * itself; its registrations run only there, so that maps lay out their tiles on
+ * their own thread rather than in tile workers.
  *
  * Returns: (transfer full): a new plugin module
  */

@@ -47,17 +47,22 @@ pub struct Started<T> {
 pub struct Json(pub String);
 
 /// A pointer to a platform object of the host's, such as a window or a
-/// texture, which is never null: null is an `Option<NativePointer>`'s none.
+/// texture, or to a function that the library calls, such as a plugin's
+/// entry function, which is never null: null is an `Option<NativePointer>`'s
+/// none.
 ///
-/// The surface only carries it: the adapter that makes one vouches that it
-/// points to an object of the type that its field names, which the host
-/// keeps alive for as long as the field's docs say, and that the library may
-/// use from its own threads.
+/// The adapter that makes one, or the host through it, vouches that it
+/// points to what its field names: an object of that type, which the host
+/// keeps alive for as long as the field's docs say and the library may use
+/// from its own threads, or a function of that signature and ABI. An adapter
+/// whose host can't name such an object or function, as a browser's
+/// JavaScript can't, refuses one as unsupported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NativePointer(NonNull<c_void>);
 
 // SAFETY: the pointer names a platform object that the adapter vouches the
-// library may use from any of its threads; the surface never dereferences it.
+// library may use from any of its threads, or a function, which any thread
+// may call; the surface itself never dereferences or calls it.
 #[expect(unsafe_code, reason = "a platform object's pointer crosses the library's threads")]
 unsafe impl Send for NativePointer {}
 // SAFETY: as for `Send`; nothing here changes the object.

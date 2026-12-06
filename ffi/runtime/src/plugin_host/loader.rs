@@ -253,9 +253,9 @@ pub(crate) fn load_plugin(builder: &RegistryBuilder, plugin: PluginModule) -> Re
                 raw::BufferView,
                 *mut raw::Diagnostic,
             ) -> raw::Status;
-            // SAFETY: the adapter that made the `NativePointer` vouches that it
-            // is the plugin's entry function, `mln_plugin_entry_fn`, whose ABI
-            // `EntryFn` is.
+            // SAFETY: the adapter that made the `NativePointer`, or the host
+            // through it, vouches that it is the plugin's entry function,
+            // `mln_plugin_entry_fn`, whose signature and ABI `EntryFn` is.
             let entry = unsafe { core::mem::transmute::<*mut c_void, EntryFn>(module.entry.as_non_null().as_ptr()) };
             let user_data =
                 module.user_data.map_or(core::ptr::null_mut(), |user_data| user_data.as_non_null().as_ptr());

@@ -517,6 +517,19 @@ impl Cx {
         self.check(status).map(|()| (!result.is_null()).then_some(Value(result)))
     }
 
+    /// The native pointer at `address`, which a Node-API host's own native
+    /// code gives it, and which is never 0.
+    pub(crate) fn native_pointer(
+        &mut self,
+        address: u64,
+        name: Name<'_>,
+    ) -> JsResult<mln_ffi_runtime::vocab::NativePointer> {
+        let invalid = |cx: &mut Self, message: String| super::throw(cx, Error::invalid_argument(message));
+        let address = usize::try_from(address).map_err(|_| invalid(self, format!("{name} isn't an address")))?;
+        mln_ffi_runtime::vocab::NativePointer::new(ptr::with_exposed_provenance_mut::<c_void>(address))
+            .ok_or_else(|| invalid(self, format!("{name} must not be 0")))
+    }
+
     /// A web object, which only a browser holds: Node-API's hosts have none,
     /// whatever the value, since their own canvases and contexts aren't a
     /// browser's.

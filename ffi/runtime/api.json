@@ -6922,7 +6922,7 @@
             "ref": "plugin_entry_point_module"
           },
           "doc": {
-            "summary": "A plugin's entry function in this process. In the browser, only a plugin linked into the library's own module, whose registrations run only there, so that maps lay out their tiles on their own thread rather than in tile workers."
+            "summary": "A plugin's entry function in this process. In the browser, only a plugin linked into the library's own module, by an app that links the library itself; its registrations run only there, so that maps lay out their tiles on their own thread rather than in tile workers."
           }
         },
         {
@@ -18210,7 +18210,7 @@
         },
         {
           "kind": "unsupported",
-          "doc": "when this platform can't load the module's kind: a library path in the browser, or a WebAssembly module anywhere else."
+          "doc": "when this platform can't load the module's kind: a library path in the browser, a WebAssembly module anywhere else, or an entry point from a language that can't link a plugin into the library's module, such as a browser's JavaScript."
         },
         {
           "kind": "not_found",

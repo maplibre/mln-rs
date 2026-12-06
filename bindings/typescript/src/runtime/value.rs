@@ -16,8 +16,6 @@
 //! right type that the library can't take throws a `MapLibreError` with
 //! kind "invalid-argument".
 
-use core::ffi::c_void;
-
 use mln_ffi_runtime::vocab::{Enumeration, Json, NativeId, NativePointer, WebObject};
 use mln_style::error::Error;
 
@@ -413,13 +411,14 @@ impl Encode for Json {
 }
 
 impl Decode for NativePointer {
-    /// A platform object's pointer, from its address as a `bigint`, which is
-    /// never 0.
+    /// A platform object's or function's pointer, from its address as a
+    /// `bigint`, which is never 0. A browser's backend refuses any address
+    /// as unsupported: JavaScript can't name an object or function of the
+    /// library's module, so an address there is only an index that the
+    /// caller chose.
     fn decode(cx: &mut Cx, value: Value, name: Name<'_>) -> JsResult<Self> {
         let address = u64::decode(cx, value, name)?;
-        let address = usize::try_from(address).map_err(|_| invalid(cx, format!("{name} isn't an address")))?;
-        NativePointer::new(core::ptr::with_exposed_provenance_mut::<c_void>(address))
-            .ok_or_else(|| invalid(cx, format!("{name} must not be 0")))
+        cx.native_pointer(address, name)
     }
 }
 

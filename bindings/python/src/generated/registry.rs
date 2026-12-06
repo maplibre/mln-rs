@@ -103,7 +103,8 @@ impl PyRegistryBuilder {
     /// :raises ~mln.errors.StateError: when the builder was built, or another plugin's entry function
     ///     is still running on it.
     /// :raises ~mln.errors.UnsupportedError: when this platform can't load the module's kind: a library
-    ///     path in the browser, or a WebAssembly module anywhere else.
+    ///     path in the browser, a WebAssembly module anywhere else, or an entry point from a language
+    ///     that can't link a plugin into the library's module, such as a browser's JavaScript.
     /// :raises ~mln.errors.NotFoundError: when the library or its entry function is not found.
     /// :raises ~mln.errors.AlreadyExistsError: when a registration's name is taken. The builder is left
     ///     as it was.

@@ -31,7 +31,7 @@ pub(crate) mod host;
 use core::cell::RefCell;
 
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
-use mln_ffi_runtime::vocab::WebObject;
+use mln_ffi_runtime::vocab::{NativePointer, WebObject};
 use mln_style::hash::HashMap;
 use wasm_bindgen::{JsCast as _, JsValue};
 
@@ -391,6 +391,16 @@ impl Cx {
     pub(crate) fn delete(&mut self, reference: Ref) {
         let held = with_tables(|tables| tables.references.remove(&reference.0));
         drop(held);
+    }
+
+    /// Refuses a native pointer: a browser's JavaScript can't link an object
+    /// or function into the library's module, so an address names nothing
+    /// that the library could use.
+    pub(crate) fn native_pointer(&mut self, _: u64, name: Name<'_>) -> JsResult<NativePointer> {
+        let error = mln_style::error::Error::unsupported(format!(
+            "{name} is a native pointer, which a browser's JavaScript can't give"
+        ));
+        Err(super::throw(self, error))
     }
 
     /// Lends the library `value`, a JavaScript object, for this call: its

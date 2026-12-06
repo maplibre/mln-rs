@@ -151,9 +151,9 @@ pub enum PluginModule {
     #[ffi(platforms(android, freebsd, ios, linux, macos, ohos, tvos, visionos, windows))]
     LibraryPath(PluginLibraryPathModule) = 1,
     /// A plugin's entry function in this process. In the browser, only a
-    /// plugin linked into the library's own module, whose registrations run
-    /// only there, so that maps lay out their tiles on their own thread
-    /// rather than in tile workers.
+    /// plugin linked into the library's own module, by an app that links
+    /// the library itself; its registrations run only there, so that maps
+    /// lay out their tiles on their own thread rather than in tile workers.
     EntryPoint(PluginEntryPointModule) = 2,
     /// A plugin's own WebAssembly module.
     #[ffi(platforms(web))]
@@ -293,8 +293,9 @@ impl RegistryBuilder {
     /// - [`ErrorKind::InvalidState`] when the builder was built, or another
     ///   plugin's entry function is still running on it.
     /// - [`ErrorKind::Unsupported`] when this platform can't load the
-    ///   module's kind: a library path in the browser, or a WebAssembly
-    ///   module anywhere else.
+    ///   module's kind: a library path in the browser, a WebAssembly module
+    ///   anywhere else, or an entry point from a language that can't link a
+    ///   plugin into the library's module, such as a browser's JavaScript.
     /// - [`ErrorKind::NotFound`] when the library or its entry function is
     ///   not found.
     /// - [`ErrorKind::AlreadyExists`] when a registration's name is taken.
