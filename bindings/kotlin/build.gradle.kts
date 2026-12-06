@@ -37,8 +37,9 @@ mapLibreBinding {
 }
 
 // The Android target, over the JNI library that android/'s Cargo package builds with the NDK that
-// the target-android environment names (ANDROID_NDK_HOME), as `mise -E target-android` sets it.
-if (providers.environmentVariable("ANDROID_NDK_HOME").isPresent) {
+// the target-android environment names (ANDROID_NDK_HOME). It applies only in that environment,
+// which MLN_ANDROID_NDK marks: CI's Linux runners set ANDROID_NDK_HOME for an NDK of their own.
+if (providers.environmentVariable("MLN_ANDROID_NDK").isPresent) {
     apply(plugin = "org.maplibre.mln.android")
 }
 
