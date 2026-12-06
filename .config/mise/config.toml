@@ -321,7 +321,8 @@ run = [
 
 # The generated modules and stubs must read as handwritten ones would: ruff
 # formats and lints them, and mypy checks the stubs and the tests that use them
-# (bindings/python/pyproject.toml).
+# (bindings/python/pyproject.toml). The plugin tests load the plugin-c crate's
+# test plugin, which tools/dynamic-test-plugin.sh builds.
 [tasks."python:test"]
 description = "Check the Python binding's generated package, and test it (bindings/python/tests) with pytest"
 depends = ["python:build"]
@@ -330,7 +331,10 @@ run = [
   "uv run --no-sync ruff format --check python/mln tests",
   "uv run --no-sync ruff check python/mln tests",
   "uv run --no-sync mypy",
-  "uv run --no-sync pytest",
+  """
+  plugin="$({{ config_root }}/tools/dynamic-test-plugin.sh)"
+  MLN_DYNAMIC_TEST_PLUGIN="$plugin" uv run --no-sync pytest
+  """,
 ]
 
 # The Dart binding's checks and tests (bindings/dart/README.md), which CI's dart
