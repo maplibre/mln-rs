@@ -46,8 +46,8 @@ internal sealed class MapController : IAsyncDisposable
     private (int Width, int Height)? pixels;
     private nint target;
 
-    // The size that the session last got.
-    private LogicalSize? targetSize;
+    // The size and scale that the session last got.
+    private LogicalExtent? targetExtent;
 
     // Target changes run one at a time, in the order the view reports them.
     private Task targets = Task.CompletedTask;
@@ -73,7 +73,7 @@ internal sealed class MapController : IAsyncDisposable
         };
     }
 
-    /// <summary>The map's scale factor, which it keeps for its life.</summary>
+    /// <summary>The scale factor of the window's display.</summary>
     public double Scale { get; private set; } = 1;
 
     public Status Status { get; private set; } = new("");
@@ -110,6 +110,19 @@ internal sealed class MapController : IAsyncDisposable
     {
         this.window = window;
         Retarget();
+    }
+
+    /// <summary>
+    /// The window moved to a display of another scale, which changes its client size in pixels
+    /// too.
+    /// </summary>
+    public void ScaleChanged(double scale)
+    {
+        Scale = scale;
+        if (target == window && targets.IsCompleted)
+        {
+            Resize();
+        }
     }
 
     public void WindowResized(int width, int height)
@@ -234,7 +247,7 @@ internal sealed class MapController : IAsyncDisposable
         LogicalSize size = LogicalSize() ?? new LogicalSize(1, 1);
         Started<Map> started = runtime.CreateMapAsync(new MapOptions
         {
-            InitialExtent = new LogicalExtent(size.Width, size.Height, Scale),
+            InitialExtent = Extent(size),
             MapMode = MapMode.Continuous,
             EventMask = RuntimeEvents.MapStyleLoaded | RuntimeEvents.MapLoadingFailed | RuntimeEvents.MapRenderError,
         });
@@ -373,7 +386,7 @@ internal sealed class MapController : IAsyncDisposable
             await session.SetTargetAsync(renderTarget);
         }
 
-        targetSize = size;
+        targetExtent = Extent(size);
         // The session may have asked for frames while it attached.
         RequestFrame();
     }
@@ -381,15 +394,16 @@ internal sealed class MapController : IAsyncDisposable
     // Gives the session the view's latest size.
     private async void Resize()
     {
-        if (session is null || target == 0 || LogicalSize() is not { } size || size == targetSize)
+        if (session is null || target == 0 || LogicalSize() is not { } size || Extent(size) == targetExtent)
         {
             return;
         }
 
-        targetSize = size;
+        LogicalExtent extent = Extent(size);
+        targetExtent = extent;
         try
         {
-            await session.ResizeAsync(new LogicalExtent(size.Width, size.Height, Scale));
+            await session.ResizeAsync(extent);
         }
         catch (Exception error) when (error is IMapLibreException)
         {
@@ -498,6 +512,8 @@ internal sealed class MapController : IAsyncDisposable
             Fail(new MapException($"The map failed to render a frame: {session.GetFailure()}"));
         }
     }
+
+    private LogicalExtent Extent(LogicalSize size) => new(size.Width, size.Height, Scale);
 
     private LogicalSize? LogicalSize() =>
         pixels is var (width, height)

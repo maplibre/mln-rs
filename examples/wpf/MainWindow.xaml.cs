@@ -33,6 +33,13 @@ public partial class MainWindow : Window
         controller.Start(VisualTreeHelper.GetDpi(this).DpiScaleX);
     }
 
+    // Per-monitor DPI resizes the window's pixels as it moves to a display of another scale.
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        controller.ScaleChanged(newDpi.DpiScaleX);
+    }
+
     // The session presents to the map's window, which goes when this one does, so closing waits
     // for the map to release the session first.
     protected override async void OnClosing(CancelEventArgs e)
