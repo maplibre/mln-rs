@@ -243,6 +243,7 @@ impl WebMap {
         fallback_font_faces: Option<String>,
         local_ideographs: bool,
         on_frame: js_sys::Function,
+        cap_drape_memory: Option<bool>,
     ) -> Result<WebMap, JsValue> {
         shaper::set_loader(load_shaper);
         let options = RuntimeOptions {
@@ -263,24 +264,20 @@ impl WebMap {
         }));
 
         let size = Size::new(width.max(1), height.max(1));
-        // Bound terrain drape GPU memory in the browser so pitched 3D styles do
-        // not exhaust mobile or preview VRAM while keeping foreground tiles
-        // full resolution.
-        let drape_memory_limit = if size.width.max(size.height) <= 400 {
-            16 << 20
-        } else if size.width.min(size.height) <= 500 {
-            96 << 20
-        } else {
-            192 << 20
-        };
+        let drape_memory_limit = cap_drape_memory.unwrap_or(false).then(|| {
+            if size.width.max(size.height) <= 400 {
+                16 << 20
+            } else if size.width.min(size.height) <= 500 {
+                96 << 20
+            } else {
+                192 << 20
+            }
+        });
         let options = MapOptions {
             map: mln_engine::map::MapOptions {
                 size,
                 pixel_ratio: pixel_ratio as f32,
-                terrain: mln_engine::map::TerrainOptions {
-                    drape_memory_limit: Some(drape_memory_limit),
-                    ..Default::default()
-                },
+                terrain: mln_engine::map::TerrainOptions { drape_memory_limit, ..Default::default() },
                 ..Default::default()
             },
             event_mask: EventMask::NONE
