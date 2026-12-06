@@ -12,6 +12,9 @@
 # android`).
 set -euo pipefail
 eval "set -- ${usage_args:-}"
+# The Dart binding's libraries that binding-gen generates, which the app's
+# analysis and build read (bindings/dart/README.md).
+cargo run -q --locked -p mln-rs-binding-gen -- emit dart --out bindings/dart/lib/src/generated
 cd examples/flutter
 flutter pub get --enforce-lockfile
 dart format --output=none --set-exit-if-changed lib
