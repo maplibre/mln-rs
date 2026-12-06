@@ -12,7 +12,9 @@
 // SwiftShader draws differently (ignores/android-swiftshader.json,
 // allowed-swiftshader.json), OpenHarmony's what the emulator's Mesa
 // llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
-// manifest what the iOS simulator can't draw (ignores/ios.json).
+// manifest what the iOS simulator can't draw (ignores/ios.json). The Vulkan
+// backend on macOS runs on MoltenVK, whose manifest leaves out what it fails
+// to draw on CI's virtual machines (ignores/moltenvk.json).
 //
 // The tests run in worker processes of the package's render-test binary
 // (`--jobs`, src/jobs.rs): one per CPU, or $MLN_RENDER_TEST_JOBS (1: in the
@@ -32,6 +34,7 @@ pub(crate) fn manifest() -> PathBuf {
         Ok("gl" | "gl-desktop") if cfg!(target_env = "ohos") => "ohos-opengl",
         Ok("gl" | "gl-desktop") if cfg!(target_os = "android") => "android-opengl",
         Ok("gl" | "gl-desktop") => "linux-opengl",
+        Ok("vulkan") if cfg!(target_vendor = "apple") => "macos-vulkan",
         _ if cfg!(target_vendor = "apple") => "macos-wgpu",
         Ok("vulkan") if cfg!(target_os = "android") => "android-vulkan",
         Ok("vulkan") => "linux-vulkan",
