@@ -1,8 +1,8 @@
 //! A property's value at each stage: as the style sets it
 //! ([`Transitionable`]), transitioning from earlier values ([`Transitioning`]),
-//! and evaluated for a frame ([`Evaluated`]). A set's struct is generic over
-//! the stage (`property::stage`); `derive(PropertySet)` writes its stages'
-//! methods.
+//! and evaluated at a zoom (an [`Evaluated`], at `PossiblyEvaluated`). A set's
+//! struct is generic over the stage (`property::stage`); `derive(PropertySet)`
+//! writes its stages' methods.
 
 use std::fmt::Debug;
 use std::time::Duration;
