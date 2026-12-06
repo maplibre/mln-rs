@@ -74,8 +74,10 @@ async function instantiate(
   // WebAssembly plugin modules load on the instance that a runtime runs on
   // and on each of its tile workers' Web Workers, which this load serves too.
   native.setPluginBridge(
-    createPluginBridge((opcode, handle, request, payload) =>
-      native.pluginHostCall(opcode, handle, request, payload),
+    createPluginBridge(
+      (opcode, handle, request, payload) =>
+        native.pluginHostCall(opcode, handle, request, payload),
+      (commit) => native.pluginHostCommit(commit),
     ),
   );
   return build;

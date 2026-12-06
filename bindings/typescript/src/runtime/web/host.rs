@@ -255,3 +255,13 @@ pub(crate) fn plugin_host_call(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let result = mln_ffi_runtime::plugin_host::web::handle_plugin_host_call(opcode as u32, handle, &request, &payload);
     Ok(cx.push(result))
 }
+
+/// `pluginHostCommit(commit)`: commits what the latest uncommitted
+/// `pluginHostCall` registered, once the bridge has written its reply into
+/// the plugin's memory, or abandons it for `false`, and returns
+/// `{status, diagnostic}`.
+pub(crate) fn plugin_host_commit(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let commit = cx.bool_of(args.get(0))?;
+    let result = mln_ffi_runtime::plugin_host::web::commit_plugin_host_call(commit);
+    Ok(cx.push(result))
+}

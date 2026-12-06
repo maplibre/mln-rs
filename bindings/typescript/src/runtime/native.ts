@@ -66,6 +66,15 @@ export interface RuntimeNative {
     readonly payload: Uint8Array | null;
     readonly diagnostic: string | null;
   };
+  /**
+   * Commits what the latest uncommitted `pluginHostCall` registered, once the
+   * bridge has written its reply into the plugin's memory, or abandons it for
+   * `false`. Only in a browser.
+   */
+  pluginHostCommit(commit: boolean): {
+    readonly status: number;
+    readonly diagnostic: string | null;
+  };
 }
 
 /** Every function of the native table. */

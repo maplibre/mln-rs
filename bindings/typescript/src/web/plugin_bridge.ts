@@ -41,10 +41,17 @@ export type HostCall = (
 ) => HostCallResult;
 
 /** What the native module calls a load's and an entry's outcome. */
-interface Outcome {
+export interface Outcome {
   readonly status: number;
   readonly diagnostic: string | null;
 }
+
+/**
+ * The native module's commit of what its latest uncommitted host call
+ * registered, once the plugin has the call's reply, or its abandonment for
+ * `false`, when the bridge couldn't write the reply.
+ */
+export type HostCommit = (commit: boolean) => Outcome;
 
 /** What a plugin's call returns, with its outcome. */
 interface Invoked extends Outcome {
@@ -240,6 +247,21 @@ function writeOutput(
   });
 }
 
+/**
+ * Sets the diagnostic of the output record at `pointer`, whose reply the
+ * bridge wrote with none.
+ */
+function writeDiagnostic(
+  plugin: PluginExports,
+  pointer: number,
+  diagnostic: string,
+): void {
+  const buffer = copyIn(plugin, encoder.encode(diagnostic));
+  const view = new DataView(plugin.memory.buffer, pointer, OUTPUT_SIZE);
+  view.setUint32(16, buffer.pointer, true);
+  view.setUint32(20, buffer.length, true);
+}
+
 /** The bytes of a host call's result field, which can be missing. */
 function bytesOf(value: Uint8Array | null | undefined): Uint8Array {
   return value ?? EMPTY;
@@ -247,9 +269,13 @@ function bytesOf(value: Uint8Array | null | undefined): Uint8Array {
 
 /**
  * A bridge that loads plugins into instances of their own, and forwards
- * their host calls to `hostCall`, the native module's `pluginHostCall`.
+ * their host calls to `hostCall`, the native module's `pluginHostCall`,
+ * whose registrations `hostCommit`, its `pluginHostCommit`, commits.
  */
-export function createPluginBridge(hostCall: HostCall): PluginBridge {
+export function createPluginBridge(
+  hostCall: HostCall,
+  hostCommit: HostCommit,
+): PluginBridge {
   const instances = new Map<number, PluginExports>();
 
   function loadModule(
@@ -287,14 +313,34 @@ export function createPluginBridge(hostCall: HostCall): PluginBridge {
               copyOut(plugin, requestPointer >>> 0, requestLength >>> 0),
               copyOut(plugin, payloadPointer >>> 0, payloadLength >>> 0),
             );
-            if (out !== 0) {
-              writeOutput(
-                plugin,
-                out,
-                bytesOf(result.reply),
-                bytesOf(result.payload),
-                result.diagnostic,
-              );
+            try {
+              if (out !== 0) {
+                writeOutput(
+                  plugin,
+                  out,
+                  bytesOf(result.reply),
+                  bytesOf(result.payload),
+                  result.diagnostic,
+                );
+              }
+            } catch (error) {
+              // A plugin that never gets its reply keeps what the call
+              // registered.
+              hostCommit(false);
+              throw error;
+            }
+            // The library takes what the call registered only once the
+            // plugin has its reply.
+            const committed = hostCommit(true);
+            if (committed.status !== OK) {
+              if (out !== 0 && committed.diagnostic !== null) {
+                try {
+                  writeDiagnostic(plugin, out, committed.diagnostic);
+                } catch {
+                  // The status reports the failure without its diagnostic.
+                }
+              }
+              return committed.status | 0;
             }
             return result.status | 0;
           } catch (error) {

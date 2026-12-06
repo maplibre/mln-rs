@@ -385,3 +385,9 @@ pub(crate) fn set_plugin_bridge(cx: &mut Cx, _: &Args) -> JsResult<Value> {
 pub(crate) fn plugin_host_call(cx: &mut Cx, _: &Args) -> JsResult<Value> {
     Err(crate::runtime::throw(cx, Error::unsupported("WebAssembly plugin modules load only in a browser")))
 }
+
+/// `pluginHostCommit(commit)`: the commit of a WebAssembly plugin's call to
+/// the library, which only a browser loads.
+pub(crate) fn plugin_host_commit(cx: &mut Cx, _: &Args) -> JsResult<Value> {
+    Err(crate::runtime::throw(cx, Error::unsupported("WebAssembly plugin modules load only in a browser")))
+}

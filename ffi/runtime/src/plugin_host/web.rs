@@ -15,13 +15,16 @@ mod inner {
 
     use crate::log_target;
     use crate::plugin_host::{
-        AbiStatus as _, GuestReply, HandleOwner, active_wasm_instance, dispatch, status_to_error,
+        AbiStatus as _, CommitAction, GuestReply, HandleOwner, active_wasm_instance, dispatch, status_to_error,
     };
 
     static NEXT_INSTANCE_ID: AtomicU32 = AtomicU32::new(1);
 
     thread_local! {
         static BRIDGE: Mutex<Option<JsValue>> = const { Mutex::new(None) };
+        /// The commits of the host calls whose replies the bridge is still
+        /// writing, the latest last.
+        static PENDING_COMMITS: Mutex<Vec<Option<CommitAction>>> = const { Mutex::new(Vec::new()) };
     }
 
     /// Sets the JavaScript bridge that instantiates WebAssembly plugin
@@ -216,6 +219,13 @@ mod inner {
     /// Handles a WebAssembly plugin's host call, which the bridge forwards
     /// from the plugin's `mln_plugin_host.host_call` import, and returns
     /// `{status, reply, payload, diagnostic}`.
+    ///
+    /// What the call registers takes effect only at the
+    /// [commit](commit_plugin_host_call) that the bridge makes once it has
+    /// written the reply into the plugin's memory, so that a plugin that
+    /// never gets its reply keeps what it registered, as with a native
+    /// host's reply writer. The bridge commits or abandons each call that
+    /// returns, in the order the calls return.
     #[must_use]
     pub fn handle_plugin_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> JsValue {
         crate::logging::install();
@@ -224,14 +234,38 @@ mod inner {
                 Error::invalid_state("WebAssembly plugin host call outside an active WebAssembly plugin call")
             })?;
             let owner = HandleOwner::Wasm(guard.instance_id());
-            let reply = dispatch::handle_host_call(owner, opcode, handle, req, payload)?;
-            if let Some(commit) = reply.on_commit {
-                commit()?;
-            }
-            Ok::<_, Error>((reply.reply, reply.payload))
+            dispatch::handle_host_call(owner, opcode, handle, req, payload)
         });
+        let (result, commit) = match outcome {
+            Ok(Ok(reply)) => {
+                (make_host_call_result(raw::STATUS_OK, Some(&reply.reply), Some(&reply.payload), None), reply.on_commit)
+            }
+            Ok(Err(err)) => (make_host_call_result(err.status(), None, None, Some(err.message())), None),
+            Err(panic_msg) => {
+                let err = crate::panicked(&panic_msg);
+                (make_host_call_result(err.status(), None, None, Some(err.message())), None)
+            }
+        };
+        PENDING_COMMITS.with(|pending| pending.lock().push(commit));
+        result
+    }
+
+    /// Commits what the latest uncommitted [host call](handle_plugin_host_call)
+    /// registered, once the bridge has written its reply into the plugin's
+    /// memory, or abandons it, for `commit` false, when the bridge couldn't.
+    /// Returns `{status, diagnostic}`: the commit's failure, which the
+    /// plugin gets as the call's.
+    #[must_use]
+    pub fn commit_plugin_host_call(commit: bool) -> JsValue {
+        let action = PENDING_COMMITS.with(|pending| pending.lock().pop()).flatten();
+        let outcome = match action {
+            Some(action) if commit => mln_engine::exec::panic::catch(action),
+            // Dropping the action leaves what the call registered with the
+            // plugin.
+            _ => Ok(Ok(())),
+        };
         match outcome {
-            Ok(Ok((reply, payload))) => make_host_call_result(raw::STATUS_OK, Some(&reply), Some(&payload), None),
+            Ok(Ok(())) => make_host_call_result(raw::STATUS_OK, None, None, None),
             Ok(Err(err)) => make_host_call_result(err.status(), None, None, Some(err.message())),
             Err(panic_msg) => {
                 let err = crate::panicked(&panic_msg);
@@ -246,4 +280,4 @@ pub(crate) use inner::{
     WasmInstanceGuard, WasmOwnerTeardownGuard, allocate_instance_id, ensure_bridge_installed, invoke, load_module,
 };
 #[cfg(target_family = "wasm")]
-pub use inner::{handle_plugin_host_call, set_bridge};
+pub use inner::{commit_plugin_host_call, handle_plugin_host_call, set_bridge};

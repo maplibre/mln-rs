@@ -30,7 +30,7 @@ use napi_sys::{
 };
 
 pub(crate) use self::dispatch::Poster;
-pub(crate) use self::host::{plugin_host_call, serve_tile_worker, set_plugin_bridge};
+pub(crate) use self::host::{plugin_host_call, plugin_host_commit, serve_tile_worker, set_plugin_bridge};
 use super::{Kind, Name};
 
 /// The environment of one call from JavaScript, or of one job on its
