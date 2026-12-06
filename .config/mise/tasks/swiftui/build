@@ -7,16 +7,18 @@
 #USAGE flag "--configuration <configuration>" default="Debug" help="The Xcode build configuration" {
 #USAGE   choices "Debug" "Release"
 #USAGE }
-# Packs the C library for the platform with Cargo's dev profile, as
-# swift:build does for the host, into <target>/swiftui-native, writes the
-# Swift binding's generated sources, writes the Xcode project with XcodeGen,
-# and builds the app into examples/swiftui/build/<platform>
-# (examples/swiftui/README.md).
+# Checks the app's format, packs the C library for the platform with Cargo's
+# dev profile, as swift:build does for the host, into
+# <target>/swiftui-native, writes the Swift binding's generated sources,
+# writes the Xcode project with XcodeGen, and builds the app into
+# examples/swiftui/build/<platform> (examples/swiftui/README.md).
 set -euo pipefail
 case "$usage_platform" in
 macos) package=macos-arm64 rust_target=aarch64-apple-darwin destination="generic/platform=macOS" ;;
 ios-simulator) package=ios-simulator-arm64 rust_target=aarch64-apple-ios-sim destination="generic/platform=iOS Simulator" ;;
 esac
+swift format lint --strict --recursive --configuration bindings/swift/.swift-format \
+  examples/swiftui/Sources
 target="${CARGO_TARGET_DIR:-target}"
 [[ $target == /* ]] || target="$PWD/$target"
 out="$target/swiftui-native"
