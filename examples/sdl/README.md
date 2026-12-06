@@ -51,6 +51,7 @@ SDL loads the system's Wayland or X11 libraries at run time.
   map's `GestureRecognizer`, and an SDL timer wakes the loop when the recognizer
   asks for a tick. SDL can't tell a touchpad's scrolling from a wheel's, so both
   zoom.
-- `src/StyleCatalog.zig` reads `styles.json`, which the build embeds. The styles
-  that only the Rust apps draw, which add terrain or use a projection that a
-  plugin of theirs registers, are left out.
+- `src/StyleCatalog.zig` reads `styles.json`, which the build embeds, and the
+  view adds a style's 3D terrain once the style loads. The styles that need
+  plugins, such as a projection's, are left out: the binding's default registry
+  has none.

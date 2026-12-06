@@ -1,7 +1,6 @@
 //! The styles that the example offers: examples/styles.json, which the build
-//! embeds. The styles that only the Rust apps draw are left out: those that
-//! add terrain to another style, and those in a projection that a plugin of
-//! theirs registers, such as EPSG:3413.
+//! embeds, without the styles that need plugins: the binding's default
+//! registry has none.
 
 const StyleCatalog = @This();
 
@@ -15,11 +14,33 @@ pub const Style = struct {
     source: Source,
     /// Where the camera goes for a style that covers one region.
     camera: ?maplibre.CameraOptions,
+    /// The 3D terrain that the example adds to the style once it loads.
+    terrain: ?Terrain,
 
     pub const Source = union(enum) {
         url: []const u8,
         /// The style itself, for a style that no server hosts.
         json: []const u8,
+    };
+};
+
+/// 3D terrain over a style, as the JSON that the map takes: the elevations of
+/// a `raster-dem` source, the style's `terrain` on it, a hillshade layer of
+/// it, and a sky, when the catalog has them.
+pub const Terrain = struct {
+    source: []const u8,
+    terrain: []const u8,
+    hillshade: ?Hillshade,
+    /// The style's `sky`, unless it has one.
+    sky: ?[]const u8,
+
+    pub const source_id = "terrain";
+    pub const hillshade_id = "terrain-hillshade";
+
+    pub const Hillshade = struct {
+        layer: []const u8,
+        /// The layer that the hillshade goes under, if the style has it.
+        before: ?[]const u8,
     };
 };
 
@@ -39,7 +60,8 @@ pub fn init(allocator: std.mem.Allocator) !StyleCatalog {
     const entries = field(root, "styles", .array) orelse return error.MalformedCatalog;
     var styles: std.ArrayList(Style) = .empty;
     for (entries.items) |entry| {
-        if (!drawable(entry)) continue;
+        if (entry != .object) return error.MalformedCatalog;
+        if (entry.object.get("plugins") != null) continue;
         const source: Style.Source = if (field(entry, "url", .string)) |url|
             .{ .url = url }
         else if (entry.object.get("json")) |json|
@@ -52,6 +74,7 @@ pub fn init(allocator: std.mem.Allocator) !StyleCatalog {
             .provider = field(entry, "provider", .string) orelse "",
             .source = source,
             .camera = try camera(entry),
+            .terrain = try terrain(gpa, entry),
         });
     }
     if (styles.items.len == 0) return error.MalformedCatalog;
@@ -72,19 +95,6 @@ pub fn deinit(self: *StyleCatalog) void {
     self.arena.deinit();
 }
 
-fn drawable(entry: std.json.Value) bool {
-    if (entry != .object or entry.object.get("terrain") != null) return false;
-    const style = entry.object.get("json") orelse return true;
-    const projection = field(style, "projection", .object) orelse return true;
-    const kind = projection.get("type") orelse return true;
-    if (kind != .string) return true;
-    // The style specification's projections, which every map draws.
-    for ([_][]const u8{ "mercator", "globe", "vertical-perspective" }) |spec| {
-        if (std.mem.eql(u8, kind.string, spec)) return true;
-    }
-    return false;
-}
-
 fn camera(entry: std.json.Value) !?maplibre.CameraOptions {
     const options = entry.object.get("camera") orelse return null;
     const center = field(options, "center", .array) orelse return error.MalformedCatalog;
@@ -94,6 +104,34 @@ fn camera(entry: std.json.Value) !?maplibre.CameraOptions {
         .zoom = if (options.object.get("zoom")) |zoom| try number(zoom) else null,
         .bearing = 0,
         .pitch = 0,
+    };
+}
+
+fn terrain(gpa: std.mem.Allocator, entry: std.json.Value) !?Terrain {
+    const options = entry.object.get("terrain") orelse return null;
+    const source = field(options, "source", .object) orelse return error.MalformedCatalog;
+    const exaggeration = field(options, "exaggeration", .number_string) orelse return error.MalformedCatalog;
+    const hillshade: ?Terrain.Hillshade = if (options.object.get("hillshade")) |hillshade| .{
+        .layer = try std.fmt.allocPrint(
+            gpa,
+            "{{\"id\":\"{s}\",\"type\":\"hillshade\",\"source\":\"{s}\",\"paint\":{f}}}",
+            .{
+                Terrain.hillshade_id,
+                Terrain.source_id,
+                std.json.fmt(hillshade.object.get("paint") orelse std.json.Value{ .object = .empty }, .{}),
+            },
+        ),
+        .before = field(hillshade, "before", .string),
+    } else null;
+    return .{
+        .source = try std.json.Stringify.valueAlloc(gpa, std.json.Value{ .object = source }, .{}),
+        .terrain = try std.fmt.allocPrint(
+            gpa,
+            "{{\"source\":\"{s}\",\"exaggeration\":{s}}}",
+            .{ Terrain.source_id, exaggeration },
+        ),
+        .hillshade = hillshade,
+        .sky = if (options.object.get("sky")) |sky| try std.json.Stringify.valueAlloc(gpa, sky, .{}) else null,
     };
 }
 

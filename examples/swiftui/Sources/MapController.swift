@@ -252,6 +252,15 @@ final class MapController {
     switch event.eventType {
     case .mapStyleLoaded:
       if status == .loading { status = .loaded }
+      if let terrain = style.terrain {
+        Task {
+          do {
+            try await map.addTerrain(terrain)
+          } catch {
+            fail("Couldn't add the terrain: \(error)")
+          }
+        }
+      }
     case .mapLoadingFailed, .mapRenderError:
       fail(event.message ?? "The map failed to load.")
     default:
@@ -280,5 +289,24 @@ final class MapController {
     print("Map error: \(message)")
     if case .failed = status { return }
     status = .failed(message)
+  }
+}
+
+extension Map {
+  /// Adds `terrain` to the loaded style: its source, the style's terrain on
+  /// it, a hillshade under the layer that it names, if the style has it, and a
+  /// sky if the style has none.
+  fileprivate func addTerrain(_ terrain: Terrain) async throws {
+    _ = try await addStyleSourceJSON(sourceID: Terrain.sourceID, sourceJSON: terrain.source).value
+    _ = try await setStyleRootProperty(propertyName: "terrain", propertyValue: terrain.terrain)
+      .value
+    if let hillshade = terrain.hillshade {
+      let layers = try await listStyleLayers()
+      let before = layers.contains { $0.id == hillshade.before } ? hillshade.before : nil
+      _ = try await addStyleLayerJSON(hillshade.layer, beforeLayerID: before).value
+    }
+    if let sky = terrain.sky, try await styleRootProperty(propertyName: "sky") == nil {
+      _ = try await setStyleRootProperty(propertyName: "sky", propertyValue: sky).value
+    }
   }
 }

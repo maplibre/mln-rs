@@ -354,11 +354,64 @@ fn onEvents(self: *MapView, events: maplibre.Strided(maplibre.RuntimeEvent)) voi
         const source = event.source orelse continue;
         if (source.handle != self.map.handle) continue;
         switch (event.event_type) {
-            .map_style_loaded => if (self.status == .loading) self.setStatus(.loaded),
+            .map_style_loaded => {
+                if (self.status == .loading) self.setStatus(.loaded);
+                if (self.currentStyle().terrain) |terrain| self.addTerrain(terrain);
+            },
             .map_loading_failed, .map_render_error => self.fail(event.message orelse "The map failed to load."),
             else => {},
         }
     }
+}
+
+/// Adds `terrain` to the loaded style: its source, the style's terrain on it,
+/// a hillshade under the layer that it names, if the style has it, and a sky
+/// if the style has none. The map runs the commands in order.
+fn addTerrain(self: *MapView, terrain: StyleCatalog.Terrain) void {
+    const Terrain = StyleCatalog.Terrain;
+    const edited = self.completion(maplibre.MapUpdate, onTerrainEdited);
+    var diagnostic: maplibre.Diagnostic = .{};
+    self.map.addStyleSourceJson(Terrain.source_id, terrain.source, edited, &diagnostic) catch
+        return self.fail(diagnostic.message());
+    self.map.setStyleRootProperty("terrain", terrain.terrain, edited, &diagnostic) catch
+        return self.fail(diagnostic.message());
+    if (terrain.hillshade != null) {
+        self.map.listStyleLayers(self.completion([]const maplibre.StyleLayerInfo, onLayersListed), &diagnostic) catch
+            return self.fail(diagnostic.message());
+    }
+    if (terrain.sky != null) {
+        self.map.getStyleRootProperty("sky", self.completion(?[]const u8, onSkyRead), &diagnostic) catch
+            return self.fail(diagnostic.message());
+    }
+}
+
+/// Adds the hillshade under the layer that it names, once the style's layers
+/// show whether the style has it.
+fn onLayersListed(self: *MapView, result: maplibre.Completion([]const maplibre.StyleLayerInfo).Result) void {
+    const layers = result.value catch return self.fail(result.message);
+    const hillshade = (self.currentStyle().terrain orelse return).hillshade orelse return;
+    const before = for (layers) |layer| {
+        if (hillshade.before) |name| if (std.mem.eql(u8, layer.id, name)) break name;
+    } else null;
+    var diagnostic: maplibre.Diagnostic = .{};
+    const edited = self.completion(maplibre.MapUpdate, onTerrainEdited);
+    self.map.addStyleLayerJson(hillshade.layer, before, edited, &diagnostic) catch
+        return self.fail(diagnostic.message());
+}
+
+/// Adds the terrain's sky, unless the style has one.
+fn onSkyRead(self: *MapView, result: maplibre.Completion(?[]const u8).Result) void {
+    const current = result.value catch return self.fail(result.message);
+    if (current != null) return;
+    const sky = (self.currentStyle().terrain orelse return).sky orelse return;
+    var diagnostic: maplibre.Diagnostic = .{};
+    const edited = self.completion(maplibre.MapUpdate, onTerrainEdited);
+    self.map.setStyleRootProperty("sky", sky, edited, &diagnostic) catch
+        return self.fail(diagnostic.message());
+}
+
+fn onTerrainEdited(self: *MapView, result: maplibre.Completion(maplibre.MapUpdate).Result) void {
+    _ = result.value catch return self.fail(result.message);
 }
 
 fn wakeLoop(self: *MapView) void {

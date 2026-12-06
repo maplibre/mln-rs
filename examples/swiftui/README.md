@@ -52,5 +52,6 @@ library in its bundle.
   and ticks it with a display link or a timer when it asks.
 - `StyleCatalog.swift` reads `styles.json`, which the app bundles. The picker
   remembers its style for the next launch; `-style <key>` as a launch argument
-  picks one. The styles that only the Rust apps draw, which add terrain or use a
-  projection that a plugin of theirs registers, are left out.
+  picks one. The map adds a style's 3D terrain once the style loads. The styles
+  that need plugins, such as a projection's, are left out: the binding's default
+  registry has none.
