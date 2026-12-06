@@ -237,14 +237,15 @@ impl LatLngBounds {
     }
 
     /// The copy of `point`, whole turns east or west of it, nearest the
-    /// bounds' center: the copy inside the bounds when one is. Infinite
-    /// bounds return `point`.
+    /// bounds' center: the copy inside the bounds when one is. A point half
+    /// a turn from the center takes the copy east of it, so the copy of a
+    /// copy is the same. Infinite bounds return `point`.
     #[must_use]
     pub fn nearest_copy(&self, point: &LatLng) -> LatLng {
         if !self.bounded {
             return *point;
         }
-        let turns = ((self.center().longitude() - point.longitude()) / constants::DEGREES_MAX).round();
+        let turns = ((self.center().longitude() - point.longitude()) / constants::DEGREES_MAX + 0.5).floor();
         LatLng::saturating(point.latitude(), point.longitude() + turns * constants::DEGREES_MAX, WrapMode::Unwrapped)
     }
 
@@ -460,6 +461,20 @@ mod tests {
         ] {
             assert_eq!(bounds.contains(&point), unwrapped, "{bounds:?} {point:?}");
             assert_eq!(bounds.contains_with_mode(&point, WrapMode::Wrapped), wrapped, "{bounds:?} {point:?} wrapped");
+        }
+    }
+
+    /// A longitude takes its copy nearest the bounds, the one east of the
+    /// center at half a turn, and the copy of that copy is itself.
+    #[test]
+    fn nearest_copy_is_the_one_nearest_the_center() {
+        let bounds = LatLngBounds::hull(ll(-10.0, -10.0), ll(10.0, 10.0));
+        for (longitude, copy) in
+            [(0.0, 0.0), (350.0, -10.0), (-190.0, 170.0), (180.0, 180.0), (-180.0, 180.0), (540.0, 180.0)]
+        {
+            let nearest = bounds.nearest_copy(&ll(5.0, longitude));
+            assert_eq!(ll(5.0, copy), nearest, "{longitude}");
+            assert_eq!(nearest, bounds.nearest_copy(&nearest), "{longitude} again");
         }
     }
 

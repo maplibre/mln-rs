@@ -519,11 +519,8 @@ impl TransformState {
             return;
         }
 
-        // Centers can arrive wrapped while bounds across the antimeridian
-        // reach past 180 degrees: test the requested center's copy nearest
-        // the bounds.
         if let Some(center) = &mut requested_camera.center {
-            *center = self.limits.bounds.nearest_copy(center);
+            *center = self.bounds_copy(center);
         }
         let view = &self.view;
         let current_center = view.center(WrapMode::Unwrapped);
@@ -646,6 +643,15 @@ impl TransformState {
             requested_camera.center =
                 view.world().unproject(&Point::new(result_x, result_y), requested_scale, WrapMode::Unwrapped).ok();
         }
+    }
+
+    /// The copy of `lat_lng` nearest the bounds, in a world that wraps:
+    /// centers can arrive wrapped while bounds across the antimeridian reach
+    /// past 180 degrees. In a world that doesn't wrap, a longitude a turn
+    /// away is another place, and `lat_lng` stays as it is.
+    #[must_use]
+    pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> LatLng {
+        if self.view.world().wraps() { self.limits.bounds.nearest_copy(lat_lng) } else { *lat_lng }
     }
 
     /// The bounds' north-east and south-west corners in pixels at `scale`. A
