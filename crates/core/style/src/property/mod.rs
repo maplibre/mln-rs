@@ -3,7 +3,8 @@
 //! JSON ([`convert`], with legacy functions in [`function`]), how it
 //! transitions ([`transition`]) and evaluates for a frame ([`evaluation`],
 //! [`evaluated`]), the property sets of a layer type, the light and the sky
-//! ([`set`]), and access to them by style-spec name ([`table`]).
+//! ([`set`], and [`stage`] for a set derived with `PropertySet`), and access
+//! to them by style-spec name ([`table`]).
 
 pub mod color_ramp;
 pub mod convert;
@@ -12,6 +13,7 @@ pub mod evaluation;
 pub mod expression;
 pub mod function;
 pub mod set;
+pub mod stage;
 #[doc(hidden)]
 pub mod table;
 pub mod transition;
