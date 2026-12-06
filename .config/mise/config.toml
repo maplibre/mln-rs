@@ -113,9 +113,22 @@ dart = "3.14.2"
 # GTK 4, which the GTK example (examples/gtk) runs on.
 "brew:gtk4" = { version = "latest", os = "macos" }
 
-[deps.pnpm]
+# The browser demo's packages (examples/web/package.json). As with the
+# TypeScript binding's below, a CACHEDIR.TAG keeps devices-cli from copying
+# node_modules to a device with the root package's tests.
+[deps.web]
 auto = true
-dir = "examples/web"
+description = "Install the browser demo's packages from its pnpm-lock.yaml"
+sources = [
+  "examples/web/package.json",
+  "examples/web/pnpm-lock.yaml",
+  "examples/web/pnpm-workspace.yaml",
+]
+outputs = [
+  "examples/web/node_modules/.modules.yaml",
+  "examples/web/node_modules/CACHEDIR.TAG",
+]
+run = "pnpm --dir examples/web install --frozen-lockfile && node -e \"require('node:fs').writeFileSync('examples/web/node_modules/CACHEDIR.TAG', 'Signature: 8a477f597d28d172789f06886806bc55\\n')\""
 
 # The TypeScript binding's packages (bindings/typescript/package.json): its
 # compiler, linter and Node's types, which its checks run. A CACHEDIR.TAG
