@@ -1,8 +1,9 @@
 //! The height rule of raster-dem sources: how a DEM texel decodes to meters,
 //! and how terrain reads a height between texels. The shaders follow it in
-//! the same `f32` operations, in the same order: hillshade's and color
-//! relief's decode texels as [`DemUnpack::decode`] does, and terrain's read
-//! heights as [`sample`] does at its mesh's vertices. So the CPU reads the
+//! the same `f32` operations, in the same order: hillshade's decode texels as
+//! [`DemUnpack::decode`] does, and terrain's read heights as [`sample`] does
+//! at its mesh's vertices. Color relief decodes its texels with
+//! [`DemUnpack::decode`] before they reach the GPU. So the CPU reads the
 //! heights the GPU draws at the vertices, bit for bit; between them the
 //! surface is linear across each quad, which spans a DEM tile's size / 256
 //! pixels or fewer, 2 for 512 px tiles. `mln_engine`'s conformance case

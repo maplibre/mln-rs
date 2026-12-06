@@ -33,6 +33,7 @@ geo-index.workspace = true
 geo-types.workspace = true
 geojson.workspace = true
 glam.workspace = true
+half.workspace = true
 tracing.workspace = true
 mln_engine.workspace = true
 mln_gfx.workspace = true

@@ -158,6 +158,9 @@ geo-types = { version = "0.7.20" }
 geo-index = { version = "0.4.0", default-features = false }
 # GeoJSON: the sources, the C API and the expressions take its types.
 geojson = { version = "1.0.0" }
+# The half floats of color relief's height textures (mln_builtins). naga
+# already depends on it.
+half = { version = "2.7.1", default-features = false }
 # MVT decoding (mln_engine).
 fast-mvt = { version = "0.8.1", default-features = false, features = [
   "reader",

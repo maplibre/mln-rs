@@ -1,9 +1,13 @@
 // A tile's draw, with the quads of the tile's mask, is built again when the
 // tile's mask or its DEM's border changes. The tile's value keeps the texture
-// of its DEM, which the tile's next value takes while the DEM and its border
-// are the same. The elevation stops texture is made anew when the ramp
-// changes, since its size changes with the ramp. Where every color of the
-// ramp is opaque and so is the layer, the draws draw in the opaque pass.
+// of its DEM's heights, which the tile's next value takes while the DEM and
+// its border are the same. The heights are decoded on the CPU into half
+// floats, which a GPU filters as heights; filtering the DEM's encoded channels
+// instead interpolates bytes, which some GPUs round to 8 bits, so the height
+// would jump inside texels where a higher byte differs. The elevation stops
+// texture is made anew when the ramp changes, since its size changes with the
+// ramp. Where every color of the ramp is opaque and so is the layer, the draws
+// draw in the opaque pass.
 
 use std::rc::Rc;
 
@@ -26,6 +30,7 @@ use mln_style::expression::{EvaluationContext, from_expression_value};
 use mln_style::layers::ColorRelief;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::size::Size;
+use mln_style::tileset::RasterEncoding;
 use mln_style::types::ResamplingType;
 
 use crate::layers::color_ramp::ColorRampState;
@@ -40,16 +45,16 @@ const ELEVATION_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("elevati
 const IMAGE_SLOT: usize = programs::COLOR_RELIEF.texture_slot("image");
 
 /// What the layer keeps of a tile: the mesh that colors its DEM, with the
-/// DEM's properties it was built with and the DEM's texture.
+/// DEM's properties it was built with and the texture of its heights.
 pub(crate) struct ReliefTile {
     mesh: Mesh,
     tile_props: ColorReliefTilePropsUBO,
     dem: DemTexture,
 }
 
-/// The texture of a DEM's current, possibly backfilled, image, with the id
-/// of the tile's contents and the generation of the DEM's border it was
-/// made at.
+/// The texture of the heights of a DEM's current, possibly backfilled,
+/// image, with the id of the tile's contents and the generation of the DEM's
+/// border it was made at.
 struct DemTexture {
     id: ImageId,
     generation: u64,
@@ -220,17 +225,37 @@ impl RenderColorReliefLayer {
     }
 }
 
-/// The texture of `dem`'s image: `previous`, if that was made of the same
+/// The texture of `dem`'s heights: `previous`, if that was made of the same
 /// DEM at its border's generation, or a new one.
 fn dem_texture(previous: Option<DemTexture>, res: &mut Resources<'_>, dem: &DemContents) -> DemTexture {
     let (id, generation) = (dem.id(), dem.generation());
     match previous {
         Some(previous) if previous.id == id && previous.generation == generation => previous,
         _ => {
-            let texture = res.image_texture(Rc::new(dem.dem().image().clone()), SamplerState::default());
+            let (encoding, image) = (dem.dem().encoding, dem.dem().image());
+            let texture = res.texture(TextureFormat::R16Float, SamplerState::default());
+            let size = mln_gfx::Size::new(image.size.width, image.size.height);
+            if let Err(error) = res.write_texture(&texture, &half_heights(encoding, image), size) {
+                res.fail(format!("Uploading a color relief's heights failed: {error}"));
+            }
             DemTexture { id, generation, texture }
         }
     }
+}
+
+/// The height in meters of each texel of a DEM's `image` in `encoding`, in
+/// the image's order, as the bytes of half floats. Heights beyond a half
+/// float's range clamp to it.
+fn half_heights(encoding: RasterEncoding, image: &PremultipliedImage) -> Vec<u8> {
+    let unpack = DemUnpack::of(encoding);
+    let max = f32::from(half::f16::MAX);
+    image
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&texel| half::f16::from_f32(unpack.decode(texel).clamp(-max, max)).to_ne_bytes())
+        .collect()
 }
 
 impl Layer for RenderColorReliefLayer {
@@ -301,14 +326,12 @@ impl Layer for RenderColorReliefLayer {
 
         let tile_id = tile.draw_id();
         let dem_data = dem.dem();
-        let unpack = DemUnpack::of(dem_data.encoding);
         let tile_props = ColorReliefTilePropsUBO {
-            unpack: unpack.weights_and_base(),
             // Use stride (dim + 2) for dimension, as the texture includes a
             // 1-pixel border
             dimension: [dem_data.stride as f32, dem_data.stride as f32],
             color_ramp_size: *color_ramp_size as i32,
-            unpack_scale: unpack.scale,
+            pad_tile0: 0.0,
         };
         let dem_texture = dem_texture(previous.map(|previous| previous.dem), res, dem);
 
@@ -353,6 +376,16 @@ impl Layer for RenderColorReliefLayer {
             return;
         };
 
+        let dem_sampler = SamplerState {
+            filter: match *cx.values.evaluated.paint.resampling.uniform() {
+                ResamplingType::Linear => TextureFilterType::Linear,
+                ResamplingType::Nearest => TextureFilterType::Nearest,
+            },
+            wrap_u: TextureWrapType::Clamp,
+            wrap_v: TextureWrapType::Clamp,
+            ..Default::default()
+        };
+
         for tile in render_tiles {
             let tile_id = tile.draw_id();
             if !tile.data().is_some_and(DemContents::has_data) {
@@ -364,6 +397,7 @@ impl Layer for RenderColorReliefLayer {
             };
             let res = &mut cx.res;
             let dem_texture = &cached.dem.texture;
+            res.set_sampler(dem_texture, dem_sampler);
             // The ramps' textures change with the ramps.
             let textures = [
                 (IMAGE_SLOT, dem_texture),
@@ -381,8 +415,7 @@ impl Layer for RenderColorReliefLayer {
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, (drawable, cached.tile_props));
         }
 
-        let nearest = i32::from(*cx.values.evaluated.paint.resampling.uniform() == ResamplingType::Nearest);
-        let props = ColorReliefEvaluatedPropsUBO { opacity, nearest, pad_eval1: 0.0, pad_eval2: 0.0 };
+        let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
         out.main().block(&props);
     }
 }
