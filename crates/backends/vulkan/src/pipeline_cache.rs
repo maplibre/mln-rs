@@ -77,22 +77,23 @@ pub(crate) fn save(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>) {
 }
 
 /// An ID for a device's saves, which [`schedule_save`] and
-/// [`drop_pending_save`] take.
+/// [`cancel_save`] take.
 pub(crate) fn next_save_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Saves `cache` of `shared` on the saver's thread once [`SAVE_DELAY`] passes
-/// without another schedule of `id`. Holds only a weak reference to `shared`
-/// so the device can still drop once all renderers and callers let go; while
-/// reading `cache`, the job holds a strong `Arc<device::Shared>` so `cache`
-/// stays alive until `get_pipeline_cache_data` returns. Returns whether the
-/// save was scheduled: not where the saver's thread couldn't start.
+/// without another schedule of `id`. Holds only a weak reference to `shared`,
+/// and `Device`'s teardown guard calls [`cancel_save`] before destroying
+/// `cache` or releasing a borrowed `VkDevice`, so `cache` and its `VkDevice`
+/// stay alive until any running save returns. Returns whether the save was
+/// scheduled: not where the saver's thread couldn't start.
 ///
 /// # Safety
 ///
-/// `cache` is owned by `shared` and destroyed only in `device::Shared::drop`.
+/// `cache` is owned by `shared` and lives until [`cancel_save`] of `id`
+/// returns.
 pub(crate) unsafe fn schedule_save(id: u64, shared: &Arc<device::Shared>, cache: vk::PipelineCache) -> bool {
     let Some(saver) = &*SAVER else { return false };
     let weak = Arc::downgrade(shared);
@@ -102,8 +103,8 @@ pub(crate) unsafe fn schedule_save(id: u64, shared: &Arc<device::Shared>, cache:
         Arc::new(move || {
             let Some(shared) = weak.upgrade() else { return };
             shared.clear_pipeline_cache_dirty();
-            // SAFETY: `shared` is alive for the duration of this call (its
-            // `Drop` destroys `cache` only once the last `Arc<Shared>` drops),
+            // SAFETY: `Device`'s teardown guard waits for `cancel_save(id)`
+            // before destroying `cache` or letting a borrowed `VkDevice` go,
             // and Vulkan lets a thread read a pipeline cache's data while
             // another makes pipelines through it.
             match unsafe { shared.device().get_pipeline_cache_data(cache) } {
@@ -117,11 +118,11 @@ pub(crate) unsafe fn schedule_save(id: u64, shared: &Arc<device::Shared>, cache:
     true
 }
 
-/// Drops any pending (non-running) save of `id` without blocking. Used from
-/// `device::Shared::drop`, which may run on the saver's thread after the
-/// running save drops the last `Arc<device::Shared>`.
-pub(crate) fn drop_pending_save(id: u64) -> bool {
-    SAVER.as_ref().is_some_and(|saver| saver.drop_pending(id))
+/// Drops the save of `id` that [`schedule_save`] scheduled, after it
+/// finishes if it is running. Returns whether one was pending, which the
+/// caller then makes itself.
+pub(crate) fn cancel_save(id: u64) -> bool {
+    SAVER.as_ref().is_some_and(|saver| saver.cancel(id))
 }
 
 fn seed_from(properties: &vk::PhysicalDeviceProperties, disk: Option<&DiskCache>) -> Vec<u8> {

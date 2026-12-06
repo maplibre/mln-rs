@@ -1721,7 +1721,7 @@ impl VulkanGpu {
         // Saved off this thread once no new pipeline has come for a while,
         // even if nothing is drawn after.
         // SAFETY: `self.pipeline_cache` is owned by `self.device.shared` and
-        // destroyed only in `device::Shared::drop`.
+        // `Device`'s teardown guard calls `cancel_save` before destroying it.
         if self.unsaved_pipelines
             && unsafe {
                 pipeline_cache::schedule_save(

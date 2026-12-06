@@ -593,23 +593,6 @@ unsafe impl Sync for Shared {}
 
 impl Drop for Shared {
     fn drop(&mut self) {
-        if let Some(cache) = self.pipeline_cache.get_mut().take() {
-            // Flush any debounced or unsaved pipelines once on teardown
-            // without blocking (a running save already read `cache` and
-            // dropped the last `Arc<Shared>` right before returning).
-            let pending = crate::pipeline_cache::drop_pending_save(self.pipeline_cache_save_id);
-            let dirty = *self.pipeline_cache_dirty.get_mut();
-            // SAFETY: no renderer or saver job holds a reference to `self`, so
-            // nothing else uses `cache`.
-            unsafe {
-                if (pending || dirty)
-                    && let Ok(data) = self.device.get_pipeline_cache_data(cache)
-                {
-                    crate::pipeline_cache::save(&self.properties, data);
-                }
-                self.device.destroy_pipeline_cache(cache, None);
-            }
-        }
         if !self.owned {
             return;
         }
@@ -620,10 +603,46 @@ impl Drop for Shared {
     }
 }
 
+/// Drops with the last public [`Device`] handle (never held by the background
+/// saver thread), synchronizing any running save and flushing and destroying
+/// the device's shared `VkPipelineCache` before returning — including before
+/// a host can destroy a borrowed `VkDevice` from [`Device::from_raw`].
+struct PipelineCacheGuard(Weak<Shared>);
+
+impl Drop for PipelineCacheGuard {
+    fn drop(&mut self) {
+        let Some(shared) = self.0.upgrade() else {
+            return;
+        };
+        // Wait for any running background save to finish before touching or
+        // destroying the cache (or releasing a borrowed VkDevice).
+        let pending = crate::pipeline_cache::cancel_save(shared.pipeline_cache_save_id);
+        let Some(cache) = shared.pipeline_cache.lock().take() else {
+            return;
+        };
+        let dirty = shared.pipeline_cache_dirty.swap(false, Ordering::AcqRel);
+        // SAFETY: every public `Device` and `VulkanGpu` has dropped and
+        // `cancel_save` waited for any background save to finish, so nothing
+        // else uses `cache`.
+        unsafe {
+            if (pending || dirty)
+                && let Ok(data) = shared.device.get_pipeline_cache_data(cache)
+            {
+                crate::pipeline_cache::save(&shared.properties, data);
+            }
+            shared.device.destroy_pipeline_cache(cache, None);
+        }
+    }
+}
+
 /// A Vulkan GPU and queue that renderers on any thread share: the library's,
 /// or the host's. Clones name the same one.
 #[derive(Clone)]
 pub struct Device {
+    /// Declared before `shared` so the last `Device` flushes and destroys the
+    /// shared `VkPipelineCache` (and waits for any background save) while
+    /// `shared` is still alive.
+    pipeline_cache_guard: Arc<PipelineCacheGuard>,
     pub(crate) shared: Arc<Shared>,
     /// The hold on the host's lock on the queue, which clones share.
     host_lock: Option<Arc<LockHold>>,
@@ -752,43 +771,42 @@ impl Device {
         tracing::info!(target: log_target::RENDER, device = %name, "graphics device uses a Vulkan physical device");
         let get_instance_proc_addr = entry.static_fn().get_instance_proc_addr;
         let get_device_proc_addr = instance.fp_v1_0().get_device_proc_addr;
-        Ok(Device {
-            shared: Arc::new(Shared {
-                entry,
-                instance,
-                debug_utils,
-                surface,
-                swapchain,
-                semaphore_fd,
-                memory_fd,
-                drm_format_modifier,
-                android_hardware_buffer,
-                memory_win32,
-                semaphore_win32,
-                metal_objects,
-                #[cfg(windows)]
-                dxgi: OnceLock::new(),
-                export_kinds: OnceLock::new(),
-                depth_export_kinds: OnceLock::new(),
-                physical_device,
-                device,
-                properties,
-                enabled_features,
-                features,
-                queue_family_index,
-                queue,
-                queue_mutex: queue_mutex(queue),
-                get_instance_proc_addr,
-                get_device_proc_addr,
-                instance_extensions: Some(extensions),
-                device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
-                pipeline_cache: Mutex::new(None),
-                pipeline_cache_dirty: AtomicBool::new(false),
-                pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
-                owned: true,
-            }),
-            host_lock: None,
-        })
+        let shared = Arc::new(Shared {
+            entry,
+            instance,
+            debug_utils,
+            surface,
+            swapchain,
+            semaphore_fd,
+            memory_fd,
+            drm_format_modifier,
+            android_hardware_buffer,
+            memory_win32,
+            semaphore_win32,
+            metal_objects,
+            #[cfg(windows)]
+            dxgi: OnceLock::new(),
+            export_kinds: OnceLock::new(),
+            depth_export_kinds: OnceLock::new(),
+            physical_device,
+            device,
+            properties,
+            enabled_features,
+            features,
+            queue_family_index,
+            queue,
+            queue_mutex: queue_mutex(queue),
+            get_instance_proc_addr,
+            get_device_proc_addr,
+            instance_extensions: Some(extensions),
+            device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
+            pipeline_cache: Mutex::new(None),
+            pipeline_cache_dirty: AtomicBool::new(false),
+            pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
+            owned: true,
+        });
+        let pipeline_cache_guard = Arc::new(PipelineCacheGuard(Arc::downgrade(&shared)));
+        Ok(Device { pipeline_cache_guard, shared, host_lock: None })
     }
 
     /// The library's `VkDevice` on the GPU `selector` names, with the
@@ -1172,43 +1190,42 @@ impl Device {
             sampler_anisotropy: supported.sampler_anisotropy,
             ..Default::default()
         };
-        Ok(Device {
-            shared: Arc::new(Shared {
-                entry,
-                instance,
-                debug_utils: None,
-                surface,
-                swapchain,
-                semaphore_fd,
-                memory_fd,
-                drm_format_modifier,
-                android_hardware_buffer: hardware_buffers,
-                memory_win32,
-                semaphore_win32,
-                metal_objects,
-                #[cfg(windows)]
-                dxgi: OnceLock::new(),
-                export_kinds: OnceLock::new(),
-                depth_export_kinds: OnceLock::new(),
-                physical_device,
-                device: ash_device,
-                properties,
-                enabled_features,
-                features,
-                queue_family_index,
-                queue,
-                queue_mutex: queue_mutex(queue),
-                get_instance_proc_addr,
-                get_device_proc_addr,
-                instance_extensions: None,
-                device_extensions: enabled_extensions,
-                pipeline_cache: Mutex::new(None),
-                pipeline_cache_dirty: AtomicBool::new(false),
-                pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
-                owned: false,
-            }),
-            host_lock: queue_lock.map(LockHold::new),
-        })
+        let shared = Arc::new(Shared {
+            entry,
+            instance,
+            debug_utils: None,
+            surface,
+            swapchain,
+            semaphore_fd,
+            memory_fd,
+            drm_format_modifier,
+            android_hardware_buffer: hardware_buffers,
+            memory_win32,
+            semaphore_win32,
+            metal_objects,
+            #[cfg(windows)]
+            dxgi: OnceLock::new(),
+            export_kinds: OnceLock::new(),
+            depth_export_kinds: OnceLock::new(),
+            physical_device,
+            device: ash_device,
+            properties,
+            enabled_features,
+            features,
+            queue_family_index,
+            queue,
+            queue_mutex: queue_mutex(queue),
+            get_instance_proc_addr,
+            get_device_proc_addr,
+            instance_extensions: None,
+            device_extensions: enabled_extensions,
+            pipeline_cache: Mutex::new(None),
+            pipeline_cache_dirty: AtomicBool::new(false),
+            pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
+            owned: false,
+        });
+        let pipeline_cache_guard = Arc::new(PipelineCacheGuard(Arc::downgrade(&shared)));
+        Ok(Device { pipeline_cache_guard, shared, host_lock: queue_lock.map(LockHold::new) })
     }
 
     /// The library's device `self`, which nothing else holds yet, with the
@@ -1232,7 +1249,14 @@ impl Device {
         // A revoked hold leases revoked ones, never ones without a lock.
         let host_lock = self.host_lock.as_ref().map(|hold| Arc::new(LockHold(Mutex::new(hold.0.lock().clone()))));
         let lease = QueueLease(host_lock.clone());
-        (Device { shared: Arc::clone(&self.shared), host_lock }, lease)
+        (
+            Device {
+                pipeline_cache_guard: Arc::clone(&self.pipeline_cache_guard),
+                shared: Arc::clone(&self.shared),
+                host_lock,
+            },
+            lease,
+        )
     }
 
     /// Runs `f` with the queue, holding the queue's mutex and the host's
