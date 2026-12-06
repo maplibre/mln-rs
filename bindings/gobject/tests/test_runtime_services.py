@@ -132,6 +132,7 @@ def server() -> Iterator[ThreadingHTTPServer]:
         yield http
         http.shutdown()
         thread.join(timeout=30)
+        assert not thread.is_alive()
 
 
 def test_transform_rules_rewrite_the_requests_that_they_match(
