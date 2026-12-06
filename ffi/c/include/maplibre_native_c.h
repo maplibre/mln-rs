@@ -18,7 +18,6 @@
 #include "maplibre_native_c/logging.h"           // IWYU pragma: export
 #include "maplibre_native_c/map.h"               // IWYU pragma: export
 #include "maplibre_native_c/platform/android.h"  // IWYU pragma: export
-#include "maplibre_native_c/plugin_module.h"     // IWYU pragma: export
 #include "maplibre_native_c/plugin_source.h"     // IWYU pragma: export
 #include "maplibre_native_c/projection.h"        // IWYU pragma: export
 #include "maplibre_native_c/query.h"             // IWYU pragma: export

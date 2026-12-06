@@ -19,10 +19,11 @@ use crate::generated::types::{
     mln_map_view, mln_map_viewport_options, mln_metal_device_descriptor, mln_metal_texture_frame, mln_network_status,
     mln_offline_region_definition, mln_offline_region_download_state, mln_offline_region_id, mln_opaque_fd_frame,
     mln_open_gl_context_descriptor, mln_open_gl_context_provider_flags, mln_open_gl_texture_frame, mln_physical_size,
-    mln_plugin_source_handler, mln_plugin_source_type_options, mln_plugin_tile_response, mln_premultiplied_rgba8_image,
-    mln_projected_meters, mln_projection_mode_options, mln_registry, mln_registry_builder, mln_render_abandon_result,
-    mln_render_backend_flags, mln_render_frame_result, mln_render_frame_result_list, mln_render_session,
-    mln_render_session_attach_options, mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
+    mln_plugin_module, mln_plugin_source_handler, mln_plugin_source_type_options, mln_plugin_tile_response,
+    mln_premultiplied_rgba8_image, mln_projected_meters, mln_projection_mode_options, mln_registry,
+    mln_registry_builder, mln_render_abandon_result, mln_render_backend_flags, mln_render_frame_result,
+    mln_render_frame_result_list, mln_render_session, mln_render_session_attach_options,
+    mln_render_session_capabilities, mln_render_session_snapshot, mln_render_target,
     mln_rendered_feature_query_options, mln_rendered_query_geometry, mln_resource_provider, mln_resource_request,
     mln_resource_response, mln_resource_transform, mln_resource_transform_callback_response, mln_runtime,
     mln_runtime_event_flags, mln_runtime_event_handler, mln_runtime_options, mln_screen_point,
@@ -455,6 +456,8 @@ const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_diagnostic) -> mln_
     super::registry::mln_registry_builder_register_builtins;
 const _: unsafe extern "C" fn(mln_registry_builder, *mut mln_registry, *mut mln_diagnostic) -> mln_status =
     super::registry::mln_registry_builder_build;
+const _: unsafe extern "C" fn(mln_registry_builder, *const mln_plugin_module, *mut mln_diagnostic) -> mln_status =
+    super::registry::mln_registry_builder_load_plugin;
 const _: unsafe extern "C" fn(mln_registry) = super::registry::mln_registry_release;
 const _: unsafe extern "C" fn(
     mln_map,

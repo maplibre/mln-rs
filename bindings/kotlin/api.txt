@@ -431,7 +431,15 @@ public class RegistryBuilder internal constructor(internal val handle: ObjectHan
     public constructor() : this(NativeApi.registryBuilderCreate())
     public fun registerBuiltins(): Unit
     public fun build(): Registry
+    public fun loadPlugin(plugin: PluginModule): Unit
     override fun close(): Unit
+public sealed interface PluginModule
+    public data class LibraryPath(val value: PluginLibraryPathModule) : PluginModule
+    public data class EntryPoint(val value: PluginEntryPointModule) : PluginModule
+    public data class WebModule(val value: PluginWebModule) : PluginModule
+public data class PluginLibraryPathModule(val path: String, val symbol: String? = null, val config: ByteArray)
+public data class PluginEntryPointModule(val entry: Long, val userData: Long? = null, val config: ByteArray)
+public data class PluginWebModule(val module: WebObject, val config: ByteArray)
 
 // RenderSession.kt
 

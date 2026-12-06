@@ -112,6 +112,319 @@ pub(crate) extern "C" fn maplibre_registry_builder_get_type() -> glib::ffi::GTyp
     crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(RegistryBuilder::static_type()))
 }
 
+/// The `GEnum` `MapLibrePluginModuleKind`: values cross as their integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, glib::Enum)]
+#[enum_type(name = "MapLibrePluginModuleKind")]
+#[repr(i32)]
+pub(crate) enum PluginModuleKind {
+    #[enum_value(name = "MAPLIBRE_PLUGIN_MODULE_KIND_LIBRARY_PATH", nick = "library-path")]
+    LibraryPath = 1,
+    #[enum_value(name = "MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT", nick = "entry-point")]
+    EntryPoint = 2,
+    #[enum_value(name = "MAPLIBRE_PLUGIN_MODULE_KIND_WEB_MODULE", nick = "web-module")]
+    WebModule = 3,
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_plugin_module_kind_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PluginModuleKind::static_type()))
+}
+
+/// The boxed type `MapLibrePluginModule`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibrePluginModule", nullable)]
+pub(crate) enum PluginModule {
+    LibraryPath(PluginLibraryPathModule),
+    EntryPoint(PluginEntryPointModule),
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_plugin_module(
+    value: &PluginModule,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::registry::PluginModule, mln_style::error::Error> {
+    Ok(match value {
+        PluginModule::LibraryPath(payload) => {
+            api::registry::PluginModule::LibraryPath(decode_plugin_library_path_module(payload, name)?)
+        }
+        PluginModule::EntryPoint(payload) => {
+            api::registry::PluginModule::EntryPoint(decode_plugin_entry_point_module(payload, name)?)
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_new_library_path(
+    library_path: *const PluginLibraryPathModule,
+    error: crate::runtime::ErrorOut,
+) -> *mut PluginModule {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(PluginModule::LibraryPath(
+            unsafe { crate::runtime::value::boxed(library_path, crate::runtime::Name::Arg("library_path")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_new_entry_point(
+    entry_point: *const PluginEntryPointModule,
+    error: crate::runtime::ErrorOut,
+) -> *mut PluginModule {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(PluginModule::EntryPoint(
+            unsafe { crate::runtime::value::boxed(entry_point, crate::runtime::Name::Arg("entry_point")) }?.clone(),
+        ))))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_get_kind(this: *const PluginModule) -> i32 {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return 0 };
+        match this {
+            PluginModule::LibraryPath(_) => 1,
+            PluginModule::EntryPoint(_) => 2,
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_get_library_path(
+    this: *const PluginModule,
+) -> *const PluginLibraryPathModule {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(PluginModule::LibraryPath(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_get_entry_point(
+    this: *const PluginModule,
+) -> *const PluginEntryPointModule {
+    crate::runtime::export_infallible(|| match unsafe { crate::runtime::value::optional_boxed(this) } {
+        Some(PluginModule::EntryPoint(payload)) => core::ptr::from_ref(payload),
+        _ => core::ptr::null(),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_copy(this: *const PluginModule) -> *mut PluginModule {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_module_free(this: *mut PluginModule) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_plugin_module_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PluginModule::static_type()))
+}
+
+/// The boxed type `MapLibrePluginLibraryPathModule`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibrePluginLibraryPathModule", nullable)]
+pub(crate) struct PluginLibraryPathModule {
+    pub(crate) path: glib::GString,
+    pub(crate) symbol: Option<glib::GString>,
+    pub(crate) config: glib::Bytes,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_plugin_library_path_module(
+    value: &PluginLibraryPathModule,
+    _name: crate::runtime::Name<'_>,
+) -> Result<api::registry::PluginLibraryPathModule, mln_style::error::Error> {
+    let decoded = api::registry::PluginLibraryPathModule {
+        path: value.path.to_string(),
+        symbol: value
+            .symbol
+            .as_ref()
+            .map(|value| -> Result<_, mln_style::error::Error> { Ok((*value).to_string()) })
+            .transpose()?,
+        config: value.config.to_vec(),
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_new(
+    path: *const core::ffi::c_char,
+    symbol: *const core::ffi::c_char,
+    config: *mut glib::ffi::GBytes,
+    error: crate::runtime::ErrorOut,
+) -> *mut PluginLibraryPathModule {
+    let call = || {
+        let value = PluginLibraryPathModule {
+            path: glib::GString::from(unsafe { crate::runtime::value::text(path, crate::runtime::Name::Arg("path")) }?),
+            symbol: unsafe { crate::runtime::value::optional_text(symbol, crate::runtime::Name::Arg("symbol")) }?
+                .map(glib::GString::from),
+            config: unsafe { crate::runtime::value::gbytes(config, crate::runtime::Name::Arg("config")) }?,
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_get_path(
+    this: *const PluginLibraryPathModule,
+) -> *const core::ffi::c_char {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        this.path.as_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_get_symbol(
+    this: *const PluginLibraryPathModule,
+) -> *const core::ffi::c_char {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null() };
+        this.symbol.as_ref().map_or(core::ptr::null(), glib::GString::as_ptr)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_get_config(
+    this: *const PluginLibraryPathModule,
+) -> *mut glib::ffi::GBytes {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        glib::translate::ToGlibPtr::to_glib_none(&this.config).0
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_copy(
+    this: *const PluginLibraryPathModule,
+) -> *mut PluginLibraryPathModule {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_library_path_module_free(this: *mut PluginLibraryPathModule) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_plugin_library_path_module_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PluginLibraryPathModule::static_type()))
+}
+
+/// The boxed type `MapLibrePluginEntryPointModule`.
+#[derive(Clone, glib::Boxed)]
+#[boxed_type(name = "MapLibrePluginEntryPointModule", nullable)]
+pub(crate) struct PluginEntryPointModule {
+    pub(crate) entry: glib::ffi::gpointer,
+    pub(crate) user_data: glib::ffi::gpointer,
+    pub(crate) config: glib::Bytes,
+}
+
+/// The surface's value of `value`, named `name`.
+pub(crate) fn decode_plugin_entry_point_module(
+    value: &PluginEntryPointModule,
+    name: crate::runtime::Name<'_>,
+) -> Result<api::registry::PluginEntryPointModule, mln_style::error::Error> {
+    let decoded = api::registry::PluginEntryPointModule {
+        entry: crate::runtime::value::native_pointer(value.entry, name.field("entry"))?,
+        user_data: mln_ffi_runtime::vocab::NativePointer::new(value.user_data),
+        config: value.config.to_vec(),
+    };
+    Ok(decoded)
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_new(
+    entry: glib::ffi::gpointer,
+    user_data_: glib::ffi::gpointer,
+    config: *mut glib::ffi::GBytes,
+    error: crate::runtime::ErrorOut,
+) -> *mut PluginEntryPointModule {
+    let call = || {
+        let value = PluginEntryPointModule {
+            entry,
+            user_data: user_data_,
+            config: unsafe { crate::runtime::value::gbytes(config, crate::runtime::Name::Arg("config")) }?,
+        };
+        Ok::<_, crate::runtime::Failure>(Box::into_raw(Box::new(value)))
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_get_entry(
+    this: *const PluginEntryPointModule,
+) -> glib::ffi::gpointer {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        this.entry
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_get_user_data(
+    this: *const PluginEntryPointModule,
+) -> glib::ffi::gpointer {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        this.user_data
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_get_config(
+    this: *const PluginEntryPointModule,
+) -> *mut glib::ffi::GBytes {
+    crate::runtime::export_infallible(|| {
+        let Some(this) = (unsafe { crate::runtime::value::optional_boxed(this) }) else { return core::ptr::null_mut() };
+        glib::translate::ToGlibPtr::to_glib_none(&this.config).0
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_copy(
+    this: *const PluginEntryPointModule,
+) -> *mut PluginEntryPointModule {
+    crate::runtime::export_infallible(|| {
+        unsafe { crate::runtime::value::optional_boxed(this) }
+            .map_or(core::ptr::null_mut(), |this| Box::into_raw(Box::new(this.clone())))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_plugin_entry_point_module_free(this: *mut PluginEntryPointModule) {
+    crate::runtime::export_infallible(|| {
+        if !this.is_null() {
+            drop(unsafe { Box::from_raw(this) });
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn maplibre_plugin_entry_point_module_get_type() -> glib::ffi::GType {
+    crate::runtime::export_infallible(|| glib::translate::IntoGlib::into_glib(PluginEntryPointModule::static_type()))
+}
+
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn maplibre_registry_builder_new(
     error: crate::runtime::ErrorOut,
@@ -154,6 +467,28 @@ pub(crate) unsafe extern "C" fn maplibre_registry_builder_build(
             let object = this.imp().0.get()?;
             let result = object.build()?;
             glib::translate::IntoGlibPtr::into_glib_ptr(wrap_registry(result))
+        })
+    };
+    unsafe { crate::runtime::export(error, call) }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn maplibre_registry_builder_load_plugin(
+    this: crate::runtime::object::Ptr<RegistryBuilder>,
+    plugin: *const PluginModule,
+    error: crate::runtime::ErrorOut,
+) -> glib::ffi::gboolean {
+    let call = || {
+        Ok::<_, crate::runtime::Failure>({
+            let plugin = decode_plugin_module(
+                unsafe { crate::runtime::value::boxed(plugin, crate::runtime::Name::Arg("plugin")) }?,
+                crate::runtime::Name::Arg("plugin"),
+            )?;
+            let this =
+                unsafe { crate::runtime::object::borrow::<RegistryBuilder>(this, crate::runtime::Name::Arg("self")) }?;
+            let object = this.imp().0.get()?;
+            object.load_plugin(plugin)?;
+            glib::ffi::GTRUE
         })
     };
     unsafe { crate::runtime::export(error, call) }

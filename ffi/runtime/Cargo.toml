@@ -89,5 +89,10 @@ libloading.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 mln_engine = { workspace = true, features = ["system-fonts"] }
 
+# The plugins whose entry functions the plugin-loading tests load, built as
+# a plugin builds them.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+mln_plugin_c.workspace = true
+
 [lints]
 workspace = true

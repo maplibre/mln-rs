@@ -932,6 +932,25 @@ public final class RegistryBuilder: Hashable, Sendable
   public convenience init()
   public func registerBuiltins() throws(MapLibreError)
   public func build() throws(MapLibreError) -> Registry
+  public func loadPlugin(_ plugin: PluginModule) throws(MapLibreError)
+public enum PluginModule: Hashable, Sendable
+  case libraryPath(PluginLibraryPathModule)
+  case entryPoint(PluginEntryPointModule)
+  case webModule(PluginWebModule)
+public struct PluginLibraryPathModule: Hashable, Sendable
+  public var path: String
+  public var symbol: String?
+  public var config: [UInt8]
+  public init(path: String, symbol: String? = nil, config: [UInt8] = [])
+public struct PluginEntryPointModule: Hashable, Sendable
+  public var entry: NativePointer
+  public var userData: NativePointer?
+  public var config: [UInt8]
+  public init(entry: NativePointer, userData: NativePointer? = nil, config: [UInt8] = [])
+public struct PluginWebModule: Hashable, Sendable
+  public var module: WebObject
+  public var config: [UInt8]
+  public init(module: WebObject, config: [UInt8] = [])
 
 // Generated/RenderSession.swift
 

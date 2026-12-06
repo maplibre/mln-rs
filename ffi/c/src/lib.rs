@@ -9,15 +9,14 @@
 //! types in Rust, and `exports::signatures` checks that each export has its
 //! header's signature.
 //!
-//! The rest of the API is handwritten: C's own primitives, the inline helpers
-//! for C callers, and `plugin_module.h`, the plugin modules that a registry
-//! builder loads (`plugin_module`). `src/generated` comes from those
-//! (`mise run generate:c-abi`): their types, a stub for each of their
-//! functions that this crate doesn't define, which fails with
-//! `MLN_STATUS_UNSUPPORTED`, a check that each function this crate defines
-//! has its header's signature. To implement one, define it outside
-//! `generated/` and `exports/` as `#[unsafe(no_mangle)] pub unsafe extern "C"
-//! fn` with the header's signature and regenerate. Each handwritten function lives in the module of
+//! The rest of the API is handwritten: C's own primitives and the inline
+//! helpers for C callers. `src/generated` comes from those (`mise run
+//! generate:c-abi`): their types, a stub for each of their functions that
+//! this crate doesn't define, which fails with `MLN_STATUS_UNSUPPORTED`, a
+//! check that each function this crate defines has its header's signature.
+//! To implement one, define it outside `generated/` and `exports/` as
+//! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's
+//! signature and regenerate. Each handwritten function lives in the module of
 //! its header's name, which reads the caller's structs, checks their fields
 //! and views, and owns the handles.
 //!
@@ -82,7 +81,6 @@ mod handles;
 mod lend;
 mod logging;
 mod map;
-mod plugin_module;
 mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;

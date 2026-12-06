@@ -3823,6 +3823,37 @@ export declare class RegistryBuilder {
   build(): Registry;
 
   /**
+   * Loads a compiled plugin: runs its entry function, which registers the
+   * plugin's layer types, expression functions, projections and style members
+   * on the builder. The registrations take effect only if the entry function
+   * succeeds; otherwise the builder is left as it was.
+   *
+   * The library keeps its own reference to a WebAssembly module before the load
+   * returns, and never frees an entry point's user data, which stays yours.
+   *
+   * @throws {@link MapLibreError} with kind "invalid-argument" when the library
+   *   path is empty, a WebAssembly module is not a `WebAssembly.Module` or
+   *   lacks the plugin ABI's exports, or a registration's descriptor is
+   *   invalid.
+   * @throws {@link MapLibreError} with kind "invalid-state" when the builder
+   *   was built, or another plugin's entry function is still running on it.
+   * @throws {@link MapLibreError} with kind "unsupported" when this platform
+   *   can't load the module's kind: a library path in the browser, or a
+   *   WebAssembly module anywhere else.
+   * @throws {@link MapLibreError} with kind "not-found" when the library or its
+   *   entry function is not found.
+   * @throws {@link MapLibreError} with kind "already-exists" when a
+   *   registration's name is taken. The builder is left as it was.
+   * @throws {@link MapLibreError} with kind "failed" when loading or
+   *   instantiating the module failed, or the entry function failed.
+   * @remarks In a browser, tile workers' Web Workers load a WebAssembly
+   *   module's plugin too. An entry point's registrations run only in the
+   *   library's own module, so maps of the registry lay out their tiles on
+   *   their own thread.
+   */
+  loadPlugin(plugin: PluginModule): void;
+
+  /**
    * Registers a plugin source type, whose sources' tiles a callback fetches.
    *
    * The builder keeps the callback until it's built or dropped, and then its
@@ -3846,6 +3877,65 @@ export declare class RegistryBuilder {
    *   has a source type of the name.
    */
   tileRequests(options: PluginSourceTypeOptions): Stream<TileRequested>;
+}
+
+/**
+ * A compiled plugin, which {@link RegistryBuilder.loadPlugin} loads.
+ *
+ * Its `kind` is one of:
+ *
+ * - `"library-path"`: A shared library, which the library opens by its path.
+ *   Only on Android, FreeBSD, iOS, Linux, macOS, OpenHarmony, tvOS, visionOS
+ *   and Windows.
+ * - `"entry-point"`: A plugin's entry function in this process. In the browser,
+ *   only a plugin linked into the library's own module, whose registrations run
+ *   only there, so that maps lay out their tiles on their own thread rather
+ *   than in tile workers.
+ * - `"web-module"`: A plugin's own WebAssembly module. Only on the web.
+ */
+export type PluginModule =
+  | ({ readonly kind: "library-path" } & PluginLibraryPathModule)
+  | ({ readonly kind: "entry-point" } & PluginEntryPointModule)
+  | ({ readonly kind: "web-module" } & PluginWebModule);
+
+/** A plugin in a shared library. */
+export interface PluginLibraryPathModule {
+  /** The library's path. */
+  readonly path: string;
+  /**
+   * The name of the plugin's entry function in the library; none for the plugin
+   * ABI's default name.
+   */
+  readonly symbol?: string;
+  /** The bytes that the entry function gets, as the plugin defines them. */
+  readonly config: Uint8Array;
+}
+
+/** A plugin's entry function in this process. */
+export interface PluginEntryPointModule {
+  /** The plugin's entry function, as the plugin ABI declares it. */
+  readonly entry: bigint;
+  /**
+   * The pointer that the entry function gets. It is yours: the library never
+   * frees it.
+   */
+  readonly userData?: bigint;
+  /** The bytes that the entry function gets, as the plugin defines them. */
+  readonly config: Uint8Array;
+}
+
+/** A plugin's own WebAssembly module. */
+export interface PluginWebModule {
+  /**
+   * The plugin's `WebAssembly.Module`, with the plugin ABI's exports. The
+   * library keeps its own reference to it before the load returns.
+   */
+  readonly module: object;
+  /**
+   * The bytes that the plugin's entry function gets, as the plugin defines
+   * them.
+   */
+  readonly config: Uint8Array;
 }
 
 // ---- render_session ----

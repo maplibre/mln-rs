@@ -39,8 +39,8 @@ use crate::diagnostic::tests::message as diagnostic_message;
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::query::mln_render_session_query_rendered_features;
 use crate::exports::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release, mln_registry_release,
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
+    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
 };
 use crate::exports::render_session::{mln_map_attach, mln_render_session_abandon};
 use crate::exports::runtime::mln_runtime_create;
@@ -59,7 +59,6 @@ use crate::generated::types::{
     mln_status, mln_style_expression_options,
 };
 use crate::map::tests::{create_map, options as map_options, release_map, view};
-use crate::plugin_module::mln_registry_builder_load_plugin;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };

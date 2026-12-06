@@ -8,6 +8,7 @@ use jni::EnvUnowned;
 use jni::objects::{JByteArray, JClass, JObjectArray};
 use jni::sys::jbyteArray;
 use mln_ffi_runtime::api;
+use mln_style::error::Error;
 
 use crate::runtime::wire::{Decode, Encode, Reader, Writer};
 use crate::runtime::{self, Failure};
@@ -33,6 +34,35 @@ impl Decode for api::registry::RegistryBuilder {
 impl Encode for api::registry::RegistryBuilder {
     fn encode(&self, writer: &mut Writer) {
         writer.object(self, "registry builder");
+    }
+}
+
+impl Decode for api::registry::PluginModule {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        match reader.variant()? {
+            0 => Ok(Self::LibraryPath(reader.read()?)),
+            1 => Ok(Self::EntryPoint(reader.read()?)),
+            2 => Ok(Self::WebModule(reader.read()?)),
+            variant => Err(Error::invalid_argument(format!("{variant} is no variant of `PluginModule`")).into()),
+        }
+    }
+}
+
+impl Decode for api::registry::PluginLibraryPathModule {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { path: reader.read()?, symbol: reader.read()?, config: reader.read()? })
+    }
+}
+
+impl Decode for api::registry::PluginEntryPointModule {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { entry: reader.read()?, user_data: reader.read()?, config: reader.read()? })
+    }
+}
+
+impl Decode for api::registry::PluginWebModule {
+    fn decode(reader: &mut Reader) -> Result<Self, Failure> {
+        Ok(Self { module: reader.read()?, config: reader.read()? })
     }
 }
 
@@ -83,5 +113,22 @@ extern "system" fn Java_org_maplibre_mln_Jni_registryBuilderBuild<'local>(
         let mut result = Writer::new();
         result.owned_object(&value, "registry");
         Ok(Some(result))
+    })
+}
+
+/// `NativeApi.registryBuilderLoadPlugin`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_maplibre_mln_Jni_registryBuilderLoadPlugin<'local>(
+    env: EnvUnowned<'local>,
+    _: JClass<'local>,
+    args: JByteArray<'local>,
+    refs: JObjectArray<'local>,
+) -> jbyteArray {
+    runtime::export(env, &args, &refs, |args| {
+        let handle = args.handle::<api::registry::RegistryBuilder>()?;
+        let plugin: api::registry::PluginModule = args.read()?;
+        let object = handle.get()?;
+        object.load_plugin(plugin)?;
+        Ok(None)
     })
 }

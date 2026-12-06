@@ -931,8 +931,29 @@ type RegistryBuilder struct { /* unexported fields */ }
 func NewRegistryBuilder() *RegistryBuilder
 func (rb *RegistryBuilder) RegisterBuiltins() error
 func (rb *RegistryBuilder) Build() (*Registry, error)
+func (rb *RegistryBuilder) LoadPlugin(plugin PluginModule) error
 func (rb *RegistryBuilder) TileRequests(options PluginSourceTypeOptions) (*Stream[TileRequested], error)
 func (rb *RegistryBuilder) Close()
+type PluginModule interface {
+	isPluginModule()
+}
+func (PluginLibraryPathModule) isPluginModule()
+func (PluginEntryPointModule) isPluginModule()
+func (PluginWebModule) isPluginModule()
+type PluginLibraryPathModule struct {
+	Path string
+	Symbol *string
+	Config []byte
+}
+type PluginEntryPointModule struct {
+	Entry unsafe.Pointer
+	UserData unsafe.Pointer
+	Config []byte
+}
+type PluginWebModule struct {
+	Module WebObject
+	Config []byte
+}
 
 // render_session_gen.go
 

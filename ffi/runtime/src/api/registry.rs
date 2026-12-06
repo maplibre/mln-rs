@@ -143,10 +143,12 @@ impl BuilderState {
 }
 
 /// A compiled plugin, which [`RegistryBuilder::load_plugin`] loads.
+#[ffi::union(sized)]
 #[derive(Clone, Debug, PartialEq)]
 #[repr(u32)]
 pub enum PluginModule {
     /// A shared library, which the library opens by its path.
+    #[ffi(platforms(android, freebsd, ios, linux, macos, ohos, tvos, visionos, windows))]
     LibraryPath(PluginLibraryPathModule) = 1,
     /// A plugin's entry function in this process. In the browser, only a
     /// plugin linked into the library's own module, whose registrations run
@@ -154,10 +156,12 @@ pub enum PluginModule {
     /// rather than in tile workers.
     EntryPoint(PluginEntryPointModule) = 2,
     /// A plugin's own WebAssembly module.
+    #[ffi(platforms(web))]
     WebModule(PluginWebModule) = 3,
 }
 
 /// A plugin in a shared library.
+#[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginLibraryPathModule {
     /// The library's path.
@@ -170,6 +174,7 @@ pub struct PluginLibraryPathModule {
 }
 
 /// A plugin's entry function in this process.
+#[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginEntryPointModule {
     /// The plugin's entry function, as the plugin ABI declares it.
@@ -182,6 +187,7 @@ pub struct PluginEntryPointModule {
 }
 
 /// A plugin's own WebAssembly module.
+#[ffi::record]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginWebModule {
     /// The plugin's `WebAssembly.Module`, with the plugin ABI's exports. The
@@ -269,6 +275,45 @@ impl RegistryBuilder {
             has_in_process_plugins: state.has_in_process_plugins,
         })))
     }
+
+    /// Loads a compiled plugin: runs its entry function, which registers the
+    /// plugin's layer types, expression functions, projections and style
+    /// members on the builder. The registrations take effect only if the
+    /// entry function succeeds; otherwise the builder is left as it was.
+    ///
+    /// The library keeps its own reference to a WebAssembly module before
+    /// the load returns, and never frees an entry point's user data, which
+    /// stays yours.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorKind::InvalidArgument`] when the library path is empty, a
+    ///   WebAssembly module is not a `WebAssembly.Module` or lacks the plugin
+    ///   ABI's exports, or a registration's descriptor is invalid.
+    /// - [`ErrorKind::InvalidState`] when the builder was built, or another
+    ///   plugin's entry function is still running on it.
+    /// - [`ErrorKind::Unsupported`] when this platform can't load the
+    ///   module's kind: a library path in the browser, or a WebAssembly
+    ///   module anywhere else.
+    /// - [`ErrorKind::NotFound`] when the library or its entry function is
+    ///   not found.
+    /// - [`ErrorKind::AlreadyExists`] when a registration's name is taken.
+    ///   The builder is left as it was.
+    /// - [`ErrorKind::Failed`] when loading or instantiating the module
+    ///   failed, or the entry function failed.
+    ///
+    /// # Threads
+    ///
+    /// Runs the entry function synchronously on the calling thread.
+    ///
+    /// # Web
+    ///
+    /// Tile workers' Web Workers load a WebAssembly module's plugin too. An
+    /// entry point's registrations run only in the library's own module, so
+    /// maps of the registry lay out their tiles on their own thread.
+    pub fn load_plugin(&self, plugin: PluginModule) -> Result<(), Error> {
+        crate::plugin_host::loader::load_plugin(self, plugin)
+    }
 }
 
 /// The error of a builder that was built.
@@ -298,35 +343,6 @@ impl RegistryBuilder {
         state.builder()?;
         let BuilderState { builder, keep_alive, .. } = &mut *state;
         f(builder.as_mut().ok_or_else(built)?, keep_alive)
-    }
-
-    /// Loads a compiled plugin: runs its entry function, which registers the
-    /// plugin's layer types, expression functions, projections and style
-    /// members on the builder. The registrations take effect only if the
-    /// entry function succeeds; otherwise the builder is left as it was.
-    ///
-    /// # Errors
-    ///
-    /// - [`ErrorKind::InvalidArgument`] when the library path is empty, a
-    ///   WebAssembly module is not a `WebAssembly.Module` or lacks the plugin
-    ///   ABI's exports, or a registration's descriptor is invalid.
-    /// - [`ErrorKind::InvalidState`] when the builder was built, or another
-    ///   plugin's entry function is still running on it.
-    /// - [`ErrorKind::Unsupported`] when this platform can't load the
-    ///   module's kind: a library path in the browser, or a WebAssembly
-    ///   module anywhere else.
-    /// - [`ErrorKind::NotFound`] when the library or its entry function is
-    ///   not found.
-    /// - [`ErrorKind::AlreadyExists`] when a registration's name is taken.
-    ///   The builder is left as it was.
-    /// - [`ErrorKind::Failed`] when loading or instantiating the module
-    ///   failed, or the entry function failed.
-    ///
-    /// # Threads
-    ///
-    /// Runs the entry function synchronously on the calling thread.
-    pub fn load_plugin(&self, plugin: PluginModule) -> Result<(), Error> {
-        crate::plugin_host::loader::load_plugin(self, plugin)
     }
 
     /// Checks the builder's registrations out for a plugin's load, so that

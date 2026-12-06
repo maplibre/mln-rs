@@ -4,7 +4,8 @@
 
 use mln_ffi_runtime::api;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyTuple, PyType};
 
 use crate::runtime::{self, Name};
 
@@ -87,6 +88,32 @@ impl PyRegistryBuilder {
         let object = self.0.get(py)?;
         let result = runtime::call(py, move || object.build())?;
         encode_registry(py, result)
+    }
+
+    /// Loads a compiled plugin: runs its entry function, which registers the plugin's layer types,
+    /// expression functions, projections and style members on the builder. The registrations take
+    /// effect only if the entry function succeeds; otherwise the builder is left as it was.
+    ///
+    /// The library keeps its own reference to a WebAssembly module before the load returns, and never
+    /// frees an entry point's user data, which stays yours.
+    ///
+    /// :raises ~mln.errors.InvalidArgumentError: when the library path is empty, a WebAssembly module
+    ///     is not a ``WebAssembly.Module`` or lacks the plugin ABI's exports, or a registration's
+    ///     descriptor is invalid.
+    /// :raises ~mln.errors.StateError: when the builder was built, or another plugin's entry function
+    ///     is still running on it.
+    /// :raises ~mln.errors.UnsupportedError: when this platform can't load the module's kind: a library
+    ///     path in the browser, or a WebAssembly module anywhere else.
+    /// :raises ~mln.errors.NotFoundError: when the library or its entry function is not found.
+    /// :raises ~mln.errors.AlreadyExistsError: when a registration's name is taken. The builder is left
+    ///     as it was.
+    /// :raises ~mln.errors.FailedError: when loading or instantiating the module failed, or the entry
+    ///     function failed.
+    #[pyo3(signature = (plugin))]
+    fn load_plugin<'py>(&self, py: Python<'py>, plugin: &Bound<'py, PyAny>) -> PyResult<()> {
+        let plugin = decode_plugin_module(plugin, Name::Arg("plugin"))?;
+        let object = self.0.get(py)?;
+        runtime::call(py, move || object.load_plugin(plugin))
     }
 
     /// Registers a plugin source type, whose sources' tiles a callback fetches.
@@ -184,6 +211,84 @@ impl PyRegistryBuilder {
         })?;
         Ok(Bound::new(py, stream)?.into_any())
     }
+}
+
+/// `value`, an instance of one of `PluginModule`'s classes.
+pub(crate) fn decode_plugin_module(value: &Bound<'_, PyAny>, name: Name<'_>) -> PyResult<api::registry::PluginModule> {
+    let py = value.py();
+    if value.is_instance(plugin_library_path_module_class(py)?)? {
+        return Ok(api::registry::PluginModule::LibraryPath(decode_plugin_library_path_module(value, name)?));
+    }
+
+    if value.is_instance(plugin_entry_point_module_class(py)?)? {
+        return Ok(api::registry::PluginModule::EntryPoint(decode_plugin_entry_point_module(value, name)?));
+    }
+
+    if value.is_instance(plugin_web_module_class(py)?)? {
+        return Ok(api::registry::PluginModule::WebModule(decode_plugin_web_module(value, name)?));
+    }
+
+    Err(runtime::value::type_error(value, name, "a PluginModule"))
+}
+
+/// The class `mln.registry.PluginLibraryPathModule`.
+pub(crate) fn plugin_library_path_module_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.registry", "PluginLibraryPathModule")
+}
+
+/// `value`, an instance of `PluginLibraryPathModule`.
+pub(crate) fn decode_plugin_library_path_module(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::registry::PluginLibraryPathModule> {
+    runtime::value::instance(value, plugin_library_path_module_class(value.py())?, name)?;
+    Ok(api::registry::PluginLibraryPathModule {
+        path: runtime::value::text(&runtime::value::field(value, "path")?, name.field("path"))?,
+        symbol: runtime::value::optional(&runtime::value::field(value, "symbol")?, |value| {
+            runtime::value::text(value, name.field("symbol"))
+        })?,
+        config: runtime::value::bytes(&runtime::value::field(value, "config")?, name.field("config"))?,
+    })
+}
+
+/// The class `mln.registry.PluginEntryPointModule`.
+pub(crate) fn plugin_entry_point_module_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.registry", "PluginEntryPointModule")
+}
+
+/// `value`, an instance of `PluginEntryPointModule`.
+pub(crate) fn decode_plugin_entry_point_module(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::registry::PluginEntryPointModule> {
+    runtime::value::instance(value, plugin_entry_point_module_class(value.py())?, name)?;
+    Ok(api::registry::PluginEntryPointModule {
+        entry: runtime::value::native_pointer(&runtime::value::field(value, "entry")?, name.field("entry"))?,
+        user_data: runtime::value::optional(&runtime::value::field(value, "user_data")?, |value| {
+            runtime::value::native_pointer(value, name.field("user_data"))
+        })?,
+        config: runtime::value::bytes(&runtime::value::field(value, "config")?, name.field("config"))?,
+    })
+}
+
+/// The class `mln.registry.PluginWebModule`.
+pub(crate) fn plugin_web_module_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    CLASS.import(py, "mln.registry", "PluginWebModule")
+}
+
+/// `value`, an instance of `PluginWebModule`.
+pub(crate) fn decode_plugin_web_module(
+    value: &Bound<'_, PyAny>,
+    name: Name<'_>,
+) -> PyResult<api::registry::PluginWebModule> {
+    runtime::value::instance(value, plugin_web_module_class(value.py())?, name)?;
+    Ok(api::registry::PluginWebModule {
+        module: runtime::value::web_object(&runtime::value::field(value, "module")?, name.field("module"))?,
+        config: runtime::value::bytes(&runtime::value::field(value, "config")?, name.field("config"))?,
+    })
 }
 
 /// Adds the module's classes and functions to the extension module.

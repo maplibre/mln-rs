@@ -709,6 +709,10 @@ namespace mln {
   struct SourceFeature;
   class Registry;
   class RegistryBuilder;
+  class PluginModule;
+  struct PluginLibraryPathModule;
+  struct PluginEntryPointModule;
+  struct PluginWebModule;
   struct RenderSessionAttachOptions;
   class RenderSession;
   struct RenderAbandonResult;
@@ -2166,10 +2170,67 @@ namespace mln {
     RegistryBuilder();
     void register_builtins() const;
     [[nodiscard]] Registry build() const;
+    void load_plugin(const PluginModule& plugin) const;
     void register_source_type(const PluginSourceTypeOptions& options, const PluginSourceHandler& handler) const;
     RegistryBuilder(Adopt, mln_registry_builder handle) noexcept;
     [[nodiscard]] mln_registry_builder handle() const noexcept;
     [[nodiscard]] mln_registry_builder into_handle() && noexcept;
+  };
+  struct PluginEntryPointModule {
+    using c_type = mln_plugin_entry_point_module;
+    void* entry = nullptr;
+    void* user_data = nullptr;
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_entry_point_module to_c() const;
+    friend bool operator==(const PluginEntryPointModule&, const PluginEntryPointModule&) = default;
+  };
+  struct PluginLibraryPathModule {
+    using c_type = mln_plugin_library_path_module;
+    std::string path;
+    std::optional<std::string> symbol;
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_library_path_module to_c() const;
+    friend bool operator==(const PluginLibraryPathModule&, const PluginLibraryPathModule&) = default;
+  };
+  struct PluginWebModule {
+    using c_type = mln_plugin_web_module;
+    WebObject module{};
+    std::vector<std::uint8_t> config;
+    [[nodiscard]] mln_plugin_web_module to_c() const;
+    friend bool operator==(const PluginWebModule&, const PluginWebModule&) = default;
+  };
+  class PluginModule {
+    using c_type = mln_plugin_module;
+    enum class Kind : std::uint32_t {
+      library_path = MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH,
+      entry_point = MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
+      web_module = MLN_PLUGIN_MODULE_KIND_WEB_MODULE,
+    };
+    struct LibraryPath {
+      static constexpr Kind kind = Kind::library_path;
+      PluginLibraryPathModule value;
+      friend bool operator==(const LibraryPath&, const LibraryPath&) = default;
+    };
+    struct EntryPoint {
+      static constexpr Kind kind = Kind::entry_point;
+      PluginEntryPointModule value;
+      friend bool operator==(const EntryPoint&, const EntryPoint&) = default;
+    };
+    struct WebModule {
+      static constexpr Kind kind = Kind::web_module;
+      PluginWebModule value;
+      friend bool operator==(const WebModule&, const WebModule&) = default;
+    };
+    using Variant = std::variant<LibraryPath, EntryPoint, WebModule>;
+    PluginModule() = default;
+    PluginModule(LibraryPath alternative);
+    PluginModule(EntryPoint alternative);
+    PluginModule(WebModule alternative);
+    [[nodiscard]] Kind kind() const noexcept;
+    [[nodiscard]] const Variant& value() const noexcept;
+    template <class Alternative> [[nodiscard]] const Alternative* get_if() const noexcept;
+    [[nodiscard]] mln_plugin_module to_c() const;
+    friend bool operator==(const PluginModule&, const PluginModule&) = default;
   };
   struct RenderSessionAttachOptions {
     using c_type = mln_render_session_attach_options;

@@ -1009,7 +1009,27 @@ final class RegistryBuilder implements ffi.Finalizable {
   void release();
   void registerBuiltins();
   Registry build();
+  void loadPlugin(PluginModule plugin);
   BoundedStream<TileRequested> tileRequests({required String name, required PluginSourceKindOptions kind, double? minZoom, double? maxZoom, int? tileSize, PluginTileScheme? scheme, LatLngBounds? bounds, String? attribution, bool? fetchesOptional});
+}
+sealed class PluginModule {
+}
+final class PluginLibraryPathModule implements PluginModule {
+  const PluginLibraryPathModule({required String path, String? symbol, required List<int> config});
+  final String path;
+  final String? symbol;
+  final List<int> config;
+}
+final class PluginEntryPointModule implements PluginModule {
+  const PluginEntryPointModule({required ffi.Pointer<ffi.Void> entry, ffi.Pointer<ffi.Void>? userData, required List<int> config});
+  final ffi.Pointer<ffi.Void> entry;
+  final ffi.Pointer<ffi.Void>? userData;
+  final List<int> config;
+}
+final class PluginWebModule implements PluginModule {
+  const PluginWebModule({required WebObject module, required List<int> config});
+  final WebObject module;
+  final List<int> config;
 }
 const int frameDemandTokenStillImage = 0xFFFFFFFFFFFFFFFF;
 final class RenderSession implements ffi.Finalizable {

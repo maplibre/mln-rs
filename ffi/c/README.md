@@ -69,7 +69,10 @@ Its types never cross the host API, where a plugin's entry function is a
 ## Plugins
 
 A registry builder loads a compiled plugin with
-`mln_registry_builder_load_plugin()`, in one of three kinds of module:
+`mln_registry_builder_load_plugin()`, in one of three kinds of module. Plugin
+loading is part of the binding surface (`RegistryBuilder::load_plugin` and
+`PluginModule` in ffi/runtime/src/api/registry.rs), so the generated
+`registry.h` declares it and every language binding has it:
 
 - `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`: a shared library, which the library
   opens by its path, on every platform but the browser. On Android, pass the

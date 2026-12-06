@@ -843,6 +843,28 @@ typedef enum {
 GType maplibre_rendered_query_geometry_kind_get_type(void);
 
 /**
+ * MapLibrePluginModuleKind:
+ * @MAPLIBRE_PLUGIN_MODULE_KIND_LIBRARY_PATH: A shared library, which the
+ *   library opens by its path.
+ * @MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT: A plugin's entry function in this
+ *   process. In the browser, only a plugin linked into the library's own
+ *   module, whose registrations run only there, so that maps lay out their
+ *   tiles on their own thread rather than in tile workers.
+ * @MAPLIBRE_PLUGIN_MODULE_KIND_WEB_MODULE: A plugin's own WebAssembly module.
+ *
+ * The kinds of [struct@MapLibre.PluginModule].
+ */
+typedef enum {
+  MAPLIBRE_PLUGIN_MODULE_KIND_LIBRARY_PATH = 1,
+  MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT = 2,
+  MAPLIBRE_PLUGIN_MODULE_KIND_WEB_MODULE = 3,
+} MapLibrePluginModuleKind;
+
+#define MAPLIBRE_TYPE_PLUGIN_MODULE_KIND \
+  (maplibre_plugin_module_kind_get_type())
+GType maplibre_plugin_module_kind_get_type(void);
+
+/**
  * MapLibreRenderAbandonDisposition:
  * @MAPLIBRE_RENDER_ABANDON_DISPOSITION_CLEAN: clean
  * @MAPLIBRE_RENDER_ABANDON_DISPOSITION_QUARANTINED: It kept some objects that
@@ -3664,6 +3686,38 @@ typedef struct _MapLibreSourceFeature MapLibreSourceFeature;
 
 #define MAPLIBRE_TYPE_SOURCE_FEATURE (maplibre_source_feature_get_type())
 GType maplibre_source_feature_get_type(void);
+
+/**
+ * MapLibrePluginModule:
+ *
+ * A compiled plugin, which [method@MapLibre.RegistryBuilder.load_plugin] loads.
+ */
+typedef struct _MapLibrePluginModule MapLibrePluginModule;
+
+#define MAPLIBRE_TYPE_PLUGIN_MODULE (maplibre_plugin_module_get_type())
+GType maplibre_plugin_module_get_type(void);
+
+/**
+ * MapLibrePluginLibraryPathModule:
+ *
+ * A plugin in a shared library.
+ */
+typedef struct _MapLibrePluginLibraryPathModule MapLibrePluginLibraryPathModule;
+
+#define MAPLIBRE_TYPE_PLUGIN_LIBRARY_PATH_MODULE \
+  (maplibre_plugin_library_path_module_get_type())
+GType maplibre_plugin_library_path_module_get_type(void);
+
+/**
+ * MapLibrePluginEntryPointModule:
+ *
+ * A plugin's entry function in this process.
+ */
+typedef struct _MapLibrePluginEntryPointModule MapLibrePluginEntryPointModule;
+
+#define MAPLIBRE_TYPE_PLUGIN_ENTRY_POINT_MODULE \
+  (maplibre_plugin_entry_point_module_get_type())
+GType maplibre_plugin_entry_point_module_get_type(void);
 
 /**
  * MapLibreRenderAbandonResult:
@@ -15848,6 +15902,307 @@ MapLibreRegistry* maplibre_registry_builder_build(
 );
 
 /**
+ * maplibre_registry_builder_load_plugin:
+ * @self: a registry builder
+ * @plugin: the plugin
+ * @error: return location for a #GError, or %NULL
+ *
+ * Loads a compiled plugin: runs its entry function, which registers the
+ * plugin's layer types, expression functions, projections and style members on
+ * the builder. The registrations take effect only if the entry function
+ * succeeds; otherwise the builder is left as it was.
+ *
+ * The library keeps its own reference to a WebAssembly module before the load
+ * returns, and never frees an entry point's user data, which stays yours.
+ *
+ * It sets @error to:
+ *
+ * - %MAPLIBRE_ERROR_INVALID_ARGUMENT when the library path is empty, a
+ *   WebAssembly module is not a `WebAssembly.Module` or lacks the plugin ABI's
+ *   exports, or a registration's descriptor is invalid.
+ * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built, or another
+ *   plugin's entry function is still running on it.
+ * - %MAPLIBRE_ERROR_UNSUPPORTED when this platform can't load the module's
+ *   kind: a library path in the browser, or a WebAssembly module anywhere else.
+ * - %MAPLIBRE_ERROR_NOT_FOUND when the library or its entry function is not
+ *   found.
+ * - %MAPLIBRE_ERROR_ALREADY_EXISTS when a registration's name is taken. The
+ *   builder is left as it was.
+ * - %MAPLIBRE_ERROR_FAILED when loading or instantiating the module failed, or
+ *   the entry function failed.
+ *
+ * Returns: %TRUE when the call succeeded
+ */
+gboolean maplibre_registry_builder_load_plugin(
+  MapLibreRegistryBuilder* self, const MapLibrePluginModule* plugin,
+  GError** error
+);
+
+/**
+ * maplibre_plugin_module_new_library_path:
+ * @library_path: A shared library, which the library opens by its path.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a plugin module of the kind
+ * %MAPLIBRE_PLUGIN_MODULE_KIND_LIBRARY_PATH.
+ *
+ * A shared library, which the library opens by its path.
+ *
+ * Only on Android, FreeBSD, iOS, Linux, macOS, OpenHarmony, tvOS, visionOS and
+ * Windows. Elsewhere, it fails with %MAPLIBRE_ERROR_UNSUPPORTED.
+ *
+ * Returns: (transfer full): a new plugin module
+ */
+MapLibrePluginModule* maplibre_plugin_module_new_library_path(
+  const MapLibrePluginLibraryPathModule* library_path, GError** error
+);
+
+/**
+ * maplibre_plugin_module_new_entry_point:
+ * @entry_point: A plugin's entry function in this process. In the browser,
+ *   only a plugin linked into the library's own module, whose registrations run
+ *   only there, so that maps lay out their tiles on their own thread rather
+ *   than in tile workers.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a plugin module of the kind %MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT.
+ *
+ * A plugin's entry function in this process. In the browser, only a plugin
+ * linked into the library's own module, whose registrations run only there, so
+ * that maps lay out their tiles on their own thread rather than in tile
+ * workers.
+ *
+ * Returns: (transfer full): a new plugin module
+ */
+MapLibrePluginModule* maplibre_plugin_module_new_entry_point(
+  const MapLibrePluginEntryPointModule* entry_point, GError** error
+);
+
+/**
+ * maplibre_plugin_module_get_kind:
+ * @self: a plugin module
+ *
+ * Reads the kind of a plugin module.
+ *
+ * Returns: the kind of @self
+ */
+MapLibrePluginModuleKind maplibre_plugin_module_get_kind(
+  const MapLibrePluginModule* self
+);
+
+/**
+ * maplibre_plugin_module_get_library_path:
+ * @self: a plugin module
+ *
+ * Reads the payload of a plugin module of the kind
+ * %MAPLIBRE_PLUGIN_MODULE_KIND_LIBRARY_PATH.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibrePluginLibraryPathModule* maplibre_plugin_module_get_library_path(
+  const MapLibrePluginModule* self
+);
+
+/**
+ * maplibre_plugin_module_get_entry_point:
+ * @self: a plugin module
+ *
+ * Reads the payload of a plugin module of the kind
+ * %MAPLIBRE_PLUGIN_MODULE_KIND_ENTRY_POINT.
+ *
+ * Returns: (transfer none) (nullable): the payload, or %NULL when @self is of
+ *   another kind
+ */
+const MapLibrePluginEntryPointModule* maplibre_plugin_module_get_entry_point(
+  const MapLibrePluginModule* self
+);
+
+/**
+ * maplibre_plugin_module_copy:
+ * @self: a plugin module
+ *
+ * Copies a plugin module.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibrePluginModule* maplibre_plugin_module_copy(
+  const MapLibrePluginModule* self
+);
+
+/**
+ * maplibre_plugin_module_free:
+ * @self: a plugin module
+ *
+ * Frees a plugin module.
+ */
+void maplibre_plugin_module_free(MapLibrePluginModule* self);
+
+/**
+ * maplibre_plugin_library_path_module_new:
+ * @path: The library's path.
+ * @symbol: (nullable): The name of the plugin's entry function in the
+ *   library; none for the plugin ABI's default name.
+ * @config: The bytes that the entry function gets, as the plugin defines
+ *   them.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a plugin library path module.
+ *
+ * Returns: (transfer full): a new plugin library path module
+ */
+MapLibrePluginLibraryPathModule* maplibre_plugin_library_path_module_new(
+  const gchar* path, const gchar* symbol, GBytes* config, GError** error
+);
+
+/**
+ * maplibre_plugin_library_path_module_get_path:
+ * @self: a plugin library path module
+ *
+ * Reads the path of a plugin library path module.
+ *
+ * The library's path.
+ *
+ * Returns: (transfer none): the path
+ */
+const gchar* maplibre_plugin_library_path_module_get_path(
+  const MapLibrePluginLibraryPathModule* self
+);
+
+/**
+ * maplibre_plugin_library_path_module_get_symbol:
+ * @self: a plugin library path module
+ *
+ * Reads the symbol of a plugin library path module.
+ *
+ * The name of the plugin's entry function in the library; none for the plugin
+ * ABI's default name.
+ *
+ * Returns: (transfer none) (nullable): the symbol
+ */
+const gchar* maplibre_plugin_library_path_module_get_symbol(
+  const MapLibrePluginLibraryPathModule* self
+);
+
+/**
+ * maplibre_plugin_library_path_module_get_config:
+ * @self: a plugin library path module
+ *
+ * Reads the config of a plugin library path module.
+ *
+ * The bytes that the entry function gets, as the plugin defines them.
+ *
+ * Returns: (transfer none): the config
+ */
+GBytes* maplibre_plugin_library_path_module_get_config(
+  const MapLibrePluginLibraryPathModule* self
+);
+
+/**
+ * maplibre_plugin_library_path_module_copy:
+ * @self: a plugin library path module
+ *
+ * Copies a plugin library path module.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibrePluginLibraryPathModule* maplibre_plugin_library_path_module_copy(
+  const MapLibrePluginLibraryPathModule* self
+);
+
+/**
+ * maplibre_plugin_library_path_module_free:
+ * @self: a plugin library path module
+ *
+ * Frees a plugin library path module.
+ */
+void maplibre_plugin_library_path_module_free(
+  MapLibrePluginLibraryPathModule* self
+);
+
+/**
+ * maplibre_plugin_entry_point_module_new:
+ * @entry: The plugin's entry function, as the plugin ABI declares it.
+ * @user_data_: (nullable): The pointer that the entry function gets. It is
+ *   yours: the library never frees it.
+ * @config: The bytes that the entry function gets, as the plugin defines
+ *   them.
+ * @error: return location for a #GError, or %NULL
+ *
+ * Creates a plugin entry point module.
+ *
+ * Returns: (transfer full): a new plugin entry point module
+ */
+MapLibrePluginEntryPointModule* maplibre_plugin_entry_point_module_new(
+  gpointer entry, gpointer user_data_, GBytes* config, GError** error
+);
+
+/**
+ * maplibre_plugin_entry_point_module_get_entry:
+ * @self: a plugin entry point module
+ *
+ * Reads the entry of a plugin entry point module.
+ *
+ * The plugin's entry function, as the plugin ABI declares it.
+ *
+ * Returns: the entry
+ */
+gpointer maplibre_plugin_entry_point_module_get_entry(
+  const MapLibrePluginEntryPointModule* self
+);
+
+/**
+ * maplibre_plugin_entry_point_module_get_user_data:
+ * @self: a plugin entry point module
+ *
+ * Reads the user data of a plugin entry point module.
+ *
+ * The pointer that the entry function gets. It is yours: the library never
+ * frees it.
+ *
+ * Returns: (nullable): the user data
+ */
+gpointer maplibre_plugin_entry_point_module_get_user_data(
+  const MapLibrePluginEntryPointModule* self
+);
+
+/**
+ * maplibre_plugin_entry_point_module_get_config:
+ * @self: a plugin entry point module
+ *
+ * Reads the config of a plugin entry point module.
+ *
+ * The bytes that the entry function gets, as the plugin defines them.
+ *
+ * Returns: (transfer none): the config
+ */
+GBytes* maplibre_plugin_entry_point_module_get_config(
+  const MapLibrePluginEntryPointModule* self
+);
+
+/**
+ * maplibre_plugin_entry_point_module_copy:
+ * @self: a plugin entry point module
+ *
+ * Copies a plugin entry point module.
+ *
+ * Returns: (transfer full): a copy of @self
+ */
+MapLibrePluginEntryPointModule* maplibre_plugin_entry_point_module_copy(
+  const MapLibrePluginEntryPointModule* self
+);
+
+/**
+ * maplibre_plugin_entry_point_module_free:
+ * @self: a plugin entry point module
+ *
+ * Frees a plugin entry point module.
+ */
+void maplibre_plugin_entry_point_module_free(
+  MapLibrePluginEntryPointModule* self
+);
+
+/**
  * maplibre_render_session_attach_options_new:
  *
  * Creates render session attach options at their defaults, which its properties
@@ -25629,6 +25984,13 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreSourceFeature, maplibre_source_feature_free
 )
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(MapLibrePluginModule, maplibre_plugin_module_free)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibrePluginLibraryPathModule, maplibre_plugin_library_path_module_free
+)
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(
+  MapLibrePluginEntryPointModule, maplibre_plugin_entry_point_module_free
+)
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(
   MapLibreRenderAbandonResult, maplibre_render_abandon_result_free
 )
@@ -25862,6 +26224,8 @@ G_END_DECLS
  *
  * - web_gpu_device_descriptor: its field `device` is a web host's object,
  *   which the GObject emitter generates no form for yet
+ * - plugin_web_module: its field `module` is a web host's object, which the
+ *   GObject emitter generates no form for yet
  * - web_gl_context_descriptor: its field `context` is a web host's object,
  *   which the GObject emitter generates no form for yet
  * - web_canvas_target: its field `canvas` is a web host's object, which the
@@ -25880,6 +26244,9 @@ G_END_DECLS
  *   the GObject emitter generates no form for yet
  * - web_gl_texture_frame: its field `texture` is a web host's object, which
  *   the GObject emitter generates no form for yet
+ * - plugin_module.web_module: its payload is `plugin_web_module`, whose field
+ *   `module` is a web host's object, which the GObject emitter generates no
+ *   form for yet
  * - open_gl_context_descriptor.web_gl: its payload is
  *   `web_gl_context_descriptor`, whose field `context` is a web host's object,
  *   which the GObject emitter generates no form for yet

@@ -4257,6 +4257,7 @@ class SourceFeature:
 projections for runtimes.
 """
 
+from dataclasses import dataclass
 from typing import final
 
 from mln import Stream
@@ -4264,6 +4265,10 @@ from mln.maps import LatLngBounds
 from mln.plugin_source import PluginSourceKindOptions, PluginTileScheme, TileRequested
 
 __all__ = [
+    "PluginEntryPointModule",
+    "PluginLibraryPathModule",
+    "PluginModule",
+    "PluginWebModule",
     "Registry",
     "RegistryBuilder",
 ]
@@ -4306,6 +4311,32 @@ class RegistryBuilder:
 
         :raises ~mln.errors.StateError: when the builder was built, or a plugin's
             entry function is still running on it.
+        """
+
+    def load_plugin(self, plugin: PluginModule) -> None:
+        """Loads a compiled plugin: runs its entry function, which registers the
+        plugin's layer types, expression functions, projections and style members
+        on the builder. The registrations take effect only if the entry function
+        succeeds; otherwise the builder is left as it was.
+
+        The library keeps its own reference to a WebAssembly module before the
+        load returns, and never frees an entry point's user data, which stays
+        yours.
+
+        :raises ~mln.errors.InvalidArgumentError: when the library path is empty,
+            a WebAssembly module is not a ``WebAssembly.Module`` or lacks the
+            plugin ABI's exports, or a registration's descriptor is invalid.
+        :raises ~mln.errors.StateError: when the builder was built, or another
+            plugin's entry function is still running on it.
+        :raises ~mln.errors.UnsupportedError: when this platform can't load the
+            module's kind: a library path in the browser, or a WebAssembly module
+            anywhere else.
+        :raises ~mln.errors.NotFoundError: when the library or its entry function
+            is not found.
+        :raises ~mln.errors.AlreadyExistsError: when a registration's name is
+            taken. The builder is left as it was.
+        :raises ~mln.errors.FailedError: when loading or instantiating the module
+            failed, or the entry function failed.
         """
 
     def tile_requests(
@@ -4359,6 +4390,56 @@ class RegistryBuilder:
         :raises ~mln.errors.AlreadyExistsError: when the builder has a source type
             of the name.
         """
+
+type PluginModule = PluginLibraryPathModule | PluginEntryPointModule | PluginWebModule
+"""A compiled plugin, which :meth:`~mln.registry.RegistryBuilder.load_plugin` loads.
+
+- :class:`PluginLibraryPathModule`: A shared library, which the library opens by
+  its path. Only on Android, FreeBSD, iOS, Linux, macOS, OpenHarmony, tvOS,
+  visionOS and Windows.
+- :class:`PluginEntryPointModule`: A plugin's entry function in this process. In
+  the browser, only a plugin linked into the library's own module, whose
+  registrations run only there, so that maps lay out their tiles on their own
+  thread rather than in tile workers.
+- :class:`PluginWebModule`: A plugin's own WebAssembly module. Only on the web.
+"""
+
+@dataclass(frozen=True, slots=True)
+class PluginLibraryPathModule:
+    """A plugin in a shared library."""
+
+    path: str
+    """The library's path."""
+    symbol: str | None
+    """The name of the plugin's entry function in the library; none for the plugin
+    ABI's default name.
+    """
+    config: bytes
+    """The bytes that the entry function gets, as the plugin defines them."""
+
+@dataclass(frozen=True, slots=True)
+class PluginEntryPointModule:
+    """A plugin's entry function in this process."""
+
+    entry: int
+    """The plugin's entry function, as the plugin ABI declares it."""
+    user_data: int | None
+    """The pointer that the entry function gets. It is yours: the library never frees
+    it.
+    """
+    config: bytes
+    """The bytes that the entry function gets, as the plugin defines them."""
+
+@dataclass(frozen=True, slots=True)
+class PluginWebModule:
+    """A plugin's own WebAssembly module."""
+
+    module: int
+    """The plugin's ``WebAssembly.Module``, with the plugin ABI's exports. The
+    library keeps its own reference to it before the load returns.
+    """
+    config: bytes
+    """The bytes that the plugin's entry function gets, as the plugin defines them."""
 
 # ---- mln.render_session ----
 

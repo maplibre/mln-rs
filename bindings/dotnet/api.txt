@@ -641,7 +641,15 @@ public sealed partial class RegistryBuilder : IDisposable
     public RegistryBuilder();
     public void RegisterBuiltins();
     public Registry Build();
+    public void LoadPlugin(PluginModule plugin);
     public void Dispose();
+public abstract record PluginModule
+    public sealed record LibraryPath(PluginLibraryPathModule Value) : PluginModule;
+    public sealed record EntryPoint(PluginEntryPointModule Value) : PluginModule;
+    public sealed record WebModule(PluginWebModule Value) : PluginModule;
+public sealed record PluginLibraryPathModule(string Path, string? Symbol, ReadOnlyMemory<byte> Config);
+public sealed record PluginEntryPointModule(nint Entry, nint? UserData, ReadOnlyMemory<byte> Config);
+public sealed record PluginWebModule(uint Module, ReadOnlyMemory<byte> Config);
 
 // RenderSession.cs
 

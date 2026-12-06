@@ -47,6 +47,15 @@ pub(crate) fn registry_builder_build(cx: &mut Cx, args: &Args) -> JsResult<Value
     encode_registry(cx, result)
 }
 
+/// `RegistryBuilder.loadPlugin`.
+pub(crate) fn registry_builder_load_plugin(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let handle = REGISTRY_BUILDER_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
+    let object = handle.get(cx)?;
+    let param_plugin: api::registry::PluginModule = decode_plugin_module(cx, &args.get(1), Name::Arg("plugin"))?;
+    runtime::call(cx, move || object.load_plugin(param_plugin))?;
+    runtime::value::undefined(cx)
+}
+
 /// `RegistryBuilder.tileRequests`.
 pub(crate) fn registry_builder_register_source_type(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let handle = REGISTRY_BUILDER_OBJECTS.handle(cx, &args.get(0), Name::Arg("this"))?;
@@ -61,10 +70,76 @@ pub(crate) fn registry_builder_register_source_type(cx: &mut Cx, args: &Args) ->
     runtime::stream::open(cx, stream)
 }
 
+/// `value`, a `PluginModule`, by its `kind`.
+pub(crate) fn decode_plugin_module(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::registry::PluginModule> {
+    let kind = runtime::value::kind(cx, value, name, "a PluginModule")?;
+    match kind.as_str() {
+        "library-path" => {
+            decode_plugin_library_path_module(cx, value, name).map(api::registry::PluginModule::LibraryPath)
+        }
+        "entry-point" => decode_plugin_entry_point_module(cx, value, name).map(api::registry::PluginModule::EntryPoint),
+        "web-module" => decode_plugin_web_module(cx, value, name).map(api::registry::PluginModule::WebModule),
+        _ => Err(runtime::value::type_error(cx, name, "a PluginModule")),
+    }
+}
+
+/// `value`, a `PluginLibraryPathModule`.
+pub(crate) fn decode_plugin_library_path_module(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::registry::PluginLibraryPathModule> {
+    runtime::value::object(cx, value, name, "a PluginLibraryPathModule")?;
+    let field = runtime::value::field(cx, value, "path")?;
+    let field_path = runtime::value::decode(cx, &field, name.field("path"))?;
+    let field = runtime::value::field(cx, value, "symbol")?;
+    let field_symbol =
+        runtime::value::optional(cx, &field, |cx, value| runtime::value::decode(cx, value, name.field("symbol")))?;
+    let field = runtime::value::field(cx, value, "config")?;
+    let field_config = runtime::value::decode(cx, &field, name.field("config"))?;
+    Ok(api::registry::PluginLibraryPathModule { path: field_path, symbol: field_symbol, config: field_config })
+}
+
+/// `value`, a `PluginEntryPointModule`.
+pub(crate) fn decode_plugin_entry_point_module(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::registry::PluginEntryPointModule> {
+    runtime::value::object(cx, value, name, "a PluginEntryPointModule")?;
+    let field = runtime::value::field(cx, value, "entry")?;
+    let field_entry = runtime::value::decode(cx, &field, name.field("entry"))?;
+    let field = runtime::value::field(cx, value, "userData")?;
+    let field_user_data =
+        runtime::value::optional(cx, &field, |cx, value| runtime::value::decode(cx, value, name.field("userData")))?;
+    let field = runtime::value::field(cx, value, "config")?;
+    let field_config = runtime::value::decode(cx, &field, name.field("config"))?;
+    Ok(api::registry::PluginEntryPointModule { entry: field_entry, user_data: field_user_data, config: field_config })
+}
+
+/// `value`, a `PluginWebModule`.
+pub(crate) fn decode_plugin_web_module(
+    cx: &mut Cx,
+    value: &Value,
+    name: Name<'_>,
+) -> JsResult<api::registry::PluginWebModule> {
+    runtime::value::object(cx, value, name, "a PluginWebModule")?;
+    let field = runtime::value::field(cx, value, "module")?;
+    let field_module = runtime::value::decode(cx, &field, name.field("module"))?;
+    let field = runtime::value::field(cx, value, "config")?;
+    let field_config = runtime::value::decode(cx, &field, name.field("config"))?;
+    Ok(api::registry::PluginWebModule { module: field_module, config: field_config })
+}
+
 /// The module's functions, by their names in the native table.
 pub(crate) const FUNCTIONS: &[Export] = &[
     ("registry_builder_create", registry_builder_create),
     ("registry_builder_register_builtins", registry_builder_register_builtins),
     ("registry_builder_build", registry_builder_build),
+    ("registry_builder_load_plugin", registry_builder_load_plugin),
     ("registry_builder_register_source_type", registry_builder_register_source_type),
 ];

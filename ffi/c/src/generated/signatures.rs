@@ -29,9 +29,4 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::delivery::mln_delivery_queue_create;
 const _: unsafe extern "C" fn(mln_delivery_queue, *mut mln_diagnostic) -> mln_status = crate::delivery::mln_delivery_queue_dispatch;
 const _: unsafe extern "C" fn(mln_delivery_queue) = crate::delivery::mln_delivery_queue_release;
-const _: unsafe extern "C" fn(
-    mln_registry_builder,
-    *const mln_plugin_module,
-    *mut mln_diagnostic,
-) -> mln_status = crate::plugin_module::mln_registry_builder_load_plugin;
 const _: unsafe extern "C" fn(mln_web_object) = crate::web::mln_web_object_release;

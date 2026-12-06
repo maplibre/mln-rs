@@ -18,7 +18,3 @@ const _: () = assert!(core::mem::offset_of!(mln_diagnostic, size) == 0);
 unsafe impl crate::abi::Versioned for mln_diagnostic {
     const NAME: &'static str = "mln_diagnostic";
 }
-const _: () = assert!(core::mem::offset_of!(mln_plugin_module, size) == 0);
-unsafe impl crate::abi::Versioned for mln_plugin_module {
-    const NAME: &'static str = "mln_plugin_module";
-}

@@ -3202,6 +3202,7 @@ dependencies = [
  "mln-rs-gl",
  "mln-rs-mtl",
  "mln-rs-plugin-abi",
+ "mln-rs-plugin-c",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",

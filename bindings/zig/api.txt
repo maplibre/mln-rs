@@ -1168,7 +1168,36 @@ pub const RegistryBuilder = struct {
     pub fn deinit(self: RegistryBuilder) void;
     pub fn registerBuiltins(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!void;
     pub fn build(self: RegistryBuilder, diagnostic: ?*Diagnostic) Error!Registry;
+    pub fn loadPlugin(self: RegistryBuilder, plugin: PluginModule, diagnostic: ?*Diagnostic) Error!void;
     pub fn registerSourceType(self: RegistryBuilder, options: PluginSourceTypeOptions, handler: PluginSourceHandler, diagnostic: ?*Diagnostic) (Error || Allocator.Error)!void;
+};
+pub const PluginModule = union(PluginModule.Kind) {
+    library_path: PluginLibraryPathModule,
+    entry_point: PluginEntryPointModule,
+    web_module: PluginWebModule,
+    pub const Kind = enum(u32) {
+        library_path = 1,
+        entry_point = 2,
+        web_module = 3,
+    };
+    pub fn toC(self: PluginModule) c.mln_plugin_module;
+};
+pub const PluginLibraryPathModule = struct {
+    path: []const u8,
+    symbol: ?[]const u8 = null,
+    config: []const u8,
+    pub fn toC(self: PluginLibraryPathModule) c.mln_plugin_library_path_module;
+};
+pub const PluginEntryPointModule = struct {
+    entry: *anyopaque,
+    user_data: ?*anyopaque = null,
+    config: []const u8,
+    pub fn toC(self: PluginEntryPointModule) c.mln_plugin_entry_point_module;
+};
+pub const PluginWebModule = struct {
+    module: WebObject,
+    config: []const u8,
+    pub fn toC(self: PluginWebModule) c.mln_plugin_web_module;
 };
 pub const frame_demand_token_still_image: u64 = 18446744073709551615;
 pub const RenderSessionAttachOptions = struct {

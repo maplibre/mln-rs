@@ -37,8 +37,8 @@ use crate::exports::gpu_device::{
 };
 use crate::exports::map::mln_map_set_style_json;
 use crate::exports::registry::{
-    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
-    mln_registry_builder_release, mln_registry_release,
+    mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
+    mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
 };
 use crate::exports::render_session::{
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_attach, mln_render_session_acquire_frame,
@@ -69,7 +69,6 @@ use crate::generated::types::{
     mln_vulkan_texture_frame,
 };
 use crate::map::tests::{create_map, options, release_map, view};
-use crate::plugin_module::mln_registry_builder_load_plugin;
 use crate::render_session::tests::{
     attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
 };

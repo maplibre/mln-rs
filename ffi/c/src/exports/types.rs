@@ -1396,6 +1396,51 @@ pub struct mln_source_feature {
     pub feature: mln_buffer_view,
     pub source_layer_id: mln_buffer_view,
 }
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_library_path_module {
+    pub path: mln_buffer_view,
+    pub symbol: mln_buffer_view,
+    pub config: *const u8,
+    pub config_size: usize,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_entry_point_module {
+    pub entry: *mut c_void,
+    pub user_data: *mut c_void,
+    pub config: *const u8,
+    pub config_size: usize,
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_plugin_web_module {
+    pub module: mln_web_object,
+    pub config: *const u8,
+    pub config_size: usize,
+}
+pub type mln_plugin_module_kind = u32;
+pub const MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH: mln_plugin_module_kind = 1;
+pub const MLN_PLUGIN_MODULE_KIND_ENTRY_POINT: mln_plugin_module_kind = 2;
+pub const MLN_PLUGIN_MODULE_KIND_WEB_MODULE: mln_plugin_module_kind = 3;
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_plugin_module_data {
+    pub library_path: mln_plugin_library_path_module,
+    pub entry_point: mln_plugin_entry_point_module,
+    pub web_module: mln_plugin_web_module,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_plugin_module {
+    pub size: u32,
+    pub kind: mln_plugin_module_kind,
+    pub data: mln_plugin_module_data,
+}
+const _: () = assert!(core::mem::offset_of!(mln_plugin_module, size) == 0);
+unsafe impl crate::abi::Versioned for mln_plugin_module {
+    const NAME: &'static str = "mln_plugin_module";
+}
 pub const MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE: u64 = 18446744073709551615;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

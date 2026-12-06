@@ -6876,6 +6876,189 @@
       "phases": "one"
     },
     {
+      "id": "plugin_module",
+      "module": "registry",
+      "rust": "registry::PluginModule",
+      "c": {
+        "name": "mln_plugin_module",
+        "receiver": "module",
+        "kind": "mln_plugin_module_kind",
+        "data": "mln_plugin_module_data"
+      },
+      "doc": {
+        "summary": "A compiled plugin, which [[registry_builder.load_plugin]] loads."
+      },
+      "kind": "union",
+      "repr": "u32",
+      "sized": true,
+      "variants": [
+        {
+          "name": "library_path",
+          "value": 1,
+          "c": "MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH",
+          "payload": {
+            "ref": "plugin_library_path_module"
+          },
+          "platforms": [
+            "android",
+            "freebsd",
+            "ios",
+            "linux",
+            "macos",
+            "ohos",
+            "tvos",
+            "visionos",
+            "windows"
+          ],
+          "doc": {
+            "summary": "A shared library, which the library opens by its path."
+          }
+        },
+        {
+          "name": "entry_point",
+          "value": 2,
+          "c": "MLN_PLUGIN_MODULE_KIND_ENTRY_POINT",
+          "payload": {
+            "ref": "plugin_entry_point_module"
+          },
+          "doc": {
+            "summary": "A plugin's entry function in this process. In the browser, only a plugin linked into the library's own module, whose registrations run only there, so that maps lay out their tiles on their own thread rather than in tile workers."
+          }
+        },
+        {
+          "name": "web_module",
+          "value": 3,
+          "c": "MLN_PLUGIN_MODULE_KIND_WEB_MODULE",
+          "payload": {
+            "ref": "plugin_web_module"
+          },
+          "platforms": [
+            "web"
+          ],
+          "doc": {
+            "summary": "A plugin's own WebAssembly module."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_library_path_module",
+      "module": "registry",
+      "rust": "registry::PluginLibraryPathModule",
+      "c": {
+        "name": "mln_plugin_library_path_module",
+        "receiver": "module"
+      },
+      "doc": {
+        "summary": "A plugin in a shared library."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "path",
+          "type": "string",
+          "doc": {
+            "summary": "The library's path."
+          }
+        },
+        {
+          "name": "symbol",
+          "type": {
+            "optional": "string"
+          },
+          "doc": {
+            "summary": "The name of the plugin's entry function in the library; none for the plugin ABI's default name."
+          }
+        },
+        {
+          "name": "config",
+          "type": "bytes",
+          "c": {
+            "count": "config_size"
+          },
+          "doc": {
+            "summary": "The bytes that the entry function gets, as the plugin defines them."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_entry_point_module",
+      "module": "registry",
+      "rust": "registry::PluginEntryPointModule",
+      "c": {
+        "name": "mln_plugin_entry_point_module",
+        "receiver": "module"
+      },
+      "doc": {
+        "summary": "A plugin's entry function in this process."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "entry",
+          "type": "native_pointer",
+          "doc": {
+            "summary": "The plugin's entry function, as the plugin ABI declares it."
+          }
+        },
+        {
+          "name": "user_data",
+          "type": {
+            "optional": "native_pointer"
+          },
+          "doc": {
+            "summary": "The pointer that the entry function gets. It is yours: the library never frees it."
+          }
+        },
+        {
+          "name": "config",
+          "type": "bytes",
+          "c": {
+            "count": "config_size"
+          },
+          "doc": {
+            "summary": "The bytes that the entry function gets, as the plugin defines them."
+          }
+        }
+      ]
+    },
+    {
+      "id": "plugin_web_module",
+      "module": "registry",
+      "rust": "registry::PluginWebModule",
+      "c": {
+        "name": "mln_plugin_web_module",
+        "receiver": "module"
+      },
+      "doc": {
+        "summary": "A plugin's own WebAssembly module."
+      },
+      "kind": "record",
+      "sized": false,
+      "fields": [
+        {
+          "name": "module",
+          "type": "web_object",
+          "doc": {
+            "summary": "The plugin's `WebAssembly.Module`, with the plugin ABI's exports. The library keeps its own reference to it before the load returns."
+          }
+        },
+        {
+          "name": "config",
+          "type": "bytes",
+          "c": {
+            "count": "config_size"
+          },
+          "doc": {
+            "summary": "The bytes that the plugin's entry function gets, as the plugin defines them."
+          }
+        }
+      ]
+    },
+    {
       "id": "render_session_attach_options",
       "module": "render_session",
       "rust": "render_session::RenderSessionAttachOptions",
@@ -17995,6 +18178,60 @@
       ],
       "doc": {
         "summary": "Builds an immutable registry of the builder's registrations, which move into it. The builder takes no more registrations after."
+      }
+    },
+    {
+      "id": "registry_builder.load_plugin",
+      "name": "load_plugin",
+      "module": "registry",
+      "owner": "registry_builder",
+      "rust": "registry::RegistryBuilder::load_plugin",
+      "c": "mln_registry_builder_load_plugin",
+      "role": "method",
+      "execution": "immediate",
+      "params": [
+        {
+          "name": "plugin",
+          "type": {
+            "ref": "plugin_module"
+          }
+        }
+      ],
+      "result": null,
+      "fallible": true,
+      "errors": [
+        {
+          "kind": "invalid_argument",
+          "doc": "when the library path is empty, a WebAssembly module is not a `WebAssembly.Module` or lacks the plugin ABI's exports, or a registration's descriptor is invalid."
+        },
+        {
+          "kind": "invalid_state",
+          "doc": "when the builder was built, or another plugin's entry function is still running on it."
+        },
+        {
+          "kind": "unsupported",
+          "doc": "when this platform can't load the module's kind: a library path in the browser, or a WebAssembly module anywhere else."
+        },
+        {
+          "kind": "not_found",
+          "doc": "when the library or its entry function is not found."
+        },
+        {
+          "kind": "already_exists",
+          "doc": "when a registration's name is taken. The builder is left as it was."
+        },
+        {
+          "kind": "failed",
+          "doc": "when loading or instantiating the module failed, or the entry function failed."
+        }
+      ],
+      "doc": {
+        "summary": "Loads a compiled plugin: runs its entry function, which registers the plugin's layer types, expression functions, projections and style members on the builder. The registrations take effect only if the entry function succeeds; otherwise the builder is left as it was.",
+        "body": "The library keeps its own reference to a WebAssembly module before\nthe load returns, and never frees an entry point's user data, which\nstays yours.",
+        "sections": {
+          "threads": "Runs the entry function synchronously on the calling thread.",
+          "web": "Tile workers' Web Workers load a WebAssembly module's plugin too. An\nentry point's registrations run only in the library's own module, so\nmaps of the registry lay out their tiles on their own thread."
+        }
       }
     },
     {
