@@ -13,7 +13,6 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use ash::vk;
@@ -22,6 +21,7 @@ use mln_gfx::{DepthStencilFormat, DepthStencilFormats, Error, ExportKinds, SyncK
 use parking_lot::Mutex;
 
 use crate::log_target;
+use crate::pipeline_cache::DevicePipelineCache;
 
 const VALIDATION_LAYER: &CStr = c"VK_LAYER_KHRONOS_validation";
 
@@ -573,12 +573,7 @@ pub(crate) struct Shared {
     device_extensions: Vec<CString>,
     /// The pipeline cache shared by every renderer on this device, seeded once
     /// on first use and destroyed when this device drops.
-    pipeline_cache: Mutex<Option<vk::PipelineCache>>,
-    /// Whether pipelines were created through `pipeline_cache` since the last
-    /// save started.
-    pipeline_cache_dirty: AtomicBool,
-    /// The ID for debounced pipeline cache saves on this device.
-    pipeline_cache_save_id: u64,
+    pipeline_cache: DevicePipelineCache,
     /// Whether the library made the device, and destroys it. The library's
     /// instance outlives every device.
     owned: bool,
@@ -593,6 +588,12 @@ unsafe impl Sync for Shared {}
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        // Wait for any running background save, flush unsaved pipelines, and
+        // destroy the shared pipeline cache before destroying an owned
+        // `VkDevice` or returning to a `Device::from_raw` host.
+        // SAFETY: `Shared` is never shared with the background saver thread,
+        // so every `Device` and `VulkanGpu` has already dropped.
+        unsafe { self.pipeline_cache.teardown(&self.device, &self.properties) };
         if !self.owned {
             return;
         }
@@ -603,46 +604,10 @@ impl Drop for Shared {
     }
 }
 
-/// Drops with the last public [`Device`] handle (never held by the background
-/// saver thread), synchronizing any running save and flushing and destroying
-/// the device's shared `VkPipelineCache` before returning — including before
-/// a host can destroy a borrowed `VkDevice` from [`Device::from_raw`].
-struct PipelineCacheGuard(Weak<Shared>);
-
-impl Drop for PipelineCacheGuard {
-    fn drop(&mut self) {
-        let Some(shared) = self.0.upgrade() else {
-            return;
-        };
-        // Wait for any running background save to finish before touching or
-        // destroying the cache (or releasing a borrowed VkDevice).
-        let pending = crate::pipeline_cache::cancel_save(shared.pipeline_cache_save_id);
-        let Some(cache) = shared.pipeline_cache.lock().take() else {
-            return;
-        };
-        let dirty = shared.pipeline_cache_dirty.swap(false, Ordering::AcqRel);
-        // SAFETY: every public `Device` and `VulkanGpu` has dropped and
-        // `cancel_save` waited for any background save to finish, so nothing
-        // else uses `cache`.
-        unsafe {
-            if (pending || dirty)
-                && let Ok(data) = shared.device.get_pipeline_cache_data(cache)
-            {
-                crate::pipeline_cache::save(&shared.properties, data);
-            }
-            shared.device.destroy_pipeline_cache(cache, None);
-        }
-    }
-}
-
 /// A Vulkan GPU and queue that renderers on any thread share: the library's,
 /// or the host's. Clones name the same one.
 #[derive(Clone)]
 pub struct Device {
-    /// Declared before `shared` so the last `Device` flushes and destroys the
-    /// shared `VkPipelineCache` (and waits for any background save) while
-    /// `shared` is still alive.
-    pipeline_cache_guard: Arc<PipelineCacheGuard>,
     pub(crate) shared: Arc<Shared>,
     /// The hold on the host's lock on the queue, which clones share.
     host_lock: Option<Arc<LockHold>>,
@@ -800,13 +765,10 @@ impl Device {
             get_device_proc_addr,
             instance_extensions: Some(extensions),
             device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
-            pipeline_cache: Mutex::new(None),
-            pipeline_cache_dirty: AtomicBool::new(false),
-            pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
+            pipeline_cache: DevicePipelineCache::new(),
             owned: true,
         });
-        let pipeline_cache_guard = Arc::new(PipelineCacheGuard(Arc::downgrade(&shared)));
-        Ok(Device { pipeline_cache_guard, shared, host_lock: None })
+        Ok(Device { shared, host_lock: None })
     }
 
     /// The library's `VkDevice` on the GPU `selector` names, with the
@@ -1219,13 +1181,10 @@ impl Device {
             get_device_proc_addr,
             instance_extensions: None,
             device_extensions: enabled_extensions,
-            pipeline_cache: Mutex::new(None),
-            pipeline_cache_dirty: AtomicBool::new(false),
-            pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
+            pipeline_cache: DevicePipelineCache::new(),
             owned: false,
         });
-        let pipeline_cache_guard = Arc::new(PipelineCacheGuard(Arc::downgrade(&shared)));
-        Ok(Device { pipeline_cache_guard, shared, host_lock: queue_lock.map(LockHold::new) })
+        Ok(Device { shared, host_lock: queue_lock.map(LockHold::new) })
     }
 
     /// The library's device `self`, which nothing else holds yet, with the
@@ -1234,9 +1193,7 @@ impl Device {
     /// Fails with [`ErrorKind::InvalidState`](mln_gfx::ErrorKind) for a
     /// device that renderers or clones hold already.
     pub fn with_queue_lock(mut self, lock: Arc<dyn QueueLock>) -> Result<Device, Error> {
-        // `pipeline_cache_guard` holds a `Weak<Shared>`, so `Arc::get_mut` on
-        // `shared` would always fail even on an unshared device.
-        if Arc::strong_count(&self.shared) != 1 || Arc::get_mut(&mut self.pipeline_cache_guard).is_none() {
+        if Arc::get_mut(&mut self.shared).is_none() {
             return Err(Error::invalid_state("the Vulkan device is shared already"));
         }
         self.host_lock = Some(LockHold::new(lock));
@@ -1251,14 +1208,7 @@ impl Device {
         // A revoked hold leases revoked ones, never ones without a lock.
         let host_lock = self.host_lock.as_ref().map(|hold| Arc::new(LockHold(Mutex::new(hold.0.lock().clone()))));
         let lease = QueueLease(host_lock.clone());
-        (
-            Device {
-                pipeline_cache_guard: Arc::clone(&self.pipeline_cache_guard),
-                shared: Arc::clone(&self.shared),
-                host_lock,
-            },
-            lease,
-        )
+        (Device { shared: Arc::clone(&self.shared), host_lock }, lease)
     }
 
     /// Runs `f` with the queue, holding the queue's mutex and the host's
@@ -1492,30 +1442,17 @@ impl Shared {
     /// The device's shared pipeline cache, created on first use from the
     /// process's or disk cache's seed.
     pub(crate) fn pipeline_cache(&self) -> Result<vk::PipelineCache, vk::Result> {
-        let mut slot = self.pipeline_cache.lock();
-        if let Some(cache) = *slot {
-            return Ok(cache);
-        }
-        let seed = crate::pipeline_cache::seed(&self.properties);
-        // SAFETY: the driver checks the seed's header, and ignores data of
-        // another GPU or driver.
-        let cache = unsafe {
-            self.device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&seed), None)
-        }?;
-        *slot = Some(cache);
-        Ok(cache)
-    }
-
-    pub(crate) fn pipeline_cache_save_id(&self) -> u64 {
-        self.pipeline_cache_save_id
+        self.pipeline_cache.get_or_create(&self.device, &self.properties)
     }
 
     pub(crate) fn mark_pipeline_cache_dirty(&self) {
-        self.pipeline_cache_dirty.store(true, Ordering::Release);
+        self.pipeline_cache.mark_dirty();
     }
 
-    pub(crate) fn clear_pipeline_cache_dirty(&self) {
-        self.pipeline_cache_dirty.store(false, Ordering::Release);
+    pub(crate) fn schedule_pipeline_cache_save(&self) {
+        // SAFETY: `Shared::drop` calls `self.pipeline_cache.teardown` before
+        // destroying or releasing `self.device`.
+        unsafe { self.pipeline_cache.schedule_save(&self.device, &self.properties) };
     }
 
     pub(crate) fn enabled_features(&self) -> &vk::PhysicalDeviceFeatures {

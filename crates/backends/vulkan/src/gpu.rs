@@ -39,7 +39,7 @@ use crate::descriptor_set::{
     build_pipeline_layout,
 };
 use crate::device::Device;
-use crate::{pipeline_cache, shaders, vk_state};
+use crate::{shaders, vk_state};
 
 /// The sets each descriptor pool starts with room for.
 const DESCRIPTOR_POOL_SIZE: u32 = 256;
@@ -328,9 +328,6 @@ pub struct VulkanGpu {
     /// The device's shared pipeline cache (`device::Shared::pipeline_cache`),
     /// seeded once per device from the process or disk cache.
     pipeline_cache: vk::PipelineCache,
-    /// Whether this backend made pipelines that no save of the pipeline cache,
-    /// done or scheduled, includes yet.
-    unsaved_pipelines: bool,
     descriptor_pools: [DescriptorPoolGrowable; DescriptorSetType::COUNT],
     /// The format of `Depth24PlusStencil8` textures.
     depth24_stencil8: vk::Format,
@@ -547,7 +544,6 @@ impl VulkanGpu {
             set_layouts: [vk::DescriptorSetLayout::null(); DescriptorSetType::COUNT],
             pipeline_layout: vk::PipelineLayout::null(),
             pipeline_cache: vk::PipelineCache::null(),
-            unsaved_pipelines: false,
             descriptor_pools: [
                 pool(DescriptorSetType::Global, 0),
                 pool(DescriptorSetType::Layer, 0),
@@ -1301,7 +1297,6 @@ impl VulkanGpu {
         // the layout and the render pass are this backend's.
         let pipeline = unsafe { self.vk().create_graphics_pipelines(self.pipeline_cache, &[create_info], None) }
             .map_err(|(_, error)| GpuError::Invalid(format!("{name} pipeline: {error}")))?[0];
-        self.unsaved_pipelines = true;
         self.device.shared.mark_pipeline_cache_dirty();
         self.device.set_debug_name(pipeline, &format!("{name}_pipeline"));
         Ok(pipeline)
@@ -1720,19 +1715,7 @@ impl VulkanGpu {
         self.next_serial = serial + 1;
         // Saved off this thread once no new pipeline has come for a while,
         // even if nothing is drawn after.
-        // SAFETY: `self.pipeline_cache` is owned by `self.device.shared` and
-        // `Device`'s teardown guard calls `cancel_save` before destroying it.
-        if self.unsaved_pipelines
-            && unsafe {
-                pipeline_cache::schedule_save(
-                    self.device.shared.pipeline_cache_save_id(),
-                    &self.device.shared,
-                    self.pipeline_cache,
-                )
-            }
-        {
-            self.unsaved_pipelines = false;
-        }
+        self.device.shared.schedule_pipeline_cache_save();
         Ok(())
     }
 
@@ -2768,13 +2751,7 @@ impl Drop for VulkanGpu {
             // Schedule a debounced save if pipelines were created without a
             // following submit; the shared cache itself stays alive on the
             // device and flushes synchronously once when the device drops.
-            if self.unsaved_pipelines && self.pipeline_cache != vk::PipelineCache::null() {
-                let _ = pipeline_cache::schedule_save(
-                    self.device.shared.pipeline_cache_save_id(),
-                    &self.device.shared,
-                    self.pipeline_cache,
-                );
-            }
+            self.device.shared.schedule_pipeline_cache_save();
             for (_, pipeline) in self.pipelines.drain() {
                 device.destroy_pipeline(pipeline.pipeline, None);
             }

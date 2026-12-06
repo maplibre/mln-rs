@@ -12,7 +12,7 @@
 mod saver;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -22,12 +22,132 @@ use mln_gfx::util_hash::HashMap;
 use parking_lot::Mutex;
 
 use self::saver::Saver;
-use crate::{device, log_target};
+use crate::log_target;
 
 /// How long after a renderer's last new pipeline its pipeline cache is
 /// saved, so that a process that ends without dropping the renderer, as a
 /// mobile app's often does, keeps its pipelines.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+
+const CLEAN: u8 = 0;
+const SCHEDULED: u8 = 1;
+const DIRTY: u8 = 2;
+
+/// A `VkPipelineCache` owned by a Vulkan `Device`, shared across every
+/// `VulkanGpu` on it, saved off the render thread once pipelines settle and
+/// flushed synchronously when the device drops.
+pub(crate) struct DevicePipelineCache {
+    save_id: u64,
+    cache: Mutex<Option<vk::PipelineCache>>,
+    state: Arc<AtomicU8>,
+}
+
+impl DevicePipelineCache {
+    pub(crate) fn new() -> DevicePipelineCache {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        DevicePipelineCache {
+            save_id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            cache: Mutex::new(None),
+            state: Arc::new(AtomicU8::new(CLEAN)),
+        }
+    }
+
+    /// The device's shared pipeline cache, created on first use from the
+    /// process's or disk cache's seed.
+    pub(crate) fn get_or_create(
+        &self,
+        device: &ash::Device,
+        properties: &vk::PhysicalDeviceProperties,
+    ) -> Result<vk::PipelineCache, vk::Result> {
+        let mut slot = self.cache.lock();
+        if let Some(cache) = *slot {
+            return Ok(cache);
+        }
+        let seed = seed(properties);
+        // SAFETY: the driver checks the seed's header and ignores data of
+        // another GPU or driver.
+        let cache =
+            unsafe { device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&seed), None) }?;
+        *slot = Some(cache);
+        Ok(cache)
+    }
+
+    /// Marks the cache as holding pipelines created since the last save was
+    /// scheduled.
+    pub(crate) fn mark_dirty(&self) {
+        self.state.store(DIRTY, Ordering::Release);
+    }
+
+    /// Schedules a debounced background save when new pipelines have been
+    /// added since the last schedule.
+    ///
+    /// # Safety
+    ///
+    /// `device` and `properties` belong to the owning device, and
+    /// [`teardown`](Self::teardown) must run on the same `device` before
+    /// `device` is destroyed or released to a host.
+    pub(crate) unsafe fn schedule_save(&self, device: &ash::Device, properties: &vk::PhysicalDeviceProperties) {
+        if self.state.compare_exchange(DIRTY, SCHEDULED, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+            return;
+        }
+        let Some(cache) = *self.cache.lock() else {
+            self.state.store(CLEAN, Ordering::Release);
+            return;
+        };
+        let Some(saver) = &*SAVER else {
+            // Leave dirty so `teardown` flushes synchronously on drop.
+            self.state.store(DIRTY, Ordering::Release);
+            return;
+        };
+        let device = device.clone();
+        let properties = *properties;
+        let state = Arc::clone(&self.state);
+        saver.schedule(
+            self.save_id,
+            SAVE_DELAY,
+            Arc::new(move || {
+                // Transition `SCHEDULED -> CLEAN` before reading the cache so
+                // a pipeline created concurrently leaves `DIRTY` intact.
+                let _ = state.compare_exchange(SCHEDULED, CLEAN, Ordering::AcqRel, Ordering::Relaxed);
+                // SAFETY: `teardown` waits for `saver.cancel(save_id)` before
+                // destroying `cache` or releasing `device`, and Vulkan allows
+                // reading a pipeline cache while another thread creates
+                // pipelines through it.
+                match unsafe { device.get_pipeline_cache_data(cache) } {
+                    Ok(data) => save(&properties, data),
+                    Err(error) => {
+                        tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
+                    }
+                }
+            }),
+        );
+    }
+
+    /// Cancels any pending save, waits for any running save to return,
+    /// flushes unsaved pipelines synchronously, and destroys the cache.
+    ///
+    /// # Safety
+    ///
+    /// No other thread is creating pipelines through this cache, and `device`
+    /// is the device that created it.
+    pub(crate) unsafe fn teardown(&self, device: &ash::Device, properties: &vk::PhysicalDeviceProperties) {
+        let pending = SAVER.as_ref().is_some_and(|saver| saver.cancel(self.save_id));
+        let Some(cache) = self.cache.lock().take() else {
+            return;
+        };
+        let dirty = self.state.swap(CLEAN, Ordering::AcqRel) != CLEAN;
+        // SAFETY: `cancel` waited for any background save to return and the
+        // caller guarantees no renderers remain on this device.
+        unsafe {
+            if (pending || dirty)
+                && let Ok(data) = device.get_pipeline_cache_data(cache)
+            {
+                save(properties, data);
+            }
+            device.destroy_pipeline_cache(cache, None);
+        }
+    }
+}
 
 /// A GPU and driver whose pipeline cache data is kept: its vendor ID,
 /// device ID, driver version and pipeline cache UUID.
@@ -65,64 +185,15 @@ fn entry_name(key: &Key) -> String {
 /// The data a new pipeline cache on the GPU of `properties` starts from:
 /// what was last saved in this process, or else in the disk cache. Empty
 /// without either.
-pub(crate) fn seed(properties: &vk::PhysicalDeviceProperties) -> Vec<u8> {
+fn seed(properties: &vk::PhysicalDeviceProperties) -> Vec<u8> {
     seed_from(properties, DiskCache::open("vulkan").as_ref())
 }
 
 /// Saves `data` of a pipeline cache on the GPU of `properties` for the next
 /// pipeline cache on it, and writes it to the disk cache unless the disk
 /// cache holds data of its length already.
-pub(crate) fn save(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>) {
+fn save(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>) {
     save_to(properties, data, DiskCache::open("vulkan").as_ref());
-}
-
-/// An ID for a device's saves, which [`schedule_save`] and
-/// [`cancel_save`] take.
-pub(crate) fn next_save_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Saves `cache` of `shared` on the saver's thread once [`SAVE_DELAY`] passes
-/// without another schedule of `id`. Holds only a weak reference to `shared`,
-/// and `Device`'s teardown guard calls [`cancel_save`] before destroying
-/// `cache` or releasing a borrowed `VkDevice`, so `cache` and its `VkDevice`
-/// stay alive until any running save returns. Returns whether the save was
-/// scheduled: not where the saver's thread couldn't start.
-///
-/// # Safety
-///
-/// `cache` is owned by `shared` and lives until [`cancel_save`] of `id`
-/// returns.
-pub(crate) unsafe fn schedule_save(id: u64, shared: &Arc<device::Shared>, cache: vk::PipelineCache) -> bool {
-    let Some(saver) = &*SAVER else { return false };
-    let weak = Arc::downgrade(shared);
-    saver.schedule(
-        id,
-        SAVE_DELAY,
-        Arc::new(move || {
-            let Some(shared) = weak.upgrade() else { return };
-            shared.clear_pipeline_cache_dirty();
-            // SAFETY: `Device`'s teardown guard waits for `cancel_save(id)`
-            // before destroying `cache` or letting a borrowed `VkDevice` go,
-            // and Vulkan lets a thread read a pipeline cache's data while
-            // another makes pipelines through it.
-            match unsafe { shared.device().get_pipeline_cache_data(cache) } {
-                Ok(data) => save(shared.properties(), data),
-                Err(error) => {
-                    tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
-                }
-            }
-        }),
-    );
-    true
-}
-
-/// Drops the save of `id` that [`schedule_save`] scheduled, after it
-/// finishes if it is running. Returns whether one was pending, which the
-/// caller then makes itself.
-pub(crate) fn cancel_save(id: u64) -> bool {
-    SAVER.as_ref().is_some_and(|saver| saver.cancel(id))
 }
 
 fn seed_from(properties: &vk::PhysicalDeviceProperties, disk: Option<&DiskCache>) -> Vec<u8> {
