@@ -15836,7 +15836,8 @@ void maplibre_source_feature_free(MapLibreSourceFeature* self);
  *   tile size isn't a power of two from 1 to 8192, the bounds are invalid, the
  *   tolerance is negative or not finite, or the buffer is too wide for the tile
  *   size.
- * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built.
+ * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built, or a plugin's
+ *   entry function is still running on it.
  * - %MAPLIBRE_ERROR_ALREADY_EXISTS when the builder has a source type of the
  *   name.
  *

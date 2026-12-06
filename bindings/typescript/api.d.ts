@@ -3874,7 +3874,7 @@ export declare class RegistryBuilder {
    *   8192, the bounds are invalid, the tolerance is negative or not finite, or
    *   the buffer is too wide for the tile size.
    * @throws {@link MapLibreError} with kind "invalid-state" when the builder
-   *   was built.
+   *   was built, or a plugin's entry function is still running on it.
    * @throws {@link MapLibreError} with kind "already-exists" when the builder
    *   has a source type of the name.
    */

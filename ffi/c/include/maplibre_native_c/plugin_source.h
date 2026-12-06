@@ -383,7 +383,8 @@ MLN_API mln_status mln_tile_request_wait_for_cancellation(
  *   tile size isn't a power of two from 1 to 8192, the bounds are invalid, the
  *   tolerance is negative or not finite, or the buffer is too wide for the tile
  *   size.
- * - MLN_STATUS_INVALID_STATE when the builder was built.
+ * - MLN_STATUS_INVALID_STATE when the builder was built, or a plugin's entry
+ *   function is still running on it.
  * - MLN_STATUS_ALREADY_EXISTS when the builder has a source type of the name.
  */
 MLN_API mln_status mln_registry_builder_register_source_type(

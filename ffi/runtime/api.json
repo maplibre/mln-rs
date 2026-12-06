@@ -17202,7 +17202,7 @@
         },
         {
           "kind": "invalid_state",
-          "doc": "when the builder was built."
+          "doc": "when the builder was built, or a plugin's entry function is still running on it."
         },
         {
           "kind": "already_exists",

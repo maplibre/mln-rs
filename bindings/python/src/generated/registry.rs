@@ -143,7 +143,8 @@ impl PyRegistryBuilder {
     ///     number from 0 to 32 or the lowest is greater than the highest, the tile size isn't a power
     ///     of two from 1 to 8192, the bounds are invalid, the tolerance is negative or not finite, or
     ///     the buffer is too wide for the tile size.
-    /// :raises ~mln.errors.StateError: when the builder was built.
+    /// :raises ~mln.errors.StateError: when the builder was built, or a plugin's entry function is
+    ///     still running on it.
     /// :raises ~mln.errors.AlreadyExistsError: when the builder has a source type of the name.
     #[pyo3(
         signature = (
