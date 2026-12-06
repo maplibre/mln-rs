@@ -45,6 +45,12 @@ expect fun runExitProbe(
     cache: String,
 ): Pair<Int, String>?
 
+/**
+ * The path of the plugin-c crate's test plugin, a shared library, which `mise run kotlin:test`
+ * names in MLN_DYNAMIC_TEST_PLUGIN, or null where the platform loads none in the suite.
+ */
+expect fun dynamicTestPlugin(): String?
+
 /** A canvas of [width] by [height] pixels that a session can draw into, or null where none is. */
 expect fun canvas(
     width: UInt,

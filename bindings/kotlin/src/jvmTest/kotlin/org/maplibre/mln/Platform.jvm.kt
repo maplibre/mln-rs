@@ -73,6 +73,11 @@ actual fun runExitProbe(
     return process.waitFor() to errors
 }
 
+actual fun dynamicTestPlugin(): String? =
+    checkNotNull(System.getenv("MLN_DYNAMIC_TEST_PLUGIN")) {
+        "MLN_DYNAMIC_TEST_PLUGIN names no dynamic_test_plugin library: run the suite with `mise run kotlin:test`."
+    }
+
 actual fun canvas(
     width: UInt,
     height: UInt,

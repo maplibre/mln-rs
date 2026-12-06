@@ -7,6 +7,9 @@
 # with the runtime and the tests.
 set -euo pipefail
 eval "set -- ${usage_args:-}"
+# The plugin test loads the plugin-c crate's test plugin on the desktop.
+MLN_DYNAMIC_TEST_PLUGIN="$(tools/dynamic-test-plugin.sh)"
+export MLN_DYNAMIC_TEST_PLUGIN
 cd bindings/kotlin
 ktlint --relative 'src/**/*.kt' 'build/generated/mln/**/*.kt' 'jni-host/build/generated/mln/**/*.kt' \
   'build-logic/src/**/*.kt' '*.kts' 'build-logic/*.kts' 'fixture/*.kts' 'fixture-jni/*.kts' \

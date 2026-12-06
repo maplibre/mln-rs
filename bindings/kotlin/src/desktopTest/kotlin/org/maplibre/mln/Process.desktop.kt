@@ -22,5 +22,10 @@ actual fun runExitProbe(
     }
 }
 
+actual fun dynamicTestPlugin(): String? =
+    checkNotNull(getenv("MLN_DYNAMIC_TEST_PLUGIN")?.toKString()) {
+        "MLN_DYNAMIC_TEST_PLUGIN names no dynamic_test_plugin library: run the suite with `mise run kotlin:test`."
+    }
+
 /** [word] as one word of the shell's, in single quotes. */
 private fun quoted(word: String): String = "'" + word.replace("'", "'\\''") + "'"

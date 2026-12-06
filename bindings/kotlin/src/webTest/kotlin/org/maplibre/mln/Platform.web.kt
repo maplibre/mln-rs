@@ -36,6 +36,9 @@ actual fun runExitProbe(
     cache: String,
 ): Pair<Int, String>? = null
 
+/** A browser loads no shared library. */
+actual fun dynamicTestPlugin(): String? = null
+
 actual fun canvas(
     width: UInt,
     height: UInt,
