@@ -40,6 +40,21 @@ test("an ended wake drops later wakes", async () => {
   assert.deepEqual(await escaped.next(), { value: undefined, done: true });
 });
 
+test("a single-use wake ends once the library drops the wake that it took, and goes in no other field", async () => {
+  const wake = Object.create(Wake.prototype) as Wake;
+  native.wakeCreate(wake, true);
+  native.testingWake(wake, 1);
+  assert.deepEqual(await wake.next(), { value: undefined, done: false });
+  assert.deepEqual(await wake.next(), { value: undefined, done: true });
+  assert.throws(
+    () => {
+      native.testingWake(wake, 1);
+    },
+    (error: unknown) =>
+      error instanceof TypeError && /Wake/.test(error.message),
+  );
+});
+
 test("undefined turns a wake off, and anything else is a type error", () => {
   native.testingWake(undefined as never, 1);
   assert.throws(

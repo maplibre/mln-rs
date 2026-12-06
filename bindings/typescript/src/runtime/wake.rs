@@ -7,12 +7,15 @@
 //! wakes that come while one waits add none. Its consumer wakes through the
 //! dispatcher, as a stream's does, and a waiting `Wake` doesn't keep the
 //! environment's loop alive. A `Wake` ends once its consumer ends it, and
-//! wakes that come after are dropped.
+//! wakes that come after are dropped. A single-use wake, which another
+//! binding over the module makes for one options field, also ends once the
+//! library drops the wake that it took.
 
 use core::any::Any;
 use std::sync::Arc;
 
 use mln_ffi_runtime::vocab::Wake;
+use parking_lot::Mutex;
 
 use super::object::{Wrappable, Wrapped};
 use super::stream::{self, AsStream, Overflow, Sender, Stream};
@@ -21,9 +24,12 @@ use super::{Args, Cx, JsResult, Name, Value, value};
 /// The wakes that the library sends a host, as an async iterator.
 pub(crate) struct WakeStream {
     stream: Stream,
-    /// What each of the library's wakes that feeds it holds. It holds it too,
-    /// so that the library's drop of its wakes doesn't end it.
-    sender: Arc<Sender>,
+    /// What each of the library's wakes that feeds it holds. A reusable wake
+    /// holds it too, so that the library's drop of its wakes doesn't end it;
+    /// a single-use one hands it to the first wake that the library takes,
+    /// and holds none after.
+    sender: Mutex<Option<Arc<Sender>>>,
+    single_use: bool,
 }
 
 /// The item of a `Wake`.
@@ -60,18 +66,26 @@ pub(crate) fn decode(cx: &mut Cx, value: &Value, name: Name<'_>) -> JsResult<Wak
     })?;
     Ok(match wake {
         Some(wake) => {
-            let sender = Arc::clone(&wake.sender);
+            let sender = {
+                let mut sender = wake.sender.lock();
+                if wake.single_use { sender.take() } else { sender.clone() }
+            };
+            let sender = sender.ok_or_else(|| value::type_error(cx, name, "a Wake that no options field took"))?;
             Wake::new(move || sender.send((), undefined))
         }
         None => Wake::off(),
     })
 }
 
-/// `wakeCreate(wake)`: makes `wake`, a new `Wake`, one that none of the
-/// library's wakes feeds yet.
+/// `wakeCreate(wake, singleUse)`: makes `wake`, a new `Wake`, one that none
+/// of the library's wakes feeds yet. A single-use wake goes in one options
+/// field, and ends once the library drops the wake that it took.
 pub(crate) fn create(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let single_use =
+        value::optional(cx, &args.get(1), |cx, value| value::decode::<bool>(cx, value, Name::Arg("singleUse")))?
+            .unwrap_or(false);
     let (sender, stream) = stream::channel(1, Overflow::DropNewest);
-    let wake = WakeStream { stream, sender: Arc::new(sender) };
+    let wake = WakeStream { stream, sender: Mutex::new(Some(Arc::new(sender))), single_use };
     cx.wrap(args.get(0), Wrapped { object: Arc::new(wake), finalize: None })?;
     cx.undefined()
 }

@@ -22,7 +22,11 @@ export interface RuntimeNative {
   ): IteratorResult<T, undefined> | Promise<IteratorResult<T, undefined>>;
   streamReturn<T>(stream: Stream<T> | Wake): IteratorResult<T, undefined>;
   streamDropped(stream: Stream<unknown>): number;
-  wakeCreate(wake: Wake): void;
+  /**
+   * Makes `wake` a wake. A single-use wake goes in one options field, and
+   * ends once the library drops the wake that it took.
+   */
+  wakeCreate(wake: Wake, singleUse?: boolean): void;
   testingStream(
     capacity: number,
     overflow: "drop-oldest" | "drop-newest" | "fail",
