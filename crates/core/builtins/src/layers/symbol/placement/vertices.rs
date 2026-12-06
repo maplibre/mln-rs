@@ -156,8 +156,8 @@ impl Shown<'_> {
         // unless it waits for a part that may not overlap, so it doesn't
         // flicker as its tile loads. One whose filter reads the camera waits
         // for placement to say whether it passes.
-        let shows_early = (*layout.symbol_screen_space.uniform() || bucket.state.just_reloaded)
-            && bucket.camera_filter.is_none();
+        let shows_early =
+            (*layout.symbol_screen_space.uniform() || bucket.state.just_reloaded) && bucket.camera_filter.is_none();
         let default_opacity = JointOpacityState::new(
             shows_early && text_always && (icon_always || !has_icons || *layout.icon_optional.uniform()),
             shows_early && icon_always && (text_always || !has_text || *layout.text_optional.uniform()),
