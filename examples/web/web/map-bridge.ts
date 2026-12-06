@@ -18,6 +18,11 @@ export interface TelemetryState {
   enabled: boolean;
   fps: number | null;
   frameMs: number | null;
+  /**
+   * The display's refresh interval in milliseconds, which a frame's work
+   * must fit in, or null before two frames have drawn in a row.
+   */
+  budgetMs: number | null;
   stats: DebugStats | null;
   samples: FrameSample[];
 }
@@ -67,6 +72,18 @@ export interface BridgeActions {
 
 const MAX_SAMPLES = 120;
 
+// Frames drawn in a row are one or more refresh intervals apart, so the
+// shortest intervals are each one refresh interval, give or take the jitter of
+// when a frame starts. Their median is the display's refresh interval; a frame
+// that skipped a refresh is at least half an interval longer.
+function refreshInterval(samples: FrameSample[]): number | null {
+  const intervals = samples.map((s) => s.interval).sort((a, b) => a - b);
+  const short = intervals[Math.floor(intervals.length * 0.1)];
+  if (short === undefined) return null;
+  const single = intervals.filter((i) => i < short * 1.5);
+  return single[Math.floor(single.length / 2)] ?? null;
+}
+
 export class MapBridge {
   private state: BridgeState;
   private listeners = new Set<() => void>();
@@ -110,6 +127,7 @@ export class MapBridge {
         ...this.state.telemetry,
         fps,
         frameMs,
+        budgetMs: refreshInterval(samples),
         samples,
       },
     });
@@ -129,6 +147,7 @@ export class MapBridge {
             enabled: false,
             fps: null,
             frameMs: null,
+            budgetMs: null,
             stats: null,
             samples: [],
           },
