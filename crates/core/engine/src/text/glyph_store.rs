@@ -252,10 +252,14 @@ struct EngineReadiness {
 /// One wait for glyphs, across the resolves it takes. A range that failed
 /// before the wait began is requested again; one that fails during it
 /// resolves as missing.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct GlyphWait {
     /// The store's failure count when the wait began.
     since: Option<u64>,
+    /// Local glyphs whose rasterizer returned `None` during this wait while a
+    /// fallback face had failed, so this wait advances to PBF without
+    /// permanently suppressing fallback-face retries in later waits.
+    no_local: BTreeSet<(FontStack, GlyphID)>,
 }
 
 /// What a tile's glyph dependencies resolved to.
@@ -469,7 +473,7 @@ impl GlyphStore {
             for (font_stack, glyph_ids) in &dependencies.glyphs {
                 for glyph_id in glyph_ids {
                     let source = if glyph_id.font == GlyphFont::FontPBF {
-                        self.pbf_glyph(font_stack, *glyph_id, since)
+                        self.pbf_glyph(font_stack, *glyph_id, since, &wait.no_local)
                     } else {
                         Source::Needs(glyph_range(*glyph_id))
                     };
@@ -523,7 +527,7 @@ impl GlyphStore {
                 if waits {
                     return None;
                 }
-                if !to_rasterize.is_empty() && self.rasterize_local_batch(&to_rasterize) {
+                if !to_rasterize.is_empty() && self.rasterize_local_batch(&to_rasterize, &mut wait.no_local) {
                     // A local-first glyph returned `None` from the rasterizer
                     // and needs to fall back to its PBF range.
                     continue;
@@ -579,7 +583,11 @@ impl GlyphStore {
     /// Batch-rasterizes deferred local glyphs once no network or device-font
     /// requests are pending. Returns `true` if any local-first glyph could not
     /// be drawn by the rasterizer and must fall back to its PBF range.
-    fn rasterize_local_batch(&mut self, pending: &[(&FontStack, GlyphID, bool, bool)]) -> bool {
+    fn rasterize_local_batch(
+        &mut self,
+        pending: &[(&FontStack, GlyphID, bool, bool)],
+        wait_no_local: &mut BTreeSet<(FontStack, GlyphID)>,
+    ) -> bool {
         struct PendingGlyph {
             id: GlyphID,
             had_failed: bool,
@@ -615,7 +623,9 @@ impl GlyphStore {
                         entry.stand_ins.remove(&item.id);
                     }
                 } else {
-                    if !item.had_failed {
+                    if item.had_failed {
+                        wait_no_local.insert((font_stack.clone(), item.id));
+                    } else {
                         entry.no_local.insert(item.id);
                     }
                     if item.fallback_to_pbf {
@@ -631,14 +641,20 @@ impl GlyphStore {
     /// that has it, PBF or local (`pbf_first`): the first source's answer
     /// that isn't `Lacks`, else `Lacks` with the ranges of either that
     /// failed during the wait that began at failure `since`.
-    fn pbf_glyph(&mut self, font_stack: &FontStack, glyph_id: GlyphID, since: u64) -> Source {
+    fn pbf_glyph(
+        &mut self,
+        font_stack: &FontStack,
+        glyph_id: GlyphID,
+        since: u64,
+        wait_no_local: &BTreeSet<(FontStack, GlyphID)>,
+    ) -> Source {
         let pbf_first = self.pbf_first(glyph_id);
         let mut failed = Vec::new();
         for pbf in [pbf_first, !pbf_first] {
             let source = if pbf {
                 self.pbf_source(font_stack, glyph_id, since)
             } else {
-                self.local_source(font_stack, glyph_id, since)
+                self.local_source(font_stack, glyph_id, since, wait_no_local)
             };
             match source {
                 Source::Lacks { failed: lacked } => failed.extend(lacked),
@@ -689,7 +705,13 @@ impl GlyphStore {
     /// Draws the PBF glyph `glyph_id` of `font_stack` from local fonts: the
     /// style's fallback font faces that cover it, in order, then the device
     /// font chosen for it, then the rasterizer.
-    fn local_source(&mut self, font_stack: &FontStack, glyph_id: GlyphID, since: u64) -> Source {
+    fn local_source(
+        &mut self,
+        font_stack: &FontStack,
+        glyph_id: GlyphID,
+        since: u64,
+        wait_no_local: &BTreeSet<(FontStack, GlyphID)>,
+    ) -> Source {
         if let Some(entry) = self.entries.get(font_stack) {
             // A stand-in's sources are looked at again, so that a failed
             // face is requested again.
@@ -739,7 +761,10 @@ impl GlyphStore {
             // The stand-in the rasterizer drew.
             return Source::Has { failed };
         }
-        if glyph.is_none() && self.local.rasterizer.is_some() {
+        if glyph.is_none()
+            && self.local.rasterizer.is_some()
+            && !wait_no_local.iter().any(|(stack, id)| *id == glyph_id && stack == font_stack)
+        {
             // Defer rasterization until no pending requests are in flight, so
             // all local glyphs for this font stack rasterize in one batch.
             return Source::Rasterize { failed, fallback_to_pbf: false };
@@ -807,58 +832,70 @@ impl GlyphStore {
         for (font_stack, font_types) in requests {
             let font_stack_hash = font_stack_hash(font_stack);
             for (&font, strs) in font_types {
-                if font != GlyphFont::SYSTEM {
-                    if let Some(shaper) = self.shaper(font) {
-                        // Collect all cache misses for this face and shape all
-                        // of their visual runs in a single batch call.
-                        let mut missed_texts: Vec<&Vec<char>> = Vec::new();
-                        let mut all_runs: Vec<BiDiRun> = Vec::new();
-                        let mut run_counts: Vec<usize> = Vec::new();
-                        for str_ in strs {
-                            if self.shape_cache.get(font_stack, font, str_).is_none() {
-                                let runs = visual_runs(str_);
-                                run_counts.push(runs.len());
-                                all_runs.extend(runs);
-                                missed_texts.push(str_);
+                let mut resolved_texts: Vec<(&Vec<char>, Arc<ShapedText>)> = Vec::with_capacity(strs.len());
+                if font == GlyphFont::SYSTEM {
+                    for str_ in strs {
+                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                            Arc::clone(shaped)
+                        } else {
+                            let mut shaped = ShapedText::default();
+                            for run in visual_runs(str_) {
+                                self.shape_with_system_fonts(font_stack, &run, &mut shaped);
                             }
+                            let shaped = Arc::new(shaped);
+                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&shaped));
+                            shaped
+                        };
+                        resolved_texts.push((str_, shaped));
+                    }
+                } else if let Some(shaper) = self.shaper(font) {
+                    // Snapshot cache hits before inserting new entries so a
+                    // mid-batch cache clear at `SHAPE_CACHE_TEXTS` never drops
+                    // results from this batch.
+                    let mut missed_texts: Vec<&Vec<char>> = Vec::new();
+                    let mut all_runs: Vec<BiDiRun> = Vec::new();
+                    let mut run_counts: Vec<usize> = Vec::new();
+                    for str_ in strs {
+                        if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                            resolved_texts.push((str_, Arc::clone(shaped)));
+                        } else {
+                            let runs = visual_runs(str_);
+                            run_counts.push(runs.len());
+                            all_runs.extend(runs);
+                            missed_texts.push(str_);
                         }
-                        if !missed_texts.is_empty() {
-                            let run_slices: Vec<(&[char], bool)> =
-                                all_runs.iter().map(|run| (run.text.as_slice(), run.rtl)).collect();
-                            let mut batch_out = shaper.shape_batch(&run_slices).into_iter();
-                            for (str_, count) in missed_texts.into_iter().zip(run_counts) {
-                                let mut combined = ShapedText::default();
-                                for _ in 0..count {
-                                    if let Some(part) = batch_out.next() {
-                                        combined.glyphs.extend(part.glyphs);
-                                        combined.adjusts.extend(part.adjusts);
-                                    }
+                    }
+                    if !missed_texts.is_empty() {
+                        let run_slices: Vec<(&[char], bool)> =
+                            all_runs.iter().map(|run| (run.text.as_slice(), run.rtl)).collect();
+                        let mut batch_out = shaper.shape_batch(&run_slices).into_iter();
+                        for (str_, count) in missed_texts.into_iter().zip(run_counts) {
+                            let mut combined = ShapedText::default();
+                            for _ in 0..count {
+                                if let Some(part) = batch_out.next() {
+                                    combined.glyphs.extend(part.glyphs);
+                                    combined.adjusts.extend(part.adjusts);
                                 }
-                                self.shape_cache.insert(font_stack, font, str_, Arc::new(combined));
                             }
+                            let shaped = Arc::new(combined);
+                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&shaped));
+                            resolved_texts.push((str_, shaped));
                         }
-                    } else {
-                        for str_ in strs {
-                            if self.shape_cache.get(font_stack, font, str_).is_none() {
-                                self.shape_cache.insert(font_stack, font, str_, Arc::new(ShapedText::default()));
-                            }
-                        }
+                    }
+                } else {
+                    let empty = Arc::new(ShapedText::default());
+                    for str_ in strs {
+                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                            Arc::clone(shaped)
+                        } else {
+                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&empty));
+                            Arc::clone(&empty)
+                        };
+                        resolved_texts.push((str_, shaped));
                     }
                 }
 
-                for str_ in strs {
-                    let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
-                        Arc::clone(shaped)
-                    } else {
-                        let mut shaped = ShapedText::default();
-                        for run in visual_runs(str_) {
-                            self.shape_with_system_fonts(font_stack, &run, &mut shaped);
-                        }
-                        let shaped = Arc::new(shaped);
-                        self.shape_cache.insert(font_stack, font, str_, Arc::clone(&shaped));
-                        shaped
-                    };
-
+                for (str_, shaped) in resolved_texts {
                     for &glyph_id in &shaped.glyphs {
                         if glyph_id.font != GlyphFont::FontPBF
                             && drawn(glyph_id)
@@ -1157,13 +1194,22 @@ impl GlyphStore {
             _ => false,
         };
         if !same {
+            self.revision += 1;
             self.shaping_revision += 1;
             self.shape_cache.clear(self.shaping_revision);
             // Style face IDs can be reassigned when the style changes; keep
-            // only loaded device fonts.
+            // only loaded device fonts and invalidate style font-face ranges
+            // so the new style's faces are requested and loaded.
             let device_faces = &self.device_faces;
-            self.shapers.retain(|font, _| device_faces.iter().any(|face| face.font == *font));
-            self.face_glyphs.retain(|id, _| device_faces.iter().any(|face| face.font == id.font));
+            let is_device = |font: GlyphFont| device_faces.iter().any(|face| face.font == font);
+            self.shapers.retain(|font, _| is_device(*font));
+            self.face_glyphs.retain(|id, _| is_device(id.font));
+            self.deferred_responses.retain(|(_, _, range, _)| is_device(range.font));
+            for entry in self.entries.values_mut() {
+                entry.ranges.retain(|range, _| range.font == GlyphFont::FontPBF || is_device(range.font));
+                entry.glyphs.retain(|id, _| id.font == GlyphFont::FontPBF || is_device(id.font));
+                entry.no_local.clear();
+            }
         }
         self.font_faces = faces;
         if has_faces {

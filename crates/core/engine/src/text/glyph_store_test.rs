@@ -5,7 +5,7 @@
 #![expect(clippy::disallowed_types, reason = "single-threaded test harness")]
 
 use std::cell::{RefCell, RefMut};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroU16;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -1380,4 +1380,129 @@ fn background_font_face_loading_runs_off_render_thread() {
     fixture.answered(font_face_dependencies());
     let loaded_on = engine.load_thread.lock().expect("loaded in background");
     assert_ne!(loaded_on, render_thread);
+}
+
+/// With local-first ideographs and a failed fallback font face, a local
+/// rasterizer miss advances to the PBF fallback instead of looping, while a
+/// later wait still retries the failed fallback face.
+#[test]
+fn failed_fallback_face_and_missing_local_glyph_falls_back_to_pbf() {
+    struct EmptyRasterizer {
+        calls: AtomicUsize,
+    }
+    impl LocalGlyphRasterizer for EmptyRasterizer {
+        fn rasterize_glyph(&self, _font_stack: &FontStack, _glyph_id: GlyphID) -> Option<Glyph> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    let rasterizer = Arc::new(EmptyRasterizer { calls: AtomicUsize::new(0) });
+    let local_glyphs =
+        LocalGlyphs { ideographs: true, chooser: None, rasterizer: Some(Arc::<EmptyRasterizer>::clone(&rasterizer)) };
+    let fixture = Fixture::with_all(
+        local_glyphs,
+        ResponseType::Asynchronous,
+        Arc::new(GlyphCache::new()),
+        crate::text::font_face_engine::default_engine(),
+    );
+    fixture.glyphs().set_url(CJK_GLYPHS);
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![FontFace {
+        name: String::new(),
+        url: "missing-fallback.ttf".to_owned(),
+        ranges: vec![(0x3000, 0x30FF)],
+        font: FONT_FACE,
+        weight: 400,
+        data: None,
+    }])));
+    fixture.respond(|resource| {
+        if resource.url == "missing-fallback.ttf" {
+            Some(Response {
+                error: Some(Box::new(ResourceError {
+                    reason: Reason::NotFound,
+                    message: "missing".to_owned(),
+                    retry_after: None,
+                })),
+                ..Response::default()
+            })
+        } else {
+            serve(CJK_GLYPHS)(resource)
+        }
+    });
+
+    let answer = fixture.answered(dependencies(&['テ']));
+    assert!(glyph(&answer, 'テ').is_some(), "should fall back to PBF glyph");
+    assert_eq!(rasterizer.calls.load(Ordering::Relaxed), 1);
+    assert!(
+        answer.failed.iter().any(|(_, range)| range.font == FONT_FACE),
+        "failed fallback face range stays recorded so a later wait can retry it"
+    );
+
+    // A later wait must retry the failed fallback font face rather than
+    // permanently suppressing it via `no_local`.
+    let before = fixture.requests();
+    let second = fixture.answered(dependencies(&['テ']));
+    assert!(glyph(&second, 'テ').is_some());
+    assert!(fixture.requests() > before, "later wait must retry the failed fallback face");
+}
+
+/// Clearing `ShapeCache` mid-batch at its capacity limit must not drop earlier
+/// batch entries or fall back to system-font shaping for explicit font faces.
+#[test]
+fn font_face_batch_preserves_shaping_when_shape_cache_clears_mid_batch() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    fixture.respond(|_| Some(data(Arc::new(b"font".to_vec()))));
+    engine.report(&Ok(()));
+
+    // Seed one cached entry before submitting a batch large enough to cross
+    // `SHAPE_CACHE_TEXTS` (8192) and trigger a mid-batch cache clear.
+    let first = fixture.answered(font_face_dependencies());
+    assert_ne!(first.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()].glyphs, []);
+
+    let mut texts = BTreeSet::new();
+    texts.insert(FACE_TEXT.to_vec());
+    for i in 0..8200u32 {
+        texts.insert(format!("l{i}").chars().collect());
+    }
+    let deps = GlyphDependencies {
+        glyphs: VecMap::from([(test_stack(), [GlyphID::with_type(0, FONT_FACE)].into_iter().collect())]),
+        shapes: VecMap::from([(test_stack(), VecMap::from([(FONT_FACE, texts)]))]),
+    };
+    let answer = fixture.answered(deps);
+    let shaped = &answer.shaping[&test_stack()][&FONT_FACE];
+    assert_eq!(shaped.len(), 8201);
+    assert!(
+        shaped.values().all(|entry| !entry.glyphs.is_empty()),
+        "every explicit font-face text in the batch must stay shaped after cache eviction"
+    );
+}
+
+/// Replacing the style's `font-faces` invalidates cached style face ranges so
+/// retained font stacks reload their shapers instead of returning empty text.
+#[test]
+fn replacing_font_faces_reloads_shapers_for_retained_stacks() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    fixture.respond(|_| Some(data(Arc::new(b"font".to_vec()))));
+    engine.report(&Ok(()));
+
+    let first = fixture.answered(font_face_dependencies());
+    assert_ne!(first.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()].glyphs, []);
+    assert_eq!(engine.loads(), 1);
+
+    // Setting a fresh `Arc<FontFaces>` simulates loading another style that
+    // reuses the same font stack and face ID.
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![FontFace {
+        name: String::new(),
+        url: "face-v2.ttf".to_owned(),
+        ranges: vec![(0, 0xFFFF)],
+        font: FONT_FACE,
+        weight: 400,
+        data: None,
+    }])));
+
+    let second = fixture.answered(font_face_dependencies());
+    assert_eq!(engine.loads(), 2);
+    assert_ne!(second.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()].glyphs, []);
 }
