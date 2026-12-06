@@ -41,9 +41,8 @@ fn write(path: &Path, contents: impl AsRef<[u8]>) {
 /// Renders a solid image of the style's `mock-color`, which the operations
 /// change: `setPaintProperty` of the layer "background"'s
 /// `background-color` "white" makes it white, and a style whose color is
-/// [1, 2, 3, 4] fails to render. Records each call, and a style without a
-/// color, the runner's warm-up draw, as `warm-up`, with how long it may
-/// take.
+/// [1, 2, 3, 4] fails to render. Records each call, and the runner's
+/// warm-up draw as `warm-up`, with how long it may take.
 struct MockMap {
     calls: Rc<RefCell<Vec<String>>>,
     size: Size,
@@ -61,11 +60,12 @@ impl TestMap for MockMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
         let scale = |logical: u32| (logical as f32 * options.pixel_ratio) as u32;
         self.size = Size::new(scale(options.size.width), scale(options.size.height));
-        let style: serde_json::Value = serde_json::from_str(style).unwrap();
-        let Some(color) = style["mock-color"].as_array() else {
+        if style == crate::runner::WARM_UP_STYLE {
             self.warm_up = true;
             return Ok(());
-        };
+        }
+        let style: serde_json::Value = serde_json::from_str(style).unwrap();
+        let color = style["mock-color"].as_array().expect("a test's style has a mock-color");
         for (channel, value) in self.color.iter_mut().zip(color) {
             *channel = value.as_u64().unwrap() as u8;
         }

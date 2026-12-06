@@ -97,8 +97,11 @@ pub fn run(arguments: &Arguments, factory: Option<MapFactory>) -> Result<RunResu
 const WARM_UP_LIMIT: Duration = Duration::from_secs(600);
 
 /// The style of the warm-up draw: layers of a few kinds over data of its
-/// own, so that it loads nothing.
-const WARM_UP_STYLE: &str = r#"{"version": 8, "metadata": {"test": {"width": 64, "height": 64}},
+/// own, so that it loads nothing. It answers the process's cold start, its
+/// device and first shaders: the first test of another kind of layer, such
+/// as a symbol or raster layer, still compiles that kind's pipelines within
+/// its own limit.
+pub(crate) const WARM_UP_STYLE: &str = r#"{"version": 8, "metadata": {"test": {"width": 64, "height": 64}},
   "sources": {"shapes": {"type": "geojson", "data": {"type": "FeatureCollection", "features": [
     {"type": "Feature", "properties": {}, "geometry": {"type": "Polygon", "coordinates": [[[-40, -40], [40, -40], [40, 40], [-40, -40]]]}},
     {"type": "Feature", "properties": {}, "geometry": {"type": "LineString", "coordinates": [[-60, 0], [60, 0]]}},
