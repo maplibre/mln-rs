@@ -34,14 +34,32 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     };
 }
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-float getElevation(float2 coord, texture2d<float, access::sample> image, sampler image_sampler, float4 unpack,
-                   float unpack_scale) {
-    const float3 rgb = image.sample(image_sampler, coord).rgb * 255.0;
+// The height in meters of the DEM's texel `texel`, clamped to the DEM, by the
+// rule of `mln_engine::tile::dem`.
+float getTexelElevation(int2 texel, texture2d<float, access::read> image, float4 unpack, float unpack_scale) {
+    const int2 last = int2(image.get_width(), image.get_height()) - 1;
+    const float3 rgb = round(image.read(uint2(clamp(texel, int2(0), last))).rgb * 255.0);
     return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
+}
+
+// The height in meters of the DEM at `coord`, its uv: the nearest texel's
+// with `nearest`, otherwise interpolated between the four texels around it.
+// The heights are decoded before they're interpolated, as interpolating the
+// encoded channels is exact only where the GPU filters them at full precision.
+float getElevation(float2 coord, bool nearest, texture2d<float, access::read> image, float4 unpack,
+                   float unpack_scale) {
+    const float2 pos = coord * float2(image.get_width(), image.get_height());
+    if (nearest) {
+        return getTexelElevation(int2(floor(pos)), image, unpack, unpack_scale);
+    }
+    const float2 first = floor(pos - 0.5);
+    const float2 f = pos - 0.5 - first;
+    const int2 texel = int2(first);
+    const float tl = getTexelElevation(texel, image, unpack, unpack_scale);
+    const float tr = getTexelElevation(texel + int2(1, 0), image, unpack, unpack_scale);
+    const float bl = getTexelElevation(texel + int2(0, 1), image, unpack, unpack_scale);
+    const float br = getTexelElevation(texel + int2(1, 1), image, unpack, unpack_scale);
+    return mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
 }
 
 // Function to get the elevation value at a specific color ramp stop
@@ -61,7 +79,7 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     device const ColorReliefTilePropsUBO& tileProps = tilePropsVector[uboIndex];
 
     // 1. Get elevation at this pixel from DEM
-    float el = getElevation(in.pos, image, image_sampler, tileProps.unpack, tileProps.unpack_scale);
+    float el = getElevation(in.pos, props.nearest != 0, image, tileProps.unpack, tileProps.unpack_scale);
 
     // 2. Binary search to find surrounding elevation stops (l and r indices)
     int r = tileProps.color_ramp_size - 1;

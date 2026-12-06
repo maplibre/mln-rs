@@ -6,7 +6,7 @@ use mln_gfx::shaders::source::Sources;
 
 use super::ubo::{ColorReliefDrawableUBO, ColorReliefEvaluatedPropsUBO, ColorReliefTilePropsUBO};
 use super::{glsl, msl, wgsl};
-use crate::shaders::{IMAGE, TEXTURE_POS};
+use crate::shaders::TEXTURE_POS;
 
 pub static COLOR_RELIEF: Program = Program {
     name: "ColorReliefShader",
@@ -21,7 +21,9 @@ pub static COLOR_RELIEF: Program = Program {
     attributes: &[POS, TEXTURE_POS],
     instance_attributes: &[],
     textures: &[
-        IMAGE,
+        // The DEM, whose texels the shaders decode before they interpolate
+        // the heights.
+        ProgramTexture::texels("image", Stages::Fragment),
         ProgramTexture::unfilterable("elevation_stops", Stages::Fragment),
         ProgramTexture::new("color_stops", Stages::Fragment),
     ],

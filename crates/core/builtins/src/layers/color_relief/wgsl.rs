@@ -38,13 +38,31 @@ struct FragmentInput {
     @location(0) frag_position: vec2<f32>,
 };
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-fn getElevation(coord: vec2<f32>, unpack: vec4<f32>, unpack_scale: f32) -> f32 {
-    let rgb = textureSample(image, image_sampler, coord).rgb * 255.0;
+// The height in meters of the DEM's texel `texel`, clamped to the DEM, by the
+// rule of `mln_engine::tile::dem`.
+fn getTexelElevation(texel: vec2<i32>, unpack: vec4<f32>, unpack_scale: f32) -> f32 {
+    let last = vec2<i32>(textureDimensions(image, 0)) - 1;
+    let rgb = round(textureLoad(image, clamp(texel, vec2<i32>(0), last), 0).rgb * 255.0);
     return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
+}
+
+// The height in meters of the DEM at `coord`, its uv: the nearest texel's
+// with `nearest`, otherwise interpolated between the four texels around it.
+// The heights are decoded before they're interpolated, as interpolating the
+// encoded channels is exact only where the GPU filters them at full precision.
+fn getElevation(coord: vec2<f32>, nearest: bool, unpack: vec4<f32>, unpack_scale: f32) -> f32 {
+    let pos = coord * vec2<f32>(textureDimensions(image, 0));
+    if (nearest) {
+        return getTexelElevation(vec2<i32>(floor(pos)), unpack, unpack_scale);
+    }
+    let first = floor(pos - 0.5);
+    let f = pos - 0.5 - first;
+    let texel = vec2<i32>(first);
+    let tl = getTexelElevation(texel, unpack, unpack_scale);
+    let tr = getTexelElevation(texel + vec2<i32>(1, 0), unpack, unpack_scale);
+    let bl = getTexelElevation(texel + vec2<i32>(0, 1), unpack, unpack_scale);
+    let br = getTexelElevation(texel + vec2<i32>(1, 1), unpack, unpack_scale);
+    return mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
 }
 
 // The stops are read at texel centres, from textures without mipmaps, so
@@ -63,7 +81,7 @@ fn getColorStop(stop: i32, color_ramp_size: i32) -> vec4<f32> {
 @fragment
 fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let tileProps = tilePropsVector[globalIndex.value];
-    let el = getElevation(in.frag_position, tileProps.unpack, tileProps.unpack_scale);
+    let el = getElevation(in.frag_position, props.nearest != 0, tileProps.unpack, tileProps.unpack_scale);
 
     // Binary search to find surrounding elevation stops
     var r: i32 = tileProps.color_ramp_size - 1;

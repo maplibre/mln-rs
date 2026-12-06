@@ -2,10 +2,9 @@
 // report and each test's images in <name> in the test output directory
 // (render_test::test_output_dir).
 //
-// Every GPU but Apple's draws a few tests a little differently
-// (ignores/non-apple.json), the Metal backend some others
-// (ignores/metal.json), and D3D12's WARP, CI's software rasterizer on
-// Windows, a few more (ignores/d3d12.json). OpenGL's manifests allow a few
+// The Metal backend draws a few tests differently (ignores/metal.json), and
+// D3D12's WARP, CI's software rasterizer on Windows, a few more
+// (ignores/d3d12.json). OpenGL's manifests allow a few
 // tests more pixels than the others (allowed-opengl.json). Android's Vulkan
 // manifest adds what Mali GPUs draw differently (ignores/mali.json), as the
 // Pixel 9 that CI tests on has, and its OpenGL manifest what the emulator's

@@ -36,13 +36,32 @@ precision highp float;
 
 MLN_LOC(0) in vec2 v_pos;
 
-// The height in meters of the DEM at `coord`, by the rule of
-// `mln_engine::tile::dem`. The channels aren't rounded: the decode is linear in
-// them, so where a linear sampler interpolates them, it interpolates the
-// heights.
-float getElevation(vec2 coord, vec4 unpack, float unpack_scale) {
-    vec3 rgb = texture(u_image, coord).rgb * 255.0;
+// The height in meters of the DEM's texel `texel`, clamped to the DEM, by the
+// rule of `mln_engine::tile::dem`.
+highp float getTexelElevation(ivec2 texel, highp vec4 unpack, highp float unpack_scale) {
+    ivec2 last = textureSize(u_image, 0) - 1;
+    highp vec3 rgb = round(texelFetch(u_image, clamp(texel, ivec2(0), last), 0).rgb * 255.0);
     return (rgb.r * unpack.x + rgb.g * unpack.y + rgb.b * unpack.z + unpack.w) * unpack_scale;
+}
+
+// The height in meters of the DEM at `coord`, its uv: the nearest texel's
+// with `nearest`, otherwise interpolated between the four texels around it.
+// The heights are decoded before they're interpolated, as interpolating the
+// encoded channels is exact only where the GPU filters them at full precision.
+highp float getElevation(highp vec2 coord, bool nearest, highp vec4 unpack, highp float unpack_scale) {
+    highp vec2 pos = coord * vec2(textureSize(u_image, 0));
+    if (nearest) {
+        return getTexelElevation(ivec2(floor(pos)), unpack, unpack_scale);
+    }
+    pos -= 0.5;
+    highp vec2 first = floor(pos);
+    highp vec2 f = pos - first;
+    ivec2 texel = ivec2(first);
+    highp float tl = getTexelElevation(texel, unpack, unpack_scale);
+    highp float tr = getTexelElevation(texel + ivec2(1, 0), unpack, unpack_scale);
+    highp float bl = getTexelElevation(texel + ivec2(0, 1), unpack, unpack_scale);
+    highp float br = getTexelElevation(texel + ivec2(1, 1), unpack, unpack_scale);
+    return mix(mix(tl, tr, f.x), mix(bl, br, f.x), f.y);
 }
 
 float getElevationStop(int stop, int color_ramp_size) {
@@ -57,7 +76,7 @@ vec4 getColorStop(int stop, int color_ramp_size) {
 }
 
 void main() {
-    float el = getElevation(v_pos, MLN_ELEM(tilePropsVector).unpack, MLN_ELEM(tilePropsVector).unpack_scale);
+    float el = getElevation(v_pos, props.nearest != 0, MLN_ELEM(tilePropsVector).unpack, MLN_ELEM(tilePropsVector).unpack_scale);
     int ramp_size = MLN_ELEM(tilePropsVector).color_ramp_size;
 
     // Binary search to find surrounding elevation stops (l and r indices)

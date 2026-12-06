@@ -5,7 +5,6 @@
   "allowed": ["../allowed.json", "../allowed-opengl.json"],
   "ignores": [
     "../ignores/all.json",
-    "../ignores/non-apple.json",
     "../ignores/opengl.json",
     "../ignores/ohos-llvmpipe.json"
   ]

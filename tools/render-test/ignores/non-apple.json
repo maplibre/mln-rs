@@ -1,3 +1,0 @@
-{
-  "static/resampling/color-relief/default": "The color relief filters the DEM's encoded bytes before it decodes them, which Mesa rounds to 8 bits, so the heights step inside each DEM texel (#1360)"
-}

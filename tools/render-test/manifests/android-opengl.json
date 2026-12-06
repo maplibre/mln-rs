@@ -9,7 +9,6 @@
   ],
   "ignores": [
     "../ignores/all.json",
-    "../ignores/non-apple.json",
     "../ignores/opengl.json",
     "../ignores/android-swiftshader.json"
   ]

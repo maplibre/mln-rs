@@ -353,16 +353,6 @@ impl Layer for RenderColorReliefLayer {
             return;
         };
 
-        let dem_sampler = SamplerState {
-            filter: match *cx.values.evaluated.paint.resampling.uniform() {
-                ResamplingType::Linear => TextureFilterType::Linear,
-                ResamplingType::Nearest => TextureFilterType::Nearest,
-            },
-            wrap_u: TextureWrapType::Clamp,
-            wrap_v: TextureWrapType::Clamp,
-            ..Default::default()
-        };
-
         for tile in render_tiles {
             let tile_id = tile.draw_id();
             if !tile.data().is_some_and(DemContents::has_data) {
@@ -374,7 +364,6 @@ impl Layer for RenderColorReliefLayer {
             };
             let res = &mut cx.res;
             let dem_texture = &cached.dem.texture;
-            res.set_sampler(dem_texture, dem_sampler);
             // The ramps' textures change with the ramps.
             let textures = [
                 (IMAGE_SLOT, dem_texture),
@@ -392,7 +381,8 @@ impl Layer for RenderColorReliefLayer {
             out.main().push_at(&cached.mesh, tile_id, &projection, draw, (drawable, cached.tile_props));
         }
 
-        let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
+        let nearest = i32::from(*cx.values.evaluated.paint.resampling.uniform() == ResamplingType::Nearest);
+        let props = ColorReliefEvaluatedPropsUBO { opacity, nearest, pad_eval1: 0.0, pad_eval2: 0.0 };
         out.main().block(&props);
     }
 }
