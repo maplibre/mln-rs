@@ -6,8 +6,8 @@ Paris in a style of examples/styles.json. It runs wherever the binding does, on
 Metal on macOS, Vulkan on Linux and the platform's default backend on Windows.
 
 ```sh
-mise run dotnet:snapshot map.png
-mise run dotnet:snapshot map.png positron
+mise run dotnet-snapshot:run map.png
+mise run dotnet-snapshot:run map.png positron
 ```
 
 The task builds the app, with the binding's project, whose build generates the

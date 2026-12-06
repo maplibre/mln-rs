@@ -743,7 +743,7 @@ jobs:
         run: mise run dotnet:test
 
       - name: Render a map with the snapshot example
-        run: mise run dotnet:snapshot "$RUNNER_TEMP/dotnet-snapshot.png"
+        run: mise run dotnet-snapshot:run "$RUNNER_TEMP/dotnet-snapshot.png"
 
       - name: Upload the snapshot
         if: ${{ !cancelled() }}

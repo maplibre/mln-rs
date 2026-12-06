@@ -9,14 +9,14 @@ with a picker of the styles that every example offers (`examples/styles.json`).
 On the desktop, from the repository root:
 
 ```sh
-mise run compose:desktop
+mise run compose:run desktop
 ```
 
 On this checkout's Android emulator, or a device assigned to it, in the
 target-android environment, whose NDK builds the binding's JNI library:
 
 ```sh
-mise -E target-android run compose:android
+mise -E target-android run compose:run android
 ```
 
 `mise run compose:build` lints the example and builds the desktop app, and in
@@ -54,6 +54,6 @@ dependencies {
 ```
 
 The desktop app loads the C library of Cargo's dev profile, which
-`compose:desktop` builds, unless `-Pmaplibre.mln.library` names another, and
+`compose:run desktop` builds, unless `-Pmaplibre.mln.library` names another, and
 runs on the JDK 25 that the tasks pin, with `--enable-native-access=ALL-UNNAMED`
 for the binding's `java.lang.foreign`.

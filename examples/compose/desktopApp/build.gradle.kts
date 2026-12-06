@@ -21,7 +21,7 @@ dependencies {
 }
 
 // Cargo's target directory, and the C library that the binding's JVM target loads from it: the one
-// of Cargo's dev profile, which `mise run compose:desktop` builds, unless -Pmaplibre.mln.library
+// of Cargo's dev profile, which `mise run compose:run desktop` builds, unless -Pmaplibre.mln.library
 // names another.
 val cargoTarget: Provider<String> =
     providers.environmentVariable("CARGO_TARGET_DIR").orElse(rootDir.resolve("../../target").path)
