@@ -5,7 +5,8 @@
 # file that includes maplibre-gobject.h compiles with every warning as an
 # error and runs, ruff formats and lints the tests, and PyGObject's tests
 # (bindings/gobject/tests) call the library through the typelib, from the
-# environment of bindings/gobject/uv.lock.
+# environment of bindings/gobject/uv.lock, with the plugin-c crate's test
+# plugin, which tools/dynamic-test-plugin.sh builds.
 set -euo pipefail
 target="${CARGO_TARGET_DIR:-target}"
 [[ $target == /* ]] || target="$PWD/$target"
@@ -26,10 +27,12 @@ export "$library_path=$out:$glib_libdir${!library_path:+:${!library_path}}"
   -L"$out" -lmaplibre-gobject-0 $(pkg-config --libs gio-2.0)
 "$out/header-test"
 
+plugin="$(tools/dynamic-test-plugin.sh)"
+
 cd bindings/gobject
 UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system uv sync --locked --python python3
 ruff format --config pyproject.toml --check tests
 ruff check --config pyproject.toml tests
 # The environment's own Python, which keeps the library path that `uv run`
 # loses on macOS, where GLib's typelibs name their libraries without a path.
-GI_TYPELIB_PATH="$out" .venv/bin/python -m pytest -c pyproject.toml tests
+MLN_DYNAMIC_TEST_PLUGIN="$plugin" GI_TYPELIB_PATH="$out" .venv/bin/python -m pytest -c pyproject.toml tests
