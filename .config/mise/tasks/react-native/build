@@ -4,9 +4,9 @@
 #USAGE flag "--release" help="A release build, which bundles the app's JavaScript; a debug build loads it from Metro (react-native:start)"
 #USAGE flag "--abi <abi>" var=#true help="For android, an ABI to build, arm64-v8a or x86_64; by default both"
 # Builds mln_js for the platform into the binding's React Native package
-# (typescript:react-native-build), installs the app's packages, and builds
-# the app: its APK with Gradle, or its simulator app with CocoaPods and
-# xcodebuild, unsigned, into examples/react-native/ios/build.
+# (typescript:react-native-build), installs the app's packages, type-checks
+# the app, and builds it: its APK with Gradle, or its simulator app with
+# CocoaPods and xcodebuild, unsigned, into examples/react-native/ios/build.
 set -euo pipefail
 app=examples/react-native
 abi_flags=()
@@ -23,6 +23,8 @@ ios) mise run typescript:react-native-build ios ;;
     ;;
 esac
 pnpm -C "$app" install --frozen-lockfile
+# Metro strips the app's types, so tsc checks them against the binding's.
+pnpm -C "$app" typecheck
 release=${usage_release:-false}
 case "$usage_platform" in
 android)
