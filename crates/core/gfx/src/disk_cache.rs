@@ -32,14 +32,19 @@ const FORMAT_VERSION: u32 = 1;
 /// endian.
 const HEADER_LEN: usize = 8 + 4 + 4 + 8 + 8;
 
-/// Where the caches are: in the default directory until [`set_directory`]
-/// chooses.
+/// Where the caches are: in the default directory (or fallback directory on
+/// platforms without one) until [`set_directory`] chooses.
 enum Directory {
     Default,
     Chosen(Option<PathBuf>),
 }
 
-static DIRECTORY: Mutex<Directory> = Mutex::new(Directory::Default);
+struct DirectoryState {
+    chosen: Directory,
+    fallback: Option<PathBuf>,
+}
+
+static DIRECTORY: Mutex<DirectoryState> = Mutex::new(DirectoryState { chosen: Directory::Default, fallback: None });
 
 /// Sets the directory the process keeps its caches in, or with `None` turns
 /// the caches off. It applies to the caches that backends open afterwards,
@@ -49,18 +54,31 @@ static DIRECTORY: Mutex<Directory> = Mutex::new(Directory::Default);
 /// user's cache directory: `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on
 /// Windows, and `$XDG_CACHE_HOME` or `~/.cache` on other Unix systems.
 /// Android and `OpenHarmony` have no such directory without the app's
-/// context, so the caches there are off until the app gives one.
+/// context, so they use the fallback directory ([`set_fallback_directory`],
+/// which `mln_runtime` derives from `RuntimeOptions::cache_path`) or stay off
+/// until the app gives one.
 pub fn set_directory(directory: Option<PathBuf>) {
-    *DIRECTORY.lock() = Directory::Chosen(directory);
+    DIRECTORY.lock().chosen = Directory::Chosen(directory);
+}
+
+/// Sets a fallback cache directory used only when [`set_directory`] has not
+/// been called and the platform has no user cache directory (such as Android
+/// or `OpenHarmony`). `mln_runtime` calls this with a sibling directory of
+/// `RuntimeOptions::cache_path` so hosts that already configure a tile cache
+/// get persistent pipeline caching without an extra setting.
+pub fn set_fallback_directory(directory: Option<PathBuf>) {
+    DIRECTORY.lock().fallback = directory;
 }
 
 /// The directory the process keeps its caches in, if they are on: the one
-/// [`set_directory`] set, or the default.
+/// [`set_directory`] set, else the platform default, else the fallback from
+/// [`set_fallback_directory`].
 #[must_use]
 pub fn directory() -> Option<PathBuf> {
-    match &*DIRECTORY.lock() {
-        Directory::Default => default_directory(),
-        Directory::Chosen(directory) => directory.clone(),
+    let state = DIRECTORY.lock();
+    match &state.chosen {
+        Directory::Chosen(chosen) => chosen.clone(),
+        Directory::Default => default_directory().or_else(|| state.fallback.clone()),
     }
 }
 
@@ -408,11 +426,19 @@ mod tests {
     #[test]
     fn the_directory_follows_set_directory() {
         let dir = tempfile::tempdir().unwrap();
+        let fallback = tempfile::tempdir().unwrap();
+        set_fallback_directory(Some(fallback.path().to_owned()));
+        // Explicit `set_directory` always wins over fallback and default.
         set_directory(Some(dir.path().to_owned()));
         assert_eq!(directory().as_deref(), Some(dir.path()));
         assert_eq!(DiskCache::open("sub").map(|cache| cache.path().to_owned()), Some(dir.path().join("sub")));
         set_directory(None);
         assert_eq!(directory(), None);
         assert!(DiskCache::open("sub").is_none());
+        // With no explicit choice, fallback applies whenever the platform has no default.
+        DIRECTORY.lock().chosen = Directory::Default;
+        let expected = default_directory().or_else(|| Some(fallback.path().to_owned()));
+        assert_eq!(directory(), expected);
+        set_fallback_directory(None);
     }
 }

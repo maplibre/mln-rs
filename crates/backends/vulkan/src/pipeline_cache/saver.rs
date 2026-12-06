@@ -77,17 +77,16 @@ impl Saver {
         self.shared.changed.notify_all();
     }
 
-    /// Drops the job of `id`, after it finishes if it is running. Returns
-    /// whether a job was pending, which then never runs.
-    pub(crate) fn cancel(&self, id: u64) -> bool {
+    /// Drops any pending (non-running) job of `id` without blocking. Used by
+    /// `device::Shared::drop`, which may run on the saver thread itself after
+    /// the running job drops the last strong `Arc<Shared>`.
+    pub(crate) fn drop_pending(&self, id: u64) -> bool {
         let mut state = self.shared.state.lock();
-        loop {
-            let Some(index) = state.entries.iter().position(|entry| entry.id == id) else { return false };
-            if state.entries[index].running {
-                self.shared.changed.wait(&mut state);
-                continue;
-            }
-            return state.entries.swap_remove(index).due.is_some();
+        let Some(index) = state.entries.iter().position(|entry| entry.id == id) else { return false };
+        if state.entries[index].running {
+            state.entries[index].due.take().is_some()
+        } else {
+            state.entries.swap_remove(index).due.is_some()
         }
     }
 }
@@ -164,7 +163,7 @@ mod tests {
         saver.schedule(1, Duration::ZERO, sender_job(&sender, "saved"));
         assert_eq!(receiver.recv(), Ok("saved"));
         // It ran, so nothing is pending.
-        assert!(!saver.cancel(1));
+        assert!(!saver.drop_pending(1));
     }
 
     #[test]
@@ -175,47 +174,45 @@ mod tests {
         saver.schedule(2, NEVER, sender_job(&sender, "other"));
         saver.schedule(1, Duration::ZERO, sender_job(&sender, "second"));
         assert_eq!(receiver.recv(), Ok("second"));
-        assert!(saver.cancel(2), "the other ID's job is still pending");
+        assert!(saver.drop_pending(2), "the other ID's job is still pending");
         drop(saver);
         drop(sender);
         assert_eq!(receiver.recv(), Err(mpsc::RecvError), "no other job ran");
     }
 
     #[test]
-    fn a_cancelled_job_never_runs() {
+    fn a_dropped_pending_job_never_runs() {
         let saver = Saver::new().unwrap();
         let runs = Arc::new(AtomicU32::new(0));
         let counted = Arc::clone(&runs);
         saver.schedule(1, NEVER, Arc::new(move || _ = counted.fetch_add(1, Ordering::SeqCst)));
-        assert!(saver.cancel(1));
-        assert!(!saver.cancel(1));
+        assert!(saver.drop_pending(1));
+        assert!(!saver.drop_pending(1));
         drop(saver);
         assert_eq!(runs.load(Ordering::SeqCst), 0);
     }
 
     #[test]
-    fn a_cancel_returns_once_the_running_job_finishes() {
+    fn drop_pending_while_running_does_not_block_and_clears_requeued_job() {
         let saver = Saver::new().unwrap();
         let (started_sender, started) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let released = Mutex::new(released);
-        let finished = Arc::new(AtomicU32::new(0));
-        let job_finished = Arc::clone(&finished);
         saver.schedule(
             1,
             Duration::ZERO,
             Arc::new(move || {
                 let _ = started_sender.send(());
                 let _ = released.lock().recv();
-                job_finished.store(1, Ordering::SeqCst);
             }),
         );
         started.recv().unwrap();
-        std::thread::scope(|scope| {
-            scope.spawn(move || release.send(()).unwrap());
-            assert!(!saver.cancel(1), "the job ran rather than staying pending");
-            assert_eq!(finished.load(Ordering::SeqCst), 1);
-        });
+        // While job 1 is running, re-scheduling queues a follow-up due time;
+        // drop_pending clears that follow-up without blocking on the running job.
+        saver.schedule(1, NEVER, Arc::new(|| {}));
+        assert!(saver.drop_pending(1));
+        assert!(!saver.drop_pending(1));
+        release.send(()).unwrap();
     }
 
     #[test]

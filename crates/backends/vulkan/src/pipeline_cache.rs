@@ -22,8 +22,7 @@ use mln_gfx::util_hash::HashMap;
 use parking_lot::Mutex;
 
 use self::saver::Saver;
-use crate::device::Device;
-use crate::log_target;
+use crate::{device, log_target};
 
 /// How long after a renderer's last new pipeline its pipeline cache is
 /// saved, so that a process that ends without dropping the renderer, as a
@@ -77,32 +76,38 @@ pub(crate) fn save(properties: &vk::PhysicalDeviceProperties, data: Vec<u8>) {
     save_to(properties, data, DiskCache::open("vulkan").as_ref());
 }
 
-/// An ID for a renderer's saves, which [`schedule_save`] and
-/// [`cancel_save`] take.
+/// An ID for a device's saves, which [`schedule_save`] and
+/// [`drop_pending_save`] take.
 pub(crate) fn next_save_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Saves `cache` of `device` on the saver's thread once [`SAVE_DELAY`]
-/// passes without another schedule of `id`. Returns whether it will: not
-/// where the saver's thread couldn't start.
+/// Saves `cache` of `shared` on the saver's thread once [`SAVE_DELAY`] passes
+/// without another schedule of `id`. Holds only a weak reference to `shared`
+/// so the device can still drop once all renderers and callers let go; while
+/// reading `cache`, the job holds a strong `Arc<device::Shared>` so `cache`
+/// stays alive until `get_pipeline_cache_data` returns. Returns whether the
+/// save was scheduled: not where the saver's thread couldn't start.
 ///
 /// # Safety
 ///
-/// `cache` is of `device`, and lives until [`cancel_save`] of `id` returns.
-pub(crate) unsafe fn schedule_save(id: u64, device: &Device, cache: vk::PipelineCache) -> bool {
+/// `cache` is owned by `shared` and destroyed only in `device::Shared::drop`.
+pub(crate) unsafe fn schedule_save(id: u64, shared: &Arc<device::Shared>, cache: vk::PipelineCache) -> bool {
     let Some(saver) = &*SAVER else { return false };
-    let device = device.clone();
+    let weak = Arc::downgrade(shared);
     saver.schedule(
         id,
         SAVE_DELAY,
         Arc::new(move || {
-            // SAFETY: the cache lives until its renderer cancels this job,
-            // which waits for it, and Vulkan lets a thread read a pipeline
-            // cache's data while another makes pipelines through it.
-            match unsafe { device.shared.device().get_pipeline_cache_data(cache) } {
-                Ok(data) => save(device.shared.properties(), data),
+            let Some(shared) = weak.upgrade() else { return };
+            shared.clear_pipeline_cache_dirty();
+            // SAFETY: `shared` is alive for the duration of this call (its
+            // `Drop` destroys `cache` only once the last `Arc<Shared>` drops),
+            // and Vulkan lets a thread read a pipeline cache's data while
+            // another makes pipelines through it.
+            match unsafe { shared.device().get_pipeline_cache_data(cache) } {
+                Ok(data) => save(shared.properties(), data),
                 Err(error) => {
                     tracing::debug!(target: log_target::RENDER, %error, "the pipeline cache's data is unavailable");
                 }
@@ -112,11 +117,11 @@ pub(crate) unsafe fn schedule_save(id: u64, device: &Device, cache: vk::Pipeline
     true
 }
 
-/// Drops the save of `id` that [`schedule_save`] scheduled, after it
-/// finishes if it is running. Returns whether one was pending, which the
-/// caller then makes itself.
-pub(crate) fn cancel_save(id: u64) -> bool {
-    SAVER.as_ref().is_some_and(|saver| saver.cancel(id))
+/// Drops any pending (non-running) save of `id` without blocking. Used from
+/// `device::Shared::drop`, which may run on the saver's thread after the
+/// running save drops the last `Arc<device::Shared>`.
+pub(crate) fn drop_pending_save(id: u64) -> bool {
+    SAVER.as_ref().is_some_and(|saver| saver.drop_pending(id))
 }
 
 fn seed_from(properties: &vk::PhysicalDeviceProperties, disk: Option<&DiskCache>) -> Vec<u8> {

@@ -13,6 +13,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock, Weak};
 
 use ash::vk;
@@ -570,6 +571,14 @@ pub(crate) struct Shared {
     /// The extensions enabled on the device: the library's, or those the
     /// host listed.
     device_extensions: Vec<CString>,
+    /// The pipeline cache shared by every renderer on this device, seeded once
+    /// on first use and destroyed when this device drops.
+    pipeline_cache: Mutex<Option<vk::PipelineCache>>,
+    /// Whether pipelines were created through `pipeline_cache` since the last
+    /// save started.
+    pipeline_cache_dirty: AtomicBool,
+    /// The ID for debounced pipeline cache saves on this device.
+    pipeline_cache_save_id: u64,
     /// Whether the library made the device, and destroys it. The library's
     /// instance outlives every device.
     owned: bool,
@@ -584,6 +593,23 @@ unsafe impl Sync for Shared {}
 
 impl Drop for Shared {
     fn drop(&mut self) {
+        if let Some(cache) = self.pipeline_cache.get_mut().take() {
+            // Flush any debounced or unsaved pipelines once on teardown
+            // without blocking (a running save already read `cache` and
+            // dropped the last `Arc<Shared>` right before returning).
+            let pending = crate::pipeline_cache::drop_pending_save(self.pipeline_cache_save_id);
+            let dirty = *self.pipeline_cache_dirty.get_mut();
+            // SAFETY: no renderer or saver job holds a reference to `self`, so
+            // nothing else uses `cache`.
+            unsafe {
+                if (pending || dirty)
+                    && let Ok(data) = self.device.get_pipeline_cache_data(cache)
+                {
+                    crate::pipeline_cache::save(&self.properties, data);
+                }
+                self.device.destroy_pipeline_cache(cache, None);
+            }
+        }
         if !self.owned {
             return;
         }
@@ -756,6 +782,9 @@ impl Device {
                 get_device_proc_addr,
                 instance_extensions: Some(extensions),
                 device_extensions: device_extensions.iter().map(|name| (*name).to_owned()).collect(),
+                pipeline_cache: Mutex::new(None),
+                pipeline_cache_dirty: AtomicBool::new(false),
+                pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
                 owned: true,
             }),
             host_lock: None,
@@ -1173,6 +1202,9 @@ impl Device {
                 get_device_proc_addr,
                 instance_extensions: None,
                 device_extensions: enabled_extensions,
+                pipeline_cache: Mutex::new(None),
+                pipeline_cache_dirty: AtomicBool::new(false),
+                pipeline_cache_save_id: crate::pipeline_cache::next_save_id(),
                 owned: false,
             }),
             host_lock: queue_lock.map(LockHold::new),
@@ -1429,6 +1461,35 @@ impl Shared {
 
     pub(crate) fn properties(&self) -> &vk::PhysicalDeviceProperties {
         &self.properties
+    }
+
+    /// The device's shared pipeline cache, created on first use from the
+    /// process's or disk cache's seed.
+    pub(crate) fn pipeline_cache(&self) -> Result<vk::PipelineCache, vk::Result> {
+        let mut slot = self.pipeline_cache.lock();
+        if let Some(cache) = *slot {
+            return Ok(cache);
+        }
+        let seed = crate::pipeline_cache::seed(&self.properties);
+        // SAFETY: the driver checks the seed's header, and ignores data of
+        // another GPU or driver.
+        let cache = unsafe {
+            self.device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default().initial_data(&seed), None)
+        }?;
+        *slot = Some(cache);
+        Ok(cache)
+    }
+
+    pub(crate) fn pipeline_cache_save_id(&self) -> u64 {
+        self.pipeline_cache_save_id
+    }
+
+    pub(crate) fn mark_pipeline_cache_dirty(&self) {
+        self.pipeline_cache_dirty.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn clear_pipeline_cache_dirty(&self) {
+        self.pipeline_cache_dirty.store(false, Ordering::Release);
     }
 
     pub(crate) fn enabled_features(&self) -> &vk::PhysicalDeviceFeatures {
