@@ -168,17 +168,19 @@ fn bounds_are_refused_when_empty_and_hold_a_single_location() {
 
 /// Bounds keep the center inside them, from wherever a jump asks for it, on
 /// either side of the antimeridian and across it: each case jumps to the
-/// first location of its bounds, then to the requested one. A longitude
-/// counts in whichever copy, a whole turn east or west, is nearest the
-/// bounds, so one inside them stays and one outside goes to the nearer edge.
+/// first location of its bounds, then to the requested one. Bounds narrower
+/// than a full turn take a longitude in whichever copy, a whole turn east or
+/// west, is nearest them, so one inside them stays and one outside goes to
+/// the nearer edge; bounds a full turn wide keep the center in one world
+/// copy.
 #[test]
 fn bounds_keep_the_center_inside() {
     let san_francisco = ll(37.7749, -122.4194);
     let cases = [
         // The southern half of the world.
         ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), san_francisco, (0.0, -122.4194)),
-        ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, -200.0), (0.0, 160.0)),
-        ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, 200.0), (0.0, -160.0)),
+        ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, -200.0), (0.0, -180.0)),
+        ((ll(-90.0, -180.0), ll(0.0, 180.0)), ll(-45.0, 0.0), ll(0.0, 200.0), (0.0, -180.0)),
         // The eastern half.
         ((ll(-90.0, 0.0), ll(90.0, 180.0)), ll(0.0, 90.0), san_francisco, (37.7749, -180.0)),
         // The south-eastern quarter.
