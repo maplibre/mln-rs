@@ -87,6 +87,33 @@ Neither engine has `Symbol.asyncDispose` or `using` declarations: their entries
 define the symbol, so `release()` and `dispose()` work as elsewhere, while an
 app's own `await using` needs its compiler to lower it.
 
+## Plugins
+
+A registry builder's `loadPlugin` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```ts
+const builder = new RegistryBuilder();
+builder.registerBuiltins();
+builder.loadPlugin({
+  kind: "library-path",
+  path: "libmy_plugin.so",
+  config: new Uint8Array(),
+});
+await using runtime = new Runtime({ registry: builder.build() });
+```
+
+- `"library-path"`: a shared library, which the library opens by its path, on
+  Node, Bun and Deno, and in a React Native or ArkTS app. `symbol` names its
+  entry function when it isn't the plugin ABI's default.
+- `"entry-point"`: the address, as a `bigint`, of an entry function that the
+  process links already. An app that links the library statically, as a React
+  Native app on iOS does, links its plugin too, exported with a symbol of its
+  own (`export_plugin!(my_plugin_entry, …)`), and its native code gives the
+  symbol's address to JavaScript.
+- `"web-module"`: a plugin's own `WebAssembly.Module`, in a browser (below).
+
 ## Browsers
 
 `mise run typescript:web-build` builds the package for a browser into
@@ -229,3 +256,7 @@ needs of it (`test/host.ts`), and a test that needs what it lacks, such as files
 in a browser, skips there. They render offscreen, on Metal on macOS and on
 Vulkan elsewhere, such as Mesa's lavapipe on a machine without a GPU, or in a
 browser into canvases and WebGL2 textures, and skip what the machine can't do.
+On Node, Bun and Deno, the plugin tests load the plugin-c crate's
+`dynamic_test_plugin` example, which `typescript:test` builds
+(tools/dynamic-test-plugin.sh) and names in `MLN_DYNAMIC_TEST_PLUGIN`; they fail
+without it.

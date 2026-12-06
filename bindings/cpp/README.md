@@ -72,6 +72,27 @@ namespace of its own, such as `mln::logging`.
 - `api.txt` lists the model's items that this binding has no form for yet, if
   any, under "Left out".
 
+## Plugins
+
+`RegistryBuilder::load_plugin` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```cpp
+mln::RegistryBuilder builder;
+builder.register_builtins();
+builder.load_plugin(mln::PluginModule::LibraryPath{{.path = "libmy_plugin.so"}});
+auto registry = builder.build();
+```
+
+`LibraryPath` opens a shared library by its path, and its `symbol` names the
+entry function when it isn't the plugin ABI's default. A program that links its
+plugin statically, as an iOS app does, passes the address of the plugin's entry
+function as `EntryPoint`'s `entry`, cast as
+`reinterpret_cast<void*>(&my_plugin_entry)`: the plugin exports it with a symbol
+of its own (`export_plugin!(my_plugin_entry, …)`), so that it doesn't collide
+with another's. `WebModule` loads only in a browser.
+
 ## Threads and delivery queues
 
 The binding starts no threads of its own. A callback or completion runs on a

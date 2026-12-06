@@ -59,6 +59,27 @@ defer allocator.free(json);
 - The model's items that this binding has no form for yet are left out, and
   `api.txt` lists them.
 
+## Plugins
+
+`RegistryBuilder.loadPlugin` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```zig
+const builder: mln.RegistryBuilder = .create();
+defer builder.deinit();
+try builder.registerBuiltins(&diagnostic);
+try builder.loadPlugin(.{ .library_path = .{ .path = "libmy_plugin.so", .config = "" } }, &diagnostic);
+const registry = try builder.build(&diagnostic);
+```
+
+`.library_path` is a shared library, which the library opens by its path, and
+`.symbol` names its entry function when it isn't the plugin ABI's default. A
+program that links its plugin statically, as an iPhone app does, passes the
+address of the plugin's entry function as `.entry_point`'s `entry`: the plugin
+exports it with a symbol of its own (`export_plugin!(my_plugin_entry, …)`), so
+that it doesn't collide with another's. `.web_module` loads only in a browser.
+
 ## Building and testing
 
 `mise run zig:test` packs the C library with Cargo's dev profile, as
@@ -66,7 +87,10 @@ defer allocator.free(json);
 the binding's tests, and `zig fmt --check` of its generated and handwritten
 source. `mise run zig:build` passes its arguments to `zig build`. The tests
 render offscreen, on Metal on macOS and on Vulkan elsewhere, such as Mesa's
-lavapipe on a machine without a GPU.
+lavapipe on a machine without a GPU. The plugin test loads the plugin-c crate's
+`dynamic_test_plugin` example, which `zig:test` builds
+(tools/dynamic-test-plugin.sh) and names in `MLN_DYNAMIC_TEST_PLUGIN`; it fails
+without it.
 
 `zig build` takes `-Dnative=<dir>`, the absolute path of an extracted native
 archive, whose headers and shared library it builds and links against. It

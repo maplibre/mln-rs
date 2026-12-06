@@ -80,6 +80,27 @@ try map.setStyleURL("https://demotiles.maplibre.org/style.json")
 - Every value crosses as a copy: a result's text, lists and records are the
   caller's own.
 
+## Plugins
+
+`RegistryBuilder.loadPlugin(_:)` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```swift
+let builder = RegistryBuilder()
+try builder.registerBuiltins()
+try builder.loadPlugin(.libraryPath(PluginLibraryPathModule(path: pluginPath)))
+let runtime = try Runtime(RuntimeOptions(registry: try builder.build()))
+```
+
+`.libraryPath` opens a shared library by its path, and its `symbol` names the
+entry function when it isn't the plugin ABI's default. An app that links the C
+library statically, as an iOS, tvOS or visionOS app does, links its plugins with
+it: each plugin exports its entry function with a symbol of its own
+(`export_plugin!(my_plugin_entry, …)`), which the app declares in its bridging
+header and passes to `.entryPoint` as a `NativePointer` of its address.
+`.webModule` loads only in a browser.
+
 ## Threads
 
 The binding's objects are `Sendable`, and so is every value: a call can come

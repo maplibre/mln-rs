@@ -62,6 +62,28 @@ work uses system libraries that don't work in a child that `os.fork()` made. An
 object compares by identity, and a two-phase object is an async context manager
 that releases it unless it was released already; dropping one never blocks.
 
+## Plugins
+
+`RegistryBuilder.load_plugin` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```python
+builder = registry.RegistryBuilder()
+builder.register_builtins()
+builder.load_plugin(
+    registry.PluginLibraryPathModule(path="libmy_plugin.so", symbol=None, config=b"")
+)
+rt = runtime.Runtime(registry=builder.build())
+```
+
+A `PluginLibraryPathModule` is a shared library, which the library opens by its
+path; `symbol` names its entry function when it isn't the plugin ABI's default.
+A `PluginEntryPointModule` is the address of an entry function that the process
+has already, such as one that a plugin linked into another extension module
+exports with a symbol of its own (`export_plugin!(my_plugin_entry, …)`), as
+`ctypes` gives it. A `PluginWebModule` loads only in a browser.
+
 ## Build and test
 
 ```sh
@@ -70,4 +92,7 @@ mise run python:test   # ruff and mypy on the package, then pytest
 ```
 
 The tests render offscreen, on Metal on macOS and on Vulkan elsewhere, such as
-Mesa's lavapipe on a machine without a GPU.
+Mesa's lavapipe on a machine without a GPU. The plugin tests load the plugin-c
+crate's `dynamic_test_plugin` example, which `python:test` builds
+(tools/dynamic-test-plugin.sh) and names in `MLN_DYNAMIC_TEST_PLUGIN`; they fail
+without it.

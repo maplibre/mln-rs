@@ -102,6 +102,33 @@ app over the binding, on the desktop and Android.
   the web nothing is one, and a call that takes or gives one throws
   `UnsupportedException`.
 
+## Plugins
+
+`RegistryBuilder.loadPlugin` loads a compiled plugin, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds, whose entry function registers its
+layer types, expression functions and projections:
+
+```kotlin
+val registry =
+    RegistryBuilder().use { builder ->
+        builder.registerBuiltins()
+        builder.loadPlugin(PluginModule.LibraryPath(PluginLibraryPathModule("libmy_plugin.so", config = ByteArray(0))))
+        builder.build()
+    }
+```
+
+- `LibraryPath` opens a shared library by its path, on the JVM, Android and
+  Kotlin/Native's desktops. On Android, package the plugin's library in the
+  app's `jniLibs` and pass the app's `applicationInfo.nativeLibraryDir` joined
+  with its file name, such as `libmy_plugin.so`.
+- `EntryPoint` takes the address of an entry function that the process links
+  already, as a `Long`. Kotlin/Native on an iPhone links the C library
+  statically, and the app's plugins with it: each plugin exports its entry
+  function with a symbol of its own (`export_plugin!(my_plugin_entry, …)`),
+  whose address the app passes.
+- `WebModule` loads a plugin's own `WebAssembly.Module` in a browser, on
+  Kotlin/JS and Kotlin/Wasm.
+
 ## Kotlin/Native
 
 Kotlin/Native calls the C library directly, through cinterop's bindings of its
