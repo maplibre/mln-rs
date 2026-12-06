@@ -45,25 +45,28 @@ pub fn pending<T: Send + 'static>() -> (crate::Completion<T>, impl FnOnce(Result
 
 /// The display refreshes that a test gives the frame pacers of the
 /// platform's display ([`FramePacer::new`](crate::frame_pacer::FramePacer::new)
-/// and `for_view`) in place of the display, which calls back at no refresh
-/// while it sleeps. A refresh of the display that comes first calls the
-/// waiters back as the test's would, so a test that waits for its waiters'
-/// calls passes whether the display sleeps or not.
+/// and `for_view`) that its thread makes, in place of the display, which
+/// calls back at no refresh while it sleeps. A refresh of the display that
+/// comes first calls the waiters back as the test's would, so a test that
+/// waits for its waiters' calls passes whether the display sleeps or not.
+/// Tests that run at once on threads of one process refresh only their own
+/// pacers.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 pub struct DisplayRefreshes(crate::frame_pacer::apple::display_link::Refreshes);
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 impl DisplayRefreshes {
-    /// Refreshes that answer the pacers that schedule a refresh from now on.
+    /// Refreshes that answer the pacers that this thread makes, when they
+    /// schedule a refresh from now on.
     #[must_use]
     #[expect(clippy::new_without_default, reason = "it counts the schedules from its making")]
     pub fn new() -> Self {
         DisplayRefreshes(crate::frame_pacer::apple::display_link::Refreshes::new())
     }
 
-    /// Waits until a pacer schedules a refresh since the last one, then
-    /// refreshes each display link that waits for one at `time` on its
-    /// thread, as the display would.
+    /// Waits until one of this thread's pacers schedules a refresh since the
+    /// last one, then refreshes each of their display links that waits for
+    /// one at `time` on its thread, as the display would.
     ///
     /// # Errors
     ///

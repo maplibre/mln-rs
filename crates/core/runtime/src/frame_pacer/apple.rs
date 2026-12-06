@@ -51,15 +51,45 @@ pub(crate) mod display_link {
     /// The link thread, once it started.
     static THREAD: Mutex<Option<&'static LinkThread>> = Mutex::new(None);
 
-    /// The pacers' display links while they live, with where each reports
-    /// its refreshes, which a test refreshes in place of the display
-    /// ([`Refreshes`]).
+    /// The pacers' display links while they live, which a test refreshes in
+    /// place of the display ([`Refreshes`]).
     #[cfg(any(test, feature = "testing"))]
-    static LINKS: Mutex<Vec<(Link, Vsyncs)>> = Mutex::new(Vec::new());
+    static LINKS: Mutex<TrackedLinks> = Mutex::new(TrackedLinks { links: Vec::new(), resumes: Vec::new() });
 
-    /// How many times a display link resumed, which a test waits on.
+    /// Notified when a display link in [`LINKS`] resumes.
     #[cfg(any(test, feature = "testing"))]
-    static RESUMES: (Mutex<u64>, parking_lot::Condvar) = (Mutex::new(0), parking_lot::Condvar::new());
+    static RESUMED: parking_lot::Condvar = parking_lot::Condvar::new();
+
+    /// The pacers' display links, by the thread that made each pacer, which
+    /// is a test's.
+    #[cfg(any(test, feature = "testing"))]
+    struct TrackedLinks {
+        /// Each link, with where it reports its refreshes and the thread
+        /// that made its pacer.
+        links: Vec<(Link, Vsyncs, ThreadId)>,
+        /// How many times the links of each thread's pacers resumed.
+        resumes: Vec<(ThreadId, u64)>,
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    impl TrackedLinks {
+        /// How many times the links of `maker`'s pacers resumed.
+        fn resumes(&self, maker: ThreadId) -> u64 {
+            self.resumes.iter().find(|(thread, _)| *thread == maker).map_or(0, |(_, resumes)| *resumes)
+        }
+
+        /// Counts a resume of `link`.
+        fn resumed(&mut self, link: &Link) {
+            let Some(&(_, _, maker)) = self.links.iter().find(|(tracked, ..)| tracked.is(link)) else {
+                return;
+            };
+            match self.resumes.iter_mut().find(|(thread, _)| *thread == maker) {
+                Some((_, resumes)) => *resumes += 1,
+                None => self.resumes.push((maker, 1)),
+            }
+            RESUMED.notify_all();
+        }
+    }
 
     /// A Core Foundation object that the link thread and its callers share.
     struct Shared<T: ?Sized>(CFRetained<T>);
@@ -189,8 +219,7 @@ pub(crate) mod display_link {
             self.0.setPaused(false);
             #[cfg(any(test, feature = "testing"))]
             {
-                *RESUMES.0.lock() += 1;
-                RESUMES.1.notify_all();
+                LINKS.lock().resumed(self);
             }
         }
 
@@ -218,6 +247,21 @@ pub(crate) mod display_link {
         /// Runs on the link thread.
         fn invalidate(&self) {
             self.0.invalidate();
+        }
+
+        /// Refreshes the link at `time`, as the display would, unless it is
+        /// paused, as after the display's refresh. Runs on the link thread.
+        #[cfg(any(test, feature = "testing"))]
+        fn refresh_unless_paused(&self, vsyncs: &Vsyncs, time: Duration) {
+            if !self.0.isPaused() {
+                refreshed(&self.0, vsyncs, time);
+            }
+        }
+
+        /// Whether this is `other`.
+        #[cfg(any(test, feature = "testing"))]
+        fn is(&self, other: &Link) -> bool {
+            core::ptr::eq(Retained::as_ptr(&self.0), Retained::as_ptr(&other.0))
         }
     }
 
@@ -338,16 +382,12 @@ pub(crate) mod display_link {
 
     /// A new display link, paused and at `limit`, that reports to `vsyncs`.
     fn new_link(vsyncs: Vsyncs, limit: Option<Limit>, view: Option<View>) -> Result<Link, Error> {
-        #[cfg(any(test, feature = "testing"))]
-        let reports = vsyncs.clone();
         let target = Target::new(vsyncs);
         let link = Link(display_link(&target, view)?);
         link.0.setPaused(true);
         if limit.is_some() {
             link.set_limit(limit);
         }
-        #[cfg(any(test, feature = "testing"))]
-        LINKS.lock().push((link.clone(), reports));
         Ok(link)
     }
 
@@ -367,6 +407,8 @@ pub(crate) mod display_link {
                 return Err(Error::invalid_state("a frame pacer for a view must be made on the main thread"));
             }
             let thread = LinkThread::get()?;
+            #[cfg(any(test, feature = "testing"))]
+            let reports = vsyncs.clone();
             let failed = || Error::failed("the frame pacer's thread failed to take its display link");
             let link = if view.is_some() || (cfg!(target_os = "macos") && on_main) {
                 let link = new_link(vsyncs, limit, view)?;
@@ -383,6 +425,8 @@ pub(crate) mod display_link {
                     })
                     .ok_or_else(failed)??
             };
+            #[cfg(any(test, feature = "testing"))]
+            LINKS.lock().links.push((link.clone(), reports, thread::current().id()));
             Ok(Self { thread, link })
         }
     }
@@ -410,49 +454,63 @@ pub(crate) mod display_link {
         /// callback.
         fn drop(&mut self) {
             #[cfg(any(test, feature = "testing"))]
-            LINKS.lock().retain(|(link, _)| !core::ptr::eq(Retained::as_ptr(&link.0), Retained::as_ptr(&self.link.0)));
+            LINKS.lock().links.retain(|(link, ..)| !link.is(&self.link));
             let link = self.link.clone();
             self.thread.send(move || link.invalidate());
         }
     }
 
-    /// The display refreshes that a test gives the pacers' display links in
-    /// place of the display, which calls back at no refresh while it sleeps.
-    /// A refresh of the display that comes first calls back as the test's
-    /// would, so a test that waits for its waiters' calls passes whether
-    /// the display sleeps or not.
+    /// The display refreshes that a test gives the display links of the
+    /// pacers that its thread makes, in place of the display, which calls
+    /// back at no refresh while it sleeps. A refresh of the display that
+    /// comes first calls back as the test's would, so a test that waits for
+    /// its waiters' calls passes whether the display sleeps or not. Tests
+    /// that run at once on threads of one process refresh only their own
+    /// pacers' links.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) struct Refreshes {
-        /// The resumes that the last refresh answered.
+        /// The test's thread.
+        maker: ThreadId,
+        /// The resumes of its pacers' links that the last refresh answered.
         answered: u64,
     }
 
     #[cfg(any(test, feature = "testing"))]
     impl Refreshes {
-        /// Refreshes that answer the links that resume from now on.
+        /// Refreshes that answer the links of this thread's pacers that
+        /// resume from now on.
         pub(crate) fn new() -> Self {
-            Refreshes { answered: *RESUMES.0.lock() }
+            let maker = thread::current().id();
+            Refreshes { maker, answered: LINKS.lock().resumes(maker) }
         }
 
-        /// Waits until a link resumes since the last refresh, as when its
-        /// pacer schedules a refresh, then refreshes each link that waits
-        /// for one at `time`, on the link thread, as the display would.
+        /// Waits until a link of this thread's pacers resumes since the last
+        /// refresh, as when its pacer schedules a refresh, then refreshes
+        /// each of them that waits for one at `time`, on the link thread, as
+        /// the display would.
         pub(crate) fn refresh_when_scheduled(&mut self, time: Duration) -> Result<(), Error> {
             let thread = LinkThread::get()?;
-            {
-                let mut resumes = RESUMES.0.lock();
-                while *resumes == self.answered {
-                    RESUMES.1.wait(&mut resumes);
+            let links = {
+                let mut links = LINKS.lock();
+                loop {
+                    let resumes = links.resumes(self.maker);
+                    if resumes != self.answered {
+                        self.answered = resumes;
+                        break;
+                    }
+                    RESUMED.wait(&mut links);
                 }
-                self.answered = *resumes;
-            }
-            let links = LINKS.lock().clone();
+                links
+                    .links
+                    .iter()
+                    .filter(|(.., maker)| *maker == self.maker)
+                    .map(|(link, vsyncs, _)| (link.clone(), vsyncs.clone()))
+                    .collect::<Vec<_>>()
+            };
             thread
                 .call(move || {
                     for (link, vsyncs) in &links {
-                        if !link.0.isPaused() {
-                            refreshed(&link.0, vsyncs, time);
-                        }
+                        link.refresh_unless_paused(vsyncs, time);
                     }
                 })
                 .ok_or_else(|| Error::failed("a display link's refresh panicked"))

@@ -299,10 +299,15 @@ fn a_display_link_calls_back_at_the_refresh_after_each_request() {
         let waiter: Arc<dyn RefreshWaiter> = Arc::new(move |time| {
             let _ = sender.send(time);
         });
+        // The display's refreshes come at its uptime, after the test's.
+        let mut last = Duration::ZERO;
         for second in 1..=3 {
             pacer.request(&waiter);
-            refreshes.refresh_when_scheduled(Duration::from_secs(second)).unwrap();
-            called.recv().expect("the display link calls back");
+            let given = Duration::from_secs(second);
+            refreshes.refresh_when_scheduled(given).unwrap();
+            let time = called.recv().expect("the display link calls back");
+            assert!(time == given || time > last, "{time:?} after {last:?}, given {given:?}");
+            last = last.max(time);
         }
     }
 }
