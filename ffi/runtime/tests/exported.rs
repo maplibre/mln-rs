@@ -652,7 +652,7 @@ mod linux {
     }
 }
 
-#[cfg(all(windows, any(feature = "vulkan", feature = "d3d12")))]
+#[cfg(all(windows, any(feature = "vulkan", feature = "d3d12", feature = "gl")))]
 mod win32 {
     use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HANDLE, HMODULE, LUID};
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -690,6 +690,16 @@ mod win32 {
                 let Device::D3d12(library) = device else { unreachable!() };
                 let luid = library.adapter_luid();
                 devices.push((Device::D3d12(library), luid));
+            } else {
+                eprintln!("skipped: the {:?} device shares no DXGI textures", device.backend());
+            }
+        }
+        #[cfg(feature = "gl")]
+        if let Some(device @ Device::Gl(_)) = device_of(BackendType::OpenGL) {
+            if device.export_kinds().contains(ExportKind::DxgiSharedHandle) {
+                let Device::Gl(library) = device else { unreachable!() };
+                let luid = library.adapter_luid().expect("a DXGI-exporting WGL device reports its LUID");
+                devices.push((Device::Gl(library), luid));
             } else {
                 eprintln!("skipped: the {:?} device shares no DXGI textures", device.backend());
             }

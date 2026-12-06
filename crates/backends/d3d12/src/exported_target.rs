@@ -228,7 +228,7 @@ impl Exporter for D3d12Exporter {
                 handle: texture.handle.as_raw_handle() as usize as u64,
                 format: FORMAT.0 as u32,
             },
-            texture: native(&texture.resource, FORMAT, STATE),
+            texture: Some(native(&texture.resource, FORMAT, STATE)),
             depth: images
                 .depth_textures
                 .get(slot)

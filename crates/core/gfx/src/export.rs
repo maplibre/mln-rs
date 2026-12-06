@@ -240,8 +240,9 @@ pub enum NativeTexture {
 pub struct ExportedFrame {
     pub size: Size,
     pub image: ExportedImage,
-    /// The image, on the device.
-    pub texture: NativeTexture,
+    /// The image, on the device, when it can be read directly on the device's
+    /// API while acquired.
+    pub texture: Option<NativeTexture>,
     /// The frame's depth and stencil, when the ring keeps them.
     pub depth: Option<FrameDepth>,
 }

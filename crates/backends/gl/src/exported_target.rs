@@ -1,177 +1,377 @@
-// A ring of images that the target allocates and renders into through
-// EGLImages, for the host to import elsewhere: dmabufs on Linux and FreeBSD,
-// such as for a compositor (dma_buf.rs), and Android hardware buffers on
-// Android (hardware_buffer.rs).
+// A ring of images that the target allocates and renders into for the host to
+// import elsewhere: dmabufs on Linux and FreeBSD (dma_buf.rs), Android
+// hardware buffers on Android (hardware_buffer.rs), and DXGI shared textures
+// on Windows (dxgi.rs).
 //
 // GL renders into memory that it imports rather than exports: the target
-// allocates each buffer, makes an EGLImage of it, and draws into a texture
-// over the image (GL_OES_EGL_image). Frames render into a generation's canvas
-// texture and blit upside down into the slot's buffer at frame end: GL's rows
-// start at the bottom of the image, and the readers of a dmabuf or hardware
-// buffer take its first row as the top. The ring target (mln_gfx::ring) keeps
-// the generations that a resize leaves to the frames the host holds.
+// allocates each buffer, imports it into GL (through EGL_KHR_image_base +
+// GL_OES_EGL_image on EGL, or WGL_NV_DX_interop2 on WGL), renders frames into
+// a generation's canvas texture, and blits upside down into the slot's buffer
+// at frame end: GL's rows start at the bottom of the image, and readers of a
+// dmabuf, hardware buffer, or DXGI texture take its first row as the top. The
+// ring target (mln_gfx::ring) keeps the generations that a resize leaves to
+// the frames the host holds.
 
 use std::convert::Infallible;
-use std::ffi::c_void;
 use std::sync::Arc;
 
 use glow::HasContext;
-use khronos_egl as egl;
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
 use mln_gfx::{
-    ConsumerSync, Error, ExportKind, ExportKinds, ExportedFrame, ExportedRing, FrameDepth, GpuSync, NativeTexture,
-    Size, SyncKind, SyncKinds,
+    ConsumerSync, Error, ExportKind, ExportKinds, ExportedFrame, ExportedImage, ExportedRing, FrameDepth, GpuSync,
+    NativeTexture, Size, SyncKind, SyncKinds,
 };
 
 use crate::borrowed_target::leave_host_depth;
 use crate::device::Device;
 use crate::frame_image::{COLOR, DEPTH_STENCIL};
 use crate::gpu::GlGpu;
+#[cfg(target_os = "android")]
 use crate::log_target;
 use crate::renderer_backend::RendererBackend;
 use crate::state::State;
 use crate::types::{FramebufferID, Gl, TextureID};
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 mod dma_buf;
-#[cfg(not(target_os = "android"))]
-use dma_buf as platform;
+#[cfg(windows)]
+mod dxgi;
 #[cfg(target_os = "android")]
 mod hardware_buffer;
-#[cfg(target_os = "android")]
-use hardware_buffer as platform;
-use platform::{Layout, Memory, Source};
 
-type CreateImage =
-    unsafe extern "system" fn(*mut c_void, *mut c_void, egl::Enum, *mut c_void, *const egl::Int) -> *mut c_void;
-type DestroyImage = unsafe extern "system" fn(*mut c_void, *mut c_void) -> egl::Boolean;
-type ImageTargetTexture = unsafe extern "system" fn(u32, *mut c_void);
+pub(crate) use backend::Exporter;
+#[cfg(windows)]
+use dxgi as backend;
+#[cfg(not(windows))]
+use egl_backend as backend;
+#[cfg(not(windows))]
+use egl_backend::Images;
 
-/// The display's `EGLImage`s (`EGL_KHR_image_base`), and the GL function that
-/// makes a texture of one (`GL_OES_EGL_image`).
-struct Images {
-    display: *mut c_void,
-    create_image: CreateImage,
-    destroy_image: DestroyImage,
-    image_target_texture: ImageTargetTexture,
+/// Platform-specific buffer allocation and GL import contract shared by EGL
+/// (dmabuf / Android hardware buffer) and WGL (DXGI shared texture).
+trait PlatformExporter: Sized {
+    type Layout;
+    type Memory: PlatformMemory<Self::Layout>;
+    type Generation: PlatformGeneration<Self::Layout, Self::Memory>;
+
+    const KIND: ExportKind;
+    const EXPOSES_GL_TEXTURE: bool;
+
+    fn layout(&self, ring: &ExportedRing) -> Result<Self::Layout, Error>;
+    fn sync_kinds(&self) -> (SyncKinds, SyncKinds);
+    fn begin_generation(self: &Arc<Self>) -> Result<Self::Generation, Error>;
 }
 
-impl Images {
-    /// An image of `buffer`, of the kind `target`, without a context.
-    ///
-    /// # Safety
-    ///
-    /// `buffer` and `attributes`, which end with `EGL_NONE`, are valid for
-    /// `target`.
-    unsafe fn create(&self, target: egl::Enum, buffer: *mut c_void, attributes: &[egl::Int]) -> Option<*mut c_void> {
-        // SAFETY: the caller's contract.
-        let image =
-            unsafe { (self.create_image)(self.display, std::ptr::null_mut(), target, buffer, attributes.as_ptr()) };
-        (!image.is_null()).then_some(image)
+trait PlatformMemory<Layout> {
+    fn exported(&self, layout: &Layout) -> ExportedImage;
+}
+
+trait PlatformGeneration<Layout, Memory> {
+    type Slot: Copy;
+    type Blit: PlatformBlit;
+
+    fn create_slot(
+        &mut self,
+        gl: &Gl,
+        state: &mut State,
+        layout: &Layout,
+        size: Size,
+    ) -> Result<(Memory, Self::Slot, TextureID), Error>;
+
+    fn lock_slot(&self, _slot: Self::Slot) -> bool {
+        true
     }
 
-    /// Destroys `image`, which nothing uses but the textures over it, which
-    /// keep its storage.
-    fn destroy(&self, image: *mut c_void) {
-        // SAFETY: the image is the display's, and the caller's.
-        unsafe { (self.destroy_image)(self.display, image) };
+    fn unlock_slot(&self, _slot: Self::Slot) -> bool {
+        true
+    }
+
+    fn delete_slot(&mut self, gl: &Gl, state: &mut State, slot: Self::Slot, texture: TextureID);
+
+    fn drop_slot_without_context(&self, _slot: Self::Slot) {}
+
+    fn close(&mut self) {}
+
+    fn blit_backend(&self) -> Self::Blit;
+
+    fn blit_slot(slot: Self::Slot) -> <Self::Blit as PlatformBlit>::Slot;
+}
+
+trait PlatformBlit: Copy {
+    type Slot: Copy;
+    const NEEDS_UNBIND: bool = false;
+
+    fn lock(self, _slot: Self::Slot) -> bool {
+        true
+    }
+
+    fn unlock(self, _slot: Self::Slot) -> bool {
+        true
     }
 }
 
-/// What renders into a display's shared images: the EGL and GL functions
-/// that import them, what allocates them, and on Android the sync files that
-/// hand them over.
-pub(crate) struct Exporter {
-    images: Images,
-    source: Source,
+type Layout = <Exporter as PlatformExporter>::Layout;
+type Memory = <Exporter as PlatformExporter>::Memory;
+type Generation = <Exporter as PlatformExporter>::Generation;
+type SlotBackend = <Generation as PlatformGeneration<Layout, Memory>>::Slot;
+type BlitBackend = <Generation as PlatformGeneration<Layout, Memory>>::Blit;
+type BlitSlot = <BlitBackend as PlatformBlit>::Slot;
+
+#[cfg(not(windows))]
+mod egl_backend {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+
+    use glow::HasContext;
+    use khronos_egl as egl;
+    use mln_gfx::{Error, ExportKind, ExportedImage, ExportedRing, Size, SyncKind, SyncKinds};
+
+    #[cfg(not(target_os = "android"))]
+    use super::dma_buf as platform;
     #[cfg(target_os = "android")]
-    fences: Option<hardware_buffer::Fences>,
-}
+    use super::hardware_buffer as platform;
+    use super::{PlatformBlit, PlatformExporter, PlatformGeneration, PlatformMemory, delete_texture};
+    use crate::device::Device;
+    use crate::log_target;
+    use crate::state::State;
+    use crate::types::{Gl, TextureID};
 
-// SAFETY: the display, the source's allocator and the functions may be used
-// from any thread; the target calls the GL function only with its context
-// current.
-unsafe impl Send for Exporter {}
-// SAFETY: as above.
-unsafe impl Sync for Exporter {}
+    type CreateImage =
+        unsafe extern "system" fn(*mut c_void, *mut c_void, egl::Enum, *mut c_void, *const egl::Int) -> *mut c_void;
+    type DestroyImage = unsafe extern "system" fn(*mut c_void, *mut c_void) -> egl::Boolean;
+    type ImageTargetTexture = unsafe extern "system" fn(u32, *mut c_void);
 
-impl Exporter {
-    /// The exporter of `device`'s display, once an image of it imports, or
-    /// `None` where the display or the system can't.
-    pub(crate) fn probe(device: &Device) -> Option<Exporter> {
-        let exporter = Self::load(device)?;
-        let layout = exporter.source.probe_layout()?;
-        match exporter.source.allocate(&exporter.images, Size::new(1, 1), &layout) {
-            Ok((_memory, image)) => {
-                exporter.images.destroy(image);
-                Some(exporter)
-            }
-            Err(error) => {
-                tracing::info!(
-                    target: log_target::GRAPHICS_BACKEND,
-                    kind = ?platform::KIND,
-                    error = %error.message,
-                    "The EGL display imports no memory of this kind"
-                );
-                None
-            }
+    /// The display's `EGLImage`s (`EGL_KHR_image_base`), and the GL function
+    /// that makes a texture of one (`GL_OES_EGL_image`).
+    pub(super) struct Images {
+        display: *mut c_void,
+        create_image: CreateImage,
+        destroy_image: DestroyImage,
+        image_target_texture: ImageTargetTexture,
+    }
+
+    impl Images {
+        /// An image of `buffer`, of the kind `target`, without a context.
+        ///
+        /// # Safety
+        ///
+        /// `buffer` and `attributes`, which end with `EGL_NONE`, are valid for
+        /// `target`.
+        pub(super) unsafe fn create(
+            &self,
+            target: egl::Enum,
+            buffer: *mut c_void,
+            attributes: &[egl::Int],
+        ) -> Option<*mut c_void> {
+            // SAFETY: the caller's contract.
+            let image =
+                unsafe { (self.create_image)(self.display, std::ptr::null_mut(), target, buffer, attributes.as_ptr()) };
+            (!image.is_null()).then_some(image)
+        }
+
+        /// Destroys `image`, which nothing uses but the textures over it, which
+        /// keep its storage.
+        fn destroy(&self, image: *mut c_void) {
+            // SAFETY: the image is the display's, and the caller's.
+            unsafe { (self.destroy_image)(self.display, image) };
         }
     }
 
-    fn load(device: &Device) -> Option<Exporter> {
-        let (egl, display) = device.display();
-        let extensions = egl.query_string(Some(display), egl::EXTENSIONS).ok()?.to_string_lossy().into_owned();
-        let has = |name: &str| extensions.split(' ').any(|extension| extension == name);
-        if !has("EGL_KHR_image_base") {
-            return None;
+    impl PlatformMemory<platform::Layout> for platform::Memory {
+        fn exported(&self, layout: &platform::Layout) -> ExportedImage {
+            platform::Memory::exported(self, layout)
         }
-        let lookup = |name: &str| egl.get_proc_address(name).map(|function| function as *const c_void);
-        // SAFETY: each function has its extension's type.
-        let images = unsafe {
-            Images {
-                display: display.as_ptr(),
-                create_image: std::mem::transmute::<*const c_void, CreateImage>(lookup("eglCreateImageKHR")?),
-                destroy_image: std::mem::transmute::<*const c_void, DestroyImage>(lookup("eglDestroyImageKHR")?),
-                image_target_texture: std::mem::transmute::<*const c_void, ImageTargetTexture>(lookup(
-                    "glEGLImageTargetTexture2DOES",
-                )?),
+    }
+
+    /// What renders into a display's shared images: the EGL and GL functions
+    /// that import them, what allocates them, and on Android the sync files
+    /// that hand them over.
+    pub(crate) struct Exporter {
+        images: Images,
+        source: platform::Source,
+        #[cfg(target_os = "android")]
+        fences: Option<super::hardware_buffer::Fences>,
+    }
+
+    // SAFETY: the display, the source's allocator and the functions may be used
+    // from any thread; the target calls the GL function only with its context
+    // current.
+    unsafe impl Send for Exporter {}
+    // SAFETY: as above.
+    unsafe impl Sync for Exporter {}
+
+    impl Exporter {
+        /// The exporter of `device`'s display, once an image of it imports, or
+        /// `None` where the display or the system can't.
+        pub(crate) fn probe(device: &Device) -> Option<Exporter> {
+            let exporter = Self::load(device)?;
+            let layout = exporter.source.probe_layout()?;
+            match exporter.source.allocate(&exporter.images, Size::new(1, 1), &layout) {
+                Ok((_memory, image)) => {
+                    exporter.images.destroy(image);
+                    Some(exporter)
+                }
+                Err(error) => {
+                    tracing::info!(
+                        target: log_target::GRAPHICS_BACKEND,
+                        kind = ?platform::KIND,
+                        error = %error.message,
+                        "The EGL display imports no memory of this kind"
+                    );
+                    None
+                }
             }
-        };
-        let source = Source::load(egl, display, has)?;
-        Some(Exporter {
-            images,
-            source,
+        }
+
+        fn load(device: &Device) -> Option<Exporter> {
+            let (egl, display) = device.display();
+            let extensions = egl.query_string(Some(display), egl::EXTENSIONS).ok()?.to_string_lossy().into_owned();
+            let has = |name: &str| extensions.split(' ').any(|extension| extension == name);
+            if !has("EGL_KHR_image_base") {
+                return None;
+            }
+            let lookup = |name: &str| egl.get_proc_address(name).map(|function| function as *const c_void);
+            // SAFETY: each function has its extension's type.
+            let images = unsafe {
+                Images {
+                    display: display.as_ptr(),
+                    create_image: std::mem::transmute::<*const c_void, CreateImage>(lookup("eglCreateImageKHR")?),
+                    destroy_image: std::mem::transmute::<*const c_void, DestroyImage>(lookup("eglDestroyImageKHR")?),
+                    image_target_texture: std::mem::transmute::<*const c_void, ImageTargetTexture>(lookup(
+                        "glEGLImageTargetTexture2DOES",
+                    )?),
+                }
+            };
+            let source = platform::Source::load(egl, display, has)?;
+            Some(Exporter {
+                images,
+                source,
+                #[cfg(target_os = "android")]
+                fences: super::hardware_buffer::Fences::load(egl, display, has),
+            })
+        }
+
+        #[cfg(target_os = "android")]
+        pub(super) fn fences(&self) -> Option<&super::hardware_buffer::Fences> {
+            self.fences.as_ref()
+        }
+    }
+
+    impl PlatformExporter for Exporter {
+        type Layout = platform::Layout;
+        type Memory = platform::Memory;
+        type Generation = GenerationBackend;
+
+        const KIND: ExportKind = platform::KIND;
+        const EXPOSES_GL_TEXTURE: bool = true;
+
+        fn layout(&self, ring: &ExportedRing) -> Result<platform::Layout, Error> {
+            self.source.layout(ring).ok_or_else(|| {
+                Error::unsupported(format!("the EGL display can render into no {:?} of the ring", Self::KIND))
+            })
+        }
+
+        fn sync_kinds(&self) -> (SyncKinds, SyncKinds) {
+            let kinds = SyncKinds::of(&[SyncKind::CpuComplete]);
             #[cfg(target_os = "android")]
-            fences: hardware_buffer::Fences::load(egl, display, has),
-        })
+            let kinds = if self.fences.is_some() { kinds.with(SyncKind::SyncFd) } else { kinds };
+            (kinds, kinds)
+        }
+
+        fn begin_generation(self: &Arc<Self>) -> Result<GenerationBackend, Error> {
+            Ok(GenerationBackend { exporter: Arc::clone(self) })
+        }
+    }
+
+    pub(super) struct GenerationBackend {
+        exporter: Arc<Exporter>,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct BlitBackend;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct BlitSlot;
+
+    impl PlatformBlit for BlitBackend {
+        type Slot = BlitSlot;
+    }
+
+    impl PlatformGeneration<platform::Layout, platform::Memory> for GenerationBackend {
+        type Slot = *mut c_void;
+        type Blit = BlitBackend;
+
+        fn create_slot(
+            &mut self,
+            gl: &Gl,
+            state: &mut State,
+            layout: &platform::Layout,
+            size: Size,
+        ) -> Result<(platform::Memory, *mut c_void, TextureID), Error> {
+            let images = &self.exporter.images;
+            let (memory, image) = self.exporter.source.allocate(images, size, layout)?;
+            // SAFETY: the context is current, and the image is of the
+            // context's display.
+            let texture = match unsafe { gl.create_texture() } {
+                Ok(texture) => texture,
+                Err(error) => {
+                    images.destroy(image);
+                    return Err(Error::failed(error));
+                }
+            };
+            state.bind_texture(gl, 0, Some(texture));
+            // SAFETY: as above, with the texture bound.
+            unsafe {
+                (images.image_target_texture)(glow::TEXTURE_2D, image);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            }
+            state.bind_texture(gl, 0, None);
+            Ok((memory, image, texture))
+        }
+
+        fn delete_slot(&mut self, gl: &Gl, state: &mut State, slot: *mut c_void, texture: TextureID) {
+            delete_texture(gl, state, texture);
+            // The image is the generation's, of its display; a texture over
+            // it keeps its storage.
+            self.exporter.images.destroy(slot);
+        }
+
+        fn drop_slot_without_context(&self, slot: *mut c_void) {
+            self.exporter.images.destroy(slot);
+        }
+
+        fn blit_backend(&self) -> BlitBackend {
+            BlitBackend
+        }
+
+        fn blit_slot(_slot: *mut c_void) -> BlitSlot {
+            BlitSlot
+        }
     }
 }
 
 /// The kinds of exported ring that sessions on `device` share their images
-/// in: dmabufs on Linux and FreeBSD, and hardware buffers on Android, where
-/// the display imports one that the target allocated.
+/// in: dmabufs on Linux and FreeBSD, hardware buffers on Android, and DXGI
+/// shared textures on Windows, where the device can import and render into one.
 #[must_use]
 pub fn export_kinds(device: &Device) -> ExportKinds {
-    if device.exporter().is_some() { ExportKinds::of(&[platform::KIND]) } else { ExportKinds::NONE }
+    if device.exporter().is_some() { ExportKinds::of(&[Exporter::KIND]) } else { ExportKinds::NONE }
 }
 
 /// The kind of `ring` that a session on `device` shares its images in.
 ///
 /// Fails with [`ErrorKind::Unsupported`](mln_gfx::ErrorKind) when the
-/// host takes no image of the kind the device exports, or for a dmabuf none
-/// of its formats that the device renders, or for a hardware buffer none
-/// that Android allocates with the host's usage.
+/// host takes no image of the kind the device exports, or the device can't
+/// render into the ring's requested layout or options.
 pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
-    if !ring.kinds.contains(platform::KIND) {
-        return Err(Error::unsupported(format!("an OpenGL device here exports only {:?}", platform::KIND)));
+    if !ring.kinds.contains(Exporter::KIND) {
+        return Err(Error::unsupported(format!("an OpenGL device here exports only {:?}", Exporter::KIND)));
     }
     let exporter = device
         .exporter()
-        .ok_or_else(|| Error::unsupported(format!("the EGL display can't render into {:?}", platform::KIND)))?;
-    exporter.source.layout(ring).map(|_| platform::KIND).ok_or_else(|| {
-        Error::unsupported(format!("the EGL display can render into no {:?} of the ring", platform::KIND))
-    })
+        .ok_or_else(|| Error::unsupported(format!("this OpenGL device can't render into {:?}", Exporter::KIND)))?;
+    exporter.layout(ring).map(|_| Exporter::KIND)
 }
 
 /// The kinds of sync with which the host waits for a frame (the
@@ -180,22 +380,15 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
 /// Android a sync file, where the display has them.
 #[must_use]
 pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
-    let kinds = SyncKinds::of(&[SyncKind::CpuComplete]);
-    #[cfg(target_os = "android")]
-    let kinds = match device.exporter() {
-        Some(exporter) if exporter.fences.is_some() => kinds.with(SyncKind::SyncFd),
-        _ => kinds,
-    };
-    #[cfg(not(target_os = "android"))]
-    let _ = device;
-    (kinds, kinds)
+    let default = SyncKinds::of(&[SyncKind::CpuComplete]);
+    device.exporter().map_or((default, default), |exporter| exporter.sync_kinds())
 }
 
-/// A slot's buffer, its image, and the texture over it with the
-/// framebuffer that a frame's blit draws into.
+/// A slot's buffer, its backend import handle, and the texture over it with
+/// the framebuffer that a frame's blit draws into.
 struct SlotTexture {
     memory: Memory,
-    image: *mut c_void,
+    backend: SlotBackend,
     texture: TextureID,
     framebuffer: FramebufferID,
     /// The texture that the blit copies the frame's depth and stencil into,
@@ -203,12 +396,12 @@ struct SlotTexture {
     depth: Option<TextureID>,
 }
 
-/// A generation's GL objects and images, which its tear-down deletes. A
-/// generation dropped without it destroys its images, and leaves its GL
-/// objects to the context.
+/// A generation's GL objects and imported handles, which its tear-down deletes.
+/// A generation dropped without it releases its buffers and platform handles
+/// that need no context, and leaves its GL objects to the context.
 pub struct Objects {
-    exporter: Arc<Exporter>,
     slots: Vec<SlotTexture>,
+    backend: Generation,
     /// The texture that frames render into, and the framebuffer that their
     /// blits read.
     canvas: Option<(TextureID, FramebufferID)>,
@@ -219,7 +412,7 @@ pub struct Objects {
 
 /// Deletes `texture`, of `gl`'s context, which is current, with the state
 /// `state`. GL keeps it while the commands submitted so far use it.
-fn delete_texture(gl: &Gl, state: &mut State, texture: TextureID) {
+pub(super) fn delete_texture(gl: &Gl, state: &mut State, texture: TextureID) {
     state.forget_texture(texture);
     // SAFETY: the caller's contract, and the texture is alive.
     unsafe { gl.delete_texture(texture) };
@@ -227,7 +420,7 @@ fn delete_texture(gl: &Gl, state: &mut State, texture: TextureID) {
 
 /// Deletes `framebuffer`, of `gl`'s context, which is current, with the
 /// state `state`.
-fn delete_framebuffer(gl: &Gl, state: &mut State, framebuffer: FramebufferID) {
+pub(super) fn delete_framebuffer(gl: &Gl, state: &mut State, framebuffer: FramebufferID) {
     state.forget_framebuffer(framebuffer);
     // SAFETY: the caller's contract, and the framebuffer is alive.
     unsafe { gl.delete_framebuffer(framebuffer) };
@@ -235,7 +428,7 @@ fn delete_framebuffer(gl: &Gl, state: &mut State, framebuffer: FramebufferID) {
 
 impl Objects {
     /// Deletes the GL objects, of `gl`'s context, which is current, with the
-    /// state `state`, and destroys the images.
+    /// state `state`, and releases the generation's backend handles.
     fn delete(&mut self, gl: &Gl, state: &mut State) {
         if let Some((texture, framebuffer)) = self.canvas.take() {
             delete_framebuffer(gl, state, framebuffer);
@@ -246,28 +439,26 @@ impl Objects {
         }
         for slot in self.slots.drain(..) {
             delete_framebuffer(gl, state, slot.framebuffer);
-            delete_texture(gl, state, slot.texture);
+            self.backend.delete_slot(gl, state, slot.backend, slot.texture);
             if let Some(depth) = slot.depth {
                 delete_texture(gl, state, depth);
             }
-            // The image is the generation's, of its display; a texture over
-            // it keeps its storage.
-            self.exporter.images.destroy(slot.image);
         }
+        self.backend.close();
     }
 }
 
 impl Drop for Objects {
     fn drop(&mut self) {
         for slot in self.slots.drain(..) {
-            self.exporter.images.destroy(slot.image);
+            self.backend.drop_slot_without_context(slot.backend);
         }
     }
 }
 
 /// The framebuffer of `texture`, of `gl`'s context, which is current, with
 /// the state `state`.
-fn framebuffer_of(gl: &Gl, state: &mut State, texture: TextureID) -> Result<FramebufferID, Error> {
+pub(super) fn framebuffer_of(gl: &Gl, state: &mut State, texture: TextureID) -> Result<FramebufferID, Error> {
     // SAFETY: the context is current, and the framebuffer is new; the
     // state's cache sees each binding.
     unsafe {
@@ -280,7 +471,7 @@ fn framebuffer_of(gl: &Gl, state: &mut State, texture: TextureID) -> Result<Fram
             delete_framebuffer(gl, state, framebuffer);
             return Err(Error::failed(format!(
                 "a {:?} makes no complete framebuffer: status {status:#x}",
-                platform::KIND
+                Exporter::KIND
             )));
         }
         Ok(framebuffer)
@@ -302,36 +493,35 @@ impl Objects {
         size: Size,
         keep_depth: bool,
     ) -> Result<(), Error> {
-        let images = &self.exporter.images;
         for _ in 0..depth {
-            let (memory, image) = self.exporter.source.allocate(images, size, layout)?;
-            // SAFETY: the context is current, and the image is of the
-            // context's display.
-            let texture = match unsafe { gl.create_texture() } {
-                Ok(texture) => texture,
-                Err(error) => {
-                    images.destroy(image);
-                    return Err(Error::failed(error));
-                }
-            };
-            state.bind_texture(gl, 0, Some(texture));
-            // SAFETY: as above, with the texture bound.
-            unsafe {
-                (images.image_target_texture)(glow::TEXTURE_2D, image);
-                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            let (memory, slot_backend, texture) = self.backend.create_slot(gl, state, layout, size)?;
+            if !self.backend.lock_slot(slot_backend) {
+                self.backend.delete_slot(gl, state, slot_backend, texture);
+                return Err(Error::failed(format!(
+                    "a {:?} slot couldn't be locked for framebuffer setup",
+                    Exporter::KIND
+                )));
             }
-            state.bind_texture(gl, 0, None);
-            let framebuffer = match framebuffer_of(gl, state, texture) {
-                Ok(framebuffer) => framebuffer,
+            let framebuffer = framebuffer_of(gl, state, texture);
+            let unlocked = self.backend.unlock_slot(slot_backend);
+            let framebuffer = match framebuffer {
+                Ok(framebuffer) if unlocked => framebuffer,
+                Ok(framebuffer) => {
+                    delete_framebuffer(gl, state, framebuffer);
+                    self.backend.delete_slot(gl, state, slot_backend, texture);
+                    return Err(Error::failed(format!(
+                        "a {:?} slot couldn't be unlocked after framebuffer setup",
+                        Exporter::KIND
+                    )));
+                }
                 Err(error) => {
-                    delete_texture(gl, state, texture);
-                    images.destroy(image);
+                    self.backend.delete_slot(gl, state, slot_backend, texture);
                     return Err(error);
                 }
             };
             // Pushed first, so that the slot's objects go with the generation
             // when its depth texture fails.
-            self.slots.push(SlotTexture { memory, image, texture, framebuffer, depth: None });
+            self.slots.push(SlotTexture { memory, backend: slot_backend, texture, framebuffer, depth: None });
             if keep_depth {
                 let depth = depth_texture(gl, state, framebuffer, size)?;
                 if let Some(slot) = self.slots.last_mut() {
@@ -339,7 +529,7 @@ impl Objects {
                 }
             }
         }
-        // SAFETY: as above.
+        // SAFETY: the context is current.
         let canvas = unsafe { gl.create_texture() }.map_err(Error::failed)?;
         state.bind_texture(gl, 0, Some(canvas));
         // SAFETY: as above, with the canvas bound.
@@ -367,6 +557,7 @@ impl Objects {
 pub struct ExportedSlot {
     texture: TextureID,
     framebuffer: FramebufferID,
+    blit: BlitSlot,
     has_depth: bool,
 }
 
@@ -374,6 +565,7 @@ pub struct ExportedSlot {
 /// into and blits upside down into the selected slot's buffer.
 pub struct ExportedGlTextures {
     slots: Vec<ExportedSlot>,
+    blit: BlitBackend,
     canvas: TextureID,
     read_framebuffer: FramebufferID,
     canvas_depth: Option<TextureID>,
@@ -386,12 +578,14 @@ impl ExportedGlTextures {
     /// is current, with the state `state`.
     fn blit(&self, gl: &Gl, state: &mut State, slot: usize) -> bool {
         let Some(slot) = self.slots.get(slot) else { return false };
+        if !self.blit.lock(slot.blit) {
+            return false;
+        }
         let (width, height) = (self.size.width as i32, self.size.height as i32);
         state.bind_framebuffer(gl, Some(slot.framebuffer));
         state.set_scissor(gl, None);
         // SAFETY: the context is current, and both framebuffers are the
-        // generation's, of its size. The read binding goes back to the one
-        // that the state's cache holds.
+        // generation's, of its size.
         unsafe {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.read_framebuffer));
             let mask = if slot.has_depth {
@@ -400,9 +594,14 @@ impl ExportedGlTextures {
                 glow::COLOR_BUFFER_BIT
             };
             gl.blit_framebuffer(0, 0, width, height, 0, height, width, 0, mask, glow::NEAREST);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(slot.framebuffer));
         }
-        true
+        if BlitBackend::NEEDS_UNBIND {
+            state.bind_framebuffer(gl, None);
+        } else {
+            // SAFETY: restores the read binding to the one `state`'s cache holds.
+            unsafe { gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(slot.framebuffer)) };
+        }
+        self.blit.unlock(slot.blit)
     }
 }
 
@@ -458,13 +657,13 @@ impl RingBackend for ExportedGlRing {
         if !producers.contains(producer) {
             return Err(Error::unsupported(format!(
                 "an exported {:?} hands no frame over with {producer:?}",
-                platform::KIND
+                Exporter::KIND
             )));
         }
         #[cfg(target_os = "android")]
         let exporter = device
             .exporter()
-            .ok_or_else(|| Error::unsupported(format!("the EGL display can't render into {:?}", platform::KIND)))?;
+            .ok_or_else(|| Error::unsupported(format!("the EGL display can't render into {:?}", Exporter::KIND)))?;
         Ok(ExportedGlRing {
             #[cfg(target_os = "android")]
             exporter,
@@ -513,7 +712,7 @@ impl RingBackend for ExportedGlRing {
         #[cfg(target_os = "android")]
         if kind == SyncKind::SyncFd
             && let Some(file) = consumer.sync_file
-            && let Some(fences) = &self.exporter.fences
+            && let Some(fences) = self.exporter.fences()
         {
             let _current = gpu.enter();
             fences.wait(file)?;
@@ -542,7 +741,7 @@ impl RingBackend for ExportedGlRing {
         #[cfg(target_os = "android")]
         if self.producer == SyncKind::SyncFd {
             use std::os::fd::AsRawFd as _;
-            let fences = self.exporter.fences.as_ref()?;
+            let fences = self.exporter.fences()?;
             let mut current = gpu.enter();
             return match fences.signal(current.context_mut().gl()) {
                 Ok(file) => {
@@ -570,7 +769,8 @@ impl RingBackend for ExportedGlRing {
 pub type ExportedTarget = ring::ExportedTarget<GlExporter>;
 
 /// An [`ExportedTarget`]'s part on OpenGL: it allocates each generation's
-/// exported buffers, their `EGLImage`s, textures, framebuffers, and canvas.
+/// exported buffers, their imported GL handles, textures, framebuffers, and
+/// canvas.
 pub struct GlExporter {
     exporter: Arc<Exporter>,
     layout: Layout,
@@ -590,7 +790,7 @@ impl ring::Exporter for GlExporter {
         kind: ExportKind,
         producer: SyncKind,
     ) -> Result<GlExporter, Error> {
-        if kind != platform::KIND {
+        if kind != Exporter::KIND {
             return Err(Error::unsupported(format!("an OpenGL device here exports no {kind:?}")));
         }
         let device = backend.device().ok_or_else(|| Error::unsupported("an exported ring needs an OpenGL device"))?;
@@ -599,22 +799,19 @@ impl ring::Exporter for GlExporter {
         }
         let exporter = device
             .exporter()
-            .ok_or_else(|| Error::unsupported(format!("the EGL display can't render into {kind:?}")))?;
-        let layout = exporter
-            .source
-            .layout(ring)
-            .ok_or_else(|| Error::unsupported(format!("the EGL display can render into no {kind:?} of the ring")))?;
+            .ok_or_else(|| Error::unsupported(format!("this OpenGL device can't render into {kind:?}")))?;
+        let layout = exporter.layout(ring)?;
         Ok(GlExporter { exporter, layout, depth: ring.depth, keep_depth: ring.keep_depth })
     }
 
     /// Fails with [`ErrorKind::Failed`](mln_gfx::ErrorKind) when a buffer or
     /// its GL objects can't be made.
     fn allocate(&self, backend: &mut RendererBackend, size: Size) -> Result<(Objects, ExportedGlTextures), Error> {
-        let mut objects =
-            Objects { exporter: Arc::clone(&self.exporter), slots: Vec::new(), canvas: None, canvas_depth: None };
         let mut gpu = mln_gfx::RendererBackend::gpu(backend);
         let mut current = gpu.enter();
+        let generation = self.exporter.begin_generation()?;
         let (gl, state) = current.context_mut().parts();
+        let mut objects = Objects { slots: Vec::new(), backend: generation, canvas: None, canvas_depth: None };
         if let Err(error) = objects.make(gl, state, &self.layout, self.depth, size, self.keep_depth) {
             objects.delete(gl, state);
             return Err(error);
@@ -623,16 +820,19 @@ impl ring::Exporter for GlExporter {
             objects.delete(gl, state);
             return Err(Error::failed("the exported ring has no canvas"));
         };
+        let blit = objects.backend.blit_backend();
         let slots = objects
             .slots
             .iter()
             .map(|slot| ExportedSlot {
                 texture: slot.texture,
                 framebuffer: slot.framebuffer,
+                blit: Generation::blit_slot(slot.backend),
                 has_depth: slot.depth.is_some(),
             })
             .collect();
-        let textures = ExportedGlTextures { slots, canvas, read_framebuffer, canvas_depth: objects.canvas_depth, size };
+        let textures =
+            ExportedGlTextures { slots, blit, canvas, read_framebuffer, canvas_depth: objects.canvas_depth, size };
         Ok((objects, textures))
     }
 
@@ -642,19 +842,20 @@ impl ring::Exporter for GlExporter {
         objects.delete(gl, state);
     }
 
-    /// The buffer of the frame at `slot`, its texture over it, and its depth
-    /// texture when the ring keeps depth: upside down from OpenGL's rows, as
-    /// the buffer's readers take them. The depth stays on the device: a
-    /// dmabuf or a hardware buffer holds no depth format.
+    /// The buffer of the frame at `slot`, its GL texture over it where the
+    /// backend keeps the texture usable while acquired, and its depth texture
+    /// when the ring keeps depth: upside down from OpenGL's rows, as the
+    /// buffer's readers take them. The depth stays on the device: a dmabuf or
+    /// hardware buffer holds no depth format.
     fn frame(&self, objects: &Objects, textures: &ExportedGlTextures, slot: usize) -> Option<ExportedFrame> {
         objects.slots.get(slot).map(|texture| ExportedFrame {
             size: textures.size,
-            image: texture.memory.exported(&self.layout),
-            texture: NativeTexture::OpenGl {
+            image: PlatformMemory::exported(&texture.memory, &self.layout),
+            texture: Exporter::EXPOSES_GL_TEXTURE.then(|| NativeTexture::OpenGl {
                 texture: texture.texture.0.get(),
                 target: glow::TEXTURE_2D,
                 internal_format: 0,
-            },
+            }),
             depth: texture.depth.map(|depth| FrameDepth {
                 texture: NativeTexture::OpenGl {
                     texture: depth.0.get(),

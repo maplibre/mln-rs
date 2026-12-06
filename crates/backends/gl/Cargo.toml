@@ -37,8 +37,10 @@ khronos-egl.workspace = true
 [target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
 libloading.workspace = true
 
-# The WGL contexts on Windows, and the windows they are current on.
+# The WGL contexts on Windows, the windows they are current on, and the D3D11
+# textures of exported rings.
 [target.'cfg(windows)'.dependencies]
+windows.workspace = true
 windows-sys.workspace = true
 
 [target.'cfg(all(unix, not(all(target_vendor = "apple", not(target_os = "macos")))))'.dependencies]

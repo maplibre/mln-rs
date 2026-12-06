@@ -190,7 +190,7 @@ impl Exporter for MetalExporter {
         Some(ExportedFrame {
             size: textures.size,
             image: ExportedImage::IoSurface { surface: CFRetained::as_ptr(surface).as_ptr() as usize as u64 },
-            texture: native(textures.textures.get(slot)?),
+            texture: Some(native(textures.textures.get(slot)?)),
             depth: textures
                 .depth_textures
                 .get(slot)

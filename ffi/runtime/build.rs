@@ -12,7 +12,7 @@
 //!   Apple platforms and wasm).
 //! - `has_gl_window`: OpenGL window surfaces and overlays (Windows and
 //!   non-Apple Unix).
-//! - `has_gl_exported`: OpenGL exported rings (non-Apple Unix).
+//! - `has_gl_exported`: OpenGL exported rings (Windows and non-Apple Unix).
 //! - `has_cache_database`: the SQLite cache database, with the ambient cache
 //!   and offline regions (the `sqlite-cache` feature, outside wasm).
 //! - `has_memory_cache`: the in-memory ambient cache (`memory-cache` without
@@ -78,7 +78,7 @@ fn main() {
     if feature("gl") && (windows || (unix && !apple)) {
         println!("cargo::rustc-cfg=has_gl_window");
     }
-    if feature("gl") && unix && !apple {
+    if feature("gl") && (windows || (unix && !apple)) {
         println!("cargo::rustc-cfg=has_gl_exported");
     }
     if feature("sqlite_cache") && !wasm {

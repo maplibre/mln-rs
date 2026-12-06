@@ -538,7 +538,7 @@ enum Kind {
 pub struct Device {
     kind: Arc<Kind>,
     /// What exports the group's shared images, found once, when first asked.
-    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
     exporter: Arc<OnceLock<Option<Arc<crate::exported_target::Exporter>>>>,
 }
 
@@ -726,7 +726,7 @@ impl Device {
     fn of(kind: Kind) -> Device {
         Device {
             kind: Arc::new(kind),
-            #[cfg(all(unix, not(target_vendor = "apple")))]
+            #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
             exporter: Arc::default(),
         }
     }
@@ -741,10 +741,27 @@ impl Device {
         }
     }
 
+    /// The WGL share group, or `None` for an EGL group.
+    #[cfg(windows)]
+    pub(crate) fn wgl_group(&self) -> Option<&crate::wgl::Group> {
+        match &*self.kind {
+            Kind::Wgl(group) => Some(group),
+            _ => None,
+        }
+    }
+
     /// What exports the group's shared images, or `None` where nothing does.
-    #[cfg(all(unix, not(target_vendor = "apple")))]
+    #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
     pub(crate) fn exporter(&self) -> Option<Arc<crate::exported_target::Exporter>> {
         self.exporter.get_or_init(|| crate::exported_target::Exporter::probe(self).map(Arc::new)).clone()
+    }
+
+    /// The 8-byte DXGI adapter LUID of the D3D11 device that exports this WGL
+    /// device's shared textures, or `None` when it exports none.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn adapter_luid(&self) -> Option<[u8; 8]> {
+        self.exporter().map(|exporter| exporter.adapter_luid())
     }
 
     /// Whether the group's root is the host's context.

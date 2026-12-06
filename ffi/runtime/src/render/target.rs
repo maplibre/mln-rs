@@ -170,7 +170,7 @@ impl FrameTexture {
         FrameTexture {
             size: frame.size,
             kind: FrameTextureKind::Exported(frame.image),
-            native: native_kind(frame.texture, device),
+            native: frame.texture.and_then(|texture| native_kind(texture, device)),
             depth: frame.depth,
         }
     }

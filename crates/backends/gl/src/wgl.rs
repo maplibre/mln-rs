@@ -323,6 +323,10 @@ impl Group {
         !self.owns_root
     }
 
+    pub(crate) fn loader(&self) -> Option<Loader> {
+        self.loader
+    }
+
     /// A context in the group, current on a hidden window of its own, made
     /// on this thread, around a backend's frames; or with `dc`, the host's
     /// device context of the group's pixel format, current on it. A context

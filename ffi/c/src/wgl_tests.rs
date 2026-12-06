@@ -20,18 +20,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::acquired_frame::{
-    mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release, mln_render_session_acquire_frame,
+    mln_acquired_frame_get_dxgi_shared_texture, mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release,
+    mln_render_session_acquire_frame,
 };
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL,
-    MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
-    MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
-    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
-    MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
-    MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
-    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_diagnostic, mln_gpu_device,
+    MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_CPU_COMPLETE,
+    MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES,
+    MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL, MLN_RENDER_BACKEND_OPEN_GL,
+    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
+    MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+    MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
+    MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE,
+    MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+    mln_diagnostic, mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device,
     mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
     mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target, mln_open_gl_context_descriptor,
     mln_open_gl_context_descriptor_data, mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_session,
@@ -485,4 +488,85 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     release(runtime);
     drop(host);
     drop(window);
+}
+
+// A WGL device with WGL_NV_DX_interop2 exports DXGI shared textures through an
+// exported ring, and reports no DXGI export kind where the driver lacks it.
+#[test]
+fn a_wgl_exported_ring_shares_dxgi_textures() {
+    let device = gl_device(None).expect("a WGL device");
+    let caps = device_capabilities(device);
+    if caps.export_kinds & MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE == 0 {
+        assert_eq!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
+        mln_gpu_device_release(device);
+        return;
+    }
+    assert_ne!(caps.target_kinds & MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, 0);
+    let ring = mln_exported_ring_target {
+        logical_size: mln_logical_size { width: WIDTH, height: HEIGHT },
+        texture_count: 3,
+        export_kinds: MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
+        dma_buf_formats: core::ptr::null(),
+        dma_buf_format_count: 0,
+        android_hardware_buffer_usage: 0,
+    };
+    let target = mln_render_target {
+        kind: MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+        data: mln_render_target_data { exported_ring: ring },
+        ..sized()
+    };
+    let runtime = create();
+    let map = red_map(runtime);
+    // WGL exported rings unlock their interop textures for DXGI readers and
+    // expose no OpenGL texture, so keeping depth is unsupported.
+    let depth_options = crate::generated::types::mln_render_session_attach_options {
+        producer_sync_kinds: MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
+        keep_depth: true,
+        ..attach_options()
+    };
+    let (mut depth_session, depth_attached) = (0, Waiter::new());
+    // SAFETY: local arguments.
+    let depth_status = unsafe {
+        mln_map_attach(
+            map,
+            &raw const target,
+            device,
+            &raw const depth_options,
+            &raw mut depth_session,
+            &raw const depth_attached.descriptor,
+            NO_DIAGNOSTIC,
+        )
+    };
+    assert_eq!(depth_status, MLN_STATUS_UNSUPPORTED);
+    let session = attach(map, &target, device);
+    let session_caps = capabilities(session);
+    assert_eq!(session_caps.export_kind, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE);
+    assert_eq!(session_caps.flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+    for token in 1..=4 {
+        assert_eq!(rendered(session, token), MLN_RENDER_RESULT_RENDERED);
+        let mut frame = 0;
+        // SAFETY: local output.
+        assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        let mut gl_texture = sized::<mln_open_gl_texture_frame>();
+        // SAFETY: local output.
+        assert_eq!(
+            unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut gl_texture, NO_DIAGNOSTIC) },
+            MLN_STATUS_UNSUPPORTED
+        );
+        let mut shared = sized::<mln_dxgi_shared_texture_frame>();
+        // SAFETY: local output.
+        assert_eq!(
+            unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
+            MLN_STATUS_OK
+        );
+        assert_eq!((shared.width, shared.height), (WIDTH, HEIGHT));
+        assert!(!shared.handle.is_null());
+        let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
+        // SAFETY: local sync.
+        assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    }
+    release_session(session);
+    mln_gpu_device_release(device);
+    release_map(map);
+    release(runtime);
 }

@@ -782,7 +782,7 @@ mod tests {
     use std::cell::RefCell;
 
     use super::*;
-    use crate::export::{ExportedImage, NativeTexture};
+    use crate::export::ExportedImage;
     use crate::gpu::{
         BindingsDesc, BindingsId, BufferDesc, BufferId, Caps, ClipDepthRange, Draw, GeometryDesc, GeometryId, PassDesc,
         PipelineDesc, PipelineId, ReadbackId, SamplerId, ShaderId, ShaderKey, SlotMap, StencilClearMethod,
@@ -1348,7 +1348,7 @@ mod tests {
             Some(ExportedFrame {
                 size: images.size,
                 image: ExportedImage::OpaqueFd { fd, allocation_size: 0, dedicated: true, format: 0 },
-                texture: NativeTexture::WebGpu,
+                texture: None,
                 depth: None,
             })
         }

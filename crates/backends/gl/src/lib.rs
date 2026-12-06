@@ -20,8 +20,8 @@
 //! Wayland, X11 or Android window through EGL from a context of the window's
 //! display, or to a Win32 window through WGL from a context of its own, and a
 //! `CanvasTarget` draws into the canvas of a WebGL2 context. An
-//! `ExportedTarget` renders into dmabufs, or on Android into hardware
-//! buffers, that it allocates.
+//! `ExportedTarget` renders into dmabufs, hardware buffers on Android, or DXGI
+//! shared textures on Windows, that it allocates.
 //!
 //! The backend and its targets make their context current inside each call
 //! that uses it.
@@ -51,7 +51,7 @@ pub mod canvas_target;
 mod device;
 #[cfg(not(target_arch = "wasm32"))]
 mod egl;
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
 pub mod exported_target;
 #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
 mod overlay;
@@ -82,7 +82,7 @@ pub use canvas_target::{CanvasTarget, WebCanvas};
 pub use custom_layer::{CustomLayerEncoder, CustomLayerPass};
 #[cfg(not(target_arch = "wasm32"))]
 pub use device::{Api, Device, DeviceOptions};
-#[cfg(all(unix, not(target_vendor = "apple")))]
+#[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]
 pub use exported_target::{ExportedTarget, GlExporter};
 pub use gpu::GlGpu;
 #[cfg(any(windows, all(unix, not(target_vendor = "apple"))))]

@@ -397,14 +397,18 @@ MLN_API mln_status mln_acquired_frame_get_vulkan_texture(
  * Gets the OpenGL texture of an acquired frame.
  *
  * It gets a borrowed ring's texture, or an exported ring's on an OpenGL
- * device: the texture of the dmabuf that mln_acquired_frame_get_dma_buf()
- * gets, and the frame's depth texture with
+ * device whose shared memory stays bound as an OpenGL texture while acquired
+ * (a dmabuf or Android hardware buffer), and the frame's depth texture with
  * mln_render_session_attach_options.keep_depth, in the device's share group.
  * An exported ring's textures hold the frame upside down from OpenGL's rows,
- * top row first, as a dmabuf's readers take it, so negate clip y to draw into
- * them. Wait for mln_acquired_frame_get_producer_sync() before you use them.
+ * top row first, as the exported buffer's readers take it, so negate clip y to
+ * draw into them. Wait for mln_acquired_frame_get_producer_sync() before you
+ * use them.
  *
  * Returns:
+ * - MLN_STATUS_UNSUPPORTED when the frame isn't of an OpenGL device, or for a
+ *   DXGI exported ring on Windows (read it with
+ *   mln_acquired_frame_get_dxgi_shared_texture() instead).
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
  *   or disposed it.
  *

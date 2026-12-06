@@ -986,7 +986,7 @@ impl Exporter for VulkanExporter {
         Some(ExportedFrame {
             size: images.size,
             image: image.export.clone(),
-            texture: native(image.image, image.view, self.layout.format()),
+            texture: Some(native(image.image, image.view, self.layout.format())),
             depth: generation.depth_images.get(slot).map(|depth| FrameDepth {
                 texture: native(depth.image, depth.view, depth.format),
                 export: depth.export.clone(),

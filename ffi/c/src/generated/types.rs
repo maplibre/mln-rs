@@ -3118,9 +3118,9 @@ pub struct mln_render_session_attach_options {
  the device, and mln_acquired_frame_get_opaque_fd() shares it across APIs
  when mln_gpu_device_capabilities.depth_export_kinds has the ring's kind.
  Keeping depth costs memory bandwidth, most on tile-based GPUs. A borrowed
- ring keeps depth in the textures that you give it instead, and the other
- targets keep none, so an attach to them with `keep_depth` fails with
- MLN_STATUS_UNSUPPORTED.*/
+ ring keeps depth in the textures that you give it instead, a DXGI exported
+ ring on OpenGL keeps none, and the other targets keep none, so an attach to
+ them with `keep_depth` fails with MLN_STATUS_UNSUPPORTED.*/
     pub keep_depth: bool,
 }
 /// What an attached render session supports.
@@ -3762,13 +3762,13 @@ pub struct mln_dma_buf_format {
    mln_acquired_frame_get_android_hardware_buffer().
  - MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE: textures of the format
    DXGI_FORMAT_B8G8R8A8_UNORM on the device's GPU, which bind as shader
-   resources and render targets: D3D11 textures on a Vulkan device, and
-   committed D3D12 resources in a shared heap on a D3D12 device, which each
-   frame leaves in D3D12_RESOURCE_STATE_COMMON. Open them on a D3D11 or D3D12
-   device of the same adapter, which you pick with
-   mln_gpu_device_options.adapter_luid. Get each frame's texture with
-   mln_acquired_frame_get_dxgi_shared_texture(), and on a D3D12 device its
-   resource with mln_acquired_frame_get_d3d12_texture().
+   resources and render targets: D3D11 textures on a Vulkan or OpenGL device,
+   and committed D3D12 resources in a shared heap on a D3D12 device, which
+   each frame leaves in D3D12_RESOURCE_STATE_COMMON. Open them on a D3D11 or
+   D3D12 device of the same adapter, which you pick with
+   mln_gpu_device_options.adapter_luid on Vulkan and D3D12. Get each frame's
+   texture with mln_acquired_frame_get_dxgi_shared_texture(), and on a D3D12
+   device its resource with mln_acquired_frame_get_d3d12_texture().
  - MLN_GPU_EXPORT_KIND_DMA_BUF: dmabufs of a format and modifier from
    `dma_buf_formats`. Get each frame's buffer with
    mln_acquired_frame_get_dma_buf().
