@@ -18,7 +18,7 @@ pub struct FillExtrusionLayout<S: Stage = Unevaluated> {
     #[property(default = 0.0_f32)]
     pub fill_extrusion_rounded_corner_distance: S::Of<f32>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"
@@ -49,7 +49,7 @@ pub struct FillExtrusionPaint<S: Stage = Transitionable> {
     #[property(default = true)]
     pub fill_extrusion_vertical_gradient: S::Of<bool>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"

@@ -26,7 +26,7 @@ pub struct LineLayout<S: Stage = Unevaluated> {
     #[property(data_driven, default = 0.0_f32)]
     pub line_sort_key: S::Of<f32>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"
@@ -66,11 +66,11 @@ pub struct LinePaint<S: Stage = Transitionable> {
     pub line_translate_anchor: S::Of<TranslateAnchorType>,
     #[property(data_driven, default = 1.0_f32)]
     pub line_width: S::Of<f32>,
-    /// The line shaders also read the width at the integer zoom below.
+    /// `line-width` at the integer zoom below.
     #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
     pub line_floor_width: S::Derived<f32>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"

@@ -1,6 +1,6 @@
 use crate::emit_table::{Entry, Visit};
 use crate::rust::file;
-use crate::spec::Property;
+use crate::spec::{Property, Scope};
 use crate::types::snake;
 
 /// The field of a root property: the object name plus the property's name,
@@ -23,7 +23,7 @@ pub(crate) fn emit(object_name: &str, properties: &[Property]) -> String {
     imports.push(format!("crate::{object_name}::{owner}"));
     let entries: Vec<Entry<'_>> = properties
         .iter()
-        .map(|property| Entry { property, paint: true, field: field(object_name, property) })
+        .map(|property| Entry { property, scope: Scope::Paint, field: field(object_name, property) })
         .collect();
     file(imports, &crate::emit_table::emit(&owner, &entries, &Visit::Impl))
 }

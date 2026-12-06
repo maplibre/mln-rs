@@ -7,20 +7,20 @@ use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 
 use crate::rust::tokens;
-use crate::spec::Property;
+use crate::spec::{Property, Scope};
 use crate::types::{is_data_driven, snake};
 
-/// One property of a table: its spec entry, whether it is a paint property,
-/// and the path of its field from the owner (`paint.fill_color`).
+/// One property of a table: its spec entry, its scope, and the path of its
+/// field from the owner (`paint.fill_color`).
 pub(crate) struct Entry<'a> {
     pub(crate) property: &'a Property,
-    pub(crate) paint: bool,
+    pub(crate) scope: Scope,
     pub(crate) field: String,
 }
 
 impl Entry<'_> {
     fn info(&self) -> TokenStream {
-        let (scope, name) = (format_ident!("{}", self.scope()), &self.property.name);
+        let (scope, name) = (format_ident!("{}", self.scope.name()), &self.property.name);
         let flags = [
             ("data_driven", is_data_driven(self.property)),
             ("tokens", self.property.flag("tokens")),
@@ -32,21 +32,17 @@ impl Entry<'_> {
         let flags = flags.iter().filter(|(_, on)| *on).map(|(flag, _)| format_ident!("{flag}"));
         quote! { PropertyInfo::#scope(#name) #(.#flags())* }
     }
-
-    fn scope(&self) -> &'static str {
-        if self.paint { "paint" } else { "layout" }
-    }
 }
 
 /// The entries of a layer type: paint properties, then layout properties.
 pub(crate) fn layer_entries<'a>(paint: &'a [Property], layout: &'a [Property]) -> Vec<Entry<'a>> {
-    let paint =
-        paint.iter().map(|property| Entry { property, paint: true, field: format!("paint.{}", snake(&property.name)) });
-    let layout = layout.iter().map(|property| Entry {
+    let entry = |scope: Scope, property| Entry {
         property,
-        paint: false,
-        field: format!("layout.{}", snake(&property.name)),
-    });
+        scope,
+        field: format!("{}.{}", scope.name(), snake(&property.name)),
+    };
+    let paint = paint.iter().map(|property| entry(Scope::Paint, property));
+    let layout = layout.iter().map(|property| entry(Scope::Layout, property));
     paint.chain(layout).collect()
 }
 
@@ -78,7 +74,7 @@ pub(crate) fn emit(owner: &str, entries: &[Entry<'_>], visit: &Visit) -> TokenSt
     let by_name =
         by_name.iter().map(|&slot| Literal::u8_unsuffixed(u8::try_from(slot).expect("at most 256 properties")));
     let arms = entries.iter().enumerate().map(|(slot, entry)| {
-        let (scope, field) = (format_ident!("{}", entry.scope()), tokens(&entry.field));
+        let (scope, field) = (format_ident!("{}", entry.scope.name()), tokens(&entry.field));
         let slot = Literal::usize_unsuffixed(slot);
         quote! { #slot => visitor.#scope(|s| &s.#field, |s| &mut s.#field), }
     });

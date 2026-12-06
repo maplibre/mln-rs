@@ -20,7 +20,7 @@ pub struct BackgroundPaint<S: Stage = Transitionable> {
     #[property(cross_faded, default = Image::default())]
     pub background_pattern: S::Of<Image>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"

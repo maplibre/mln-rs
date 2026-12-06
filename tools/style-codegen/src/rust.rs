@@ -1,13 +1,10 @@
-// The Rust the generator writes: tokens from the spec's names, types and
-// defaults, the `use` items of a file, and the file, laid out by prettyplease.
+// The Rust the generator writes: tokens from text, the `use` items of a file,
+// and the file, laid out by prettyplease.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use proc_macro2::TokenStream;
-
-use crate::spec::Property;
-use crate::types::{evaluated_type, is_color_ramp};
 
 /// The tokens of `code`, a type, an expression or a path that the generator
 /// spells as text.
@@ -39,36 +36,4 @@ fn uses(paths: Vec<String>) -> String {
         writeln!(out, "use {module}::{{{}}};", items.join(", ")).expect("writing to a String");
     }
     out
-}
-
-/// The file name stem of a layer type (`fill-extrusion` -> `fill_extrusion`).
-#[must_use]
-pub(crate) fn layer_file_name(kind: &str) -> String {
-    kind.replace('-', "_")
-}
-
-/// The `use` paths of the value types the properties mention.
-pub(crate) fn imports_for<'a>(properties: impl Iterator<Item = &'a Property>) -> Vec<String> {
-    let mut names = Vec::new();
-    for p in properties {
-        if is_color_ramp(p) {
-            names.push("Color".into());
-            continue;
-        }
-        let t = evaluated_type(p);
-        if matches!(t, crate::types::EvaluatedType::ColorArray) && p.default().is_some() {
-            names.push("Color".into());
-        }
-        t.named_types(&mut names);
-    }
-    names.iter().map(|name| type_path(name)).collect()
-}
-
-fn type_path(name: &str) -> String {
-    match name {
-        "Color" => "crate::color::Color".into(),
-        "Padding" => "crate::padding::Padding".into(),
-        "Image" | "Formatted" => format!("crate::expression::{name}"),
-        _ => format!("crate::types::{name}"),
-    }
 }

@@ -18,7 +18,7 @@ pub struct FillLayout<S: Stage = Unevaluated> {
     #[property(data_driven, default = 0.0_f32)]
     pub fill_sort_key: S::Of<f32>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"
@@ -53,7 +53,7 @@ pub struct FillPaint<S: Stage = Transitionable> {
     #[property(default = TranslateAnchorType::Map)]
     pub fill_translate_anchor: S::Of<TranslateAnchorType>,
 }
-/// The stages of the set, by the names `properties!` gave them.
+/// The set at each of its stages.
 #[expect(
     non_snake_case,
     reason = "named as a type: the module stands for the layer's set of properties"

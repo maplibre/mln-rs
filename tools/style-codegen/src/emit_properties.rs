@@ -3,42 +3,68 @@ use quote::{format_ident, quote};
 
 use crate::defaults::default_expr;
 use crate::emit_table::Visit;
-use crate::rust::{file, imports_for, tokens};
-use crate::spec::{LayerSpec, Property};
-use crate::types::{EvaluatedType, camelize, evaluated_type, is_color_ramp, is_data_driven, snake};
+use crate::rust::{file, tokens};
+use crate::spec::{LayerSpec, Property, Scope};
+use crate::types::{EvaluatedType, camelize, evaluated_type, imports_for, is_color_ramp, is_data_driven, snake};
 
-/// The kind of a property in `#[property(..)]`, and its value type.
-pub(crate) fn kind_and_type(property: &Property, layout: bool) -> (&'static str, String) {
-    if is_color_ramp(property) {
-        return ("color_ramp", "Color".into());
-    }
-    let kind = if layout {
-        if is_data_driven(property) { "data_driven" } else { "constant" }
-    } else {
-        match property.property_type() {
-            Some("data-driven") => "data_driven",
-            Some("cross-faded-data-driven") if evaluated_type(property) == EvaluatedType::Image => {
-                "cross_faded_data_driven"
-            }
-            Some("cross-faded-data-driven") => "cross_faded_or_data_driven",
-            Some("cross-faded") => "cross_faded",
-            _ => "constant",
+/// A property's kind in `#[property(..)]`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Constant,
+    DataDriven,
+    CrossFaded,
+    CrossFadedDataDriven,
+    CrossFadedOrDataDriven,
+    ColorRamp,
+}
+
+impl Kind {
+    /// The kind's name in `#[property(..)]`, or `None` for `constant`, which
+    /// the attribute leaves out.
+    fn attribute(self) -> Option<&'static str> {
+        match self {
+            Kind::Constant => None,
+            Kind::DataDriven => Some("data_driven"),
+            Kind::CrossFaded => Some("cross_faded"),
+            Kind::CrossFadedDataDriven => Some("cross_faded_data_driven"),
+            Kind::CrossFadedOrDataDriven => Some("cross_faded_or_data_driven"),
+            Kind::ColorRamp => Some("color_ramp"),
         }
+    }
+}
+
+/// The kind of a property, and its value type.
+fn kind_and_type(property: &Property, scope: Scope) -> (Kind, String) {
+    if is_color_ramp(property) {
+        return (Kind::ColorRamp, "Color".into());
+    }
+    let kind = match scope {
+        Scope::Layout if is_data_driven(property) => Kind::DataDriven,
+        Scope::Layout => Kind::Constant,
+        Scope::Paint => match property.property_type() {
+            Some("data-driven") => Kind::DataDriven,
+            Some("cross-faded-data-driven") if evaluated_type(property) == EvaluatedType::Image => {
+                Kind::CrossFadedDataDriven
+            }
+            Some("cross-faded-data-driven") => Kind::CrossFadedOrDataDriven,
+            Some("cross-faded") => Kind::CrossFaded,
+            _ => Kind::Constant,
+        },
     };
     (kind, evaluated_type(property).rust())
 }
 
 /// A field of a set, with its `#[property(..)]`.
-fn field(property: &Property, layout: bool) -> TokenStream {
+fn field(property: &Property, scope: Scope) -> TokenStream {
     let name = format_ident!("{}", snake(&property.name));
-    let (kind, t) = kind_and_type(property, layout);
-    let (ty, default) = if kind == "color_ramp" {
+    let (kind, t) = kind_and_type(property, scope);
+    let (ty, default) = if kind == Kind::ColorRamp {
         (quote! { S::ColorRamp }, quote! { Color::default() })
     } else {
         let t = tokens(&t);
         (quote! { S::Of<#t> }, tokens(&default_expr(property)))
     };
-    let kind = (kind != "constant").then(|| {
+    let kind = kind.attribute().map(|kind| {
         let kind = format_ident!("{kind}");
         quote! { #kind, }
     });
@@ -48,29 +74,29 @@ fn field(property: &Property, layout: bool) -> TokenStream {
     }
 }
 
-/// The struct of a layer type's paint or layout properties, and the module
-/// that names its stages as `properties!` did.
-fn set(layer_type: &str, name: &str, layout: bool, properties: &[Property]) -> TokenStream {
-    let (scope, home) = if layout { ("layout", "Unevaluated") } else { ("paint", "Transitionable") };
-    let doc = format!(" The {scope} properties of a {layer_type} layer.");
-    let (scope, home) = (format_ident!("{scope}"), format_ident!("{home}"));
+/// The struct of a layer type's paint or layout properties, and a module of
+/// aliases for the struct at each of its stages.
+fn set(layer_type: &str, name: &str, scope: Scope, properties: &[Property]) -> TokenStream {
+    let doc = format!(" The {} properties of a {layer_type} layer.", scope.name());
+    let (scope_ident, home) = (format_ident!("{}", scope.name()), format_ident!("{}", scope.home_stage()));
     let name = format_ident!("{name}");
-    let fields = properties.iter().map(|property| field(property, layout));
-    let derived = (!layout && properties.iter().any(|p| p.name == "line-width")).then(|| {
+    let fields = properties.iter().map(|property| field(property, scope));
+    let derived = (scope == Scope::Paint && properties.iter().any(|p| p.name == "line-width")).then(|| {
         quote! {
-            /// The line shaders also read the width at the integer zoom below.
+            /// `line-width` at the integer zoom below.
             #[property(integer_zoom, default = 1.0_f32, derived_from = line_width)]
             pub line_floor_width: S::Derived<f32>,
         }
     });
-    let stages = if layout {
-        [("Unevaluated", "Unevaluated"), ("PossiblyEvaluated", "PossiblyEvaluated"), ("Values", "Evaluated")]
-    } else {
-        [
+    let stages = match scope {
+        Scope::Layout => {
+            [("Unevaluated", "Unevaluated"), ("PossiblyEvaluated", "PossiblyEvaluated"), ("Values", "Evaluated")]
+        }
+        Scope::Paint => [
             ("Transitionable", "Transitionable"),
             ("Unevaluated", "Transitioning"),
             ("PossiblyEvaluated", "PossiblyEvaluated"),
-        ]
+        ],
     };
     let aliases = stages.iter().map(|(alias, stage)| {
         let (alias, stage) = (format_ident!("{alias}"), format_ident!("{stage}"));
@@ -80,13 +106,13 @@ fn set(layer_type: &str, name: &str, layout: bool, properties: &[Property]) -> T
     quote! {
         #[doc = #doc]
         #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
-        #[property_set(#scope, crate = crate)]
+        #[property_set(#scope_ident, crate = crate)]
         pub struct #name<S: Stage = #home> {
             #(#fields)*
             #derived
         }
 
-        /// The stages of the set, by the names `properties!` gave them.
+        /// The set at each of its stages.
         #[expect(non_snake_case, reason = "named as a type: the module stands for the layer's set of properties")]
         pub mod #module {
             #(#aliases)*
@@ -146,8 +172,8 @@ pub(crate) fn emit(layer: &LayerSpec) -> String {
         );
     }
 
-    let layout = has_layout.then(|| set(&layer.kind, &format!("{t}Layout"), true, &layer.layout_properties));
-    let paint = set(&layer.kind, &format!("{t}Paint"), false, &layer.paint_properties);
+    let layout = has_layout.then(|| set(&layer.kind, &format!("{t}Layout"), Scope::Layout, &layer.layout_properties));
+    let paint = set(&layer.kind, &format!("{t}Paint"), Scope::Paint, &layer.paint_properties);
     let entries = crate::emit_table::layer_entries(&layer.paint_properties, &layer.layout_properties);
     let table = crate::emit_table::emit(&format!("LayerStyle<{t}>"), &entries, &Visit::Function);
     let heatmap_color = heatmap_color.map(default_heatmap_color);

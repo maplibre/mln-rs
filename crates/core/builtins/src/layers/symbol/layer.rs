@@ -29,9 +29,9 @@ use mln_style::color::Color;
 use mln_style::constants::EXTENT;
 use mln_style::hash::HashMap;
 use mln_style::layer::ErasedLayerStyle as _;
-use mln_style::layers::Symbol;
 use mln_style::layers::symbol_layer::SymbolLayerPaintPropertyOverrides;
 use mln_style::layers::symbol_layer_properties::{SymbolLayoutProperties, SymbolPaintProperties};
+use mln_style::layers::{Symbol, SymbolPaint};
 use mln_style::types::{AlignmentType, IconTextFitType, SymbolPlacementType, TextRotationAlignmentType};
 
 use crate::layers::atlas_binding::AtlasBinding;
@@ -745,20 +745,10 @@ impl Layer for RenderSymbolLayer {
             );
         }
         let evaluated = &cx.evaluated.paint;
-        let has_icon_opacity =
-            evaluated.icon_color.constant_or(&mln_style::layers::SymbolPaint::default_icon_color()).alpha() > 0.0
-                || evaluated
-                    .icon_halo_color
-                    .constant_or(&mln_style::layers::SymbolPaint::default_icon_halo_color())
-                    .alpha()
-                    > 0.0;
-        let has_text_opacity =
-            evaluated.text_color.constant_or(&mln_style::layers::SymbolPaint::default_text_color()).alpha() > 0.0
-                || evaluated
-                    .text_halo_color
-                    .constant_or(&mln_style::layers::SymbolPaint::default_text_halo_color())
-                    .alpha()
-                    > 0.0;
+        let has_icon_opacity = evaluated.icon_color.constant_or(&SymbolPaint::default_icon_color()).alpha() > 0.0
+            || evaluated.icon_halo_color.constant_or(&SymbolPaint::default_icon_halo_color()).alpha() > 0.0;
+        let has_text_opacity = evaluated.text_color.constant_or(&SymbolPaint::default_text_color()).alpha() > 0.0
+            || evaluated.text_halo_color.constant_or(&SymbolPaint::default_text_halo_color()).alpha() > 0.0;
 
         if (evaluated.icon_opacity.constant_or(&1.0) > 0.0 && has_icon_opacity && self.icon_size > 0.0)
             || (evaluated.text_opacity.constant_or(&1.0) > 0.0 && has_text_opacity && self.text_size > 0.0)
