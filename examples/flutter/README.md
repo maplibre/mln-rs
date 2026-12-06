@@ -45,4 +45,6 @@ from the checkout's `target` directory. On Android, the library fetches HTTP(S)
 through the app's Java VM: `MainActivity` sets it up with the app before the
 Dart side starts, through a small JNI library of the app's own
 (`android/app/src/main/cpp`), since Dart has no `JNIEnv*` or `Context` to give
-it. The macOS app's sandbox lets it connect to the network.
+it. That setup is still to come in the Dart binding, as an API that an app's
+`MainActivity` calls; until then, an Android app of the binding carries this JNI
+library. The macOS app's sandbox lets it connect to the network.

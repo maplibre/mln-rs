@@ -4,7 +4,8 @@ mln-rs as a GObject library: a C header, `maplibre-gobject.h`, whose gtk-doc
 comments carry GObject Introspection's annotations, and a shared library,
 `libmaplibre-gobject-0`, that implements it. g-ir-scanner and g-ir-compiler make
 its typelib, `MapLibre-0`, through which any introspection host calls it: Python
-with PyGObject, JavaScript with GJS, Vala, and others.
+with PyGObject, JavaScript with GJS, Vala, and others. `examples/gtk` is a GTK 4
+map app over the binding, in Python.
 
 ```python
 import gi

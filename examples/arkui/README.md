@@ -28,7 +28,9 @@ mise -E target-ohos run arkui:run    # build it, then install and start it on th
 - `entry/src/main/ets/map/MapController.ets` makes a `Runtime` and a continuous
   `Map`. The library's OpenHarmony window target takes the surface's
   `OHNativeWindow`, which ArkTS can't reach, so the app's one native module,
-  `entry/src/main/cpp/ohos_window.c`, gets the window from the surface's ID. The
+  `entry/src/main/cpp/ohos_window.c`, gets the window from the surface's ID. A
+  render target that takes the surface's ID is still to come in the TypeScript
+  binding's HAR; until then, an app of the HAR carries this module. The
   controller attaches a render session to the window, gives the session each new
   window, and paces its frames to the display. It reads the runtime's events, as
   a `Stream`, for the style's loading and failures, and adds the terrain of a

@@ -80,6 +80,8 @@ OpenHarmony and HarmonyOS have Node-API, and load `libmln_js.so` from a HAR:
 `mise -E target-ohos run typescript:ohpm` builds it into
 `build/ohpm/maplibre-native-<version>.har`, for the arm64-v8a and x86_64 ABIs,
 with the package's TypeScript bundled into JavaScript by Vite (ohpm/README.md).
+[examples/react-native](../../examples/react-native) and
+[examples/arkui](../../examples/arkui) are map apps over each.
 
 Neither engine has `Symbol.asyncDispose` or `using` declarations: their entries
 define the symbol, so `release()` and `dispose()` work as elsewhere, while an

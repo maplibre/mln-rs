@@ -2,7 +2,8 @@
 
 The Swift binding of mln-rs's C API (`ffi/c`). It calls the C library directly:
 `CMapLibreNative` imports the library's headers, and the `MapLibreNative` module
-wraps them in Swift's terms.
+wraps them in Swift's terms. `examples/swiftui` is a SwiftUI map app over the
+binding, on macOS and the iPhone.
 
 - `Sources/MapLibreNative/Generated`, the binding's types and functions, is
   generated at build time from the binding model (`ffi/runtime/api.json`) by

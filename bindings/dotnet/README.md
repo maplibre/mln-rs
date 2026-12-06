@@ -2,7 +2,9 @@
 
 The .NET binding of mln-rs's C API (`ffi/c`). It calls the C library directly,
 through `LibraryImport` and `UnmanagedCallersOnly` callbacks, with runtime
-marshalling off, so it works under Native AOT.
+marshalling off, so it works under Native AOT. `examples/wpf` is a WPF map app
+over the binding, and `examples/dotnet-snapshot` a console program that renders
+a map to a PNG.
 
 - `src/MapLibre.Native/obj/generated` holds the binding's types and functions,
   which the build generates before it compiles, from the binding model
