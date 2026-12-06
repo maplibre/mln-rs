@@ -906,17 +906,17 @@ impl RenderFillExtrusionLayer {
         FillExtrusionPropsUBO {
             color: evaluated
                 .fill_extrusion_color
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_color())
+                .constant_or(&mln_style::layers::FillExtrusionPaint::default_fill_extrusion_color())
                 .to_premultiplied(),
             light_color: FillExtrusionBucket::light_color(light),
             pad1: 0.0,
             light_position: FillExtrusionBucket::light_position(light, state),
             base: evaluated
                 .fill_extrusion_base
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_base()),
+                .constant_or(&mln_style::layers::FillExtrusionPaint::default_fill_extrusion_base()),
             height: evaluated
                 .fill_extrusion_height
-                .constant_or(&FillExtrusionPaintProperties::Defaults::fill_extrusion_height()),
+                .constant_or(&mln_style::layers::FillExtrusionPaint::default_fill_extrusion_height()),
             light_intensity: FillExtrusionBucket::light_intensity(light),
             vertical_gradient: if *evaluated.fill_extrusion_vertical_gradient.uniform() { 1.0 } else { 0.0 },
             opacity,

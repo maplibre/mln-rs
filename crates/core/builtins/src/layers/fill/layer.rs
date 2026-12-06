@@ -606,12 +606,15 @@ impl RenderFillLayer {
     fn props(layer: &EvaluatedLayer<Fill>) -> FillEvaluatedPropsUBO {
         let evaluated = &layer.paint;
         FillEvaluatedPropsUBO {
-            color: evaluated.fill_color.constant_or(&FillPaintProperties::Defaults::fill_color()).to_premultiplied(),
+            color: evaluated
+                .fill_color
+                .constant_or(&mln_style::layers::FillPaint::default_fill_color())
+                .to_premultiplied(),
             outline_color: evaluated
                 .fill_outline_color
-                .constant_or(&FillPaintProperties::Defaults::fill_outline_color())
+                .constant_or(&mln_style::layers::FillPaint::default_fill_outline_color())
                 .to_premultiplied(),
-            opacity: evaluated.fill_opacity.constant_or(&FillPaintProperties::Defaults::fill_opacity()),
+            opacity: evaluated.fill_opacity.constant_or(&mln_style::layers::FillPaint::default_fill_opacity()),
             fade: layer.crossfade.t,
             from_scale: layer.crossfade.from_scale,
             to_scale: layer.crossfade.to_scale,

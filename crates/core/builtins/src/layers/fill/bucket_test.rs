@@ -36,7 +36,7 @@ fn data_driven_fill_bucket(fill_color: &serde_json::Value) -> FillBucket {
     let evaluated = FillPaintProperties::PossiblyEvaluated {
         fill_color: Evaluated::PerFeature {
             expression: style.paint.fill_color.value.as_expression().expect("an expression").clone(),
-            default: FillPaintProperties::Defaults::fill_color(),
+            default: mln_style::layers::FillPaint::default_fill_color(),
         },
         ..FillPaintProperties::PossiblyEvaluated::default()
     };

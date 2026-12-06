@@ -50,12 +50,12 @@ impl CircleBucket {
         let binders = self.paint_property_binders.get(&layer.style.id);
         let radius = radius_or_width(
             evaluated.circle_radius.constant(),
-            CirclePaintProperties::Defaults::circle_radius(),
+            mln_style::layers::CirclePaint::default_circle_radius(),
             binders.and_then(|b| b.circle_radius.statistics.max()),
         );
         let stroke = radius_or_width(
             evaluated.circle_stroke_width.constant(),
-            CirclePaintProperties::Defaults::circle_stroke_width(),
+            mln_style::layers::CirclePaint::default_circle_stroke_width(),
             binders.and_then(|b| b.circle_stroke_width.statistics.max()),
         );
         let translate = evaluated.circle_translate.uniform();

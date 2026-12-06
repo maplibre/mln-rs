@@ -232,8 +232,8 @@ impl RenderHeatmapLayer {
     /// layer of the paint values `evaluated`.
     fn tile_props(evaluated: &HeatmapPaintProperties::PossiblyEvaluated) -> HeatmapEvaluatedPropsUBO {
         HeatmapEvaluatedPropsUBO {
-            weight: evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::Defaults::heatmap_weight()),
-            radius: evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::Defaults::heatmap_radius()),
+            weight: evaluated.heatmap_weight.constant_or(&mln_style::layers::HeatmapPaint::default_heatmap_weight()),
+            radius: evaluated.heatmap_radius.constant_or(&mln_style::layers::HeatmapPaint::default_heatmap_radius()),
             intensity: *evaluated.heatmap_intensity.uniform(),
             padding: 0.0,
         }
