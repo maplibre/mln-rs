@@ -18,6 +18,11 @@ const gc = (globalThis as { gc?: () => void }).gc;
 install({
   name: "browser",
   canvas: (width, height) => new OffscreenCanvas(width, height),
+  // The runner serves the test plugin beside the suite.
+  webPlugin: async () =>
+    WebAssembly.compileStreaming(
+      fetch(new URL("/plugin/dynamic_test_plugin.wasm", self.location.href)),
+    ),
   ...(gc === undefined ? {} : { collect: gc }),
 });
 const failed = await runSuite(

@@ -3,8 +3,9 @@
 // instance loads once and binds as its native module.
 
 import { MapLibreError } from "../generated/errors.ts";
-import { bind, type Module } from "../runtime/native.ts";
+import { bind, type Module, native } from "../runtime/native.ts";
 import { create } from "../runtime/object.ts";
+import { createPluginBridge } from "./plugin_bridge.ts";
 
 /** The backend that the browser build draws with: WebGPU, or WebGL2. */
 export type Backend = "webgpu" | "webgl2";
@@ -70,5 +71,12 @@ async function instantiate(
     return shaper;
   });
   bind(build.native(), create, MapLibreError);
+  // WebAssembly plugin modules load on the instance that a runtime runs on
+  // and on each of its tile workers' Web Workers, which this load serves too.
+  native.setPluginBridge(
+    createPluginBridge((opcode, handle, request, payload) =>
+      native.pluginHostCall(opcode, handle, request, payload),
+    ),
+  );
   return build;
 }

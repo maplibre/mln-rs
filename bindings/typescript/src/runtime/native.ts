@@ -39,11 +39,33 @@ export interface RuntimeNative {
   /**
    * Serves the tile workers of the map at the other end of `port`, a
    * `MessagePort`, in a tile worker's Web Worker, which lays out with
-   * `registry`, a `Registry`, or the default one. Only in a browser. The
-   * runtime names no generated type here, so that it type-checks with any
-   * binding surface.
+   * `registry`: a `Registry`, the `registrySteps` array of the map's message,
+   * which the module replays, or the default registry. Returns whether it
+   * serves the port: when the steps fail, the port gets `{ setupError }` and
+   * closes. Only in a browser. The runtime names no generated type here, so
+   * that it type-checks with any binding surface.
    */
-  serveTileWorker(port: object, registry?: object): void;
+  serveTileWorker(port: object, registry?: object): boolean;
+  /**
+   * Sets the bridge that loads WebAssembly plugin modules and calls them
+   * (web/plugin_bridge.ts), or clears it for `null`. Only in a browser.
+   */
+  setPluginBridge(bridge: object | null): void;
+  /**
+   * A WebAssembly plugin's call to the library, which the bridge forwards from
+   * the plugin's import. Only in a browser.
+   */
+  pluginHostCall(
+    opcode: number,
+    handle: bigint,
+    request: Uint8Array,
+    payload: Uint8Array,
+  ): {
+    readonly status: number;
+    readonly reply: Uint8Array | null;
+    readonly payload: Uint8Array | null;
+    readonly diagnostic: string | null;
+  };
 }
 
 /** Every function of the native table. */

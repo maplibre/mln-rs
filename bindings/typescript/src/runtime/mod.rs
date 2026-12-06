@@ -59,6 +59,8 @@ pub(crate) const FUNCTIONS: &[Export] = &[
     ("testingReady", testing::ready),
     ("testingFailed", testing::failed),
     ("serveTileWorker", backend::serve_tile_worker),
+    ("setPluginBridge", backend::set_plugin_bridge),
+    ("pluginHostCall", backend::plugin_host_call),
 ];
 
 /// A call's arguments, which are `undefined` past the last that the caller

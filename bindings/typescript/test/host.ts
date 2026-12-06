@@ -29,6 +29,12 @@ export interface Host {
    * package's module renders into one.
    */
   readonly canvas?: (width: number, height: number) => object;
+  /**
+   * The compiled WebAssembly module of the plugin-c crate's
+   * dynamic_test_plugin example, where the host loads WebAssembly plugin
+   * modules, as a browser does.
+   */
+  readonly webPlugin?: () => Promise<object>;
 }
 
 let installed: Host | undefined;

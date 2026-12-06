@@ -4,6 +4,7 @@ import "./completions.ts";
 import "./errors.ts";
 import "./objects.ts";
 import "./plugin_sources.ts";
+import "./plugins.ts";
 import "./render.ts";
 import "./services.ts";
 import "./streams.ts";

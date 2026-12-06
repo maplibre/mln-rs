@@ -88,16 +88,22 @@ loading is part of the binding surface (`RegistryBuilder::load_plugin` and
 ### WebAssembly
 
 The browser has no prebuilt C library: JavaScript apps use the TypeScript
-binding's browser build (bindings/typescript). A Rust app that builds the
-library from source for `wasm32-unknown-unknown` links `ffi/c` as an rlib, and
-loads the plugins that it links into its own `.wasm` module by their entry
-functions (`MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`). Their registrations run only
-in that module, so its maps lay out their tiles on their own thread rather than
-in tile workers. The app serves its tile workers' Web Workers with
-`mln_runtime::web::tile_worker::serve` and the registry that holds its plugins,
-and puts the JavaScript objects that it lends the library, such as a render
-target's canvas, in `mln_ffi_runtime::web`'s table, whose IDs are `web.h`'s
-`mln_web_object`s.
+binding's browser build (bindings/typescript), which loads a plugin's own
+`WebAssembly.Module` (`MLN_PLUGIN_MODULE_KIND_WEB_MODULE`). Each plugin runs in
+an instance of its own, with its own memory, whose calls a JavaScript bridge
+copies between the two memories (bindings/typescript/src/web/plugin_bridge.ts).
+The registry remembers the steps that built it, its built-ins and its plugin
+modules, and each of a map's tile workers' Web Workers replays them to build its
+own registry, with its own instance of each plugin.
+
+A Rust app that builds the library from source for `wasm32-unknown-unknown`
+links `ffi/c` as an rlib, and can also load the plugins that it links into its
+own `.wasm` module by their entry functions
+(`MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`). Their registrations run only in that
+module, which no tile worker can replay, so the maps of a registry with such a
+plugin lay out their tiles on their own thread. The app puts the JavaScript
+objects that it lends the library, such as a render target's canvas, in
+`mln_ffi_runtime::web`'s table, whose IDs are `web.h`'s `mln_web_object`s.
 
 WebGL2 builds lend a plugin layer's `Draws::lend` the context and framebuffer as
 `mln_web_object`s, to a plugin linked into the app's module only; WebGPU builds

@@ -2,7 +2,12 @@
 // script serves (page.ts), once for each backend of the browser build, after
 // `mise run typescript:web-build`:
 //
-//     node test/web/run.ts [--backend webgpu|webgl2] [pattern]
+//     node test/web/run.ts --plugin <dynamic_test_plugin.wasm>
+//         [--backend webgpu|webgl2] [pattern]
+//
+// The plugin is the plugin-c crate's dynamic_test_plugin example, built for
+// wasm32-unknown-unknown, which the suite loads as a WebAssembly plugin
+// module.
 //
 // The Chromium is the one that examples/web's playwright-core pins
 // (`pnpm -C examples/web exec playwright-core install --no-shell
@@ -12,7 +17,7 @@
 // run fails when a test does, or the page or a worker reports an error.
 
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -52,8 +57,19 @@ interface Page {
 const PACKAGE = fileURLToPath(new URL("../..", import.meta.url));
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
-  options: { backend: { type: "string", multiple: true } },
+  options: {
+    backend: { type: "string", multiple: true },
+    plugin: { type: "string" },
+  },
 });
+if (options.plugin === undefined) {
+  throw new Error(
+    "--plugin names no dynamic_test_plugin.wasm: build the plugin-c crate's example for wasm32-unknown-unknown",
+  );
+}
+const plugin = options.plugin;
+// Fails here, rather than as a test's 404.
+await access(plugin);
 const backends = options.backend ?? ["webgpu", "webgl2"];
 const pattern = positionals[0];
 
@@ -75,15 +91,17 @@ const PAGE = `<!doctype html>
 <script type="module" src="/test/web/page.js"></script>
 `;
 
-// The package at /src, as the compiled tests import it, and the tests at
-// /test.
+// The package at /src, as the compiled tests import it, the tests at /test,
+// and the test plugin at /plugin.
 const server = createServer((request, response) => {
   const path = normalize(new URL(request.url ?? "/", "http://host").pathname);
   const file = path.startsWith("/src/")
     ? join(PACKAGE, "build/web", path.slice("/src/".length))
     : path.startsWith("/test/")
       ? join(PACKAGE, "build/web-test", path)
-      : undefined;
+      : path === "/plugin/dynamic_test_plugin.wasm"
+        ? plugin
+        : undefined;
   if (path === "/") {
     response.writeHead(200, { "content-type": "text/html" });
     response.end(PAGE);

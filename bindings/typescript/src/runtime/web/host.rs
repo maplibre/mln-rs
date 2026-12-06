@@ -206,19 +206,52 @@ fn finalize(key: JsValue) {
 
 /// `serveTileWorker(port, registry?)`: serves the tile workers of the map
 /// at the other end of `port`, a `MessagePort`, in this instance, a tile
-/// worker's Web Worker, which lays out with `registry`, or the default
-/// registry.
+/// worker's Web Worker, and returns whether it does. Its tiles lay out with
+/// `registry`: a `Registry`, the `registrySteps` array of the map's message,
+/// which the module replays, or none, for the default registry. When the
+/// steps fail, the port gets `{setupError}` and closes, and it returns
+/// `false`.
 pub(crate) fn serve_tile_worker(cx: &mut Cx, args: &Args) -> JsResult<Value> {
     let Some(port) = cx.js(args.get(0)).dyn_ref::<web_sys::MessagePort>().cloned() else {
         return Err(crate::runtime::value::type_error(cx, Name::Arg("port"), "a MessagePort"));
     };
+    if let Some(steps) = cx.js(args.get(1)).dyn_ref::<Array>().cloned() {
+        let served = mln_ffi_runtime::web::serve_tile_worker(&port, Some(&steps)).is_ok();
+        return cx.boolean(served);
+    }
     let registry = crate::runtime::value::optional(cx, &args.get(1), |cx, value| {
         crate::generated::registry::decode_registry(cx, value, Name::Arg("registry"))
     })?;
-    let registry = match registry {
-        Some(registry) => Arc::clone(registry.registry()),
-        None => mln_ffi_runtime::registry::default_registry(),
-    };
-    mln_runtime::web::tile_worker::serve(&port, registry);
+    match registry {
+        Some(registry) => mln_runtime::web::tile_worker::serve_with_keep_alive(
+            &port,
+            Arc::clone(registry.registry()),
+            Some(Arc::new(registry)),
+        ),
+        None => {
+            // The default registry's steps can't fail.
+            let _ = mln_ffi_runtime::web::serve_tile_worker(&port, None);
+        }
+    }
+    cx.boolean(true)
+}
+
+/// `setPluginBridge(bridge)`: the package's bridge to WebAssembly plugin
+/// modules (`src/web/plugin_bridge.ts`), which instantiates each in a memory
+/// of its own and calls it, or none for `null`.
+pub(crate) fn set_plugin_bridge(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    mln_ffi_runtime::plugin_host::web::set_bridge(cx.js(args.get(0)).clone());
     cx.undefined()
+}
+
+/// `pluginHostCall(opcode, handle, request, payload)`: a WebAssembly plugin's
+/// call to the library, which the bridge forwards from the plugin's import,
+/// and its `{status, reply, payload, diagnostic}`.
+pub(crate) fn plugin_host_call(cx: &mut Cx, args: &Args) -> JsResult<Value> {
+    let opcode = cx.f64_of(args.get(0))?;
+    let (handle, _) = cx.u64_of(args.get(1))?;
+    let request = cx.bytes_of(args.get(2))?.unwrap_or_default();
+    let payload = cx.bytes_of(args.get(3))?.unwrap_or_default();
+    let result = mln_ffi_runtime::plugin_host::web::handle_plugin_host_call(opcode as u32, handle, &request, &payload);
+    Ok(cx.push(result))
 }

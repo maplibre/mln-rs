@@ -36,7 +36,7 @@ use mln_style::hash::HashMap;
 use wasm_bindgen::{JsCast as _, JsValue};
 
 pub(crate) use self::dispatch::Poster;
-pub(crate) use self::host::serve_tile_worker;
+pub(crate) use self::host::{plugin_host_call, serve_tile_worker, set_plugin_bridge};
 use super::{Kind, Name};
 
 /// The values of one call from JavaScript, or of one job, and the web

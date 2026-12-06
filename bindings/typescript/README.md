@@ -106,15 +106,28 @@ await using runtime = new Runtime();
 
 Load the package in a dedicated Web Worker, so that the map's work doesn't delay
 the page. A map draws into an `OffscreenCanvas` (a web canvas target), which you
-can transfer from the page's canvas, or into your WebGL2 textures. Where you
-register layer, source or expression types of your own, run your own tile
-workers' script that builds the same registry and serves each port with
-`serveTileWorker(port, registry)`. A browser has no files: a runtime takes no
-cache path, and has no offline regions. A binding of another language that runs
-over the package, as Kotlin/JS and Kotlin/Wasm do (bindings/kotlin), calls the
-native module's functions in place of the package's classes, through
-`nativeModule()`. [examples/browser](../../examples/browser) is a page over the
-package.
+can transfer from the page's canvas, or into your WebGL2 textures. A registry
+builder loads a compiled plugin's own `WebAssembly.Module`, such as one that
+`mln-rs-plugin-c` (ffi/plugin-c) builds for `wasm32-unknown-unknown`, in an
+instance with a memory of its own:
+
+```ts
+const builder = new RegistryBuilder();
+builder.registerBuiltins();
+const module = await WebAssembly.compileStreaming(fetch("plugin.wasm"));
+builder.loadPlugin({ kind: "web-module", module, config: new Uint8Array() });
+await using runtime = new Runtime({ registry: builder.build() });
+```
+
+The tile workers build the same registry, by the same steps, with an instance of
+each plugin of their own. Where you register layer, source or expression types
+of your own otherwise, run your own tile workers' script that builds the same
+registry and serves each port with `serveTileWorker(port, registry)`. A browser
+has no files: a runtime takes no cache path, and has no offline regions. A
+binding of another language that runs over the package, as Kotlin/JS and
+Kotlin/Wasm do (bindings/kotlin), calls the native module's functions in place
+of the package's classes, through `nativeModule()`.
+[examples/browser](../../examples/browser) is a page over the package.
 
 ## Threads
 

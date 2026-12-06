@@ -373,3 +373,15 @@ fn load_symbols() {
 pub(crate) fn serve_tile_worker(cx: &mut Cx, _: &Args) -> JsResult<Value> {
     Err(crate::runtime::throw(cx, Error::unsupported("tile workers' Web Workers exist only in a browser")))
 }
+
+/// `setPluginBridge(bridge)`: the bridge to WebAssembly plugin modules, which
+/// only a browser loads.
+pub(crate) fn set_plugin_bridge(cx: &mut Cx, _: &Args) -> JsResult<Value> {
+    Err(crate::runtime::throw(cx, Error::unsupported("WebAssembly plugin modules load only in a browser")))
+}
+
+/// `pluginHostCall(opcode, handle, request, payload)`: a WebAssembly plugin's
+/// call to the library, which only a browser loads.
+pub(crate) fn plugin_host_call(cx: &mut Cx, _: &Args) -> JsResult<Value> {
+    Err(crate::runtime::throw(cx, Error::unsupported("WebAssembly plugin modules load only in a browser")))
+}
