@@ -38,6 +38,8 @@ export interface Style {
   dark: boolean;
   terrain?: Terrain;
   camera?: StyleCamera;
+  /** The plugins that draw the style, such as a projection's. */
+  plugins?: string[];
 }
 
 interface Catalog {
@@ -53,7 +55,9 @@ export class Styles {
     const bytes = context.resourceManager.getRawFileContentSync('styles.json');
     const text = new util.TextDecoder().decodeToString(bytes);
     const catalog = JSON.parse(text) as Catalog;
-    this.all = catalog.styles;
+    // The binding's default registry has no plugins, so the styles that need
+    // one are left out.
+    this.all = catalog.styles.filter((style: Style) => style.plugins === undefined);
     this.default = this.all.find((style: Style) => style.key === catalog.default) ?? this.all[0];
   }
 }

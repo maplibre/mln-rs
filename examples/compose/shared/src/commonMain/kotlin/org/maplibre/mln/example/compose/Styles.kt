@@ -24,8 +24,14 @@ data class StyleCatalog(
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Reads the catalog from the app's resources. */
-        suspend fun load(): StyleCatalog = json.decodeFromString(Res.readBytes("files/styles.json").decodeToString())
+        /**
+         * Reads the catalog from the app's resources, without the styles that need plugins: the
+         * binding's default registry has none.
+         */
+        suspend fun load(): StyleCatalog {
+            val catalog = json.decodeFromString<StyleCatalog>(Res.readBytes("files/styles.json").decodeToString())
+            return catalog.copy(styles = catalog.styles.filter { it.plugins.isEmpty() })
+        }
     }
 }
 
@@ -43,6 +49,8 @@ data class MapStyle(
     val terrain: Terrain? = null,
     /** Where the camera jumps to for the style, such as a projection's own region. */
     val camera: StyleCamera? = null,
+    /** The plugins that draw the style, such as a projection's. */
+    val plugins: List<String> = emptyList(),
 )
 
 @Serializable

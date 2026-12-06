@@ -7,14 +7,16 @@ import 'package:maplibre_native/maplibre_native.dart';
 final class StyleCatalog {
   StyleCatalog._(this.styles, this.defaultStyle);
 
-  /// Reads the catalog from the app's assets.
+  /// Reads the catalog from the app's assets, without the styles that need
+  /// plugins: the binding's default registry has none.
   static Future<StyleCatalog> load() async {
     final json =
         jsonDecode(await rootBundle.loadString('assets/styles.json'))
             as Map<String, Object?>;
     final styles = [
       for (final style in json['styles'] as List<Object?>)
-        MapStyle._fromJson(style as Map<String, Object?>),
+        if ((style as Map<String, Object?>)['plugins'] == null)
+          MapStyle._fromJson(style),
     ];
     final key = json['default'] as String;
     return StyleCatalog._(styles, styles.firstWhere((s) => s.key == key));

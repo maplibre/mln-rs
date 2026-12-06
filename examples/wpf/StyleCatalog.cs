@@ -10,12 +10,9 @@ namespace MapLibre.Examples.Wpf;
 /// <summary>The catalog's styles, in order, and the one that the app shows first.</summary>
 internal sealed record StyleCatalog(IReadOnlyList<MapStyle> Styles, MapStyle Default)
 {
-    // The projections that a style may name without a plugin that registers them.
-    private static readonly HashSet<string> BuiltInProjections = ["mercator", "globe", "vertical-perspective"];
-
     /// <summary>
-    /// Reads the catalog's styles that the library draws without plugins. A style in another
-    /// projection, such as EPSG:4326, needs a plugin that registers it.
+    /// Reads the catalog's styles, without those that need plugins: the binding's default registry
+    /// has none.
     /// </summary>
     public static StyleCatalog Load(string path)
     {
@@ -23,7 +20,7 @@ internal sealed record StyleCatalog(IReadOnlyList<MapStyle> Styles, MapStyle Def
             ?? throw new InvalidDataException($"{path} holds no catalog");
         var styles = catalog["styles"]!.AsArray()
             .Select(entry => entry!.AsObject())
-            .Where(entry => BuiltInProjections.Contains(Projection(entry["json"])))
+            .Where(entry => entry["plugins"] is null)
             .Select(entry => new MapStyle(
                 Key: (string)entry["key"]!,
                 Name: (string)entry["name"]!,
@@ -37,13 +34,6 @@ internal sealed record StyleCatalog(IReadOnlyList<MapStyle> Styles, MapStyle Def
         var defaultKey = (string)catalog["default"]!;
         return new StyleCatalog(styles, styles.First(style => style.Key == defaultKey));
     }
-
-    // A style's projection, or mercator for an expression, which moves between built-in
-    // projections.
-    private static string Projection(JsonNode? style) =>
-        style?["projection"]?["type"] is JsonValue type && type.TryGetValue(out string? name)
-            ? name
-            : "mercator";
 }
 
 /// <summary>

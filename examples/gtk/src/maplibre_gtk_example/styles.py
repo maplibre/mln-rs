@@ -13,9 +13,6 @@ from gi.repository import GLib, MapLibre
 # The catalog beside this example in the repository.
 CATALOG = Path(__file__).resolve().parents[3] / "styles.json"
 
-# The projections that a style may name without a plugin that registers them.
-BUILT_IN_PROJECTIONS = {"mercator", "globe", "vertical-perspective"}
-
 TERRAIN_SOURCE = "terrain"
 TERRAIN_HILLSHADE = "terrain-hillshade"
 
@@ -90,9 +87,8 @@ class Style:
 
 
 def load_catalog(path: Path = CATALOG) -> tuple[list[Style], Style]:
-    """The catalog's styles that the library draws without plugins, in order,
-    and its default. A style in another projection, such as EPSG:4326, needs a
-    plugin that registers it."""
+    """The catalog's styles, in order, and its default, without the styles that
+    need plugins: the binding's default registry has none."""
     catalog = json.loads(path.read_text())
     styles = [
         Style(
@@ -106,17 +102,10 @@ def load_catalog(path: Path = CATALOG) -> tuple[list[Style], Style]:
             camera=entry.get("camera"),
         )
         for entry in catalog["styles"]
-        if projection(entry.get("json", {})) in BUILT_IN_PROJECTIONS
+        if "plugins" not in entry
     ]
     default = next(style for style in styles if style.key == catalog["default"])
     return styles, default
-
-
-def projection(style: dict[str, Any]) -> str:
-    """The style's projection, or `mercator` for an expression, which moves
-    between built-in projections."""
-    kind = style.get("projection", {}).get("type", "mercator")
-    return kind if isinstance(kind, str) else "mercator"
 
 
 async def has_root_property(the_map: MapLibre.Map, name: str) -> bool:

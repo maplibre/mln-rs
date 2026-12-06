@@ -35,9 +35,8 @@ Ubuntu, install `gir1.2-gtk-4.0`.
   moves the camera itself, and keeps it gliding after a release. It asks for its
   next tick, at the next frame or at a time.
 - `styles.py` reads the shared catalog, sets a style by URL or as JSON, and adds
-  a style's 3D terrain once it loads. It leaves out the styles in a projection
-  that a plugin registers, such as EPSG:4326, which the binding has no plugins
-  for.
+  a style's 3D terrain once it loads. It leaves out the styles that need
+  plugins, such as a projection's: the binding's default registry has none.
 - `app.py` is the `Gtk.Application`, its window and its command line.
 
 Every call to the binding runs on the main thread. A call that completes later

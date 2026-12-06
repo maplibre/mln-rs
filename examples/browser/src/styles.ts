@@ -26,6 +26,8 @@ export interface Style {
   /** Whether the style draws a dark map, which the page's controls follow. */
   readonly dark: boolean;
   readonly terrain?: Terrain;
+  /** The plugins that draw the style, such as a projection's. */
+  readonly plugins?: readonly string[];
   /** Where the camera goes for the style: a `[longitude, latitude]` center. */
   readonly camera?: {
     readonly center: [number, number];
@@ -33,7 +35,13 @@ export interface Style {
   };
 }
 
-export const styles: readonly Style[] = catalog.styles as readonly Style[];
+/**
+ * The catalog's styles, without those that need plugins: the binding's
+ * default registry has none.
+ */
+export const styles: readonly Style[] = (
+  catalog.styles as readonly Style[]
+).filter((style) => style.plugins === undefined);
 
 export const defaultStyle: Style =
   styles.find((style) => style.key === catalog.default) ?? styles[0]!;

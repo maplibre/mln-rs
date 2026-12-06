@@ -41,9 +41,8 @@ running it.
   to a destroyed window, and gives a later window to the same session. Before
   the main window closes, it releases the session, the map and the runtime.
 - `StyleCatalog.cs` reads the shared catalog, sets a style by URL or as JSON,
-  and adds a style's 3D terrain once it loads. It leaves out the styles in a
-  projection that a plugin registers, such as EPSG:4326, which the binding has
-  no plugins for.
+  and adds a style's 3D terrain once it loads. It leaves out the styles that
+  need plugins, such as a projection's: the binding's default registry has none.
 
 WPF can't draw over a hosted window, so the style picker sits in a toolbar above
 the map and the status in a status bar below it.
