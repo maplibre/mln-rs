@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use mln_binding_fixture::api::runtime::{MAX_ZOOM_LEVELS, Region, Runtime, RuntimeEvent, ZoomLevels};
 use mln_binding_fixture::generated::types::*;
 use mln_binding_fixture::testing;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 
 unsafe extern "C" {
     fn mln_runtime_new(
@@ -235,15 +235,17 @@ fn queue() -> mln_delivery_queue {
 }
 
 /// A completion that keeps each result's status and the items of its value,
-/// which `read` copies while the callback runs.
+/// which `read` copies while the callback runs. A completion without a queue
+/// runs on a library thread, so [`wait`](Self::wait) waits for its results.
 struct Results<T> {
     results: Mutex<Vec<(mln_status, Vec<T>)>>,
+    arrived: Condvar,
     read: fn(*const c_void) -> T,
 }
 
 impl<T> Results<T> {
     fn new(read: fn(*const c_void) -> T) -> Arc<Self> {
-        Arc::new(Self { results: Mutex::new(Vec::new()), read })
+        Arc::new(Self { results: Mutex::new(Vec::new()), arrived: Condvar::new(), read })
     }
 
     fn completion(self: &Arc<Self>) -> mln_completion {
@@ -259,6 +261,7 @@ impl<T> Results<T> {
                 })
                 .collect();
             results.results.lock().push((result.status, items));
+            results.arrived.notify_all();
         }
         unsafe extern "C" fn release<T>(user_data: *mut c_void) {
             // SAFETY: the reference that `completion` gave.
@@ -273,8 +276,18 @@ impl<T> Results<T> {
         }
     }
 
+    /// The results that have arrived so far.
     fn take(&self) -> Vec<(mln_status, Vec<T>)> {
         core::mem::take(&mut self.results.lock())
+    }
+
+    /// Waits until `count` results have arrived, and takes them.
+    fn wait(&self, count: usize) -> Vec<(mln_status, Vec<T>)> {
+        let mut results = self.results.lock();
+        while results.len() < count {
+            self.arrived.wait(&mut results);
+        }
+        core::mem::take(&mut *results)
     }
 }
 
@@ -330,7 +343,7 @@ fn dispose_after_release_or_dispose_succeeds_and_a_second_release_fails() {
     let completion = results.completion();
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_release(released, &raw const completion, null_mut()) }, MLN_STATUS_OK);
-    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
+    assert_eq!(results.wait(1), [(MLN_STATUS_OK, vec![])]);
     assert!(runtime.is_released());
     for _ in 0..2 {
         // SAFETY: valid arguments.
@@ -539,7 +552,7 @@ fn lists_cross_as_strided_views_completions_and_callers_arrays() {
     let completion = results.completion();
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_list_regions(handle, &raw const completion, null_mut()) }, MLN_STATUS_OK);
-    assert_eq!(results.take(), [(MLN_STATUS_OK, expected.to_vec())]);
+    assert_eq!(results.wait(1), [(MLN_STATUS_OK, expected.to_vec())]);
     let mut list = mln_region_list { size: size_of::<mln_region_list>() as u32, item_size: 0, items: null(), count: 0 };
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_runtime_regions(handle, &raw mut list, null_mut()) }, MLN_STATUS_OK);
@@ -570,7 +583,7 @@ fn a_started_object_is_the_hosts_before_its_completion_runs() {
     let status = unsafe { mln_registry_load(view("plugins"), &raw mut registry, &raw const completion, null_mut()) };
     assert_eq!(status, MLN_STATUS_OK);
     assert_ne!(registry, 0);
-    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![])]);
+    assert_eq!(results.wait(1), [(MLN_STATUS_OK, vec![])]);
     // SAFETY: the host's handle.
     unsafe { mln_registry_release(registry) };
 }
@@ -934,7 +947,7 @@ fn options_that_a_completion_returns_declare_their_own_size() {
     // SAFETY: valid arguments.
     assert_eq!(unsafe { mln_map_read_camera(map, &raw const completion, null_mut()) }, MLN_STATUS_OK);
     let expected = (size_of::<mln_camera_options>() as u32, MLN_CAMERA_OPTION_CENTER);
-    assert_eq!(results.take(), [(MLN_STATUS_OK, vec![expected])]);
+    assert_eq!(results.wait(1), [(MLN_STATUS_OK, vec![expected])]);
     // SAFETY: the host's handle.
     unsafe { mln_map_release(map) };
 }
