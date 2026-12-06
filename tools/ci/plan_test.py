@@ -120,8 +120,10 @@ class PlanTest(unittest.TestCase):
             ["kotlin-android"],
             ["kotlin-web"],
             ["react-native"],
+            ["react-native-ios"],
             ["compose"],
             ["flutter"],
+            ["flutter-macos"],
             ["gobject"],
             ["linux-x64"],
         ):

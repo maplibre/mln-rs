@@ -618,6 +618,54 @@ jobs:
       - name: Build the SwiftUI example for the iOS simulator
         run: mise run swiftui:build ios-simulator
 
+  # The React Native example's iOS app (`mise -E target-apple run
+  # react-native:build ios`): mln_js's XCFramework for the iOS simulator, the
+  # TypeScript binding's React Native package, its TurboModule and Metal
+  # surface view compiled by the app's CocoaPods and Xcode build, and not run.
+  react-native-ios:
+    name: react-native-ios
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'react-native-ios') }}
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          mise-env: target-apple
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install CocoaPods
+        run: mise bootstrap packages apply
+
+      - name: Build the iOS simulator app
+        run: mise run react-native:build ios
+
+  # The Flutter example's macOS app (`mise run flutter:build macos`,
+  # examples/flutter/README.md): dart format and flutter analyze, and its
+  # debug app, with the host's C library of Cargo's dev profile, which the
+  # Dart binding's build hook bundles, and not run.
+  flutter-macos:
+    name: flutter-macos
+    needs: plan
+    if:
+      ${{ github.event.pull_request.state != 'closed' &&
+      contains(fromJSON(needs.plan.outputs.jobs), 'flutter-macos') }}
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: $/.github/actions/checkout
+
+      - uses: $/.github/actions/setup-ci-deps
+        with:
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the Flutter example for macOS
+        run: mise run flutter:build macos
+
   # The Python binding (`mise run python:test`, bindings/python/README.md): its
   # package generated from the binding model, built with maturin into the uv
   # environment of its lockfile, and its pytest suite, which includes the
@@ -1504,8 +1552,10 @@ jobs:
         kotlin-android,
         kotlin-web,
         react-native,
+        react-native-ios,
         compose,
         flutter,
+        flutter-macos,
         gobject,
         web,
         web-preview,

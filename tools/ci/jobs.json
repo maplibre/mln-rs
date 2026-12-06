@@ -258,8 +258,10 @@
   { "job": "kotlin-android", "unit": "kotlin-android" },
   { "job": "kotlin-web", "unit": "kotlin-web" },
   { "job": "react-native", "unit": "react-native" },
+  { "job": "react-native-ios", "unit": "react-native-ios" },
   { "job": "compose", "unit": "compose" },
   { "job": "flutter", "unit": "flutter" },
+  { "job": "flutter-macos", "unit": "flutter-macos" },
   { "job": "gobject", "unit": "gobject" },
   { "job": "web", "unit": "web" },
   { "job": "bench", "unit": "bench" }

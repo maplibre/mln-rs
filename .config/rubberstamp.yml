@@ -560,6 +560,28 @@ ci:
               - .config/mise/tasks/typescript/react-native-build
               - .config/mise/tasks/react-native/**
           then: apply
+    react-native-ios:
+      covers: >-
+        Builds the React Native example (examples/react-native) for the iOS
+        simulator on a macOS runner (`mise -E target-apple run
+        react-native:build ios`): mln_js as an XCFramework, the TypeScript
+        binding's React Native package, its TurboModule, Node-API shim and Metal
+        surface view, compiled by the app's CocoaPods and Xcode build. Catches
+        breakage in the React Native package's iOS glue and podspec, the
+        binding's React Native entry, and the app.
+      rules:
+        - if:
+            files:
+              - bindings/typescript/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/**
+              - examples/react-native/**
+              - examples/styles.json
+              - .config/mise/config.target-apple.toml
+              - .config/mise/tasks/typescript/react-native-build
+              - .config/mise/tasks/react-native/**
+          then: apply
     kotlin-android:
       covers: >-
         Builds the Kotlin binding's JNI library (bindings/kotlin/android) for
@@ -648,9 +670,30 @@ ci:
               - bindings/dart/**
               - tools/binding-gen/**
               - ffi/model/**
+              - ffi/runtime/api.json
               - ffi/c/**
               - .config/mise/tasks/flutter/**
               - .config/mise/config.target-android.toml
+          then: apply
+    flutter-macos:
+      covers: >-
+        Checks the Flutter example (examples/flutter) with dart format and
+        flutter analyze, and builds its macOS app on a macOS runner (`mise run
+        flutter:build macos`), with the host's C library of Cargo's dev profile,
+        which the Dart binding's build hook bundles. Catches breakage in the
+        example, its macOS build, and the Dart binding's API or build hook that
+        the example uses.
+      rules:
+        - if:
+            files:
+              - examples/flutter/**
+              - examples/styles.json
+              - bindings/dart/**
+              - tools/binding-gen/**
+              - ffi/model/**
+              - ffi/runtime/api.json
+              - ffi/c/**
+              - .config/mise/tasks/flutter/**
           then: apply
     gobject:
       covers: >-
