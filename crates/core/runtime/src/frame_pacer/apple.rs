@@ -51,6 +51,16 @@ pub(crate) mod display_link {
     /// The link thread, once it started.
     static THREAD: Mutex<Option<&'static LinkThread>> = Mutex::new(None);
 
+    /// The pacers' display links while they live, with where each reports
+    /// its refreshes, which a test refreshes in place of the display
+    /// ([`Refreshes`]).
+    #[cfg(any(test, feature = "testing"))]
+    static LINKS: Mutex<Vec<(Link, Vsyncs)>> = Mutex::new(Vec::new());
+
+    /// How many times a display link resumed, which a test waits on.
+    #[cfg(any(test, feature = "testing"))]
+    static RESUMES: (Mutex<u64>, parking_lot::Condvar) = (Mutex::new(0), parking_lot::Condvar::new());
+
     /// A Core Foundation object that the link thread and its callers share.
     struct Shared<T: ?Sized>(CFRetained<T>);
 
@@ -177,6 +187,11 @@ pub(crate) mod display_link {
         /// the link thread.
         fn resume(&self) {
             self.0.setPaused(false);
+            #[cfg(any(test, feature = "testing"))]
+            {
+                *RESUMES.0.lock() += 1;
+                RESUMES.1.notify_all();
+            }
         }
 
         /// Lets a display with a variable refresh rate slow down to `limit`,
@@ -219,16 +234,21 @@ pub(crate) mod display_link {
             #[unsafe(method(vsync:))]
             fn vsync(&self, link: &CADisplayLink) {
                 crate::frame_pacer::catch_callback((), || {
-                    // A paused link calls back no more until the pacer schedules
-                    // another refresh.
-                    link.setPaused(true);
                     // The timestamp is in seconds on the host's monotonic clock.
                     let time = Duration::try_from_secs_f64(link.timestamp()).unwrap_or_default();
-                    self.ivars().vsync(time);
+                    refreshed(link, self.ivars(), time);
                 });
             }
         }
     );
+
+    /// A refresh of `link` at `time`, on the link thread: pauses the link,
+    /// which calls back no more until the pacer schedules another refresh,
+    /// and reports the refresh to `vsyncs`.
+    fn refreshed(link: &CADisplayLink, vsyncs: &Vsyncs, time: Duration) {
+        link.setPaused(true);
+        vsyncs.vsync(time);
+    }
 
     impl Target {
         fn new(vsyncs: Vsyncs) -> Retained<Self> {
@@ -318,12 +338,16 @@ pub(crate) mod display_link {
 
     /// A new display link, paused and at `limit`, that reports to `vsyncs`.
     fn new_link(vsyncs: Vsyncs, limit: Option<Limit>, view: Option<View>) -> Result<Link, Error> {
+        #[cfg(any(test, feature = "testing"))]
+        let reports = vsyncs.clone();
         let target = Target::new(vsyncs);
         let link = Link(display_link(&target, view)?);
         link.0.setPaused(true);
         if limit.is_some() {
             link.set_limit(limit);
         }
+        #[cfg(any(test, feature = "testing"))]
+        LINKS.lock().push((link.clone(), reports));
         Ok(link)
     }
 
@@ -385,8 +409,53 @@ pub(crate) mod display_link {
         /// even on the link thread, which can drop the pacer from its own
         /// callback.
         fn drop(&mut self) {
+            #[cfg(any(test, feature = "testing"))]
+            LINKS.lock().retain(|(link, _)| !core::ptr::eq(Retained::as_ptr(&link.0), Retained::as_ptr(&self.link.0)));
             let link = self.link.clone();
             self.thread.send(move || link.invalidate());
+        }
+    }
+
+    /// The display refreshes that a test gives the pacers' display links in
+    /// place of the display, which calls back at no refresh while it sleeps.
+    /// A refresh of the display that comes first calls back as the test's
+    /// would, so a test that waits for its waiters' calls passes whether
+    /// the display sleeps or not.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) struct Refreshes {
+        /// The resumes that the last refresh answered.
+        answered: u64,
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    impl Refreshes {
+        /// Refreshes that answer the links that resume from now on.
+        pub(crate) fn new() -> Self {
+            Refreshes { answered: *RESUMES.0.lock() }
+        }
+
+        /// Waits until a link resumes since the last refresh, as when its
+        /// pacer schedules a refresh, then refreshes each link that waits
+        /// for one at `time`, on the link thread, as the display would.
+        pub(crate) fn refresh_when_scheduled(&mut self, time: Duration) -> Result<(), Error> {
+            let thread = LinkThread::get()?;
+            {
+                let mut resumes = RESUMES.0.lock();
+                while *resumes == self.answered {
+                    RESUMES.1.wait(&mut resumes);
+                }
+                self.answered = *resumes;
+            }
+            let links = LINKS.lock().clone();
+            thread
+                .call(move || {
+                    for (link, vsyncs) in &links {
+                        if !link.0.isPaused() {
+                            refreshed(&link.0, vsyncs, time);
+                        }
+                    }
+                })
+                .ok_or_else(|| Error::failed("a display link's refresh panicked"))
         }
     }
 }

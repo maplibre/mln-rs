@@ -21,7 +21,7 @@ mod android;
     any(target_os = "macos", target_os = "ios", target_os = "tvos"),
     expect(unsafe_code, reason = "the display link through objc2 is the FFI here")
 )]
-mod apple;
+pub(crate) mod apple;
 #[cfg_attr(target_env = "ohos", expect(unsafe_code, reason = "the native VSync is the FFI here"))]
 mod ohos;
 

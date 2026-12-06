@@ -279,18 +279,27 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
     assert_eq!(session.set_frame_pacer(None).unwrap_err().kind, ErrorKind::InvalidState);
 }
 
-/// The platform's display paces a session, where it has a pacer.
+/// The platform's display paces a session, where it has a pacer. On Apple's
+/// platforms the test refreshes the display link in place of the display,
+/// which may sleep.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", target_os = "android"))]
 #[test]
 fn the_platforms_display_paces_a_session() {
-    if mln_runtime::testing::display_asleep() {
-        eprintln!("skipped: the display is asleep, so it paces no frames");
-        return;
-    }
     let runtime = runtime();
     let map = map(&runtime);
     let session = settled_session(&map);
     session.set_frame_pacer(Some(FramePacer::new(Limit::new(30)).unwrap())).unwrap();
-    poll_for_paced_frame(&session, paint(&map, "red"), || {});
-    poll_for_paced_frame(&session, paint(&map, "blue"), || {});
+    // The session had nothing new to draw, so the refreshes answer the
+    // paints' schedules.
+    wait(session.barrier());
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+    let mut refreshes = mln_runtime::testing::DisplayRefreshes::new();
+    for (second, color) in [(1, "red"), (2, "blue")] {
+        let generation = paint(&map, color);
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        refreshes.refresh_when_scheduled(Duration::from_secs(second)).unwrap();
+        #[cfg(target_os = "android")]
+        let _ = second;
+        poll_for_paced_frame(&session, generation, || {});
+    }
 }

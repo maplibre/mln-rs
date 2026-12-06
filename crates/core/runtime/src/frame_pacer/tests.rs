@@ -285,27 +285,24 @@ fn a_platform_without_a_display_source_makes_no_pacer() {
     assert_eq!(error.kind, mln_style::error::ErrorKind::Unsupported);
 }
 
-/// The platform's display link calls back at its refreshes, on macOS from a
-/// pacer made off the main thread, as the tests run.
+/// A pacer's display link calls its waiter back at the refresh after each
+/// request, with and without a limit, on macOS from a pacer made off the
+/// main thread, as the tests run. The test refreshes the link in place of
+/// the display, which may sleep.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 #[test]
-fn a_display_link_calls_back_at_refreshes() {
-    if crate::testing::display_asleep() {
-        eprintln!("skipped: the display is asleep, so it paces no frames");
-        return;
-    }
+fn a_display_link_calls_back_at_the_refresh_after_each_request() {
     for limit in [None, Limit::new(30)] {
+        let mut refreshes = apple::display_link::Refreshes::new();
         let pacer = FramePacer::new(limit).unwrap();
-        let (sender, refreshes) = std::sync::mpsc::channel();
+        let (sender, called) = std::sync::mpsc::channel();
         let waiter: Arc<dyn RefreshWaiter> = Arc::new(move |time| {
             let _ = sender.send(time);
         });
-        let mut last = Duration::ZERO;
-        for _ in 0..3 {
+        for second in 1..=3 {
             pacer.request(&waiter);
-            let time = refreshes.recv().expect("the display link calls back");
-            assert!(time > last);
-            last = time;
+            refreshes.refresh_when_scheduled(Duration::from_secs(second)).unwrap();
+            called.recv().expect("the display link calls back");
         }
     }
 }

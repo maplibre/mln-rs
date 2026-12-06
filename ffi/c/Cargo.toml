@@ -98,7 +98,7 @@ windows-sys.workspace = true
 approx.workspace = true
 # The bundled layer plugin that the registry tests look for.
 mln_location_puck.workspace = true
-# Whether the display sleeps, which the pacing tests skip for.
+# The display refreshes that the pacing tests give in place of the display.
 mln_runtime = { workspace = true, features = ["testing"] }
 # The `log` records that the log tests send through the bridge.
 tracing-log.workspace = true
