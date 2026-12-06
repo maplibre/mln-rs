@@ -273,10 +273,14 @@ run_windows = [
 ]
 
 # The Zig binding's format check and tests (bindings/zig/README.md), which CI's
-# zig job runs.
+# zig job runs. The plugin test loads the plugin-c crate's test plugin, which
+# tools/dynamic-test-plugin.sh builds.
 [tasks."zig:test"]
 description = "Check the Zig binding's format and run its tests against this checkout's C library"
-run = "mise run zig:build test --summary all"
+run = """
+plugin="$(tools/dynamic-test-plugin.sh)"
+MLN_DYNAMIC_TEST_PLUGIN="$plugin" mise run zig:build test --summary all
+"""
 
 # The Swift binding's format check, binding-gen's fixture binding and the
 # binding's tests (bindings/swift/README.md), which CI's swift job runs. The

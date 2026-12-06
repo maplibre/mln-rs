@@ -136,6 +136,50 @@ test "returned text longer than the first buffer arrives whole" {
     try testing.expectEqualStrings(quoted, json);
 }
 
+/// Evaluates `expression`, with `registry`'s functions, into `expected`.
+fn expectEvaluates(registry: mln.Registry, expression: []const u8, expected: []const u8) !void {
+    const parsed = try mln.StyleExpression.create(expression, .{ .registry = registry }, null);
+    defer parsed.deinit();
+    const json = try parsed.evaluate(testing.allocator, .{}, null);
+    defer testing.allocator.free(json);
+    try testing.expectEqualStrings(expected, json);
+}
+
+test "a plugin library loads with its configuration, by its default or named entry" {
+    // The plugin-c crate's dynamic_test_plugin example, whose path
+    // `mise run zig:test` passes.
+    const path = testing.environ.getAlloc(testing.allocator, "MLN_DYNAMIC_TEST_PLUGIN") catch |err| {
+        std.debug.print("MLN_DYNAMIC_TEST_PLUGIN names no dynamic_test_plugin library: run the tests with `mise run zig:test`\n", .{});
+        return err;
+    };
+    defer testing.allocator.free(path);
+
+    const cases = [_]struct { symbol: ?[]const u8, config: []const u8, tag: []const u8 }{
+        .{ .symbol = null, .config = "{\"tag\": \"zig-ok\"}", .tag = "\"zig-ok\"" },
+        .{ .symbol = "mln_plugin_entry", .config = "", .tag = "\"default\"" },
+    };
+    for (cases) |case| {
+        const builder: mln.RegistryBuilder = .create();
+        defer builder.deinit();
+        try builder.registerBuiltins(null);
+        try builder.loadPlugin(.{ .library_path = .{ .path = path, .symbol = case.symbol, .config = case.config } }, null);
+        const registry = try builder.build(null);
+        defer registry.deinit();
+        try expectEvaluates(registry, "[\"test.double\", 21]", "42.0");
+        try expectEvaluates(registry, "[\"test.config-tag\"]", case.tag);
+    }
+
+    const builder: mln.RegistryBuilder = .create();
+    defer builder.deinit();
+    var diagnostic: mln.Diagnostic = .{};
+    try testing.expectError(error.NotFound, builder.loadPlugin(.{ .library_path = .{
+        .path = path,
+        .symbol = "no_such_entry",
+        .config = "",
+    } }, &diagnostic));
+    try testing.expect(std.mem.indexOf(u8, diagnostic.message(), "no_such_entry") != null);
+}
+
 test "flags hold a bit for each value from the offset" {
     try testing.expectEqual(@as(u32, 0b0110), @as(u32, @bitCast(mln.LogSeverities.default)));
     try testing.expectEqual(@as(u32, 0b1110), @as(u32, @bitCast(mln.LogSeverities.all)));
