@@ -302,6 +302,15 @@ impl Runtime {
         let registry = options.registry.unwrap_or_default();
         // Before the runtime's threads can call the host.
         process_exit::watch();
+        // In the browser, tile workers' Web Workers build the registry again,
+        // by the steps that built it, unless a plugin of it runs only here.
+        #[cfg(target_family = "wasm")]
+        let runtime = mln_runtime::Runtime::with_registry_and_web_worker_plan(
+            &runtime_options,
+            Arc::clone(registry.registry()),
+            registry.web_worker_plan(),
+        )?;
+        #[cfg(not(target_family = "wasm"))]
         let runtime = mln_runtime::Runtime::with_registry(&runtime_options, Arc::clone(registry.registry()))?;
         Ok(Self(Arc::new(RuntimeInner { runtime, registry, maps: RuntimeMaps::default() })))
     }

@@ -2,12 +2,20 @@
 //! `WorkerInstances` over a `MessagePort` to each, whose other end a Web
 //! Worker serves with [`tile_worker::serve`](super::tile_worker::serve).
 //!
+//! Each Web Worker gets a port for each map side that connects, with the
+//! steps that build the map's registry when the runtime's
+//! [`WebWorkerRegistryPlan`] replays them ([`configure`]). A runtime whose
+//! plan is [`WebWorkerRegistryPlan::LocalOnly`] starts no tile workers.
+//!
 //! A request goes as its bytes, transferred. A batch of replies comes back
 //! as an array, each reply an array of `Uint8Array`s: its bytes, then its
 //! payloads (pixels, vertices, indices), which the map takes as they are
 //! (`mln_wire::host_bytes`). A Web Worker whose instance panicked sends
 //! `{fatal: message}` instead: its jobs are lost, and a new Web Worker takes
-//! its place if the map side can start one.
+//! its place if the map side can start one. One whose steps failed sends
+//! `{setupError: message}`: its jobs are lost too, and no Web Worker takes
+//! its place, as the same steps would fail again. The map side sends `null`
+//! over a port it's done with.
 
 use std::cell::Cell;
 use std::rc::Rc;

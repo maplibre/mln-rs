@@ -76,8 +76,9 @@ mln_d3d12 = { workspace = true, optional = true }
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true
-# The WebGL2 textures of a borrowed ring.
-web-sys = { workspace = true, features = ["WebGlTexture"] }
+# The WebGL2 textures of a borrowed ring, and the ports of tile workers'
+# Web Workers.
+web-sys = { workspace = true, features = ["MessagePort", "WebGlTexture"] }
 
 # The C runtime: its atexit, which marks the start of process exit, and the
 # shared libraries of plugins loaded by path.

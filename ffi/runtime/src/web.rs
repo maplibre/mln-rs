@@ -1,7 +1,8 @@
 //! The JavaScript objects that a browser host lends the library, by the IDs
 //! that [`WebObject`]s carry: a table of the instance's, which the adapter
-//! fills as the host hands it objects; and the steps that built a registry,
-//! which tile workers' Web Workers replay.
+//! fills as the host hands it objects; the steps that built a registry,
+//! which tile workers' Web Workers replay; and the serving of a tile
+//! worker's Web Worker, which replays them ([`serve_tile_worker`]).
 
 use std::sync::Arc;
 
@@ -116,4 +117,68 @@ impl RegistrySteps {
             })
             .collect()
     }
+}
+
+/// Serves the tile workers of the map side at the other end of `port`, a
+/// tile worker's Web Worker's end, with a registry that `registry_steps`
+/// builds: the `registrySteps` of the map side's message, each
+/// `{kind: "builtins"}` or `{kind: "plugin", module, config}`, or the
+/// default registry without them.
+///
+/// The port's tile workers keep the registry, and the instances of its
+/// plugins' modules, until the map side disconnects.
+///
+/// # Errors
+///
+/// What building the registry failed with, after the port got
+/// `{setupError: message}`, which tells the map side not to start this Web
+/// Worker again, and closed.
+pub fn serve_tile_worker(port: &web_sys::MessagePort, registry_steps: Option<&js_sys::Array>) -> Result<(), Error> {
+    let registry = match registry_steps {
+        None => crate::api::registry::Registry::default(),
+        Some(steps) => match replay(steps) {
+            Ok(registry) => registry,
+            Err(error) => {
+                let message = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(
+                    &message,
+                    &JsValue::from_str("setupError"),
+                    &JsValue::from_str(&error.message),
+                );
+                let _ = port.post_message(&message);
+                port.close();
+                return Err(error);
+            }
+        },
+    };
+    let keep_alive: Arc<dyn core::any::Any + Send + Sync> = Arc::new(registry.clone());
+    mln_runtime::web::tile_worker::serve_with_keep_alive(port, Arc::clone(registry.registry()), Some(keep_alive));
+    Ok(())
+}
+
+/// A registry built by `steps`, as [`serve_tile_worker`] reads them.
+fn replay(steps: &js_sys::Array) -> Result<crate::api::registry::Registry, Error> {
+    use wasm_bindgen::JsCast as _;
+
+    use crate::api::registry::{PluginModule, PluginWebModule, RegistryBuilder};
+
+    let field = |step: &JsValue, name: &str| js_sys::Reflect::get(step, &JsValue::from_str(name)).unwrap_or_default();
+    let builder = RegistryBuilder::create();
+    for step in steps.iter() {
+        match field(&step, "kind").as_string().as_deref() {
+            Some("builtins") => builder.register_builtins()?,
+            Some("plugin") => {
+                let config = field(&step, "config")
+                    .dyn_into::<js_sys::Uint8Array>()
+                    .map(|config| config.to_vec())
+                    .map_err(|_| Error::invalid_argument("a plugin step's config is not a Uint8Array"))?;
+                let module = Held(insert(field(&step, "module")));
+                let object = WebObject::new(module.0)
+                    .ok_or_else(|| Error::failed("the object table gave the plugin's module no ID"))?;
+                builder.load_plugin(PluginModule::WebModule(PluginWebModule { module: object, config }))?;
+            }
+            kind => return Err(Error::invalid_argument(format!("a registry step's kind is {kind:?}"))),
+        }
+    }
+    builder.build()
 }
