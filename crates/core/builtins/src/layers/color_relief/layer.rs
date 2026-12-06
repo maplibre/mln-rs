@@ -1,16 +1,20 @@
 // A tile's draw, with the quads of the tile's mask, is built again when the
 // tile's mask or its DEM's border changes. The tile's value keeps the texture
-// of its DEM's heights, which the tile's next value takes while the DEM and
-// its border are the same. The heights are decoded on the CPU into half
-// floats, which a GPU filters as heights; filtering the DEM's encoded channels
-// instead interpolates bytes, which some GPUs round to 8 bits, so the height
-// would jump inside texels where a higher byte differs. The elevation stops
+// of its DEM's heights, which the tile's next value takes while the DEM is the
+// same, rewriting only its border where a neighbour backfilled that. The
+// heights are decoded on the CPU into half floats, which a GPU filters as
+// heights; filtering the DEM's encoded channels instead interpolates bytes,
+// which some GPUs round to 8 bits, so the height would jump inside texels where
+// a higher byte differs. The tiles are made in the frame's encode, so the
+// decode is of whole DEMs only when they're new. The elevation stops
 // texture is made anew when the ramp changes, since its size changes with the
 // ramp. Where every color of the ramp is opaque and so is the layer, the draws
 // draw in the opaque pass.
 
 use std::rc::Rc;
 
+use half::f16;
+use half::slice::HalfFloatSliceExt as _;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{Draw, Draws, Mesh, MeshDesc, Resources, Texture, Textures, Uniforms, VertexBinding};
 use mln_engine::layer::{
@@ -30,7 +34,6 @@ use mln_style::expression::{EvaluationContext, from_expression_value};
 use mln_style::layers::ColorRelief;
 use mln_style::property::color_ramp::ColorRampPropertyValue;
 use mln_style::size::Size;
-use mln_style::tileset::RasterEncoding;
 use mln_style::types::ResamplingType;
 
 use crate::layers::color_ramp::ColorRampState;
@@ -226,36 +229,96 @@ impl RenderColorReliefLayer {
 }
 
 /// The texture of `dem`'s heights: `previous`, if that was made of the same
-/// DEM at its border's generation, or a new one.
+/// DEM, with its border written again if that changed since, or a new one.
 fn dem_texture(previous: Option<DemTexture>, res: &mut Resources<'_>, dem: &DemContents) -> DemTexture {
     let (id, generation) = (dem.id(), dem.generation());
+    let (unpack, image) = (DemUnpack::of(dem.dem().encoding), dem.dem().image());
     match previous {
-        Some(previous) if previous.id == id && previous.generation == generation => previous,
-        _ => {
-            let (encoding, image) = (dem.dem().encoding, dem.dem().image());
-            let texture = res.texture(TextureFormat::R16Float, SamplerState::default());
-            let size = mln_gfx::Size::new(image.size.width, image.size.height);
-            if let Err(error) = res.write_texture(&texture, &half_heights(encoding, image), size) {
-                res.fail(format!("Uploading a color relief's heights failed: {error}"));
+        Some(previous) if previous.id == id => {
+            if previous.generation != generation {
+                write_border(res, &previous.texture, unpack, image);
             }
-            DemTexture { id, generation, texture }
+            DemTexture { generation, ..previous }
+        }
+        _ => DemTexture { id, generation, texture: height_texture(res, unpack, image) },
+    }
+}
+
+/// A texture of the heights of a DEM's `image`, whose texels decode by
+/// `unpack`.
+fn height_texture(res: &mut Resources<'_>, unpack: DemUnpack, image: &PremultipliedImage) -> Texture {
+    let texture = res.texture(TextureFormat::R16Float, SamplerState::default());
+    let heights = half_heights(unpack, image.data.as_chunks().0);
+    let size = mln_gfx::Size::new(image.size.width, image.size.height);
+    if let Err(error) = res.write_texture(&texture, half_bytes(&heights), size) {
+        res.fail(format!("Uploading a color relief's heights failed: {error}"));
+    }
+    texture
+}
+
+/// Writes the heights of the border of a DEM's `image`, the texels a
+/// neighbour backfills, to `texture`, a [`height_texture`] of the image.
+fn write_border(res: &mut Resources<'_>, texture: &Texture, unpack: DemUnpack, image: &PremultipliedImage) {
+    for Strip { heights, x, y, size } in border(unpack, image) {
+        if let Err(error) = res.write_texture_region(texture, half_bytes(&heights), x, y, size) {
+            res.fail(format!("Uploading a color relief's heights failed: {error}"));
         }
     }
 }
 
-/// The height in meters of each texel of a DEM's `image` in `encoding`, in
-/// the image's order, as the bytes of half floats. Heights beyond a half
-/// float's range clamp to it.
-fn half_heights(encoding: RasterEncoding, image: &PremultipliedImage) -> Vec<u8> {
-    let unpack = DemUnpack::of(encoding);
-    let max = f32::from(half::f16::MAX);
-    image
-        .data
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .flat_map(|&texel| half::f16::from_f32(unpack.decode(texel).clamp(-max, max)).to_ne_bytes())
-        .collect()
+/// The heights of a region of `size` at `(x, y)` of a DEM, in rows from the
+/// top.
+struct Strip {
+    heights: Vec<f16>,
+    x: u32,
+    y: u32,
+    size: mln_gfx::Size,
+}
+
+/// The heights of the border of a DEM's `image`, whose texels decode by
+/// `unpack`: its first and last rows, then the rest of its first and last
+/// columns. Empty for an image too small to have a border.
+fn border(unpack: DemUnpack, image: &PremultipliedImage) -> Vec<Strip> {
+    let (width, height) = (image.size.width, image.size.height);
+    let texels = image.data.as_chunks::<4>().0;
+    if width < 2 || height < 2 || texels.len() != width as usize * height as usize {
+        return Vec::new();
+    }
+    let row = |y: u32| Strip {
+        heights: half_heights(unpack, &texels[(y * width) as usize..((y + 1) * width) as usize]),
+        x: 0,
+        y,
+        size: mln_gfx::Size::new(width, 1),
+    };
+    let column = |x: u32| {
+        let column: Vec<[u8; 4]> = (1..height - 1).map(|y| texels[(y * width + x) as usize]).collect();
+        Strip { heights: half_heights(unpack, &column), x, y: 1, size: mln_gfx::Size::new(1, height - 2) }
+    };
+    vec![row(0), row(height - 1), column(0), column(width - 1)]
+}
+
+/// The heights in meters of `texels`, which decode by `unpack`, as half
+/// floats. Heights beyond a half float's range clamp to it.
+fn half_heights(unpack: DemUnpack, texels: &[[u8; 4]]) -> Vec<f16> {
+    // Converted a chunk at a time, which converts with the CPU's
+    // instructions for half floats where it has them.
+    const CHUNK: usize = 256;
+    let max = f32::from(f16::MAX);
+    let mut heights = vec![f16::ZERO; texels.len()];
+    let mut chunk = [0.0; CHUNK];
+    for (texels, heights) in texels.chunks(CHUNK).zip(heights.chunks_mut(CHUNK)) {
+        let chunk = &mut chunk[..texels.len()];
+        for (height, &texel) in chunk.iter_mut().zip(texels) {
+            *height = unpack.decode(texel).clamp(-max, max);
+        }
+        heights.convert_from_f32_slice(chunk);
+    }
+    heights
+}
+
+/// The bytes of `heights`, for a texture of them.
+fn half_bytes(heights: &[f16]) -> &[u8] {
+    bytemuck::cast_slice::<u16, u8>(heights.reinterpret_cast())
 }
 
 impl Layer for RenderColorReliefLayer {
@@ -417,5 +480,40 @@ impl Layer for RenderColorReliefLayer {
 
         let props = ColorReliefEvaluatedPropsUBO { opacity, pad_eval0: 0.0, pad_eval1: 0.0, pad_eval2: 0.0 };
         out.main().block(&props);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_style::tileset::RasterEncoding;
+
+    use super::*;
+
+    /// A bordered DEM image 6 texels a side, of distinct heights, whose
+    /// border texels have `border` for green.
+    fn dem_image(border: u8) -> PremultipliedImage {
+        let mut image = PremultipliedImage::new(Size::new(6, 6));
+        for (i, texel) in image.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = (i % 6, i / 6);
+            let edge = x == 0 || y == 0 || x == 5 || y == 5;
+            *texel = [1, if edge { border } else { i as u8 }, (i * 7) as u8, 255];
+        }
+        image
+    }
+
+    #[test]
+    fn a_dems_border_holds_every_texel_a_backfill_changes() {
+        let unpack = DemUnpack::of(RasterEncoding::Mapbox);
+        let backfilled = dem_image(200);
+        // The heights before the backfill, with the border's written over
+        // them.
+        let mut heights = half_heights(unpack, dem_image(10).data.as_chunks().0);
+        for Strip { heights: strip, x, y, size } in border(unpack, &backfilled) {
+            let texels = (0..size.height).flat_map(|row| (0..size.width).map(move |column| (x + column, y + row)));
+            for ((x, y), height) in texels.zip(strip) {
+                heights[(y * 6 + x) as usize] = height;
+            }
+        }
+        assert_eq!(heights, half_heights(unpack, backfilled.data.as_chunks().0));
     }
 }
