@@ -78,16 +78,18 @@ impl HostResources {
 
     pub(crate) fn with_result<R>(&self, f: impl FnOnce(&mut Resources<'_>) -> Result<R, Error>) -> Result<R, Error> {
         let mut f = Some(f);
-        let mut out: Result<R, Error> = Err(Error::failed("internal: resources callback did not execute"));
+        let mut out: Option<Result<R, Error>> = None;
         // SAFETY: `self.owner` lives for the enclosing synchronous `tile` or `prepare` call.
         unsafe {
             (self.access)(self.owner, &mut |res| {
                 if let Some(call) = f.take() {
-                    out = call(res);
+                    out = Some(call(res));
                 }
             });
         }
-        out
+        // The failure is made only when the callback didn't run: a message
+        // allocates, and resource calls run in every frame.
+        out.unwrap_or_else(|| Err(Error::failed("internal: resources callback did not execute")))
     }
 }
 
