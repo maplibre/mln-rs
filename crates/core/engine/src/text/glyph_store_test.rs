@@ -1239,3 +1239,145 @@ fn characters_are_asked_once_per_stack() {
     asked.sort_unstable();
     assert_eq!(asked, ['a', 'b']);
 }
+
+/// PBF glyph range arrivals don't invalidate cached font-face shaping.
+#[test]
+fn pbf_range_loads_preserve_shape_cache() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    fixture.respond(|resource| {
+        if resource.kind == Kind::Glyphs { serve(GLYPHS)(resource) } else { Some(data(Arc::new(b"font".to_vec()))) }
+    });
+    engine.report(&Ok(()));
+
+    let first = fixture.answered(font_face_dependencies());
+    let first_shaped = Arc::clone(&first.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()]);
+
+    // Loading a PBF glyph range bumps `revision`, not `shaping_revision`.
+    fixture.answered(dependencies(&['a']));
+    let second = fixture.answered(font_face_dependencies());
+    let second_shaped = Arc::clone(&second.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()]);
+    assert!(Arc::ptr_eq(&first_shaped, &second_shaped));
+}
+
+/// Distinct font stacks referencing the same font face share one loaded shaper
+/// and one cached shaping entry.
+#[test]
+fn font_face_shaper_and_shaping_are_shared_across_font_stacks() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    fixture.respond(|_| Some(data(Arc::new(b"font".to_vec()))));
+    engine.report(&Ok(()));
+
+    let first = fixture.answered(font_face_dependencies());
+    let other_stack = vec!["Another Stack".to_owned()];
+    let mut deps = font_face_dependencies();
+    let other_glyphs = deps.glyphs.remove(&test_stack()).unwrap();
+    let other_shapes = deps.shapes.remove(&test_stack()).unwrap();
+    deps.glyphs.insert(other_stack.clone(), other_glyphs);
+    deps.shapes.insert(other_stack.clone(), other_shapes);
+    let second = fixture.answered(deps);
+
+    assert_eq!(engine.loads(), 1);
+    assert!(Arc::ptr_eq(
+        &first.shaping[&test_stack()][&FONT_FACE][&FACE_TEXT.to_vec()],
+        &second.shaping[&other_stack][&FONT_FACE][&FACE_TEXT.to_vec()],
+    ));
+}
+
+/// Local rasterization waits until pending PBF requests finish, then batches
+/// all needed local glyphs for the font stack into one `rasterize_glyphs` call.
+#[test]
+fn local_rasterization_defers_while_waiting_and_batches_when_ready() {
+    struct BatchRecorder {
+        batches: Mutex<Vec<Vec<GlyphID>>>,
+    }
+    impl LocalGlyphRasterizer for BatchRecorder {
+        fn rasterize_glyph(&self, _font_stack: &FontStack, glyph_id: GlyphID) -> Option<Glyph> {
+            self.batches.lock().push(vec![glyph_id]);
+            Some(stub_glyph(glyph_id))
+        }
+        fn rasterize_glyphs(&self, _font_stack: &FontStack, glyph_ids: &[GlyphID]) -> Vec<Option<Glyph>> {
+            self.batches.lock().push(glyph_ids.to_vec());
+            glyph_ids.iter().map(|&id| Some(stub_glyph(id))).collect()
+        }
+    }
+
+    let recorder = Arc::new(BatchRecorder { batches: Mutex::new(Vec::new()) });
+    let rasterizer: Arc<dyn LocalGlyphRasterizer> = Arc::<BatchRecorder>::clone(&recorder);
+    let local_glyphs = LocalGlyphs { ideographs: true, chooser: None, rasterizer: Some(rasterizer) };
+    let fixture = Fixture::with_all(
+        local_glyphs,
+        ResponseType::Manual,
+        Arc::new(GlyphCache::new()),
+        crate::text::font_face_engine::default_engine(),
+    );
+    fixture.respond(serve(GLYPHS));
+    fixture.glyphs().set_url(GLYPHS);
+
+    // Request Latin 'a' (needs PBF) alongside two local CJK glyphs.
+    fixture.request(dependencies(&['a', 'テ', '々']));
+    assert!(recorder.batches.lock().is_empty(), "must not rasterize while PBF request is pending");
+
+    fixture.file_source.respond_to_all();
+    let answer = fixture.next_answer();
+    assert!(glyph(&answer, 'a').is_some());
+    assert!(glyph(&answer, 'テ').is_some());
+    assert!(glyph(&answer, '々').is_some());
+    let batches = recorder.batches.lock();
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].len(), 2);
+}
+
+/// An engine supporting background loading decodes font files off the render
+/// thread.
+#[test]
+fn background_font_face_loading_runs_off_render_thread() {
+    struct BackgroundEngine {
+        load_thread: Mutex<Option<ThreadId>>,
+    }
+    struct BgShaper;
+    impl FontFaceShaper for BgShaper {
+        fn shape(&self, _: &[char], _: bool, _: &mut ShapedText) {}
+        fn glyph_of(&self, _: char) -> Option<GlyphID> {
+            None
+        }
+        fn rasterize(&self, glyph: GlyphID) -> Glyph {
+            stub_glyph(glyph)
+        }
+    }
+    impl FontFaceEngine for BackgroundEngine {
+        fn prepare(&self, ready: Box<dyn FnOnce(Result<(), String>) + Send>) {
+            ready(Ok(()));
+        }
+        fn load(&self, _: GlyphFont, _: FontData, _: u16) -> Option<Box<dyn FontFaceShaper>> {
+            unreachable!("should use load_background");
+        }
+        fn supports_background_load(&self) -> bool {
+            true
+        }
+        fn load_background(&self, _: GlyphFont, _: FontData, _: u16) -> Option<Arc<dyn FontFaceShaper + Send + Sync>> {
+            *self.load_thread.lock() = Some(std::thread::current().id());
+            Some(Arc::new(BgShaper))
+        }
+    }
+
+    let engine = Arc::new(BackgroundEngine { load_thread: Mutex::new(None) });
+    let font_engine: Arc<dyn FontFaceEngine> = Arc::<BackgroundEngine>::clone(&engine);
+    let fixture =
+        Fixture::with_all(LocalGlyphs::default(), ResponseType::Asynchronous, Arc::new(GlyphCache::new()), font_engine);
+    fixture.glyphs().set_font_faces(Some(Arc::new(vec![FontFace {
+        name: String::new(),
+        url: "face.ttf".to_owned(),
+        ranges: vec![(0, 0xFFFF)],
+        font: FONT_FACE,
+        weight: 400,
+        data: None,
+    }])));
+    fixture.respond(|_| Some(data(Arc::new(b"font".to_vec()))));
+
+    let render_thread = std::thread::current().id();
+    fixture.answered(font_face_dependencies());
+    let loaded_on = engine.load_thread.lock().expect("loaded in background");
+    assert_ne!(loaded_on, render_thread);
+}
