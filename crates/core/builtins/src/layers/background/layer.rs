@@ -124,7 +124,9 @@ impl RenderBackgroundLayer {
 impl Layer for RenderBackgroundLayer {
     type Style = Background;
     type Input = NoTiles;
-    const CROSSFADES: bool = true;
+    fn crossfades(values: &LayerValues<Background>) -> bool {
+        !values.transitioning.background_pattern.is_undefined()
+    }
     type Tile = BackgroundTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const PICKS_TILES: bool = true;

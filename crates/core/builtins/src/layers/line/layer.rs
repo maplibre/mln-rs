@@ -238,7 +238,9 @@ fn offset_line(
 impl Layer for RenderLineLayer {
     type Style = Line;
     type Input = Features<PatternLayout<LineLayoutSpec>>;
-    const CROSSFADES: bool = true;
+    fn crossfades(values: &LayerValues<Line>) -> bool {
+        !values.transitioning.line_pattern.is_undefined() || !values.transitioning.line_dasharray.is_undefined()
+    }
 
     fn query_radius(data: TileData<'_, RenderLineLayer>, layer: &EvaluatedLayer<Line>) -> f32 {
         data.bucket.query_radius(layer)

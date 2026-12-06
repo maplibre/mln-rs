@@ -982,3 +982,51 @@ fn new_child_drapes_sample_retired_ancestor_while_rendering_progressively() {
     assert!((terrain2.mem_drapes as u64) <= limit, "frame 2 within cap: {terrain2:?}");
     assert_eq!(0, map.renderer.renderer.terrain().drapes().retired_count());
 }
+
+/// Panning new terrain tiles into view while `camera_moving` is true caps even
+/// ancestorless drapes to 2/frame and drains the rest on subsequent frames.
+#[test]
+fn panning_new_tiles_during_motion_staggers_drape_draws() {
+    let mut map = DrapedMap::new(Tiles::default());
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 0.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    map.settle();
+
+    // Jump to an unrelated longitude (no shared tiles or retired ancestors)
+    // while camera_moving is active: all 4 tiles are brand-new with no ancestor.
+    map.camera_moving = true;
+    map.transform.jump_to(&CameraOptions {
+        center: Some(LatLng::new(0.0, 180.0).unwrap()),
+        zoom: Some(2.0),
+        ..Default::default()
+    });
+    let (_, repaint1, drawn1) = map.frame_status();
+    assert_eq!(2, drawn1.len(), "caps brand-new drapes during motion to 2: {drawn1:?}");
+    assert!(repaint1, "requests immediate repaint to drain remaining tiles");
+
+    let (_, _, drawn2) = map.frame_status();
+    assert_eq!(2, drawn2.len(), "drains remaining 2 drapes on next frame: {drawn2:?}");
+    assert_eq!(4, (&drawn1 | &drawn2).len());
+    assert_eq!(crate::render::terrain::DrapeRepaint::None, map.renderer.renderer.terrain().drapes().repaint());
+}
+
+/// A standalone viewport-lit hillshade stack renders into a tile-size drape
+/// (half the side, 4× fewer texels than plain vector drapes).
+#[test]
+fn surface_lit_hillshade_drapes_use_tile_resolution() {
+    let (mut map, _) = settled(Tiles::default());
+    map.add_layer(VIEWPORT_LIT_HILLSHADE, Some("fill"));
+    map.settle();
+    let stats = map.renderer.renderer.rendering_stats().terrain;
+    // Stack 0 (background + raster): 4 plain 1024 drapes.
+    // Stack 1 (viewport-lit hillshade): 4 lit 512 drapes.
+    // Stack 2 (fill + line in north-west): 1 plain 1024 drape.
+    // Plus depth/stencil attachments for sides 1024 and 512.
+    let plain_bytes = 5 * DRAPE_BYTES;
+    let lit_bytes = 4 * (512 * 512 * 4 * 4 / 3);
+    let ds_bytes = DEPTH_STENCIL_BYTES + 512 * 512 * 4;
+    assert_eq!(stats.mem_drapes as u64, plain_bytes + lit_bytes + ds_bytes);
+}

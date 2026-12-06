@@ -575,6 +575,10 @@ impl Layer for TestBackground {
     const TERRAIN: OnTerrain = OnTerrain::Drapes;
     const PICKS_TILES: bool = true;
 
+    fn crossfades(values: &LayerValues<Background>) -> bool {
+        !values.transitioning.background_pattern.is_undefined()
+    }
+
     fn new(_values: &LayerValues<Background>) -> Self {
         TestBackground
     }

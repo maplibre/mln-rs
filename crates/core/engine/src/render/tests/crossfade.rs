@@ -1,6 +1,7 @@
 //! Once the zoom crosses an integer, a continuous map cross-fades the
 //! properties that do (patterns, line dash arrays) for its fade duration,
-//! and asks for frames until the cross-fade ends, whatever its layers draw.
+//! and asks for frames until the cross-fade ends only when a visible layer
+//! uses a cross-faded property.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,35 +16,39 @@ use crate::map::MapMode;
 use crate::render::events::RendererEvent;
 use crate::render::update_parameters::UpdateParameters;
 
-const STYLE: &str = r#"{"version": 8, "transition": {"duration": 0}, "sources": {}, "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white"}}]}"#;
+const PATTERN_STYLE: &str = r#"{"version": 8, "transition": {"duration": 0}, "sources": {}, "layers": [{"id": "background", "type": "background", "paint": {"background-pattern": "dots"}}]}"#;
+const SOLID_STYLE: &str = r#"{"version": 8, "transition": {"duration": 0}, "sources": {}, "layers": [{"id": "background", "type": "background", "paint": {"background-color": "white"}}]}"#;
 
 #[test]
 fn a_cross_fade_asks_for_frames_until_it_ends() {
-    let style = Arc::new(style_of(STYLE));
-    let mut renderer = TestRenderer::new(Size::new(64, 64), &crate::tests::pool());
-    let mut transform = Transform::new(ConstrainMode::HeightOnly);
-    transform.resize(Size::new(64, 64)).unwrap();
-    let start = crate::tests::start_time();
-    let fade = Duration::from_secs(1);
-    // Draws a frame at `zoom` and `time`: whether it asks for another.
-    let mut frame = |zoom: f64, time: Instant| {
-        transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
-        let parameters = UpdateParameters {
-            time_point: Some(time),
-            fade_duration: Some(fade),
-            ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
+    let cases = [(PATTERN_STYLE, true), (SOLID_STYLE, false)];
+    for (source, expects_fade) in cases {
+        let style = Arc::new(style_of(source));
+        let mut renderer = TestRenderer::new(Size::new(64, 64), &crate::tests::pool());
+        let mut transform = Transform::new(ConstrainMode::HeightOnly);
+        transform.resize(Size::new(64, 64)).unwrap();
+        let start = crate::tests::start_time();
+        let fade = Duration::from_secs(1);
+        // Draws a frame at `zoom` and `time`: whether it asks for another.
+        let mut frame = |zoom: f64, time: Instant| {
+            transform.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
+            let parameters = UpdateParameters {
+                time_point: Some(time),
+                fade_duration: Some(fade),
+                ..update_parameters(Arc::clone(&style), transform.view().clone(), MapMode::Continuous)
+            };
+            renderer
+                .frame(&Arc::new(parameters))
+                .into_iter()
+                .find_map(|event| match event {
+                    RendererEvent::RenderFrameFinished { needs_repaint, .. } => Some(needs_repaint),
+                    _ => None,
+                })
+                .expect("the frame's report")
         };
-        renderer
-            .frame(&Arc::new(parameters))
-            .into_iter()
-            .find_map(|event| match event {
-                RendererEvent::RenderFrameFinished { needs_repaint, .. } => Some(needs_repaint),
-                _ => None,
-            })
-            .expect("the frame's report")
-    };
-    assert!(!frame(2.5, start), "nothing fades at first");
-    assert!(frame(3.5, start), "the zoom crossed 3");
-    assert!(frame(3.5, start + fade / 2), "halfway through the cross-fade");
-    assert!(!frame(3.5, start + fade), "the cross-fade ended");
+        assert!(!frame(2.5, start), "nothing fades at first");
+        assert_eq!(expects_fade, frame(3.5, start), "the zoom crossed 3");
+        assert_eq!(expects_fade, frame(3.5, start + fade / 2), "halfway through the cross-fade");
+        assert!(!frame(3.5, start + fade), "the cross-fade ended");
+    }
 }
