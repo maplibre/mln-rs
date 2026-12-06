@@ -96,8 +96,9 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 approx.workspace = true
-# The bundled layer plugin that the registry tests look for.
-mln_location_puck.workspace = true
+# The plugin ABI's types and messages, which the plugin tests' entry
+# functions use as a plugin does.
+mln_plugin_abi.workspace = true
 # The display refreshes that the pacing tests give in place of the display.
 mln_runtime = { workspace = true, features = ["testing"] }
 # The `log` records that the log tests send through the bridge.

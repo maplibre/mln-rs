@@ -23,6 +23,10 @@
 //! - `geojson_source`: the cluster properties of a GeoJSON source;
 //! - `custom_source`: the options of custom sources, whose tiles a host
 //!   supplies, and the GeoJSON it answers a tile with;
+//! - `plugin_host`: the host side of the plugin ABI (`maplibre_plugin_abi.h`),
+//!   which loads compiled plugins, natively from shared libraries and entry
+//!   functions and in the browser from their own WebAssembly modules, and
+//!   serves their calls;
 //! - `plugin_source`: the plugin sources of maps' styles, as the commands
 //!   that reload their tiles reach them;
 //! - `offline`: the checks on an offline region's definition;
@@ -75,6 +79,11 @@ pub mod offline;
 pub mod parse_thread;
 #[expect(unsafe_code, reason = "Android's setup takes the JNI pointers of the app's Java VM")]
 pub mod platform;
+#[expect(
+    unsafe_code,
+    reason = "the plugin ABI's calls take the plugin's pointers and function pointers, which it vouches for"
+)]
+pub mod plugin_host;
 pub mod plugin_source;
 #[cfg_attr(not(target_family = "wasm"), expect(unsafe_code, reason = "registers an atexit handler"))]
 pub mod process_exit;

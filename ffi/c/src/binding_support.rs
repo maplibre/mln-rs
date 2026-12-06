@@ -91,7 +91,6 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
         HandleKind::GestureRecognizer => handles::remove::<GestureRecognizer>(handle).map(drop),
         HandleKind::RegistryBuilder => handles::remove::<RegistryBuilder>(handle).map(drop),
         HandleKind::Registry => handles::remove::<Registry>(handle).map(drop),
-        HandleKind::PluginProgram => crate::plugin_layer::program::release(handle),
         HandleKind::TileRequest => crate::plugin_source::release(handle),
         HandleKind::AcquiredFrame => Ok(handles::remove::<AcquiredFrame>(handle)?.discard()?),
         HandleKind::AcquiredFrameView => handles::remove::<AcquiredFrameView>(handle).map(drop),

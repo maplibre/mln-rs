@@ -2754,11 +2754,19 @@ dependencies = [
  "libc",
  "mln-rs-bench-workload",
  "mln-rs-builtins",
+ "mln-rs-c",
  "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-gl",
+ "mln-rs-location-puck",
  "mln-rs-mtl",
+ "mln-rs-ngon",
+ "mln-rs-plugin",
+ "mln-rs-plugin-abi",
+ "mln-rs-plugin-c",
+ "mln-rs-projections",
+ "mln-rs-regex",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
@@ -2932,8 +2940,8 @@ dependencies = [
  "mln-rs-ffi-runtime",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-location-puck",
  "mln-rs-mtl",
+ "mln-rs-plugin-abi",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
@@ -3183,18 +3191,21 @@ dependencies = [
  "geo-types",
  "geojson",
  "glam",
+ "js-sys",
  "libc",
+ "libloading 0.8.9",
  "mln-rs-builtins",
  "mln-rs-d3d12",
  "mln-rs-engine",
  "mln-rs-ffi-macros",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-location-puck",
  "mln-rs-mtl",
+ "mln-rs-plugin-abi",
  "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
+ "mln-rs-wire",
  "parking_lot",
  "raw-window-handle",
  "serde_json",
@@ -3395,6 +3406,15 @@ name = "mln-rs-plugin"
 version = "0.0.23"
 
 [[package]]
+name = "mln-rs-plugin-abi"
+version = "0.0.23"
+dependencies = [
+ "mln-rs-wire",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mln-rs-plugin-c"
 version = "0.0.23"
 dependencies = [
@@ -3407,9 +3427,11 @@ dependencies = [
  "mln-rs-location-puck",
  "mln-rs-ngon",
  "mln-rs-plugin",
+ "mln-rs-plugin-abi",
  "mln-rs-projections",
  "mln-rs-render-test",
  "mln-rs-style",
+ "mln-rs-wire",
  "parking_lot",
  "serde_json",
  "tempfile",

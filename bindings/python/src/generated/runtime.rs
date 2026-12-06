@@ -785,8 +785,8 @@ pub(crate) fn render_mode_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> 
 /// :param cache_path: The path of the cache database file, which holds the ambient cache and
 ///     offline regions. Its directory must be writable. Without one, the cache stays in memory.
 /// :param registry: A registry of layer types, source types, and expression functions. Without one,
-///     the runtime uses the library's default registry (the MapLibre Style Spec built-ins plus
-///     bundled layer plugins such as ``org.maplibre.location-puck``).
+///     the runtime uses the library's default registry, which holds the MapLibre Style Spec
+///     built-ins only.
 /// :param user_agent: The ``User-Agent`` header of the runtime's HTTP requests outside the browser,
 ///     when a header transform doesn't set its own. Without one, the library's default.
 /// :raises ~mln.errors.InvalidArgumentError: when the cache database file that :class:`cache_path

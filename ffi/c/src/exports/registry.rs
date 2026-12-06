@@ -38,7 +38,7 @@ pub(crate) extern "C" fn mln_registry_builder_release(builder: mln_registry_buil
 }
 
 /// Registers the MapLibre Style Spec's built-in layer types, source types, expression functions,
-/// and projections, and the layer plugins bundled with the library (`org.maplibre.location-puck`).
+/// and projections.
 ///
 /// # Safety
 ///

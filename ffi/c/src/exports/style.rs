@@ -1440,10 +1440,9 @@ pub(crate) unsafe extern "C" fn mln_map_get_style_layer_property(
     })
 }
 
-/// Makes the style re-evaluate what reads host-dependent expression functions, those that a native
-/// plugin registers as reading the host's state, in the next frame: the style properties, color
-/// ramps, and tiled layouts that use one of `function_names`, or any of them when `function_names`
-/// is empty.
+/// Makes the style re-evaluate what reads host-dependent expression functions, those that a plugin
+/// registers as reading the host's state, in the next frame: the style properties, color ramps, and
+/// tiled layouts that use one of `function_names`, or any of them when `function_names` is empty.
 ///
 /// # Safety
 ///

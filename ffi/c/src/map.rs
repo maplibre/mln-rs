@@ -1,14 +1,10 @@
-//! `map.h`: the handles of maps, and the helpers of the handwritten exports
-//! that take or report a map. The binding surface's exports (`exports::map`,
-//! `exports::camera`) implement the header's functions.
+//! `map.h`: the handles of maps. The binding surface's exports
+//! (`exports::map`, `exports::camera`) implement the header's functions.
 
-use mln_ffi_runtime::api::map::{Camera, LatLng, Map, MapView};
+use mln_ffi_runtime::api::map::Map;
 
 use crate::error::Error;
-use crate::generated::types::{
-    mln_camera, mln_edge_insets, mln_lat_lng, mln_logical_extent, mln_map, mln_map_view, mln_map_viewport,
-    mln_projection_definition, mln_projection_mode,
-};
+use crate::generated::types::mln_map;
 use crate::handles::{self, CObject, HandleKind, HandleTable};
 
 static MAPS: HandleTable<Map> = HandleTable::new(HandleKind::Map);
@@ -38,77 +34,13 @@ pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
     Ok(())
 }
 
-/// The `mln_map_view` of a map's view, for the exports that report one by
-/// hand.
-pub(crate) fn from_map_view(view: &::mln_engine::camera::MapView) -> mln_map_view {
-    c_map_view(&MapView::from(view))
-}
-
-/// The `mln_map_view` of the binding surface's `view`.
-pub(crate) fn c_map_view(view: &MapView) -> mln_map_view {
-    let view = *view;
-    let Camera {
-        center: LatLng { latitude, longitude },
-        center_altitude,
-        padding,
-        zoom,
-        bearing,
-        pitch,
-        roll,
-        field_of_view,
-    } = view.camera;
-    let insets = |insets: mln_ffi_runtime::api::map::EdgeInsets| mln_edge_insets {
-        top: insets.top,
-        left: insets.left,
-        bottom: insets.bottom,
-        right: insets.right,
-    };
-    mln_map_view {
-        camera: mln_camera {
-            center: mln_lat_lng { latitude, longitude },
-            center_altitude,
-            padding: insets(padding),
-            zoom,
-            bearing,
-            pitch,
-            roll,
-            field_of_view,
-        },
-        extent: mln_logical_extent {
-            width: view.extent.width,
-            height: view.extent.height,
-            scale_factor: view.extent.scale_factor,
-        },
-        projection_mode: mln_projection_mode {
-            axonometric: view.projection_mode.axonometric,
-            x_skew: view.projection_mode.x_skew,
-            y_skew: view.projection_mode.y_skew,
-        },
-        viewport: mln_map_viewport {
-            north_orientation: enumeration(view.viewport.north_orientation),
-            constrain_mode: enumeration(view.viewport.constrain_mode),
-            frustum_offset: insets(view.viewport.frustum_offset),
-            center_clamped_to_ground: view.viewport.center_clamped_to_ground,
-            globe_free_bearing: view.viewport.globe_free_bearing,
-        },
-        projection: mln_projection_definition {
-            from: enumeration(view.projection.from),
-            to: enumeration(view.projection.to),
-            transition: view.projection.transition,
-        },
-    }
-}
-
-/// The C value of an enumeration of the binding surface.
-fn enumeration<T: mln_ffi_runtime::vocab::Enumeration>(value: T) -> u32 {
-    value.value()
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::exports::map::{mln_map_release, mln_runtime_create_map};
-    use crate::generated::types::{MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_map_options, mln_runtime};
+    use crate::generated::types::{
+        MLN_STATUS_OK, mln_buffer_view, mln_diagnostic, mln_logical_extent, mln_map_options, mln_runtime,
+    };
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();

@@ -35,11 +35,11 @@ MLN_API void mln_registry_builder_release(
 
 /**
  * Registers the MapLibre Style Spec's built-in layer types, source types,
- * expression functions, and projections, and the layer plugins bundled with the
- * library (`org.maplibre.location-puck`).
+ * expression functions, and projections.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the builder was built.
+ * - MLN_STATUS_INVALID_STATE when the builder was built, or a plugin's entry
+ *   function is still running on it.
  * - MLN_STATUS_ALREADY_EXISTS when the built-ins were registered already, or
  *   one of them has the name of a type or function that the builder has. The
  *   builder is left as it was.
@@ -53,7 +53,8 @@ MLN_API mln_status mln_registry_builder_register_builtins(
  * it. The builder takes no more registrations after.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the builder was built.
+ * - MLN_STATUS_INVALID_STATE when the builder was built, or a plugin's entry
+ *   function is still running on it.
  *
  * Lifetimes:
  * On success, `out_registry` is a new handle, which the caller releases with

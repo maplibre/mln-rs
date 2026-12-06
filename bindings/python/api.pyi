@@ -3574,10 +3574,10 @@ class Map:
         function_names: Sequence[str],
     ) -> Awaitable[MapUpdate]:
         """Makes the style re-evaluate what reads host-dependent expression
-        functions, those that a native plugin registers as reading the host's
-        state, in the next frame: the style properties, color ramps, and tiled
-        layouts that use one of ``function_names``, or any of them when
-        ``function_names`` is empty.
+        functions, those that a plugin registers as reading the host's state, in
+        the next frame: the style properties, color ramps, and tiled layouts that
+        use one of ``function_names``, or any of them when ``function_names`` is
+        empty.
 
         Sends the command before it returns. Await the result to learn when the
         command finishes, and whether it failed.
@@ -4291,10 +4291,10 @@ class RegistryBuilder:
 
     def register_builtins(self) -> None:
         """Registers the MapLibre Style Spec's built-in layer types, source types,
-        expression functions, and projections, and the layer plugins bundled with
-        the library (``org.maplibre.location-puck``).
+        expression functions, and projections.
 
-        :raises ~mln.errors.StateError: when the builder was built.
+        :raises ~mln.errors.StateError: when the builder was built, or a plugin's
+            entry function is still running on it.
         :raises ~mln.errors.AlreadyExistsError: when the built-ins were registered
             already, or one of them has the name of a type or function that the
             builder has. The builder is left as it was.
@@ -4304,7 +4304,8 @@ class RegistryBuilder:
         """Builds an immutable registry of the builder's registrations, which move
         into it. The builder takes no more registrations after.
 
-        :raises ~mln.errors.StateError: when the builder was built.
+        :raises ~mln.errors.StateError: when the builder was built, or a plugin's
+            entry function is still running on it.
         """
 
     def tile_requests(
@@ -7355,8 +7356,7 @@ class Runtime:
             Without one, the cache stays in memory.
         :param registry: A registry of layer types, source types, and expression
             functions. Without one, the runtime uses the library's default
-            registry (the MapLibre Style Spec built-ins plus bundled layer plugins
-            such as ``org.maplibre.location-puck``).
+            registry, which holds the MapLibre Style Spec built-ins only.
         :param user_agent: The ``User-Agent`` header of the runtime's HTTP
             requests outside the browser, when a header transform doesn't set its
             own. Without one, the library's default.

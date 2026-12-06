@@ -65,10 +65,10 @@ impl PyRegistryBuilder {
     }
 
     /// Registers the MapLibre Style Spec's built-in layer types, source types, expression functions,
-    /// and projections, and the layer plugins bundled with the library
-    /// (``org.maplibre.location-puck``).
+    /// and projections.
     ///
-    /// :raises ~mln.errors.StateError: when the builder was built.
+    /// :raises ~mln.errors.StateError: when the builder was built, or a plugin's entry function is
+    ///     still running on it.
     /// :raises ~mln.errors.AlreadyExistsError: when the built-ins were registered already, or one of
     ///     them has the name of a type or function that the builder has. The builder is left as it was.
     #[pyo3(signature = ())]
@@ -80,7 +80,8 @@ impl PyRegistryBuilder {
     /// Builds an immutable registry of the builder's registrations, which move into it. The builder
     /// takes no more registrations after.
     ///
-    /// :raises ~mln.errors.StateError: when the builder was built.
+    /// :raises ~mln.errors.StateError: when the builder was built, or a plugin's entry function is
+    ///     still running on it.
     #[pyo3(signature = ())]
     fn build<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let object = self.0.get(py)?;

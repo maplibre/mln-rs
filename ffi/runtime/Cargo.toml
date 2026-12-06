@@ -32,17 +32,21 @@ geojson.workspace = true
 # The free camera's position and orientation.
 glam.workspace = true
 serde_json.workspace = true
-# The built-in registrations and bundled layer plugins of the default
-# registry, and the tile cutting of custom sources' GeoJSON.
+# The built-in registrations of the default registry, and the tile cutting
+# of custom sources' GeoJSON.
 mln_builtins.workspace = true
-mln_location_puck.workspace = true
 # The registries, the network status, resource kinds, the parse and log
 # threads and their panic catching, and Android's platform services.
 mln_engine.workspace = true
 # The attribute macros of the binding surface (src/api).
 mln_ffi_macros.workspace = true
-# The errors of the backends whose devices a host wraps.
+# The errors of the backends whose devices a host wraps, and the programs
+# and draws of plugin layers.
 mln_gfx.workspace = true
+# The plugin ABI's protocol, whose host side the plugin host (src/plugin_host)
+# is, and the wire encoding of its messages.
+mln_plugin_abi.workspace = true
+mln_wire.workspace = true
 mln_style.workspace = true
 # The HTTP headers that the library manages, which a header rule can't set,
 # and the feature state and GeoJSON source options that callers pass.
@@ -67,15 +71,19 @@ mln_vulkan = { workspace = true, optional = true }
 [target.'cfg(windows)'.dependencies]
 mln_d3d12 = { workspace = true, optional = true }
 
-# The JavaScript objects that a browser host lends the library.
+# The JavaScript objects that a browser host lends the library, and the
+# bridge to WebAssembly plugin modules.
 [target.'cfg(target_family = "wasm")'.dependencies]
+js-sys.workspace = true
 wasm-bindgen.workspace = true
 # The WebGL2 textures of a borrowed ring.
 web-sys = { workspace = true, features = ["WebGlTexture"] }
 
-# The C runtime: its atexit, which marks the start of process exit.
+# The C runtime: its atexit, which marks the start of process exit, and the
+# shared libraries of plugins loaded by path.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc.workspace = true
+libloading.workspace = true
 
 # The app's languages, which android_init() reads for the system fonts.
 [target.'cfg(target_os = "android")'.dependencies]

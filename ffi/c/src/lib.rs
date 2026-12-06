@@ -9,15 +9,15 @@
 //! types in Rust, and `exports::signatures` checks that each export has its
 //! header's signature.
 //!
-//! The rest of the API is handwritten: the native-only plugin headers, C's
-//! own primitives and the inline helpers for C callers. `src/generated` comes
-//! from those (`mise run generate:c-abi`): their types, a stub for each of
-//! their functions that this crate doesn't define, which fails with
+//! The rest of the API is handwritten: C's own primitives, the inline helpers
+//! for C callers, and `plugin_module.h`, the plugin modules that a registry
+//! builder loads (`plugin_module`). `src/generated` comes from those
+//! (`mise run generate:c-abi`): their types, a stub for each of their
+//! functions that this crate doesn't define, which fails with
 //! `MLN_STATUS_UNSUPPORTED`, a check that each function this crate defines
-//! has its header's signature. To implement
-//! one, define it outside `generated/` and `exports/` as
-//! `#[unsafe(no_mangle)] pub unsafe extern "C" fn` with the header's
-//! signature and regenerate. Each handwritten function lives in the module of
+//! has its header's signature. To implement one, define it outside
+//! `generated/` and `exports/` as `#[unsafe(no_mangle)] pub unsafe extern "C"
+//! fn` with the header's signature and regenerate. Each handwritten function lives in the module of
 //! its header's name, which reads the caller's structs, checks their fields
 //! and views, and owns the handles.
 //!
@@ -27,21 +27,22 @@
 //! the call has acted, and whose pending releases keep a handle for the
 //! methods that take it after a release until its teardown ends, struct
 //! versioning (`abi`), `buffer`s, the memory that a returned value points to
-//! (`lend`), `callback` registrations, `delivery` queues and `completion`s,
-//! and the headers' geometry values (`geo`). Tests of the API go in this
-//! crate, and maplibre-native-ffi's ABI suite also runs against the library
+//! (`lend`), `callback` registrations, and `delivery` queues and
+//! `completion`s. Tests of the API go in this crate, and
+//! maplibre-native-ffi's ABI suite also runs against the library
 //! (`mise run test:c-abi`).
 //!
 //! The rules that every language binding shares live in `mln_ffi_runtime`
 //! (ffi/runtime): resource routes' and transforms' URL rules, the log bridge,
 //! gesture recognizers bound to a map, standalone expressions' parsing and
 //! evaluation, GeoJSON geometries, the checks on offline regions'
-//! definitions, and the process-wide services (process exit, the parse
-//! thread, the network status, the default registry and platform setup).
+//! definitions, the host side of the plugin ABI, and the process-wide
+//! services (process exit, the parse thread, the network status, the default
+//! registry and platform setup).
 //!
 //! In the browser, a Rust app links the library into its own module as an
-//! rlib, with the C or Zig plugins that it registers (README, "WebAssembly
-//! plugins"), and `web` releases the object handles of `web.h`. Everything
+//! rlib, with the plugins that it loads by their entry functions (README,
+//! "WebAssembly"), and `web` releases the object handles of `web.h`. Everything
 //! runs on the thread that loaded the module, and nothing waits.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -75,16 +76,13 @@ mod error;
 // encode, a map's snapshot among them.
 #[expect(clippy::large_types_passed_by_value, reason = "an encoder consumes the value it encodes")]
 mod exports;
-mod geo;
 mod gesture;
 mod gpu_device;
 mod handles;
 mod lend;
 mod logging;
 mod map;
-mod plugin_expression;
-mod plugin_layer;
-mod plugin_projection;
+mod plugin_module;
 mod plugin_source;
 #[cfg(test)]
 mod plugin_tests;
@@ -129,17 +127,6 @@ impl ExtractedRegistry {
 #[must_use]
 pub fn extract_registry(handle: u64) -> Option<ExtractedRegistry> {
     handles::resolve(handle).ok().map(ExtractedRegistry)
-}
-
-/// Registers only the MapLibre Style Spec built-ins (`mln_builtins`) on an
-/// `mln_registry_builder` handle, omitting `libmaplibre_native_c`'s bundled
-/// layer plugins (`org.maplibre.location-puck`).
-///
-/// Exposed for in-repo validation suites (`ffi/plugin-c`) that test
-/// registering a bundled plugin through the C Plugin ABI (`plugin_layer.h`).
-#[doc(hidden)]
-pub fn register_style_spec_builtins(builder: u64) -> Result<(), String> {
-    registry::register_style_spec_builtins(builder).map_err(|err| err.to_string())
 }
 
 /// The `tracing` targets of this crate's events. Each names the event that

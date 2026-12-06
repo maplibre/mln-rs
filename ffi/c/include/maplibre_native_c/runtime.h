@@ -990,9 +990,8 @@ typedef struct mln_runtime_options {
   mln_buffer_view cache_path;
   /**
    * A registry of layer types, source types, and expression functions. Without
-   * one, the runtime uses the library's default registry (the MapLibre Style
-   * Spec built-ins plus bundled layer plugins such as
-   * `org.maplibre.location-puck`).
+   * one, the runtime uses the library's default registry, which holds the
+   * MapLibre Style Spec built-ins only.
    */
   mln_registry registry;
   /**

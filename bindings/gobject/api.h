@@ -7153,8 +7153,8 @@ G_DECLARE_FINAL_TYPE(
  * MapLibreRuntimeOptions:registry:
  *
  * A registry of layer types, source types, and expression functions. Without
- * one, the runtime uses the library's default registry (the MapLibre Style Spec
- * built-ins plus bundled layer plugins such as `org.maplibre.location-puck`).
+ * one, the runtime uses the library's default registry, which holds the
+ * MapLibre Style Spec built-ins only.
  */
 /**
  * MapLibreRuntimeOptions:user-agent:
@@ -13767,8 +13767,8 @@ GVariant* maplibre_map_get_style_layer_property_finish(
  * @user_data: the data to pass to @callback
  *
  * Makes the style re-evaluate what reads host-dependent expression functions,
- * those that a native plugin registers as reading the host's state, in the next
- * frame: the style properties, color ramps, and tiled layouts that use one of
+ * those that a plugin registers as reading the host's state, in the next frame:
+ * the style properties, color ramps, and tiled layouts that use one of
  * `function_names`, or any of them when `function_names` is empty.
  *
  * Sends the command before it returns. Call
@@ -15812,12 +15812,12 @@ MapLibreRegistryBuilder* maplibre_registry_builder_new(GError** error);
  * @error: return location for a #GError, or %NULL
  *
  * Registers the MapLibre Style Spec's built-in layer types, source types,
- * expression functions, and projections, and the layer plugins bundled with the
- * library (`org.maplibre.location-puck`).
+ * expression functions, and projections.
  *
  * It sets @error to:
  *
- * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built.
+ * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built, or a plugin's
+ *   entry function is still running on it.
  * - %MAPLIBRE_ERROR_ALREADY_EXISTS when the built-ins were registered already,
  *   or one of them has the name of a type or function that the builder has. The
  *   builder is left as it was.
@@ -15838,7 +15838,8 @@ gboolean maplibre_registry_builder_register_builtins(
  *
  * It sets @error to:
  *
- * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built.
+ * - %MAPLIBRE_ERROR_INVALID_STATE when the builder was built, or a plugin's
+ *   entry function is still running on it.
  *
  * Returns: (transfer full): the result
  */

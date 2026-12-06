@@ -3205,10 +3205,10 @@ impl PyMap {
         })
     }
 
-    /// Makes the style re-evaluate what reads host-dependent expression functions, those that a native
-    /// plugin registers as reading the host's state, in the next frame: the style properties, color
-    /// ramps, and tiled layouts that use one of ``function_names``, or any of them when
-    /// ``function_names`` is empty.
+    /// Makes the style re-evaluate what reads host-dependent expression functions, those that a plugin
+    /// registers as reading the host's state, in the next frame: the style properties, color ramps, and
+    /// tiled layouts that use one of ``function_names``, or any of them when ``function_names`` is
+    /// empty.
     ///
     /// Sends the command before it returns. Await the result to learn when the command finishes, and
     /// whether it failed.

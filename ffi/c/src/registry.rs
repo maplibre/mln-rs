@@ -1,15 +1,8 @@
-//! `registry.h`: the C handles of registry builders and registries, which
-//! the plugin headers' registrations take too.
+//! `registry.h`: the C handles of registry builders and registries.
 
-use std::any::Any;
-use std::sync::Arc;
-
-use mln_engine::RegistryBuilder as Registrations;
 use mln_ffi_runtime::api::registry::{Registry, RegistryBuilder};
 
-use crate::error::Error;
-use crate::generated::types::mln_registry_builder;
-use crate::handles::{self, CObject, HandleKind, HandleTable};
+use crate::handles::{CObject, HandleKind, HandleTable};
 
 static BUILDERS: HandleTable<RegistryBuilder> = HandleTable::new(HandleKind::RegistryBuilder);
 static REGISTRIES: HandleTable<Registry> = HandleTable::new(HandleKind::Registry);
@@ -46,34 +39,10 @@ impl CObject for Registry {
     }
 }
 
-/// Runs `f` on the registrations of the builder that `handle` names,
-/// failing with `MLN_STATUS_INVALID_STATE` once it was built.
-pub(crate) fn with_builder<R>(
-    handle: mln_registry_builder,
-    f: impl FnOnce(&mut Registrations) -> Result<R, Error>,
-) -> Result<R, Error> {
-    with_builder_and_keep_alive(handle, |builder, _| f(builder))
-}
-
-/// Runs `f` on the registrations of the builder that `handle` names and on
-/// what its registry will keep alive, failing with
-/// `MLN_STATUS_INVALID_STATE` once it was built.
-pub(crate) fn with_builder_and_keep_alive<R>(
-    handle: mln_registry_builder,
-    f: impl FnOnce(&mut Registrations, &mut Vec<Arc<dyn Any + Send + Sync>>) -> Result<R, Error>,
-) -> Result<R, Error> {
-    handles::resolve::<RegistryBuilder>(handle)?.with_builder(f)
-}
-
-/// Registers only the MapLibre Style Spec built-ins, without the bundled
-/// layer plugins, for in-repo C plugin ABI tests that register a bundled
-/// plugin through `plugin_layer.h` instead.
-pub(crate) fn register_style_spec_builtins(builder: mln_registry_builder) -> Result<(), Error> {
-    Ok(handles::resolve::<RegistryBuilder>(builder)?.register_style_spec_builtins()?)
-}
-
 #[cfg(test)]
 mod tests {
+    use mln_style::error::Error;
+
     use super::*;
     use crate::exports::registry::{
         mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
@@ -84,9 +53,14 @@ mod tests {
         MLN_STATUS_ALREADY_EXISTS, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_buffer_view, mln_diagnostic, mln_runtime, mln_runtime_options,
     };
+    use crate::handles;
     use crate::runtime::tests as runtime_tests;
 
     const NO_DIAG: *mut mln_diagnostic = core::ptr::null_mut();
+
+    fn builder_of(builder: u64) -> RegistryBuilder {
+        handles::resolve::<RegistryBuilder>(builder).unwrap()
+    }
 
     #[test]
     fn builder_lifecycle_and_error_atomicity() {
@@ -111,14 +85,15 @@ mod tests {
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
 
-        // Built-ins include the style-spec layer and source types and bundled plugins.
-        with_builder(builder, |inner| {
-            assert!(inner.has_layer_type("fill"));
-            assert!(inner.has_layer_type(mln_location_puck::LAYER_TYPE));
-            assert!(inner.has_source_type("vector"));
-            Ok(())
-        })
-        .unwrap();
+        // The built-ins are the style spec's layer and source types only.
+        builder_of(builder)
+            .with_builder(|inner, _| {
+                assert!(inner.has_layer_type("fill"));
+                assert!(!inner.has_layer_type("org.maplibre.location-puck"));
+                assert!(inner.has_source_type("vector"));
+                Ok::<_, Error>(())
+            })
+            .unwrap();
 
         // Build with null out_registry fails and leaves builder intact.
         // SAFETY: intentionally passing null out pointer for validation test.
@@ -140,7 +115,7 @@ mod tests {
         // SAFETY: live (built) builder handle.
         assert_eq!(unsafe { mln_registry_builder_build(builder, &raw mut reg2, NO_DIAG) }, MLN_STATUS_INVALID_STATE);
         assert_eq!(reg2, handles::NULL);
-        assert!(with_builder(builder, |_| Ok(())).is_err());
+        assert!(builder_of(builder).with_builder(|_, _| Ok::<_, Error>(())).is_err());
 
         // Release both handles; repeated release is harmless.
         mln_registry_builder_release(builder);
@@ -186,17 +161,17 @@ mod tests {
             MLN_STATUS_OK
         );
 
-        // register_builtins must reject with ALREADY_EXISTS without adding "fill", "org.maplibre.location-puck", or "geojson".
+        // register_builtins must reject with ALREADY_EXISTS without adding "fill" or "geojson".
         // SAFETY: live builder handle.
         assert_eq!(unsafe { mln_registry_builder_register_builtins(builder, NO_DIAG) }, MLN_STATUS_ALREADY_EXISTS);
-        with_builder(builder, |inner| {
-            assert!(inner.has_source_type("vector"));
-            assert!(!inner.has_layer_type("fill"));
-            assert!(!inner.has_layer_type(mln_location_puck::LAYER_TYPE));
-            assert!(!inner.has_source_type("geojson"));
-            Ok(())
-        })
-        .unwrap();
+        builder_of(builder)
+            .with_builder(|inner, _| {
+                assert!(inner.has_source_type("vector"));
+                assert!(!inner.has_layer_type("fill"));
+                assert!(!inner.has_source_type("geojson"));
+                Ok::<_, Error>(())
+            })
+            .unwrap();
 
         mln_registry_builder_release(builder);
     }

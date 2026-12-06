@@ -3146,9 +3146,9 @@ export declare class Map implements AsyncDisposable {
 
   /**
    * Makes the style re-evaluate what reads host-dependent expression functions,
-   * those that a native plugin registers as reading the host's state, in the
-   * next frame: the style properties, color ramps, and tiled layouts that use
-   * one of `functionNames`, or any of them when `functionNames` is empty.
+   * those that a plugin registers as reading the host's state, in the next
+   * frame: the style properties, color ramps, and tiled layouts that use one of
+   * `functionNames`, or any of them when `functionNames` is empty.
    *
    * Sends the command before it returns: the promise resolves once the command
    * finishes, or rejects with its failure.
@@ -3803,11 +3803,10 @@ export declare class RegistryBuilder {
 
   /**
    * Registers the MapLibre Style Spec's built-in layer types, source types,
-   * expression functions, and projections, and the layer plugins bundled with
-   * the library (`org.maplibre.location-puck`).
+   * expression functions, and projections.
    *
    * @throws {@link MapLibreError} with kind "invalid-state" when the builder
-   *   was built.
+   *   was built, or a plugin's entry function is still running on it.
    * @throws {@link MapLibreError} with kind "already-exists" when the built-ins
    *   were registered already, or one of them has the name of a type or
    *   function that the builder has. The builder is left as it was.
@@ -3819,7 +3818,7 @@ export declare class RegistryBuilder {
    * into it. The builder takes no more registrations after.
    *
    * @throws {@link MapLibreError} with kind "invalid-state" when the builder
-   *   was built.
+   *   was built, or a plugin's entry function is still running on it.
    */
   build(): Registry;
 
@@ -6832,9 +6831,8 @@ export interface RuntimeOptions {
   readonly cachePath?: string;
   /**
    * A registry of layer types, source types, and expression functions. Without
-   * one, the runtime uses the library's default registry (the MapLibre Style
-   * Spec built-ins plus bundled layer plugins such as
-   * `org.maplibre.location-puck`).
+   * one, the runtime uses the library's default registry, which holds the
+   * MapLibre Style Spec built-ins only.
    */
   readonly registry?: Registry;
   /**

@@ -17,9 +17,10 @@ pins mln-rs at the last commit whose headers were handwritten.
   each of its modules, and their exports in `src/exports`. Change the surface,
   not a generated header or export, and run `mise run generate:bindings` and
   then `mise run generate:c-abi`. Its rustdoc is the headers' reference.
-- The other headers are handwritten: the native-only plugin headers and C's own
-  primitives (below). After editing one, run `mise run generate:c-abi`.
-  `src/lib.rs` explains what it generates and how to implement a function.
+- The other headers are handwritten: C's own primitives (below), and the plugin
+  ABI's standalone `maplibre_plugin_abi.h`, for plugin authors. After editing
+  one of C's primitives, run `mise run generate:c-abi`. `src/lib.rs` explains
+  what it generates and how to implement a function.
 - The exports name an object of the binding surface by handle through
   `handles::CObject`, which each object's table implements by hand. Its entry
   can hold state that only the C API needs, and handwritten functions resolve
@@ -43,10 +44,8 @@ declaration: unions, presence masks, `size` members, out parameters, lent lists
 and completions all take their form from the model. A handwritten declaration
 takes that form when the model takes it over.
 
-Some of the API stays outside the model and handwritten in headers of its own:
-the native-only plugin headers (`plugin_layer.h`, `plugin_projection.h`, and the
-registration and evaluation API of `plugin_expression.h`), and C's own
-primitives, which every generated header uses: `mln_status`, whose values
+C's own primitives, which every generated header uses, stay outside the model
+and handwritten in headers of their own: `mln_status`, whose values
 `mln_ffi_model::c::Status` lists, `mln_diagnostic`, `mln_buffer_view`,
 `MLN_HANDLE_NULL`, completions, delivery queues, `mln_wake`,
 `binding_support.h`, `web.h`'s object handles, Android's `mln_android_init`, and
@@ -58,6 +57,48 @@ queue its executor, and a wake its event. The Zig binding's
 `bindings/zig/src/support.zig` is the reference port. The binding model names
 the primitives' types where the surface uses them (`Completion`, `Wake`), and
 each binding generator writes the code that converts them through its port.
+
+`maplibre_plugin_abi.h` is the plugin ABI: what a compiled plugin, native or
+WebAssembly, exports and calls, as `mln_registry_builder_load_plugin()` loads
+it. `maplibre_native_c.h` doesn't include it, and nothing generates from it: a
+plugin author includes it, or uses `mln-rs-plugin-c` (ffi/plugin-c) from Rust.
+Its types never cross the host API, where a plugin's entry function is a
+`void*`, which C callers cast from the function, as in
+`(void*)(uintptr_t)mln_plugin_entry`.
+
+## Plugins
+
+A registry builder loads a compiled plugin with
+`mln_registry_builder_load_plugin()`, in one of three kinds of module:
+
+- `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`: a shared library, which the library
+  opens by its path, on every platform but the browser. On Android, pass the
+  app's `nativeLibraryDir` joined with the library's mapped file name.
+- `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`: a plugin linked into the app, by its
+  entry function. A host that links the library statically, such as an iOS app,
+  builds its plugin with a unique entry symbol
+  (`mln_plugin_c::export_plugin!(unique_symbol, …)`) and passes the symbol's
+  address.
+- `MLN_PLUGIN_MODULE_KIND_WEB_MODULE`: a plugin's own `WebAssembly.Module`, in
+  the browser.
+
+### WebAssembly
+
+The browser has no prebuilt C library: JavaScript apps use the TypeScript
+binding's browser build (bindings/typescript). A Rust app that builds the
+library from source for `wasm32-unknown-unknown` links `ffi/c` as an rlib, and
+loads the plugins that it links into its own `.wasm` module by their entry
+functions (`MLN_PLUGIN_MODULE_KIND_ENTRY_POINT`). Their registrations run only
+in that module, so its maps lay out their tiles on their own thread rather than
+in tile workers. The app serves its tile workers' Web Workers with
+`mln_runtime::web::tile_worker::serve` and the registry that holds its plugins,
+and puts the JavaScript objects that it lends the library, such as a render
+target's canvas, in `mln_ffi_runtime::web`'s table, whose IDs are `web.h`'s
+`mln_web_object`s.
+
+WebGL2 builds lend a plugin layer's `Draws::lend` the context and framebuffer as
+`mln_web_object`s, to a plugin linked into the app's module only; WebGPU builds
+don't lend yet (`maplibre/mln-rs#263`).
 
 ## API guidelines
 
@@ -74,49 +115,10 @@ change increments the epoch.
 
 ### Annotations
 
-The headers of the binding surface and of C's own primitives carry no
-`MLN_BINDING` annotations: the language bindings are generated from the binding
-model (ffi/runtime/api.json), which says who owns each value, how long it lives,
-whether it can be null, and how each function runs, and port the primitives by
-hand from their docs.
-
-The native-only plugin headers keep theirs, as the model doesn't describe them:
-`binding.h` defines the macro, which expands to nothing but under `MLN_BINDGEN`.
-Declarations that expose low-level renderer or plugin internals
-(`plugin_layer.h`, `plugin_projection.h`, and the registration/evaluation API of
-`plugin_expression.h`) carry `MLN_BINDING("native_only=true")`: native language
-bindings (C, C++, Rust, Zig, Swift) bind them, while managed language bindings
-skip them. Synchronous engine callbacks in these headers also carry
-`synchronous=true` (`MLN_BINDING("native_only=true;synchronous=true")`). A
-plugin header's function carries how it runs, as in
-`MLN_BINDING("execution=command")`:
-
-| Execution     | Function                                                   |
-| ------------- | ---------------------------------------------------------- |
-| `command`     | Changes state asynchronously                               |
-| `query`       | Reads state asynchronously                                 |
-| `operation`   | Does other asynchronous work                               |
-| `lifecycle`   | Creates, attaches, or retires a handle asynchronously      |
-| `immediate`   | Returns its result synchronously; the default              |
-| `snapshot`    | Copies the current state behind a handle synchronously     |
-| `event_batch` | Takes the queued frame results as a batch, or a null batch |
-
-### WebAssembly plugins
-
-The browser has no prebuilt C library: JavaScript apps use the TypeScript
-binding's browser build (bindings/typescript). A Rust app that builds the
-library from source for `wasm32-unknown-unknown` links `ffi/c` as an rlib, and
-its compiled C, Zig or Rust plugins link statically into the app's `.wasm`
-module, which shares one linear memory and function table with the renderer.
-They register through `registry.h` and the plugin headers, as on native
-platforms, or directly with `mln_engine::RegistryBuilder`. The app serves its
-tile workers' Web Workers with `mln_runtime::web::tile_worker::serve` and the
-registry that holds its plugins, and puts the JavaScript objects that it lends
-the library, such as a render target's canvas, in `mln_ffi_runtime::web`'s
-table, whose IDs are `web.h`'s `mln_web_object`s.
-
-WebGL2 builds lend a plugin layer's `Draws::lend` the context and framebuffer as
-`mln_web_object`s; WebGPU builds don't lend yet (`maplibre/mln-rs#263`).
+The headers carry no `MLN_BINDING` annotations: the language bindings are
+generated from the binding model (ffi/runtime/api.json), which says who owns
+each value, how long it lives, whether it can be null, and how each function
+runs, and port the primitives by hand from their docs.
 
 ### Naming
 

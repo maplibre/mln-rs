@@ -23,13 +23,16 @@
 //!   every handwritten bitmask enum (`T` paired with its plural `Ts`
 //!   typedef).
 //!
-//! It also generates `ffi/plugin-c/src/sys/generated.rs`: bindgen's output for
-//! `registry.h`, `style.h` and the plugin headers, with the types they use
-//! from other headers, as any C consumer of the headers binds them; and
-//! `tools/binding-gen/fixture/src/generated`, the `types.rs` and `abi.rs` of
-//! the handwritten headers that the C library's shared modules use, and of
-//! the fixture crate's own `fixture.h`, which the fixture crate compiles the
-//! fixture surface's generated exports and types against.
+//! It also generates `tools/binding-gen/fixture/src/generated`, the
+//! `types.rs` and `abi.rs` of the handwritten headers that the C library's
+//! shared modules use, and of the fixture crate's own `fixture.h`, which the
+//! fixture crate compiles the fixture surface's generated exports and types
+//! against.
+//!
+//! It reads only `maplibre_native_c.h` and the headers under
+//! `include/maplibre_native_c`: the plugin ABI's standalone
+//! `include/maplibre_plugin_abi.h` is for plugins, which the C library hosts
+//! rather than implements.
 //!
 //! A function counts as defined when a `#[unsafe(no_mangle)]` function of its
 //! name is in a file under `ffi/c/src` outside `generated/` and `exports/`,
@@ -101,12 +104,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let stubs_prelude = if stubs.is_empty() { "" } else { "use super::types::*;\n\n" };
     write(&out_dir.join("stubs.rs"), stubs_prelude, stubs)?;
     write(&out_dir.join("signatures.rs"), "use super::types::*;\n\n", checks)?;
-    let plugin_items = bindgen_items(&Bindgen::headers(
-        &include_dir,
-        &headers,
-        r"maplibre_native_c[/\\](base|registry|style|plugin_layer|plugin_source|plugin_expression|plugin_projection)\.h",
-    ))?;
-    write(&crate_dir.join("../plugin-c/src/sys/generated.rs"), "", plugin_items)?;
     fixture(&crate_dir.join("../.."))?;
     println!(
         "{function_count} functions from {} handwritten headers: {} defined, {stub_count} stubs",
@@ -176,7 +173,7 @@ const FIXTURE_OWN_INCLUDE: &str = "tools/binding-gen/fixture/include";
 const FIXTURE_INCLUDE: &str = "tools/binding-gen/tests/fixtures/surface/c/include";
 /// The handwritten headers that the fixture's headers and the C library's
 /// shared modules use, such as `base.h`.
-const FIXTURE_SHARED: [&str; 6] = ["base.h", "binding.h", "completion.h", "delivery.h", "wake.h", "web.h"];
+const FIXTURE_SHARED: [&str; 5] = ["base.h", "completion.h", "delivery.h", "wake.h", "web.h"];
 
 /// Generates the fixture crate's `types.rs` and `abi.rs` from `fixture.h`
 /// and the handwritten headers that the C library's shared modules use,
@@ -740,5 +737,15 @@ mod tests {
         assert!(generated.contains("pub const KNOWN_OPT_FIELDS: mln_opt_fields = MLN_OPT_A | MLN_OPT_B;"));
         assert!(generated.contains("pub const KNOWN_WIDE_FLAGS: mln_wide_flags = MLN_WIDE_A;"));
         assert!(!generated.contains("PLAIN"));
+    }
+
+    #[test]
+    fn reads_the_host_headers_but_not_the_plugin_abi() {
+        let package = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+        let found = headers(&Path::new(&package).join("../../ffi/c/include")).unwrap();
+        assert!(found.iter().any(|h| h == "maplibre_native_c.h"));
+        assert!(found.iter().any(|h| h == "maplibre_native_c/registry.h"));
+        assert!(found.iter().any(|h| h == "maplibre_native_c/plugin_source.h"));
+        assert!(!found.iter().any(|h| h.contains("maplibre_plugin_abi.h")));
     }
 }
