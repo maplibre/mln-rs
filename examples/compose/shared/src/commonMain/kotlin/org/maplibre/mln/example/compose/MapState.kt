@@ -98,16 +98,17 @@ class MapState internal constructor(
                 mapMode = MapMode.CONTINUOUS,
                 eventMask = RuntimeEvents.MAP_STYLE_LOADED + RuntimeEvents.MAP_LOADING_FAILED + RuntimeEvents.MAP_RENDER_ERROR,
             )
+        // The state holds what it makes before it next suspends, so that a close meanwhile ends it.
+        this.map = map
+        gestures = map.createGestureRecognizer()
         // Collecting the events registers for them, before the style loads.
         launchReporting(CoroutineStart.UNDISPATCHED) {
             runtime.events().collect { event -> if (event.source == map) onEvent(map, event) }
         }
-        gestures = map.createGestureRecognizer()
         map.updateCamera(
             CameraUpdateMode.JUMP,
             CameraOptions(center = LatLng(48.8584, 2.2945), zoom = 15.5, bearing = -30.0, pitch = 55.0),
         )
-        this.map = map
         val catalog = StyleCatalog.load()
         this.catalog = catalog
         select(catalog.defaultStyle)

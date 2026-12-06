@@ -27,6 +27,7 @@ import org.maplibre.mln.GesturePointerDown
 import org.maplibre.mln.GesturePointerFlags
 import org.maplibre.mln.GestureRecognizer
 import org.maplibre.mln.GestureResult
+import org.maplibre.mln.InvalidStateException
 import org.maplibre.mln.PointerKind
 import org.maplibre.mln.ScreenPoint
 import kotlin.time.Duration.Companion.milliseconds
@@ -169,10 +170,14 @@ fun Modifier.mapGestures(
                 }
             } finally {
                 // Compose ends this when the map leaves the screen, but the recognizer lives on, so
-                // the pointers that are still down end without a tap or a glide.
+                // the pointers that are still down end without a tap or a glide. A recognizer that
+                // closed with its map first has nothing to end.
                 val now = now()
-                for ((id, position) in pressed) {
-                    recognizer.handleInput(GestureInput.PointerCancel(GesturePointer(id.value.toUInt(), position)), now)
+                try {
+                    for ((id, position) in pressed) {
+                        recognizer.handleInput(GestureInput.PointerCancel(GesturePointer(id.value.toUInt(), position)), now)
+                    }
+                } catch (_: InvalidStateException) {
                 }
             }
         }
