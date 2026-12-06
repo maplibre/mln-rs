@@ -9,7 +9,9 @@ use mln_engine::exec::thread::Joined;
 use mln_style::error::Error;
 use parking_lot::Mutex;
 
-use super::shared::{RingSlot, SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes};
+use super::shared::{
+    InDriverCalls, RingSlot, SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes,
+};
 use super::{RenderSession, RenderSessionCapabilities, RenderSessionState, SessionHandle};
 use crate::completion::Completion;
 use crate::map::Map;
@@ -103,7 +105,7 @@ fn attach_unlocked<R>(
         })));
     }
     let scale_factor = map.scale_factor();
-    let shared = Arc::new(SessionShared {
+    let shared = Arc::new_cyclic(|session| SessionShared {
         id,
         driver: options.driver,
         queue: queue.clone(),
@@ -175,6 +177,7 @@ fn attach_unlocked<R>(
         preparing: AtomicBool::new(false),
         in_call: AtomicBool::new(false),
         sending: Mutex::new(()),
+        redeliver: InDriverCalls::redeliver(session),
     });
     let (completion, resolver) = shared.completion();
     shared.state.lock().attach = Some(resolver);

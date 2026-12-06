@@ -277,15 +277,18 @@ pub(crate) struct SessionShared {
     /// that it asked the browser's WebGPU for: its services build nothing
     /// until the device is there, and the driver-work wake runs then.
     pub(crate) preparing: AtomicBool,
+    /// Where the callbacks go that come after the results of the session's
+    /// completions.
+    pub(super) redeliver: Redeliver,
 }
 
 impl SessionShared {
     /// A completion that the session's thread resolves. A callback attached
     /// after a driver call delivered the result runs in the session's next
     /// driver call.
-    pub(super) fn completion<T: Send + 'static>(self: &Arc<Self>) -> (Completion<T>, Resolver<T>) {
-        let redeliver: Redeliver = Arc::new(InDriverCalls(Arc::downgrade(self)));
-        Completion::redelivered(Home::Later(Arc::clone(&self.thread), self.runtime_thread), Some(redeliver))
+    pub(super) fn completion<T: Send + 'static>(&self) -> (Completion<T>, Resolver<T>) {
+        let home = Home::Later(Arc::clone(&self.thread), self.runtime_thread);
+        Completion::redelivered(home, Some(Arc::clone(&self.redeliver)))
     }
 
     /// The completion of the work `id`, unless an end of the session
@@ -649,7 +652,14 @@ fn with_sending<R>(f: impl FnOnce(&mut Vec<SessionId>) -> R) -> R {
 
 /// Runs a callback that comes after its result in the session's next driver
 /// call, when a driver call delivered the result.
-struct InDriverCalls(Weak<SessionShared>);
+pub(super) struct InDriverCalls(Weak<SessionShared>);
+
+impl InDriverCalls {
+    /// The redelivery of `session`'s completions.
+    pub(super) fn redeliver(session: &Weak<SessionShared>) -> Redeliver {
+        Arc::new(InDriverCalls(Weak::clone(session)))
+    }
+}
 
 impl Redelivery for InDriverCalls {
     fn holds_late_callbacks(&self) -> bool {
