@@ -126,6 +126,7 @@ impl Layer for RenderBackgroundLayer {
     type Input = NoTiles;
     fn crossfades(values: &LayerValues<Background>) -> bool {
         !values.transitioning.background_pattern.is_undefined()
+            || values.transitioning.background_pattern.has_transition()
     }
     type Tile = BackgroundTile;
     const TERRAIN: OnTerrain = OnTerrain::Drapes;

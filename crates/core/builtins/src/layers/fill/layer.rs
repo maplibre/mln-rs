@@ -624,7 +624,7 @@ impl Layer for RenderFillLayer {
     type Style = Fill;
     type Input = Features<PatternLayout<FillLayoutSpec>>;
     fn crossfades(values: &LayerValues<Fill>) -> bool {
-        !values.transitioning.fill_pattern.is_undefined()
+        !values.transitioning.fill_pattern.is_undefined() || values.transitioning.fill_pattern.has_transition()
     }
 
     fn query_radius(_data: TileData<'_, RenderFillLayer>, layer: &EvaluatedLayer<Fill>) -> f32 {

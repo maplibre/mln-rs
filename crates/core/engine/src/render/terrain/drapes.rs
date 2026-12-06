@@ -100,9 +100,6 @@ const MAX_DRAPES_PER_FRAME: usize = 2;
 /// Maximum number of dropped drape textures kept in the recycle pool while
 /// terrain is actively panning or zooming.
 const MAX_POOLED_TEXTURES: usize = 6;
-/// Consecutive frames without any drape update before the recycle pool drops
-/// its textures so an idle map retains no extra GPU memory.
-const POOL_IDLE_FRAMES: u8 = 4;
 
 /// Follow-up repaint requested by deferred drapes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -488,9 +485,11 @@ pub(crate) struct Drapes {
     /// panning and zooming so GPU textures are not destroyed and reallocated
     /// every time a tile scrolls across the viewport edge.
     pool: Vec<(Texture, u32)>,
-    /// Consecutive frames without any drape update, used to drain `pool` once
-    /// the map settles.
-    pool_idle_frames: u8,
+    /// Deadline by which unused textures in `pool` are released once motion
+    /// pauses, ensuring an idle map retains no extra GPU memory.
+    pool_deadline: Option<Instant>,
+    /// Frame clock passed to the most recent [`choose`](Self::choose) call.
+    last_time_point: Option<Instant>,
     /// Camera state of the previous frame and motion tracking, to detect
     /// continuous camera/zoom movement even when driven by `jump_to`.
     last_camera: Option<CameraStamp>,
@@ -718,6 +717,10 @@ impl Drapes {
         self.zoom_changing = (zoom_moved && !motion_ended) || within_settle;
         self.camera_changing = camera_moved;
         self.last_camera = Some(camera);
+        self.last_time_point = time_point;
+        if camera_moved {
+            self.pool_deadline = time_point.map(|now| now + ZOOM_SETTLE_DELAY);
+        }
         self.repaint = DrapeRepaint::None;
 
         // Rank tiles nearest-to-view-center in normalized world coordinates so
@@ -977,14 +980,13 @@ impl Drapes {
     /// made in the stores of `context`, which it draws again; one whose layers
     /// draw nothing lets go of its texture and draws no pass.
     pub(crate) fn finish_update(&mut self, context: &mut Context) {
-        let mut any_updated = false;
+        let pool_len_before = self.pool.len();
         for Drape { stacks, .. } in &mut self.drapes {
             for drape in stacks.iter_mut() {
                 drape.previous.clear();
                 if !drape.updated {
                     continue;
                 }
-                any_updated = true;
                 let mut draws = false;
                 for layer in &drape.layers {
                     layer.draws.visit_groups(&mut |group| draws |= group.draws());
@@ -1004,13 +1006,15 @@ impl Drapes {
                 }
             }
         }
-        if any_updated {
-            self.pool_idle_frames = 0;
-        } else {
-            self.pool_idle_frames = self.pool_idle_frames.saturating_add(1);
-            if self.pool_idle_frames >= POOL_IDLE_FRAMES {
-                self.pool.clear();
-            }
+        if self.pool.len() != pool_len_before {
+            self.pool_deadline = self.last_time_point.map(|now| now + ZOOM_SETTLE_DELAY);
+        }
+        let active_motion =
+            self.was_camera_moving || self.camera_changing || self.zoom_changing || self.repaint != DrapeRepaint::None;
+        if !active_motion {
+            self.pool.clear();
+            self.pool_deadline = None;
+            return;
         }
         // Keep pooled textures within the configured byte cap.
         if self.byte_cap < u64::MAX && !self.pool.is_empty() {
@@ -1041,6 +1045,20 @@ impl Drapes {
                     false
                 }
             });
+        }
+        if self.pool.is_empty() {
+            self.pool_deadline = None;
+        } else if let Some(now) = self.last_time_point {
+            let deadline = *self.pool_deadline.get_or_insert(now + ZOOM_SETTLE_DELAY);
+            if now >= deadline {
+                self.pool.clear();
+                self.pool_deadline = None;
+            } else if self.repaint == DrapeRepaint::None {
+                self.repaint = DrapeRepaint::At(deadline);
+            }
+        } else if self.repaint == DrapeRepaint::None {
+            self.pool.clear();
+            self.pool_deadline = None;
         }
     }
 
@@ -1156,20 +1174,29 @@ impl Drapes {
     /// their keys don't tell, such as the style's images, or the frame that
     /// drew them failed.
     pub(crate) fn redraw(&mut self) {
-        self.repaint = DrapeRepaint::None;
+        self.repaint = if self.pool.is_empty() {
+            DrapeRepaint::None
+        } else {
+            self.pool_deadline.map_or(DrapeRepaint::None, DrapeRepaint::At)
+        };
         self.last_zoom_moved_at = None;
         self.retired.clear();
-        self.pool.clear();
-        self.pool_idle_frames = 0;
         for drape in self.drapes.iter_mut().flat_map(|drape| &mut drape.stacks) {
             drape.drawn = None;
             drape.stand_in = None;
         }
     }
 
+    /// How many textures are currently retained in the recycle pool.
+    #[cfg(test)]
+    pub(crate) fn pooled_count(&self) -> usize {
+        self.pool.len()
+    }
+
     /// Counts in the rendering stats of `context` the drapes whose textures
-    /// are made, and the bytes of their textures and of the depths, stencils
-    /// and composites they draw with.
+    /// are made, and the bytes of their textures (including any pooled drape
+    /// textures still resident on the GPU) and of the depths, stencils and
+    /// composites they draw with.
     pub(crate) fn count(&self, context: &mut Context) {
         let (mut drapes, mut bytes) = (0, 0);
         let active_textures = self
@@ -1185,6 +1212,11 @@ impl Drapes {
         for texture in active_textures.chain(retired_textures) {
             if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 drapes += 1;
+                bytes += texture.bytes();
+            }
+        }
+        for (texture, _) in &self.pool {
+            if let Some(texture) = context.texture(texture).filter(|texture| texture.gpu_texture().is_some()) {
                 bytes += texture.bytes();
             }
         }

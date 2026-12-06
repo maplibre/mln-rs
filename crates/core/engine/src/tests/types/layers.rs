@@ -577,6 +577,7 @@ impl Layer for TestBackground {
 
     fn crossfades(values: &LayerValues<Background>) -> bool {
         !values.transitioning.background_pattern.is_undefined()
+            || values.transitioning.background_pattern.has_transition()
     }
 
     fn new(_values: &LayerValues<Background>) -> Self {

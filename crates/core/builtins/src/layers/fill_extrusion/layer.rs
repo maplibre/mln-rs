@@ -409,6 +409,7 @@ impl Layer for RenderFillExtrusionLayer {
     type Input = Features<PatternLayout<FillExtrusionLayoutSpec>>;
     fn crossfades(values: &LayerValues<FillExtrusion>) -> bool {
         !values.transitioning.fill_extrusion_pattern.is_undefined()
+            || values.transitioning.fill_extrusion_pattern.has_transition()
     }
 
     fn query_radius(_data: TileData<'_, RenderFillExtrusionLayer>, layer: &EvaluatedLayer<FillExtrusion>) -> f32 {
