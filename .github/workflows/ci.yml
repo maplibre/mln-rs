@@ -898,7 +898,8 @@ jobs:
   # the library live. The Chromium is Playwright's build that examples/web
   # pins, which draws both on the SwiftShader it bundles. Then the browser
   # example over the package (examples/browser), built and opened offline in
-  # the same Chromium, which checks that it draws a map with each.
+  # the Chromium that its own playwright-core pins, which checks that it draws
+  # a map with each.
   typescript-web:
     name: typescript-web
     needs: plan
@@ -913,18 +914,23 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('examples/web/pnpm-lock.yaml') }}
+          key:
+            playwright-${{ hashFiles('examples/web/pnpm-lock.yaml',
+            'examples/browser/pnpm-lock.yaml') }}
 
       - uses: $/.github/actions/setup-ci-deps
         with:
           save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
 
-      # The Chromium that examples/web's playwright-core pins. The runner's own
-      # Chrome brings the system libraries it needs.
+      # The Chromiums that examples/web's and examples/browser's
+      # playwright-core pin. The runner's own Chrome brings the system
+      # libraries they need.
       - name: Install Chromium
         run: |
           pnpm -C examples/web install --frozen-lockfile
           pnpm -C examples/web exec playwright-core install --no-shell chromium
+          pnpm -C examples/browser install --frozen-lockfile
+          pnpm -C examples/browser exec playwright-core install --no-shell chromium
 
       - name: Test
         run: mise run typescript:web-test
