@@ -1,0 +1,88 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 14,
+  "pitch": 30,
+  "sources": {
+    "rivers": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "id": 10,
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [-0.014, -0.008],
+                [-0.005, -0.002],
+                [0.002, 0.004],
+                [0.012, 0.009]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "id": 11,
+            "properties": {},
+            "geometry": {
+              "type": "LineString",
+              "coordinates": [
+                [-0.012, 0.01],
+                [-0.003, 0.004],
+                [0.006, -0.002],
+                [0.014, -0.009]
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0f172a"
+      }
+    },
+    {
+      "id": "river-base",
+      "type": "line",
+      "source": "rivers",
+      "paint": {
+        "line-color": "#1e3a5f",
+        "line-width": 10
+      }
+    },
+    {
+      "id": "river-flow",
+      "type": "org.maplibre.particles",
+      "source": "rivers",
+      "paint": {
+        "particle-density": 22,
+        "particle-lifetime": [1.0, 1.6],
+        "particle-speed": [24, 36],
+        "particle-direction": [0, 0],
+        "particle-spread": [8, 1],
+        "particle-blur": 0.35,
+        "particle-size": [3, 5],
+        "particle-stretch": 0.22,
+        "particle-color": "#7dd3fc",
+        "particle-color-end": "#e0f2fe",
+        "particle-fade": [0.15, 0.25],
+        "particle-additive": [0.4, 0.2],
+        "particle-time": 2.0
+      }
+    }
+  ]
+}

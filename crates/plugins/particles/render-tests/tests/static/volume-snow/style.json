@@ -1,0 +1,42 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [-122.4477, 37.7544],
+  "zoom": 14,
+  "pitch": 50,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#182436"
+      }
+    },
+    {
+      "id": "snow",
+      "type": "org.maplibre.particle-volume",
+      "paint": {
+        "particle-count": 2000,
+        "particle-lifetime": [6, 10],
+        "particle-direction": [0, -90],
+        "particle-spread": [25, 0],
+        "particle-speed": [35, 80],
+        "particle-wind": [20, 8],
+        "particle-wander": [16, 0.3],
+        "particle-blur": 0.65,
+        "particle-size": [5, 10],
+        "particle-size-clamp": [2, 22],
+        "particle-color": "rgba(240, 248, 255, 0.95)",
+        "particle-fade": [0.2, 0.2],
+        "particle-center-thinning": 0.35,
+        "particle-time": 3.0
+      }
+    }
+  ]
+}

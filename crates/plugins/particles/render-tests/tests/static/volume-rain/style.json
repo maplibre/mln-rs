@@ -1,0 +1,42 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [-122.4, 37.7897],
+  "zoom": 15.5,
+  "pitch": 55,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#141d2b"
+      }
+    },
+    {
+      "id": "rain",
+      "type": "org.maplibre.particle-volume",
+      "paint": {
+        "particle-count": 2400,
+        "particle-lifetime": [1.5, 2.5],
+        "particle-direction": [20, -78],
+        "particle-spread": [5, 0],
+        "particle-speed": [260, 380],
+        "particle-wind": [30, 0],
+        "particle-blur": 0.25,
+        "particle-size": [2, 3.5],
+        "particle-size-clamp": [1.5, 6],
+        "particle-stretch": 0.06,
+        "particle-color": "rgba(180, 215, 255, 0.85)",
+        "particle-fade": [0.1, 0.15],
+        "particle-center-thinning": 0.3,
+        "particle-time": 2.0
+      }
+    }
+  ]
+}
