@@ -24,7 +24,7 @@ use smallvec::SmallVec;
 
 use crate::camera::View;
 use crate::draw::context::Context;
-use crate::draw::draws::{DrawOrder, Draws, Group, LayerFrame, LendAt, Lent};
+use crate::draw::draws::{ClipLayerDepth, DrawOrder, Draws, Group, LayerFrame, LendAt, Lent};
 use crate::draw::resources::Resources;
 use crate::draw::store::Texture;
 use crate::geo::ScreenCoordinate;
@@ -1076,6 +1076,11 @@ pub trait RenderLayer {
     /// map.
     fn is_routed(&self) -> bool;
 
+    /// Whether the frame lends the layer its pass after the layer's main
+    /// group ([`LendAt::Pass`]), where the layer draws what the engine
+    /// doesn't know the depth of.
+    fn lends_in_pass(&self) -> bool;
+
     /// Whether the layer's blend with its values of the frame reads what is
     /// drawn beneath it, which a shared target's pass can't give it.
     fn reads_backdrop(&self) -> bool;
@@ -1165,8 +1170,9 @@ pub trait RenderLayer {
     /// upload and draw.
     fn visit_draw_groups<'a>(&'a self, visit: &mut dyn FnMut(&'a Group));
 
-    /// Uploads the meshes of the layer's draws, before the frame draws them.
-    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context);
+    /// Uploads the meshes and per-draw projections of the layer's draws,
+    /// before the frame draws them.
+    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>);
 
     /// Draws the pass's draws of the layer's groups into the open pass of
     /// `gpu`, the context's, in `order`, each at its depth, and, in the
@@ -1354,6 +1360,10 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         self.base.route.is_some()
     }
 
+    fn lends_in_pass(&self) -> bool {
+        self.base.is_renderable && self.draws.lends(LendAt::Pass)
+    }
+
     fn reads_backdrop(&self) -> bool {
         crate::render::layer_composite::reads_backdrop(L::Style::layer_blend(&self.values.evaluated.paint))
     }
@@ -1437,9 +1447,9 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         }
     }
 
-    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context) {
+    fn upload(&mut self, gpu: &mut dyn Gpu, context: &mut Context, clip_depth: Option<ClipLayerDepth>) {
         if self.base.is_renderable {
-            self.draws.upload(gpu, context);
+            self.draws.upload(gpu, context, clip_depth);
         }
     }
 

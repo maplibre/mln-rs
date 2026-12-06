@@ -30,7 +30,6 @@ use mln_gfx::texture2d::SamplerState;
 use mln_style::hash::HashMap;
 use smallvec::SmallVec;
 
-use crate::draw::buffer::Buffer;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
 use crate::draw::indexes::DrawIndexes;
@@ -200,11 +199,6 @@ pub(crate) struct DrawBuffers {
 }
 
 impl DrawBuffers {
-    /// The buffer `id`, if the frame has one.
-    pub(crate) fn get(&self, id: usize) -> Option<&Buffer> {
-        self.buffers.get(id)
-    }
-
     /// Writes `value` to the uniform buffer `id`, as
     /// [`UniformBufferArray::write_pod`] does.
     pub(crate) fn write_pod<T: bytemuck::Pod>(&mut self, gpu: &mut dyn Gpu, id: usize, value: &T, device: &mut Device) {
@@ -779,6 +773,28 @@ impl DrawObjects {
         }
     }
 
+    /// Toggles `define` on the mesh's shader key, keeping the same program and
+    /// attributes. Invalidates cached pipelines, geometry, and bindings only
+    /// when the define's presence changes.
+    pub(crate) fn set_shader_define(&mut self, define: &str, enabled: bool) {
+        let has = self.shader.defines().iter().any(|existing| existing == define);
+        if has == enabled {
+            return;
+        }
+        self.shader = if enabled {
+            self.shader.with_define(define)
+        } else {
+            ShaderKey::new(
+                self.shader.program(),
+                self.shader.defines().iter().filter(|existing| existing.as_str() != define).cloned(),
+            )
+        };
+        self.shader_id = None;
+        self.pipelines.clear();
+        self.geometry = None;
+        self.storage_epoch += 1;
+    }
+
     /// How the objects blend.
     pub(crate) fn color_mode(&self) -> ColorMode {
         self.color_mode
@@ -994,6 +1010,13 @@ impl Mesh {
     pub fn set_color_mode(&self, res: &mut Resources<'_>, color_mode: ColorMode) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.set_color_mode(color_mode);
+        }
+    }
+
+    /// See `DrawObjects::set_shader_define`.
+    pub fn set_shader_define(&self, res: &mut Resources<'_>, define: &str, enabled: bool) {
+        if let Some(objects) = res.context.mesh_mut(self) {
+            objects.set_shader_define(define, enabled);
         }
     }
 }

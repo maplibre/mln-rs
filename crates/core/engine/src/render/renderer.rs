@@ -605,7 +605,6 @@ impl Encoder {
         parameters.context.destroy_released(gpu);
 
         // - DRAW UPLOAD ---------------------------------------------------
-        orchestrator.upload_draws(gpu, parameters.context);
         let draw_groups = DrawGroups::of(
             |visit| orchestrator.visit_draw_groups(visit),
             |tiles| parameters.stencil_clear_tiles(tiles),
@@ -614,6 +613,9 @@ impl Encoder {
         let cutoffs = orchestrator.pass_cutoffs();
         parameters.depth_test_cutoff = cutoffs.depth_test;
         parameters.opaque_pass_cutoff = cutoffs.opaque_pass;
+        let clip_layer_depth =
+            !frame.transform.view.is_globe() && !frame.transform.view.shows_horizon() && !frame.terrain;
+        orchestrator.upload_draws(gpu, parameters.context, draw_groups.count, cutoffs, clip_layer_depth);
         let (proj_state, transform) = (parameters.view, parameters.transform_params);
         parameters.clip_masks.update(gpu, parameters.context, proj_state.is_globe(), &draw_groups.clip_tiles, |tile| {
             (transform.projection_data_for_tile(tile, false)).ubo()
@@ -648,6 +650,9 @@ impl Encoder {
         let submitted = parameters.end_pass(gpu).and_then(|()| gpu.flush(false));
         if let Err(error) = &submitted {
             parameters.context.fail(format!("Submitting the frame failed: {error}"));
+            // The writes the submission dropped, of dynamic vertices too,
+            // which the next updates write only where they change.
+            parameters.context.write_dynamic_vertices_again();
         }
         // A target that a frame that failed drew may hold nothing.
         parameters.context.end_targets(submitted.is_ok());
@@ -668,20 +673,25 @@ impl Encoder {
             crate::render::terrain::DrapeRepaint::At(at) => (false, Some(at)),
         };
         let repaint_at = [frame.repaint_at, drape_repaint_at, prepare_repaint_at].into_iter().flatten().min();
+        let (mode, needs_repaint) =
+            (if frame.loaded { RenderMode::Full } else { RenderMode::Partial }, frame.needs_repaint);
+        let (placement_changed, started, symbols_started) =
+            (frame.placement_changed, frame.started, frame.symbols_started);
+        orchestrator.recycle_tile_projections(frame);
         DrawnFrame {
-            mode: if frame.loaded { RenderMode::Full } else { RenderMode::Partial },
+            mode,
             error,
-            needs_repaint: frame.needs_repaint || drape_repaint || prepare_repaint,
+            needs_repaint: needs_repaint || drape_repaint || prepare_repaint,
             repaint_at,
-            placement_changed: frame.placement_changed,
+            placement_changed,
             still_image_request_id: if update_parameters.still_image_request {
                 update_parameters.still_image_request_id
             } else {
                 0
             },
             update_id: update_parameters.update_id,
-            started: frame.started,
-            symbols_started: frame.symbols_started,
+            started,
+            symbols_started,
             updated,
             layers_uploaded,
             start_rendering,

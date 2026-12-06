@@ -80,9 +80,8 @@ pub struct Caps {
     /// The format of the depth attachment of the passes that draw into a
     /// render target's texture, `None` for passes without one.
     pub render_target_depth: Option<TextureFormat>,
-    /// Whether the renderer clears the stencil inside a pass by ending it
-    /// and beginning one that clears it, rather than drawing zero over it.
-    pub clear_stencil_with_pass: bool,
+    /// How the renderer clears the stencil inside a pass.
+    pub stencil_clear: StencilClearMethod,
     /// Whether the device rasterizes on the CPU, as Mesa's llvmpipe and
     /// lavapipe do. Their vertex pipeline runs once per instance, so an
     /// instanced draw costs about as much as a draw of each instance.
@@ -95,6 +94,25 @@ pub struct Caps {
     /// of fill extrusions there as quads whose vertex shader reads the
     /// bucket's vertices by vertex index, rather than as instances.
     pub binds_vertex_buffers: bool,
+    /// Whether flat 2D fill and line layers clip disjoint tiles in their
+    /// fragment shader rather than against per-tile stencil masks. WebGPU sets
+    /// this so consecutive tile draws share stencil state and can be recorded
+    /// into `RenderBundle`s (`GPURenderBundleEncoder` cannot change stencil
+    /// reference values); native backends and OpenGL/WebGL keep hardware
+    /// stencil clipping so TBDR GPUs retain full early-Z/HSR.
+    pub shader_tile_clip: bool,
+}
+
+/// How the renderer clears the stencil of an open pass's depth attachment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StencilClearMethod {
+    /// By drawing zero over every mask it drew.
+    Draw,
+    /// With [`Gpu::clear_stencil`], which keeps the pass open.
+    Command,
+    /// By ending the pass and beginning one that loads its depth and clears
+    /// its stencil.
+    NewPass,
 }
 
 /// How a graphics API's clip space holds depth.
@@ -324,7 +342,13 @@ impl ShaderKey {
     /// a define with a value, such as `DEVICE_PIXEL_RATIO=2.0`.
     #[must_use]
     pub fn new(program: &'static Program, defines: impl IntoIterator<Item = String>) -> ShaderKey {
-        let mut defines: Vec<String> = defines.into_iter().collect();
+        let mut defines: Vec<String> = defines
+            .into_iter()
+            .filter(|define| define.split(|c: char| c == '=' || c.is_whitespace()).next() != Some("CLIP_LAYER_DEPTH"))
+            .collect();
+        if program.clip_layer_depth {
+            defines.push("CLIP_LAYER_DEPTH".to_owned());
+        }
         defines.sort_unstable();
         defines.dedup();
         ShaderKey { program, defines: defines.into() }
@@ -750,6 +774,24 @@ pub trait Gpu {
     /// padding, to `region` of `texture`, which is
     /// [`sampled`](TextureUsage::sampled).
     fn write_texture(&mut self, texture: TextureId, region: TextureRegion, data: &[u8]) -> Result<(), GpuError>;
+    /// Writes the texels of `bitmap`, premultiplied RGBA8 as the browser
+    /// decoded them, rows from the top and without a colour conversion, to
+    /// the region of its size at `x`, `y` of `texture`, which is
+    /// [`sampled`](TextureUsage::sampled) and
+    /// [`Rgba8Unorm`](TextureFormat::Rgba8Unorm). The texels go from the
+    /// bitmap to the GPU without entering wasm memory. A backend that can
+    /// upload a bitmap overrides this, which fails with
+    /// [`GpuError::Unsupported`].
+    #[cfg(target_family = "wasm")]
+    fn write_texture_from_bitmap(
+        &mut self,
+        _texture: TextureId,
+        _x: u32,
+        _y: u32,
+        _bitmap: &web_sys::ImageBitmap,
+    ) -> Result<(), GpuError> {
+        Err(GpuError::Unsupported("image bitmap uploads".to_owned()))
+    }
 
     /// Fills mip levels 1 and on of `texture`, which is
     /// [`mipmapped`](TextureDesc::mipmapped), each with the average of the
@@ -807,6 +849,14 @@ pub trait Gpu {
     /// the storage buffers the bindings bind. The contents of the indices
     /// are the caller's to keep inside the vertex buffers.
     fn draw(&mut self, draw: &Draw) -> Result<(), GpuError>;
+    /// Sets the whole stencil of the open pass's depth attachment to
+    /// `value`, keeping its depth and color, as the draws after it see it;
+    /// nothing for a pass without a stencil. Fails outside a pass, and with
+    /// [`GpuError::Unsupported`] on a backend whose
+    /// [`Caps::stencil_clear`] isn't [`StencilClearMethod::Command`].
+    fn clear_stencil(&mut self, _value: u32) -> Result<(), GpuError> {
+        Err(GpuError::Unsupported("clearing the stencil inside a pass".to_owned()))
+    }
     /// Lends the backend's own commands to `f`: inside the open pass, its
     /// `CustomLayerPass`, which records into the pass after its draws so
     /// far; outside a pass, its `CustomLayerEncoder`, which records after
@@ -879,6 +929,7 @@ mod tests {
             buffers: &[],
             paint_params: None,
             projection: Projection::None,
+            clip_layer_depth: false,
             attributes: &[],
             instance_attributes: &[],
             textures: &[],
