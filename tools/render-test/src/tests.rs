@@ -41,11 +41,13 @@ fn write(path: &Path, contents: impl AsRef<[u8]>) {
 /// Renders a solid image of the style's `mock-color`, which the operations
 /// change: `setPaintProperty` of the layer "background"'s
 /// `background-color` "white" makes it white, and a style whose color is
-/// [1, 2, 3, 4] fails to render. Records each call.
+/// [1, 2, 3, 4] fails to render. Records each call, except those of the
+/// runner's warm-up draw.
 struct MockMap {
     calls: Rc<RefCell<Vec<String>>>,
     size: Size,
     color: [u8; 4],
+    warm_up: bool,
 }
 
 impl MockMap {
@@ -58,6 +60,10 @@ impl TestMap for MockMap {
     fn reset(&mut self, options: &TestOptions, style: &str) -> Result<(), MapError> {
         let scale = |logical: u32| (logical as f32 * options.pixel_ratio) as u32;
         self.size = Size::new(scale(options.size.width), scale(options.size.height));
+        if style == crate::runner::WARM_UP_STYLE {
+            self.warm_up = true;
+            return Ok(());
+        }
         let style: serde_json::Value = serde_json::from_str(style).unwrap();
         let color = style["mock-color"].as_array().unwrap();
         for (channel, value) in self.color.iter_mut().zip(color) {
@@ -72,6 +78,9 @@ impl TestMap for MockMap {
     }
 
     fn apply(&mut self, operation: &Operation) -> Result<(), MapError> {
+        if self.warm_up {
+            return Ok(());
+        }
         match operation {
             Operation::Camera(camera) => self.log(format!("camera {:?}", camera.zoom)),
             Operation::SetLayerProperty { layer, name, value } => {
@@ -91,6 +100,9 @@ impl TestMap for MockMap {
     }
 
     fn render(&mut self) -> Result<PremultipliedImage, MapError> {
+        if self.warm_up {
+            return Ok(solid(self.size, WHITE));
+        }
         self.log("render");
         if self.color == [1, 2, 3, 4] {
             return Err(MapError::Failed("mock render failure".to_owned()));
@@ -153,7 +165,9 @@ impl Suite {
 
     fn factory(&self) -> MapFactory {
         let calls = Rc::clone(&self.calls);
-        Box::new(move |_| Ok(Box::new(MockMap { calls: Rc::clone(&calls), size: Size::default(), color: [0; 4] })))
+        Box::new(move |_| {
+            Ok(Box::new(MockMap { calls: Rc::clone(&calls), size: Size::default(), color: [0; 4], warm_up: false }))
+        })
     }
 
     fn run(&self, ignores: &str) -> RunResult {
