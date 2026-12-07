@@ -726,8 +726,6 @@ pub struct Draw {
     pub geometry: GeometryId,
     pub first_index: u32,
     pub index_count: u32,
-    /// A `u16`: Apple's paravirtual GPU, that of macOS virtual machines,
-    /// draws nothing at a base vertex past `u16::MAX`.
     pub base_vertex: u16,
     pub first_instance: u32,
     pub instance_count: u32,
