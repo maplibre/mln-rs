@@ -344,7 +344,7 @@ pub(crate) fn parse_interpolate(value: &Convertible<'_>, ctx: &mut ParsingContex
             x2 = interp.array_member(3).to_double();
             y2 = interp.array_member(4).to_double();
         }
-        let in_unit = |v: Option<f64>| v.filter(|&v| !(v < 0.0 || v > 1.0));
+        let in_unit = |v: Option<f64>| v.filter(|v| (0.0..=1.0).contains(v));
         let (Some(x1), Some(y1), Some(x2), Some(y2)) = (in_unit(x1), in_unit(y1), in_unit(x2), in_unit(y2)) else {
             ctx.error_at(
                 "Cubic bezier interpolation requires four numeric arguments with values between 0 and 1.".to_owned(),

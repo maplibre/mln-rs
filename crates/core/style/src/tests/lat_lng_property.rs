@@ -13,7 +13,7 @@ use crate::property::convert::convert_property_value;
 use crate::property::evaluation::{PropertyEvaluationParameters, ZoomHistory};
 use crate::property::set::TransitionableValue;
 use crate::property::stage::{PropertySet, Stage, Transitionable};
-use crate::property::transition::{PropertyTransition, TransitionOptions, TransitionParameters};
+use crate::property::transition::{PropertyTransition, TransitionParameters};
 use crate::property::value::{PropertyValue, StyleValue};
 
 #[derive(Clone, Debug, Default, PartialEq, PropertySet)]
@@ -80,7 +80,7 @@ fn transitions_across_the_antimeridian() {
     let from = set(lat_lng(0.0, 170.0), PropertyTransition::default());
     let to = set(lat_lng(0.0, -170.0), PropertyTransition { duration: Some(Duration::from_secs(1)), delay: None });
     let mut transitioning =
-        to.transitioned(&TransitionParameters::new(Some(start), TransitionOptions::default()), from.untransitioned());
+        to.transitioned(&TransitionParameters::new(Some(start), PropertyTransition::default()), from.untransitioned());
 
     // Partway, it's between the two by way of 180, not 0.
     let midway = *transitioning.evaluate(&parameters(Duration::from_millis(500))).position.uniform();

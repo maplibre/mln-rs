@@ -10,11 +10,13 @@ use std::fmt::Debug;
 use std::time::Duration;
 
 use crate::constants::DEFAULT_STYLE_TRANSITION_EASE;
-use crate::expression::{Dependency, global_state_refs_intersect, host_function_refs_intersect};
+use crate::expression::{
+    CubicBezierInterpolator, Dependency, global_state_refs_intersect, host_function_refs_intersect,
+};
 use crate::interpolate::Interpolate;
 use crate::property::evaluated::{Evaluated, Evaluation};
 use crate::property::evaluation::PropertyEvaluationParameters;
-use crate::property::transition::{GlobalStateChange, PropertyTransition, TransitionOptions, TransitionParameters};
+use crate::property::transition::{GlobalStateChange, PropertyTransition, TransitionParameters};
 use crate::property::value::StyleValue;
 use crate::time::Instant;
 use crate::unitbezier::UnitBezier;
@@ -58,17 +60,25 @@ impl<V: StyleValue> TransitioningValue<V> {
     }
 
     /// A transition from `prior` that starts at `now`, or one that has
-    /// already ended for `None`.
+    /// already ended for `None`, eased by `easing` or
+    /// [`DEFAULT_STYLE_TRANSITION_EASE`].
     pub(crate) fn with_prior(
         value: V,
         prior: TransitioningValue<V>,
-        transition: &TransitionOptions,
+        transition: &PropertyTransition,
+        easing: Option<CubicBezierInterpolator>,
         now: Option<Instant>,
     ) -> Self {
         TransitioningValue {
             prior: transition.is_defined().then(|| {
-                let [x1, y1, x2, y2] = transition.easing.unwrap_or(DEFAULT_STYLE_TRANSITION_EASE);
-                Box::new(Prior { value: prior, easing: UnitBezier::new(x1, y1, x2, y2) })
+                let easing = easing.map_or_else(
+                    || {
+                        let [x1, y1, x2, y2] = DEFAULT_STYLE_TRANSITION_EASE;
+                        UnitBezier::new(x1, y1, x2, y2)
+                    },
+                    |easing| easing.bezier,
+                );
+                Box::new(Prior { value: prior, easing })
             }),
             start: now,
             delay: transition.delay.unwrap_or_default(),
@@ -202,7 +212,8 @@ impl<V: StyleValue> TransitionableValue<V> {
                 return prior;
             }
         }
-        TransitioningValue::with_prior(self.value.clone(), prior, &self.options.merged(&params.transition), params.now)
+        let transition = self.options.merged(&params.transition);
+        TransitioningValue::with_prior(self.value.clone(), prior, &transition, params.easing, params.now)
     }
 }
 

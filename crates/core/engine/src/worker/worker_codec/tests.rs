@@ -10,7 +10,7 @@ use mln_style::crs::WorldMapping;
 use mln_style::layer::{Layer, convert_layer};
 use mln_style::layers::Fill;
 use mln_style::property::evaluation::PropertyEvaluationParameters;
-use mln_style::property::transition::{TransitionOptions, TransitionParameters};
+use mln_style::property::transition::{PropertyTransition, TransitionParameters};
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::tile_id::CanonicalTileID;
 use mln_wire::payload::Payload;
@@ -391,7 +391,7 @@ fn format_section_overrides_cross() {
         "paint": {"text-color": "blue"}}"#,
     );
     let mut render_layer = crate::tests::render_layer(layer.style());
-    render_layer.transition(&TransitionParameters::new(None, TransitionOptions::default()));
+    render_layer.transition(&TransitionParameters::new(None, PropertyTransition::default()));
     render_layer.evaluate(&PropertyEvaluationParameters::new(0.0));
     let layers = vec![Arc::clone(&render_layer.base().evaluated_properties)];
     cross(&layers, &tile_data());
@@ -536,9 +536,9 @@ fn properties_cross_while_a_paint_property_transitions() {
     let mut render_layer = crate::tests::render_layer(convert(FILL).style());
     let start = crate::tests::start_time();
     let at = |now| PropertyEvaluationParameters::with_zoom_history(ZoomHistory::default(), Some(now), Duration::ZERO);
-    render_layer.transition(&TransitionParameters::new(Some(start), TransitionOptions::default()));
+    render_layer.transition(&TransitionParameters::new(Some(start), PropertyTransition::default()));
     render_layer.evaluate(&at(start));
-    let transition = TransitionOptions::new(Some(Duration::from_millis(300)), None, true);
+    let transition = PropertyTransition { duration: Some(Duration::from_millis(300)), delay: None };
     render_layer.restyle(&TransitionParameters::new(Some(start), transition), convert(&constant).style());
     render_layer.evaluate(&at(start + Duration::from_millis(100)));
     let transitioning = Arc::clone(&render_layer.base().evaluated_properties);

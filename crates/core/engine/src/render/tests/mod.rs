@@ -78,7 +78,7 @@ pub(super) fn style_of(json: &str) -> Style {
         style.apply(Edit::AddLayer { layer: layer.clone(), before: None }).unwrap();
     }
     style.apply(Edit::SetTerrain(parsed.terrain().map(|terrain| (**terrain).clone()))).unwrap();
-    style.apply(Edit::SetTransition(parsed.transition_options())).unwrap();
+    style.apply(Edit::SetTransition(parsed.transition())).unwrap();
     style
 }
 

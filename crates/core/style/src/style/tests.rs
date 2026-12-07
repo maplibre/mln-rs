@@ -56,7 +56,7 @@ fn root_members_set_the_name_camera_and_transition() {
         defaults
     );
     assert_eq!((Some(Duration::from_millis(300)), None), {
-        let transition = style.transition_options();
+        let transition = style.transition();
         (transition.duration, transition.delay)
     });
 
@@ -76,7 +76,7 @@ fn root_members_set_the_name_camera_and_transition() {
     }
 
     style.load_json(r#"{"transition": { "duration": 500, "delay": 50 }}"#);
-    let transition = style.transition_options();
+    let transition = style.transition();
     assert_eq!(
         (Some(Duration::from_millis(500)), Some(Duration::from_millis(50))),
         (transition.duration, transition.delay)
@@ -162,26 +162,26 @@ fn is_supported_script_of_a_literal_folds_in_a_layout_property() {
 }
 
 #[test]
-fn transition_options_change_the_transition() {
+fn transition_edits_change_the_transition() {
     let mut style = stub_style();
     style.load_json(r#"{"version":8,"sources":{},"layers":[]}"#);
-    let transition = |placement| {
-        TransitionOptions::new(Some(Duration::from_millis(123)), Some(Duration::from_millis(45)), placement)
-    };
+    let transition =
+        PropertyTransition { duration: Some(Duration::from_millis(123)), delay: Some(Duration::from_millis(45)) };
+    let host = HostTransitionSettings { placement_transitions: false, ..HostTransitionSettings::default() };
 
     let before = style.clone();
-    edit(&mut style, Edit::SetTransition(transition(true)));
-    assert_eq!(Some(Duration::from_millis(123)), style.transition_options().duration);
-    assert_eq!(Some(Duration::from_millis(45)), style.transition_options().delay);
+    edit(&mut style, Edit::SetTransition(transition));
+    assert_eq!(transition, style.transition());
     assert_eq!(["transition"], *parts_that_differ(&before, &style));
 
     let before = style.clone();
-    edit(&mut style, Edit::SetTransition(transition(false)));
-    assert!(!style.transition_options().enable_placement_transitions);
+    edit(&mut style, Edit::SetHostTransitionSettings(host));
+    assert_eq!(host, style.host_transition_settings());
+    assert_eq!(transition, style.transition());
     assert_eq!(["transition"], *parts_that_differ(&before, &style));
 
     let before = style.clone();
-    edit(&mut style, Edit::SetTransition(transition(false)));
+    edit(&mut style, Edit::SetHostTransitionSettings(host));
     assert!(before.is_same_version(&style));
 }
 
@@ -675,7 +675,7 @@ fn an_edit_replaces_only_the_part_it_changes() {
     case(Edit::SetSky(Some(Sky::new())), &["sky"]);
     case(Edit::SetTerrain(Some(Terrain::new("absent"))), &["terrain"]);
     case(Edit::SetProjection(Projection::new()), &["projection"]);
-    case(Edit::SetTransition(TransitionOptions::new(Some(Duration::from_millis(1)), None, true)), &["transition"]);
+    case(Edit::SetTransition(PropertyTransition::with_duration(Duration::from_millis(1))), &["transition"]);
     case(Edit::SetGlobalState { name: "k".to_owned(), value: Value::Bool(true) }, &["global state"]);
     case(Edit::SetGlobalStateDefaults(GlobalStateMap::new()), &["global state", "global state defaults"]);
     let other = Style::from_json(style.registry(), r#"{"version":8,"name":"other","sources":{},"layers":[]}"#).unwrap();
@@ -696,7 +696,10 @@ fn parts_that_differ(a: &Style, b: &Style) -> Vec<&'static str> {
         ("sky", sky(a) == sky(b)),
         ("terrain", terrain(a) == terrain(b)),
         ("projection", Arc::ptr_eq(a.projection(), b.projection())),
-        ("transition", a.transition_options() == b.transition_options()),
+        (
+            "transition",
+            a.transition() == b.transition() && a.host_transition_settings() == b.host_transition_settings(),
+        ),
         ("global state", Arc::ptr_eq(a.global_state(), b.global_state())),
         ("global state defaults", Arc::ptr_eq(a.global_state_defaults(), b.global_state_defaults())),
     ]

@@ -5,6 +5,8 @@
 use core::ops::RangeInclusive;
 use core::time::Duration;
 
+use mln_style::expression::CubicBezierInterpolator;
+
 use crate::error::Error;
 use crate::generated::types::mln_unit_bezier;
 
@@ -213,18 +215,12 @@ pub(crate) fn positive_duration_ms(milliseconds: f64, name: &str) -> Result<Dura
     }
 }
 
-/// Checks a cubic Bézier curve's control points: every coordinate finite, and
-/// `x1` and `x2` within `[0, 1]`.
-pub(crate) fn unit_bezier(bezier: mln_unit_bezier, name: &str) -> Result<[f64; 4], Error> {
-    let points = [bezier.x1, bezier.y1, bezier.x2, bezier.y2];
-    if points.iter().all(|value| value.is_finite())
-        && (0.0..=1.0).contains(&bezier.x1)
-        && (0.0..=1.0).contains(&bezier.x2)
-    {
-        Ok(points)
-    } else {
-        Err(Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite")))
-    }
+/// The cubic Bézier curve through `bezier`'s control points, if
+/// [`CubicBezierInterpolator::try_new`] takes them.
+pub(crate) fn unit_bezier(bezier: mln_unit_bezier, name: &str) -> Result<CubicBezierInterpolator, Error> {
+    CubicBezierInterpolator::try_new(bezier.x1, bezier.y1, bezier.x2, bezier.y2).ok_or_else(|| {
+        Error::invalid_argument(format!("{name} x values must be within [0, 1] and all values must be finite"))
+    })
 }
 
 #[cfg(test)]
@@ -316,7 +312,7 @@ mod tests {
     #[test]
     fn unit_beziers_check_finite_and_x_bounds() {
         let valid = mln_unit_bezier { x1: 0.1, y1: -0.5, x2: 0.9, y2: 1.5 };
-        assert_eq!(unit_bezier(valid, "easing").unwrap(), [0.1, -0.5, 0.9, 1.5]);
+        assert_eq!(<[f64; 4]>::from(unit_bezier(valid, "easing").unwrap()), [0.1, -0.5, 0.9, 1.5]);
         for bad in [
             mln_unit_bezier { x1: -0.1, ..valid },
             mln_unit_bezier { x2: 1.1, ..valid },

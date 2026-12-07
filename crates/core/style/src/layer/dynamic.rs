@@ -1592,7 +1592,6 @@ mod tests {
 
     use super::*;
     use crate::feature::PropertyMap;
-    use crate::property::transition::TransitionOptions;
     use crate::registry::StyleRegistry;
     use crate::style::Style;
     use crate::tests::util::StubGeometryTileFeature;
@@ -2023,7 +2022,8 @@ mod tests {
         let t0 = Instant::now();
         let parameters = TransitionParameters {
             now: Some(t0),
-            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            transition: PropertyTransition::with_duration(Duration::from_millis(1000)),
+            easing: None,
             global_state_change: None,
         };
         let car = style_of(r#""car.glb""#);
@@ -2096,7 +2096,8 @@ mod tests {
 
         let trans_params = TransitionParameters {
             now: Some(t0),
-            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            transition: PropertyTransition::with_duration(Duration::from_millis(1000)),
+            easing: None,
             global_state_change: None,
         };
         let mut transitioned = style_b.transitioned_paint(&trans_params, uneval);
@@ -2184,7 +2185,8 @@ mod tests {
 
         let trans_params = TransitionParameters {
             now: Some(t0),
-            transition: TransitionOptions::with_duration(Duration::from_millis(1000)),
+            transition: PropertyTransition::with_duration(Duration::from_millis(1000)),
+            easing: None,
             global_state_change: None,
         };
         let mut transitioned = dyn_b.transitioned_paint(&trans_params, uneval);

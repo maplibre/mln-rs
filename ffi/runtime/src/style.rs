@@ -19,7 +19,7 @@ use mln_style::source::SourceData;
 use mln_style::sources::image::ImageSourceOptions;
 use mln_style::sources::{GeoJSONOptions, GeoJsonSourceType, ImageSourceType, geojson_source};
 use mln_style::tileset::{RasterEncoding, Scheme, VectorEncoding};
-use mln_style::{Edit, Source, SourceInstance, TransitionOptions};
+use mln_style::{Edit, HostTransitionSettings, PropertyTransition, Source, SourceInstance};
 
 use crate::completion::{Completion, Resolver};
 use crate::map::{Applied, Map, MapEntry, MapId, apply_command, flush, missing_map, style_not_loaded};
@@ -675,14 +675,25 @@ impl Map {
 
     // MARK: - Transitions
 
-    /// Sets the default transition of the style's paint properties.
-    pub fn set_style_transition_options(&self, options: TransitionOptions) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.edit_loaded_style(|style| style.apply(Edit::SetTransition(options))))
+    /// Sets the default transition of the style's paint properties, and the
+    /// host's settings for how the style's transitions run.
+    pub fn set_style_transition_options(
+        &self,
+        transition: PropertyTransition,
+        host: HostTransitionSettings,
+    ) -> Result<Completion<Applied>, Error> {
+        self.command(move |map| {
+            map.edit_loaded_style(|style| {
+                style.apply(Edit::SetTransition(transition))?;
+                style.apply(Edit::SetHostTransitionSettings(host))
+            })
+        })
     }
 
-    /// The default transition of the style's paint properties.
-    pub fn style_transition_options(&self) -> Result<Completion<TransitionOptions>, Error> {
-        self.query(|map| Ok(map.style().transition_options()))
+    /// The default transition of the style's paint properties, and the
+    /// host's settings for how the style's transitions run.
+    pub fn style_transition_options(&self) -> Result<Completion<(PropertyTransition, HostTransitionSettings)>, Error> {
+        self.query(|map| Ok((map.style().transition(), map.style().host_transition_settings())))
     }
 }
 

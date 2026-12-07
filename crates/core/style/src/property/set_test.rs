@@ -30,14 +30,15 @@ fn ms(millis: u64) -> Duration {
 }
 
 /// A constant set with `options` after a constant 0.
-fn from_zero_to_one(options: TransitionOptions) -> TransitioningValue<PropertyValue<f32>> {
+fn from_zero_to_one(options: PropertyTransition) -> TransitioningValue<PropertyValue<f32>> {
     let zero = TransitioningValue::with_prior(
         PropertyValue::Constant(0.0),
         TransitioningValue::default(),
         &options,
+        None,
         Some(start()),
     );
-    TransitioningValue::with_prior(PropertyValue::Constant(1.0), zero, &options, Some(start()))
+    TransitioningValue::with_prior(PropertyValue::Constant(1.0), zero, &options, None, Some(start()))
 }
 
 #[test]
@@ -45,9 +46,9 @@ fn a_constant_transitions_after_its_delay_easing_in_and_out() {
     let mut unset = TransitioningValue::<PropertyValue<f32>>::default();
     assert_eq!(evaluate(&mut unset, Duration::ZERO), 0.0);
 
-    let untransitioned = TransitionOptions::default();
-    let undelayed = TransitionOptions { duration: Some(ms(1000)), ..TransitionOptions::default() };
-    let delayed = TransitionOptions { delay: Some(ms(1000)), ..undelayed };
+    let untransitioned = PropertyTransition::default();
+    let undelayed = PropertyTransition { duration: Some(ms(1000)), ..PropertyTransition::default() };
+    let delayed = PropertyTransition { delay: Some(ms(1000)), ..undelayed };
     for (options, elapsed, value) in [
         (untransitioned, 0, 1.0),
         (undelayed, 0, 0.0),
@@ -66,7 +67,8 @@ fn a_constant_transitions_after_its_delay_easing_in_and_out() {
 /// Evaluating past its end drops the transition.
 #[test]
 fn a_transition_ends_at_its_duration() {
-    let mut property = from_zero_to_one(TransitionOptions { duration: Some(ms(1000)), ..TransitionOptions::default() });
+    let mut property =
+        from_zero_to_one(PropertyTransition { duration: Some(ms(1000)), ..PropertyTransition::default() });
     assert_eq!(evaluate(&mut property, ms(500)), 0.5);
     assert!(property.has_transition());
     assert_eq!(evaluate(&mut property, ms(1000)), 1.0);
@@ -77,26 +79,26 @@ fn a_transition_ends_at_its_duration() {
 /// eases in.
 #[test]
 fn a_transition_eases_with_the_styles_curve() {
-    let style = |easing| TransitionOptions { duration: Some(ms(1000)), easing, ..TransitionOptions::default() };
-    // (the style's transition, progress after 250 ms)
-    for (style, expected) in [(style(None), 0.0708), (style(Some([0.0, 0.0, 0.25, 1.0])), 0.5481)] {
+    let transition = PropertyTransition { duration: Some(ms(1000)), ..PropertyTransition::default() };
+    // (the host's easing, progress after 250 ms)
+    for (easing, expected) in [(None, 0.0708), (Some(CubicBezierInterpolator::new(0.0, 0.0, 0.25, 1.0)), 0.5481)] {
         let property = TransitionableValue::new(PropertyValue::Constant(1.0_f32));
         let prior = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
-        let mut property = property.transition(&TransitionParameters::new(Some(start()), style), prior);
+        let parameters = TransitionParameters { easing, ..TransitionParameters::new(Some(start()), transition) };
+        let mut property = property.transition(&parameters, prior);
         let progress = evaluate(&mut property, ms(250));
-        assert!((progress - expected).abs() < 1e-3, "{style:?}: {progress}");
+        assert!((progress - expected).abs() < 1e-3, "{easing:?}: {progress}");
     }
 }
 
 /// A transition to a data-driven value shows the final value at once.
 #[test]
 fn a_transition_to_a_data_driven_value_ends_at_once() {
-    let transition =
-        TransitionOptions { delay: Some(ms(1000)), duration: Some(ms(1000)), ..TransitionOptions::default() };
+    let transition = PropertyTransition { delay: Some(ms(1000)), duration: Some(ms(1000)) };
     let zero = TransitioningValue::new(PropertyValue::Constant(0.0_f32));
     let expression = PropertyExpression::<f32>::from_expr(dsl::number(dsl::get_str("property_name"), None));
     let mut property =
-        TransitioningValue::with_prior(PropertyValue::Expression(expression), zero, &transition, Some(start()));
+        TransitioningValue::with_prior(PropertyValue::Expression(expression), zero, &transition, None, Some(start()));
     assert!(!property.evaluate(Evaluated::plain, &parameters(Duration::ZERO, None), 0.0).is_constant());
 }
 
@@ -127,7 +129,8 @@ fn state_change(
 ) -> TransitionParameters {
     TransitionParameters {
         now: Some(start() + ms(elapsed)),
-        transition: TransitionOptions { duration: Some(ms(1000)), ..TransitionOptions::default() },
+        transition: PropertyTransition { duration: Some(ms(1000)), ..PropertyTransition::default() },
+        easing: None,
         global_state_change: Some(GlobalStateChange {
             prior_state,
             changed_keys: Arc::new(VecSet::from_iter([changed_key.to_owned()])),
@@ -137,7 +140,7 @@ fn state_change(
 }
 
 fn untransitioned() -> TransitionParameters {
-    TransitionParameters::new(Some(start()), TransitionOptions::default())
+    TransitionParameters::new(Some(start()), PropertyTransition::default())
 }
 
 fn evaluate_with(

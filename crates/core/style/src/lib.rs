@@ -104,7 +104,7 @@ pub mod wire;
 
 pub use layer::{Layer, LayerList, LayerTypeInfo};
 pub use property::evaluation::{CrossfadeParameters, PropertyEvaluationParameters};
-pub use property::transition::{GlobalStateChange, TransitionOptions, TransitionParameters};
+pub use property::transition::{GlobalStateChange, HostTransitionSettings, PropertyTransition, TransitionParameters};
 pub use property::value::{PropertyValue, StyleValue};
 pub use registry::StyleRegistry;
 pub use source::{Source, SourceInstance, SourceList, SourceTypeInfo};
