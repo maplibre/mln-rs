@@ -10,6 +10,17 @@ use mln_style::expression::image::Image;
 use mln_style::feature::{GeometryCollection, GeometryTileFeature, Identifier, PropertyMap, ValueRef};
 use mln_style::geometry::FeatureType;
 
+/// What laying out a label that font faces shape vertically takes.
+#[derive(Clone, Debug)]
+pub(crate) enum VerticalText {
+    /// Before font faces shape it: which of its characters stand upright.
+    Upright(Vec<bool>),
+    /// Once they did: the label laid out vertically, its font sections split
+    /// into runs that stand upright, shaped top to bottom, and runs that
+    /// don't.
+    Shaped(TaggedString),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct SymbolFeature {
     feature_type: FeatureType,
@@ -20,6 +31,9 @@ pub(crate) struct SymbolFeature {
     /// The geometry to lay out, which `merge_lines` merges.
     geometry: GeometryCollection,
     pub(crate) formatted_text: Option<TaggedString>,
+    /// What laying out `formatted_text` vertically takes, for a label that
+    /// font faces shape and that may be laid out vertically.
+    pub(crate) vertical_text: Option<Box<VerticalText>>,
     pub(crate) icon: Option<Image>,
     pub(crate) sort_key: f32,
     pub(crate) index: usize,
@@ -35,6 +49,7 @@ impl SymbolFeature {
             original_geometry: None,
             geometry,
             formatted_text: None,
+            vertical_text: None,
             icon: None,
             sort_key: 0.0,
             index: 0,

@@ -499,7 +499,10 @@ typedef struct mln_plugin_placement_params {
  */
 typedef struct mln_plugin_evaluation_result {
   uint32_t size;
-  /** Bitmask of `mln_plugin_render_pass_flag`. */
+  /**
+   * Bitmask of `mln_plugin_render_pass_flag`. Any other bit fails the
+   * evaluation, and the layer draws nothing in that frame.
+   */
   uint32_t passes;
   /** Relative delay in nanoseconds from the frame's time point. */
   uint64_t repaint_after_ns;

@@ -45,10 +45,11 @@ mln_gfx = { package = "mln-rs-gfx", path = "../../crates/core/gfx" }
 mln_gl = { package = "mln-rs-gl", path = "../../crates/backends/gl" }
 # The engine's internal stages, through its `bench` entry points (with the
 # online file source over the simulated network, support/network.rs), and
-# the font-face shaper that the packages that render turn on.
+# the font-face shaper and MLT that the packages that render turn on.
 mln_engine = { package = "mln-rs-engine", path = "../../crates/core/engine", default-features = false, features = [
   "bench",
   "font-face-shaper",
+  "mlt",
 ] }
 # The devices of every backend, which MLN_RENDER_BACKEND picks among, and
 # the runtime's internal stages, through its `bench` entry points.

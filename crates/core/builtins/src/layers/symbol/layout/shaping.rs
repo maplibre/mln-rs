@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use mln_engine::text::atlas::ImagePositions;
@@ -5,7 +6,7 @@ use mln_engine::text::constants::ONE_EM;
 use mln_engine::text::glyph::{GlyphFont, GlyphPositions, Shaping};
 use mln_engine::text::shaping::{PositionedIcon, ShapingOptions, anchor_justification, shape_text};
 use mln_engine::text::tagged_string::SectionIndex;
-use mln_engine::text::{ShapeResults, ShapedText, TaggedString, starts_right_to_left};
+use mln_engine::text::{ShapeResults, ShapedText, TaggedString, TextOrientation, starts_right_to_left};
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
 use mln_style::types::{
     AnchorOffsetPair, SymbolAnchorType, SymbolPlacementType, TextJustifyType, TextRotationAlignmentType,
@@ -14,7 +15,7 @@ use mln_style::types::{
 use mln_style::{StyleValue as _, i18n};
 
 use super::{SymbolLayout, evaluate_size, feature_context};
-use crate::layers::symbol::feature::SymbolFeature;
+use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
 use crate::layers::symbol::instance::{Justification, ShapedTextOrientations};
 
 // The radial offset is to the edge of the text box. In the horizontal
@@ -153,7 +154,8 @@ impl SymbolLayout {
     }
 
     /// Applies the shaping of the text that font files draw,
-    /// before `prepare_symbols`.
+    /// before `prepare_symbols`: to each label, and to its vertical layout
+    /// where it has one.
     pub(super) fn finalize_symbols(&mut self, results: &ShapeResults) {
         let unshaped = Arc::new(ShapedText::default());
         for feature in &mut self.features {
@@ -168,50 +170,16 @@ impl SymbolLayout {
                 continue;
             }
 
-            let mut shaped_string = TaggedString::default();
-
-            let sections = formatted_text.sections();
-            let style_text = formatted_text.styled_text();
-
-            let mut sub_string: Vec<char> = Vec::new();
-            let mut section_index = style_text.styles.first().copied().unwrap_or(0);
-
-            let apply_sub_string =
-                |sub_string: &[char], section_index: SectionIndex, shaped_string: &mut TaggedString| {
-                    if sub_string.is_empty() {
-                        return;
-                    }
-                    let section = &sections[section_index as usize];
-                    if let Some(image_id) = &section.image_id {
-                        shaped_string.add_image_section(image_id, section.vertical_align);
-                    } else if section.font == GlyphFont::FontPBF {
-                        shaped_string.add_text_section(sub_string, section.clone());
-                    } else {
-                        let shaped = results
-                            .get(&section.font_stack)
-                            .and_then(|types| types.get(&section.font))
-                            .and_then(|strings| strings.get(sub_string))
-                            .unwrap_or(&unshaped);
-
-                        shaped_string.add_shaped_section(shaped, starts_right_to_left(sub_string), section.clone());
-                    }
-                };
-
-            for (ch, sec) in style_text.text.iter().zip(style_text.styles.iter()) {
-                if section_index != *sec {
-                    apply_sub_string(&sub_string, section_index, &mut shaped_string);
-
-                    sub_string.clear();
-                    section_index = *sec;
-                }
-
-                sub_string.push(*ch);
+            let horizontal =
+                section_runs(formatted_text).map(|(range, section)| (range, section, TextOrientation::Horizontal));
+            let shaped = with_shaping(formatted_text, horizontal, results, &unshaped);
+            if let Some(vertical_text) = feature.vertical_text.as_deref_mut()
+                && let VerticalText::Upright(upright) = vertical_text
+            {
+                let runs = vertical_runs(formatted_text, upright);
+                *vertical_text = VerticalText::Shaped(with_shaping(formatted_text, runs, results, &unshaped));
             }
-
-            apply_sub_string(&sub_string, section_index, &mut shaped_string);
-
-            shaped_string.set_unshaped_text(style_text.text.clone());
-            feature.formatted_text = Some(shaped_string);
+            feature.formatted_text = Some(shaped);
         }
 
         self.has_font_text = false;
@@ -382,9 +350,13 @@ impl SymbolLayout {
 
                     // Verticalized line label.
                     if text_along_line && formatted_text.allows_vertical_writing_mode() {
-                        formatted_text.verticalize_punctuation();
+                        let vertical_text = match feature.vertical_text.as_deref_mut() {
+                            Some(VerticalText::Shaped(vertical_text)) => vertical_text,
+                            _ => formatted_text,
+                        };
+                        vertical_text.verticalize_punctuation();
                         shaped_text_orientations.vertical = apply_shaping(
-                            formatted_text,
+                            vertical_text,
                             TextWritingModeType::Vertical,
                             text_anchor,
                             text_justify,
@@ -397,9 +369,13 @@ impl SymbolLayout {
                 // placement. Vertical POI label placement targets vertical
                 // scripts, so Left justification is used.
                 if allow_vertical_placement && formatted_text.allows_vertical_writing_mode() {
-                    formatted_text.verticalize_punctuation();
+                    let vertical_text = match feature.vertical_text.as_deref_mut() {
+                        Some(VerticalText::Shaped(vertical_text)) => vertical_text,
+                        _ => formatted_text,
+                    };
+                    vertical_text.verticalize_punctuation();
                     shaped_text_orientations.vertical = apply_shaping(
-                        formatted_text,
+                        vertical_text,
                         TextWritingModeType::Vertical,
                         text_anchor,
                         TextJustifyType::Left,
@@ -438,4 +414,81 @@ impl SymbolLayout {
 
         self.compare_text.clear();
     }
+}
+
+/// The runs of `text` in one section each, by character range.
+fn section_runs(text: &TaggedString) -> impl Iterator<Item = (Range<usize>, SectionIndex)> + '_ {
+    let styles = &text.styled_text().styles;
+    let mut start = 0;
+    styles.chunk_by(|a, b| a == b).map(move |run| {
+        let range = start..start + run.len();
+        start = range.end;
+        (range, run[0])
+    })
+}
+
+/// The runs of `text`, before font faces shape it, laid out vertically: its
+/// sections, with those that a font face shapes split where `upright`, which
+/// says which characters stand upright, changes. The device's fonts
+/// (`GlyphFont::SYSTEM`) shape only horizontally.
+pub(super) fn vertical_runs(
+    text: &TaggedString,
+    upright: &[bool],
+) -> Vec<(Range<usize>, SectionIndex, TextOrientation)> {
+    let mut runs: Vec<(Range<usize>, SectionIndex, TextOrientation)> = Vec::new();
+    for (range, section_index) in section_runs(text) {
+        let section = &text.sections()[usize::from(section_index)];
+        let splits = section.image_id.is_none() && !matches!(section.font, GlyphFont::FontPBF | GlyphFont::SYSTEM);
+        for i in range {
+            let orientation = if splits && upright.get(i).copied().unwrap_or(false) {
+                TextOrientation::Upright
+            } else {
+                TextOrientation::Horizontal
+            };
+            match runs.last_mut() {
+                Some((run, index, run_orientation))
+                    if *index == section_index && *run_orientation == orientation && run.end == i =>
+                {
+                    run.end = i + 1;
+                }
+                _ => runs.push((i..i + 1, section_index, orientation)),
+            }
+        }
+    }
+    runs
+}
+
+/// `text` with its font sections' runs replaced by their shaping in
+/// `results`: each of `runs`, a range of characters of one section, shaped
+/// in its orientation. A run that `results` lacks takes `unshaped`.
+fn with_shaping(
+    text: &TaggedString,
+    runs: impl IntoIterator<Item = (Range<usize>, SectionIndex, TextOrientation)>,
+    results: &ShapeResults,
+    unshaped: &Arc<ShapedText>,
+) -> TaggedString {
+    let mut shaped_string = TaggedString::default();
+    for (range, section_index, orientation) in runs {
+        let sub_string = &text.text()[range];
+        let section = &text.sections()[usize::from(section_index)];
+        if let Some(image_id) = &section.image_id {
+            shaped_string.add_image_section(image_id, section.vertical_align);
+        } else if section.font == GlyphFont::FontPBF {
+            shaped_string.add_text_section(sub_string, section.clone());
+        } else {
+            let shaped = results
+                .get(&section.font_stack)
+                .and_then(|types| types.get(&(section.font, orientation)))
+                .and_then(|strings| strings.get(sub_string))
+                .unwrap_or(unshaped);
+            match orientation {
+                TextOrientation::Horizontal => {
+                    shaped_string.add_shaped_section(shaped, starts_right_to_left(sub_string), section.clone());
+                }
+                TextOrientation::Upright => shaped_string.add_upright_section(shaped, section.clone()),
+            }
+        }
+    }
+    shaped_string.set_unshaped_text(text.text().to_vec());
+    shaped_string
 }

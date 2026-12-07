@@ -13,7 +13,7 @@ use super::shared::{RingSlot, SessionId, SessionShared, SessionState, wake_unloc
 use super::{RenderSession, RenderSessionCapabilities, RenderSessionState, SessionHandle};
 use crate::completion::Completion;
 use crate::map::Map;
-use crate::render::target::{AttachOptions, Device, Driver, RenderTarget, SentSurface, SyncKinds};
+use crate::render::target::{AttachOptions, Device, Driver, ExportPlan, RenderTarget, SentSurface, SyncKinds};
 use crate::render::worker::{self, Init, SessionQueue, TargetInit};
 
 /// Attaches a session to `map`, as [`Map::attach`] documents, and runs `then`
@@ -52,14 +52,14 @@ fn attach_unlocked<R>(
             (size, TargetInit::Surface { surface: SentSurface::new(surface, id), device })
         }
         RenderTarget::Borrowed { size, ring: borrowed, device } => {
-            let (producer, consumer) = device.borrowed_sync_kinds(&borrowed)?;
-            let picked = options.producer_sync_kinds.pick(producer).ok_or_else(|| {
+            let sync = device.borrowed_sync_kinds(&borrowed)?;
+            let picked = options.producer_sync_kinds.pick(sync.producer).ok_or_else(|| {
                 Error::unsupported("render target supports none of the requested producer sync kinds")
             })?;
             if borrowed.depth() == 0 || borrowed.physical_size().is_empty() {
                 return Err(Error::invalid_argument("a borrowed ring needs textures of a size"));
             }
-            ring = Some((borrowed.depth(), picked, consumer));
+            ring = Some((borrowed.depth(), picked, sync.consumer));
             (size, TargetInit::Borrowed { ring: borrowed, device, producer: picked })
         }
         RenderTarget::Exported { size, ring: exported, device } => {
@@ -76,11 +76,11 @@ fn attach_unlocked<R>(
                 Some(device) => device,
                 None => Device::for_exported_ring(&exported)?,
             };
-            let (kind, producer, consumer) = device.export_plan(&exported)?;
-            let picked = options.producer_sync_kinds.pick(producer).ok_or_else(|| {
+            let ExportPlan { kind, sync } = device.export_plan(&exported)?;
+            let picked = options.producer_sync_kinds.pick(sync.producer).ok_or_else(|| {
                 Error::unsupported("render target supports none of the requested producer sync kinds")
             })?;
-            ring = Some((exported.depth, picked, consumer));
+            ring = Some((exported.depth, picked, sync.consumer));
             export_kind = Some(kind);
             (size, TargetInit::Exported { ring: exported, device, kind, producer: picked })
         }
@@ -149,6 +149,7 @@ fn attach_unlocked<R>(
                 tile_cache_enabled: map.tile_cache_enabled(),
                 tile_worker_instances: map.tile_worker_instances(),
                 local_glyphs: map.local_glyphs(),
+                text_language: map.text_language(),
                 failure: None,
                 pool: map.pool(),
             })),

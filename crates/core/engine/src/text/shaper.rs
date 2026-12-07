@@ -1,23 +1,19 @@
 // Text shapes with HarfRust on the face's font, with its own character map
-// and advances, at 24 px in 26.6 fixed point, and:
+// and advances, at 24 px in 26.6 fixed point, in the language it's given
+// (the font's default forms without one), and:
 // - the font's tables, including the AAT ones (morx, kerx, trak and the
 //   rest) and `kern`: some system fonts, like Apple's Tibetan font Kailasa,
 //   shape only through `morx`;
-// - user features `frac=0`, `numr=0`, `dnom=0`, so that no automatic
-//   fraction features apply;
-// - no glyph extents, which keeps HarfRust's fallback mark positioning from
-//   moving marks.
+// - the glyph extents of the face's outlines, which a font without mark
+//   positioning of its own stacks its marks around their bases with.
 // A variable font shapes at its weight (regular unless made
 // `Shaper::at_weight`), with its GSUB/GPOS feature variations.
 
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use harfrust::{
-    Buffer, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, Language, Script, ShapeOptions, ShapePlan,
-    ShaperFont, Tag,
-};
+use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 use smallvec::SmallVec;
@@ -27,7 +23,9 @@ use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
-/// and how far it moves the pen.
+/// and how far it moves the pen. A glyph shaped top to bottom has no offset,
+/// and its advance is down the line: the layout stands it upright in its em
+/// box.
 #[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct GlyphAdjust {
     pub x_offset: f32,
@@ -42,17 +40,51 @@ impl GlyphAdjust {
     }
 }
 
+/// The direction a run of text shapes in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ShapeDirection {
+    LeftToRight,
+    RightToLeft,
+    /// Upright down a vertical line, with the font's vertical forms.
+    TopToBottom,
+}
+
+impl ShapeDirection {
+    /// The horizontal direction: right to left if `rtl`.
+    #[must_use]
+    pub fn horizontal(rtl: bool) -> Self {
+        if rtl { ShapeDirection::RightToLeft } else { ShapeDirection::LeftToRight }
+    }
+
+    /// The direction as a number, for a boundary that passes numbers, such
+    /// as the browser build's shaper module's: [`ShapeDirection::from_code`]
+    /// reads it back.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            ShapeDirection::LeftToRight => 0,
+            ShapeDirection::RightToLeft => 1,
+            ShapeDirection::TopToBottom => 2,
+        }
+    }
+
+    /// The direction [`ShapeDirection::code`] numbered `code`, if any.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(ShapeDirection::LeftToRight),
+            1 => Some(ShapeDirection::RightToLeft),
+            2 => Some(ShapeDirection::TopToBottom),
+            _ => None,
+        }
+    }
+}
+
 /// Shaped text: its glyphs in visual order, and where each goes.
 #[derive(Clone, Debug, Default, PartialEq, mln_wire::Wire)]
 pub struct ShapedText {
     pub glyphs: Vec<GlyphID>,
     pub adjusts: Vec<GlyphAdjust>,
-}
-
-/// The language all text shapes in: "c", the C locale's.
-fn default_language() -> Option<&'static Language> {
-    static LANG: OnceLock<Option<Language>> = OnceLock::new();
-    LANG.get_or_init(|| Language::new("c")).as_ref()
 }
 
 thread_local! {
@@ -71,33 +103,16 @@ pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     harfrust::unicode::script(u32::from(c)).tag().to_be_bytes()
 }
 
-/// Shape plans by script tag and right-to-left direction.
-type ShapePlans = HashMap<([u8; 4], bool), Arc<ShapePlan>>;
+/// Shape plans by script tag, direction and language.
+type ShapePlans = HashMap<([u8; 4], ShapeDirection, Option<Language>), Arc<ShapePlan>>;
 
 /// A font file that shapes text with HarfRust and draws its glyphs.
 pub struct Shaper {
     font: GlyphFont,
     face: Face,
-    /// Shape plans, cached per segment properties (script and direction).
+    /// Shape plans, cached per segment properties (script, direction and
+    /// language).
     plans: Mutex<ShapePlans>,
-}
-
-/// The user features that turn off the fraction features.
-fn no_fraction_features() -> [Feature; 3] {
-    [
-        Feature::new(Tag::new(b"frac"), 0, ..),
-        Feature::new(Tag::new(b"numr"), 0, ..),
-        Feature::new(Tag::new(b"dnom"), 0, ..),
-    ]
-}
-
-/// The font's own glyph mapping and advances, without glyph extents.
-struct NoGlyphExtents;
-
-impl FontFuncs for NoGlyphExtents {
-    fn glyph_extents(&self, _font: &ShaperFont<'_, '_>, _glyph: GlyphId) -> Option<GlyphExtents> {
-        None
-    }
 }
 
 impl Shaper {
@@ -137,20 +152,24 @@ impl Shaper {
         &self,
         font: &harfrust::Font,
         script: [u8; 4],
-        rtl: bool,
-        language: &Language,
-        features: &[Feature],
+        direction: ShapeDirection,
+        language: Option<&Language>,
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
-        Arc::clone(plans.entry((script, rtl)).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, direction(rtl), Some(to_script(script)), Some(language), features))
+        Arc::clone(plans.entry((script, direction, language.cloned())).or_insert_with(|| {
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &[]))
         }))
     }
 
     /// Appends the glyphs of `text`, one run of one direction in logical
     /// order, and where each goes. Glyphs come back in visual order, so a
     /// right-to-left run's glyphs come back reversed.
-    pub fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
+    ///
+    /// `language`, a BCP 47 tag such as "sr" or "zh-Hant", picks the forms
+    /// the font draws for that language, such as Serbian Cyrillic's or
+    /// Traditional Chinese's. Without it, or for a language the font has no
+    /// forms of its own for, the font draws its default forms.
+    pub fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
         struct TextPart {
             range: Range<usize>,
             script: [u8; 4],
@@ -168,6 +187,7 @@ impl Shaper {
         };
 
         let is_neutral = |script: &[u8; 4]| matches!(script, b"Zyyy" | b"Zinh" | b"Zzzz");
+        let rtl = direction == ShapeDirection::RightToLeft;
 
         let mut text_parts: SmallVec<[TextPart; 4]> = SmallVec::new();
         if rtl {
@@ -207,27 +227,24 @@ impl Shaper {
             }
         }
 
-        let Some(language) = default_language() else {
-            return;
-        };
-        let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let features = no_fraction_features();
+        let language = language.and_then(Language::new);
+        let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64);
 
         SHAPE_BUFFER.with(|cell| {
             let mut buffer = cell.take();
             for text_part in &text_parts {
                 buffer.clear();
-                buffer.set_direction(direction(rtl));
+                buffer.set_direction(to_direction(direction));
                 buffer.set_script(Some(to_script(text_part.script)));
-                buffer.set_language(Some(language.clone()));
+                buffer.set_language(language.clone());
                 // Each character is a cluster of its own, with no pre- or
                 // post-context.
                 for (cluster, &c) in (0..).zip(&text[text_part.range.clone()]) {
                     buffer.push(u32::from(c), cluster);
                 }
 
-                let plan = self.plan(font, text_part.script, rtl, language, &features);
-                let options = ShapeOptions::new().plan(Some(&plan)).features(&features);
+                let plan = self.plan(font, text_part.script, direction, language.as_ref());
+                let options = ShapeOptions::new().plan(Some(&plan));
                 // hb_shape cannot fail on a valid buffer; HarfRust only fails on
                 // plan/buffer mismatches, which cannot happen here.
                 if harfrust::shape(&shaper_font, &mut buffer, options).is_err() {
@@ -240,10 +257,21 @@ impl Shaper {
                 shaped.adjusts.reserve(glyph_info.len());
                 for (info, pos) in glyph_info.iter().zip(glyph_pos) {
                     shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust {
-                        x_offset: pos.x_offset as f32 / 64.0,
-                        y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
-                        advance: pos.x_advance as f32 / 64.0,
+                    shaped.adjusts.push(if direction == ShapeDirection::TopToBottom {
+                        // HarfRust's offsets lead from the glyph's vertical
+                        // origin, which the layout doesn't use, and its
+                        // vertical advances point up.
+                        GlyphAdjust {
+                            x_offset: 0.0,
+                            y_offset: 0.0,
+                            advance: pos.y_advance.wrapping_neg() as f32 / 64.0,
+                        }
+                    } else {
+                        GlyphAdjust {
+                            x_offset: pos.x_offset as f32 / 64.0,
+                            y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
+                            advance: pos.x_advance as f32 / 64.0,
+                        }
                     });
                 }
             }
@@ -252,9 +280,13 @@ impl Shaper {
     }
 }
 
-/// The direction of a run.
-fn direction(rtl: bool) -> Direction {
-    if rtl { Direction::RightToLeft } else { Direction::LeftToRight }
+/// A direction as HarfRust's.
+fn to_direction(direction: ShapeDirection) -> Direction {
+    match direction {
+        ShapeDirection::LeftToRight => Direction::LeftToRight,
+        ShapeDirection::RightToLeft => Direction::RightToLeft,
+        ShapeDirection::TopToBottom => Direction::TopToBottom,
+    }
 }
 
 /// A script tag as a HarfRust script.

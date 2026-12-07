@@ -352,23 +352,102 @@ pub struct SharedTargetInfo {
     pub channel_type: TextureChannelType,
 }
 
-/// Render pass bitmask.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RenderPasses(pub u32);
+/// One render pass of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RenderPass {
+    Opaque,
+    Translucent,
+}
+
+/// A set of render passes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RenderPasses(u32);
 
 impl RenderPasses {
     pub const NONE: Self = Self(0);
-    pub const OPAQUE: Self = Self(1);
-    pub const TRANSLUCENT: Self = Self(2);
+    pub const OPAQUE: Self = Self(1 << 0);
+    pub const TRANSLUCENT: Self = Self(1 << 1);
+    pub const ALL: Self = Self(Self::OPAQUE.0 | Self::TRANSLUCENT.0);
 
     #[must_use]
-    pub const fn from_bits(bits: u32) -> Self {
-        Self(bits)
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
     }
 
     #[must_use]
     pub const fn bits(self) -> u32 {
         self.0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl From<RenderPass> for RenderPasses {
+    fn from(pass: RenderPass) -> Self {
+        match pass {
+            RenderPass::Opaque => Self::OPAQUE,
+            RenderPass::Translucent => Self::TRANSLUCENT,
+        }
+    }
+}
+
+impl core::ops::BitOr for RenderPasses {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl core::ops::BitOrAssign for RenderPasses {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+/// Tile change bitmask reported by `PrepareCx::take_tile_changes`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct TileChanges(u32);
+
+impl TileChanges {
+    pub const NONE: Self = Self(0);
+    pub const PAINT: Self = Self(1 << 0);
+    pub const OPACITY: Self = Self(1 << 1);
+    pub const DYNAMIC: Self = Self(1 << 2);
+    pub const SORT: Self = Self(1 << 3);
+    pub const ALL: Self = Self(Self::PAINT.0 | Self::OPACITY.0 | Self::DYNAMIC.0 | Self::SORT.0);
+
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
+    }
+
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
     }
 
     #[must_use]
@@ -377,54 +456,42 @@ impl RenderPasses {
     }
 
     #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-}
-
-/// Tile change bitmask reported by `PrepareCx::take_tile_changes`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TileChanges(pub u32);
-
-impl TileChanges {
-    pub const PAINT: u32 = 1;
-    pub const OPACITY: u32 = 2;
-    pub const DYNAMIC: u32 = 4;
-    pub const SORT: u32 = 8;
-
-    #[must_use]
-    pub const fn from_bits(bits: u32) -> Self {
-        Self(bits)
-    }
-
-    #[must_use]
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-
-    #[must_use]
     pub const fn paint(self) -> bool {
-        (self.0 & Self::PAINT) != 0
+        self.contains(Self::PAINT)
     }
 
     #[must_use]
     pub const fn opacity(self) -> bool {
-        (self.0 & Self::OPACITY) != 0
+        self.contains(Self::OPACITY)
     }
 
     #[must_use]
     pub const fn dynamic(self) -> bool {
-        (self.0 & Self::DYNAMIC) != 0
+        self.contains(Self::DYNAMIC)
     }
 
     #[must_use]
     pub const fn sort(self) -> bool {
-        (self.0 & Self::SORT) != 0
+        self.contains(Self::SORT)
     }
 
     #[must_use]
     pub const fn any_paint(self) -> bool {
         self.paint() || self.dynamic()
+    }
+}
+
+impl core::ops::BitOr for TileChanges {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl core::ops::BitOrAssign for TileChanges {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
     }
 }
 
@@ -932,5 +999,27 @@ mod tests {
     fn color_to_premultiplied_clamps_rgb_and_scales_by_alpha() {
         assert_eq!(Color::rgba(0.5, 1.5, -0.2, 0.5).to_premultiplied(), [0.25, 0.5, 0.0, 0.5]);
         assert_eq!(Color::TRANSPARENT.to_premultiplied(), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn flag_sets_take_their_own_bits_and_reject_unknown_ones() {
+        use crate::{ExprCapabilities, ResourceUse};
+
+        type FromBits = fn(u32) -> Option<u32>;
+
+        let cases: [(&str, u32, FromBits); 4] = [
+            ("RenderPasses", RenderPasses::ALL.bits(), |b| RenderPasses::from_bits(b).map(RenderPasses::bits)),
+            ("TileChanges", TileChanges::ALL.bits(), |b| TileChanges::from_bits(b).map(TileChanges::bits)),
+            ("ExprCapabilities", ExprCapabilities::ALL.bits(), |b| {
+                ExprCapabilities::from_bits(b).map(ExprCapabilities::bits)
+            }),
+            ("ResourceUse", ResourceUse::ALL.bits(), |b| ResourceUse::from_bits(b).map(ResourceUse::bits)),
+        ];
+        for (name, all, from_bits) in cases {
+            assert_eq!(from_bits(0), Some(0), "{name}");
+            assert_eq!(from_bits(all), Some(all), "{name}");
+            assert_eq!(from_bits(all + 1), None, "{name}");
+            assert_eq!(from_bits(1 << 31), None, "{name}");
+        }
     }
 }

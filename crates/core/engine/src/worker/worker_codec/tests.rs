@@ -27,7 +27,9 @@ use crate::text::glyph::{GlyphFont, GlyphMap, GlyphRange};
 use crate::text::glyph_pbf::parse_glyph_pbf;
 use crate::text::glyph_store::ShapeResults;
 use crate::text::tagged_string::font_stack_hash;
-use crate::tile::{MltTile, MvtTile, OverscaledTileID, TileData};
+#[cfg(feature = "mlt")]
+use crate::tile::MltTile;
+use crate::tile::{MvtTile, OverscaledTileID, TileData};
 use crate::tile_store::contents::LayoutResult;
 use crate::worker::job::{
     DataCache, DataInput, DataKey, Job, JobId, JobResult, LayoutJob, LayoutOutput, Run, SourceKey, SourceStyle,
@@ -398,6 +400,7 @@ fn format_section_overrides_cross() {
 }
 
 /// MLT tile data crosses as its bytes too.
+#[cfg(feature = "mlt")]
 #[test]
 fn mlt_tiles_cross() {
     let data = TileData::Mlt(MltTile::new(Arc::new(fixture("test/fixtures/map/issue12432/0-0-0.mlt"))));

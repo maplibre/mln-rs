@@ -18,10 +18,10 @@ use mln_engine::storage::FileSource;
 use mln_engine::tile::feature::Feature;
 use mln_gfx::rendering_stats::RenderingStats;
 use mln_runtime::{
-    AttachOptions, BackendRef, BackendType, Completion, DemandMode, Device, DeviceOptions, Driver, DriverWork,
-    EventMask, EventType, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition, GeoJsonSourceOptions,
-    GlApi, LocalTarget, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
-    Runtime, RuntimeEventKind,
+    AttachOptions, BackendRef, BackendType, Completion, DemandMode, DemandOrigin, Device, DeviceOptions, Driver,
+    DriverWork, EventMask, EventType, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition,
+    GeoJsonSourceOptions, GlApi, LocalTarget, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry,
+    RenderedQueryOptions, Runtime, RuntimeEventKind,
 };
 use mln_style::feature::Identifier;
 use mln_style::geo::LatLngBounds;
@@ -531,7 +531,7 @@ impl HeadlessMap {
                 self.signal.wait(Duration::from_millis(50));
             }
             let results = self.session.drain_frame_results().expect("the frame results");
-            if let Some(result) = results.into_iter().find(|result| result.token == Some(token)) {
+            if let Some(result) = results.into_iter().find(|result| result.origin == DemandOrigin::Host(token)) {
                 break result;
             }
         };

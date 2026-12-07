@@ -21,7 +21,9 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, StencilOpType, TextureFilterType};
 use mln_gfx::{Rgba, Size};
 
-use super::{EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, tile_matrix, whole};
+use super::{
+    EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, tile_matrix, vertex_buffer, whole,
+};
 use crate::conformance::programs::VERTEX_TEXEL;
 use crate::layers::background::programs::BACKGROUND;
 use crate::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
@@ -94,8 +96,7 @@ fn background_geometry(
 ) -> Result<GeometryId, GpuError> {
     gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &[position_layout(&BACKGROUND)],
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&position_layout(&BACKGROUND), vertices, 0)],
         index_buffer: indices,
     })
 }
@@ -208,15 +209,14 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     twice.push(props(uniform, unit, unit));
     assert!(invalid(&bindings(twice)), "one id bound twice");
 
-    // Geometry reads vertex and index buffers of those uses, inside them, a
-    // buffer for each layout.
-    let mut geometry = |vertex_buffers: &[(BufferId, u64)], index_buffer| {
-        gpu.create_geometry(&GeometryDesc { shader, layouts: background_layouts(), vertex_buffers, index_buffer })
+    // Geometry reads vertex and index buffers of those uses, inside them.
+    let mut geometry = |vertices, offset, index_buffer| {
+        let vertex_buffers = &[vertex_buffer(&background_layouts()[0], vertices, offset)];
+        gpu.create_geometry(&GeometryDesc { shader, vertex_buffers, index_buffer })
     };
-    assert!(invalid(&geometry(&[(uniform, 0)], frame.indices)), "uniform buffer vertices");
-    assert!(invalid(&geometry(&[(frame.quad, 0)], frame.quad)), "vertex buffer indices");
-    assert!(invalid(&geometry(&[(frame.quad, 16)], frame.indices)), "vertices from the end of the buffer");
-    assert!(invalid(&geometry(&[], frame.indices)), "no vertex buffer for the layout");
+    assert!(invalid(&geometry(uniform, 0, frame.indices)), "uniform buffer vertices");
+    assert!(invalid(&geometry(frame.quad, 0, frame.quad)), "vertex buffer indices");
+    assert!(invalid(&geometry(frame.quad, 16, frame.indices)), "vertices from the end of the buffer");
 
     // Draws stay inside what they name, which their pipeline was made for.
     let with_draw = |gpu: &mut _, draw: Draw| frame.frame(gpu, &[draw]);
@@ -233,8 +233,7 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let mask_layouts = [position_layout(&CLIPPING_MASK)];
     let mask_geometry = gpu.create_geometry(&GeometryDesc {
         shader: mask,
-        layouts: &mask_layouts,
-        vertex_buffers: &[(frame.quad, 0)],
+        vertex_buffers: &[vertex_buffer(&mask_layouts[0], frame.quad, 0)],
         index_buffer: frame.indices,
     })?;
     let other_geometry = Draw { geometry: mask_geometry, ..frame.draw(frame.pipeline) };
@@ -679,8 +678,7 @@ fn vertex_texels(gpu: &mut impl Gpu, texture: TextureId) -> Result<Vec<u8>, GpuE
     }];
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], vertices, 0)],
         index_buffer: indices,
     })?;
     let pipeline =
@@ -928,8 +926,7 @@ fn raster_draw(
     }];
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], vertices, 0)],
         index_buffer: indices,
     })?;
     let pipeline =
@@ -1001,20 +998,19 @@ pub fn vertex_layouts(gpu: &mut impl Gpu) -> Result<(), GpuError> {
             color_layout.clone(),
             arc_layout.clone(),
         ],
-        vec![(frame.quad, 0), (opacities, 0), (colors, 0), (arcs, 0)],
+        vec![frame.quad, opacities, colors, arcs],
     );
     let opacity_at_4 = attribute("opacity", AttributeDataType::Float2, 4);
-    let interleaved = (
-        vec![layout(12, vec![pos, opacity_at_4]), color_layout, arc_layout],
-        vec![(interleaved, 0), (colors, 0), (arcs, 0)],
-    );
+    let interleaved =
+        (vec![layout(12, vec![pos, opacity_at_4]), color_layout, arc_layout], vec![interleaved, colors, arcs]);
     for (layouts, buffers) in [separate, interleaved] {
         let pipeline =
             gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &layouts, ..background(shader, RGBA8) })?;
+        let vertex_buffers: Vec<_> =
+            layouts.iter().zip(buffers).map(|(layout, buffer)| vertex_buffer(layout, buffer, 0)).collect();
         let geometry = gpu.create_geometry(&GeometryDesc {
             shader,
-            layouts: &layouts,
-            vertex_buffers: &buffers,
+            vertex_buffers: &vertex_buffers,
             index_buffer: frame.indices,
         })?;
         frame.frame(gpu, &[draw(pipeline, bindings, geometry, 6)])?;
@@ -1140,8 +1136,12 @@ fn instanced_wall_texels(gpu: &mut impl Gpu) -> Result<Vec<u8>, GpuError> {
         gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &layouts, ..background(shader, RGBA8) })?;
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(corners, 0), (outline, 8), (outline, 0), (outline, 0)],
+        vertex_buffers: &[
+            vertex_buffer(&layouts[0], corners, 0),
+            vertex_buffer(&layouts[1], outline, 8),
+            vertex_buffer(&layouts[2], outline, 0),
+            vertex_buffer(&layouts[3], outline, 0),
+        ],
         index_buffer: frame.indices,
     })?;
     let walls = |instance_count| Draw { instance_count, ..draw(pipeline, bindings, geometry, 6) };
@@ -1189,8 +1189,7 @@ pub fn wall_quads(gpu: &mut impl Gpu) -> Result<(), GpuError> {
         gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &layouts, ..background(shader, RGBA8) })?;
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(quads, 0), (quads, 4 * 12)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], quads, 0), vertex_buffer(&layouts[1], quads, 4 * 12)],
         index_buffer: indices,
     })?;
     frame.frame(gpu, &[draw(pipeline, bindings, geometry, 12)])?;
@@ -1232,8 +1231,7 @@ pub fn pulled_walls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let indices: [u16; 12] = [0, 2, 1, 1, 2, 3, 4, 6, 5, 5, 6, 7];
     let indices = buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(&indices))?;
     let pipeline = gpu.create_pipeline(&PipelineDesc { shader, vertex_buffers: &[], ..background(shader, RGBA8) })?;
-    let geometry =
-        gpu.create_geometry(&GeometryDesc { shader, layouts: &[], vertex_buffers: &[], index_buffer: indices })?;
+    let geometry = gpu.create_geometry(&GeometryDesc { shader, vertex_buffers: &[], index_buffer: indices })?;
     let walls = draw(pipeline, bindings, geometry, 12);
     frame.frame(gpu, &[walls])?;
 
@@ -1401,8 +1399,7 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
     let second = gpu.create_bindings(&BindingsDesc { label: "heatmap again", shader, entries: &entries })?;
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], vertices, 0)],
         index_buffer: indices,
     })?;
     let (flushed, recorded) = (target(gpu, TextureFormat::Rgba8Unorm)?, target(gpu, TextureFormat::Rgba8Unorm)?);
@@ -1449,8 +1446,7 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
     assert!(matches!(destroyed, Err(GpuError::UnknownId(_))), "bindings of destroyed resources");
     let destroyed = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: &layouts,
-        vertex_buffers: &[(vertices, 0)],
+        vertex_buffers: &[vertex_buffer(&layouts[0], vertices, 0)],
         index_buffer: indices,
     });
     assert!(matches!(destroyed, Err(GpuError::UnknownId("buffer"))), "geometry of destroyed buffers");
@@ -1583,8 +1579,7 @@ pub fn host_writes<G: Gpu + ?Sized>(
     let pipeline = gpu.create_pipeline(&background(shader, RGBA8))?;
     let geometry = gpu.create_geometry(&GeometryDesc {
         shader,
-        layouts: background_layouts(),
-        vertex_buffers: &[(quad, 0)],
+        vertex_buffers: &[vertex_buffer(&background_layouts()[0], quad, 0)],
         index_buffer: indices,
     })?;
     gpu.begin_pass(&PassDesc {

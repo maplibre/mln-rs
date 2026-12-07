@@ -9,8 +9,9 @@ use std::sync::{Arc, OnceLock};
 
 use mln_engine::map::MapMode;
 use mln_runtime::{
-    AttachOptions, BackendType, Completion, DemandMode, Driver, DriverWork, ErrorKind, FrameDemand, FrameDisposition,
-    FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, Runtime, Wake,
+    AttachOptions, BackendType, Completion, DemandMode, DemandOrigin, Driver, DriverWork, ErrorKind, FrameDemand,
+    FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget,
+    Runtime, Wake,
 };
 use mln_style::size::Size;
 
@@ -156,7 +157,7 @@ fn a_demand_made_while_attaching_fails_when_the_map_cant_bind_the_session() {
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
     assert!(driven.serviced(attached).is_err());
     let result = driven.take_one(&session);
-    assert_eq!((3, FrameDisposition::Failed), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(3), FrameDisposition::Failed), (result.origin, result.disposition));
 }
 
 #[test]
@@ -176,7 +177,7 @@ fn a_caller_driven_session_works_only_when_serviced() {
 
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
     let result = driven.take_one(&session);
-    assert_eq!((3, FrameDisposition::Rendered), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(3), FrameDisposition::Rendered), (result.origin, result.disposition));
     assert_eq!([255, 0, 0, 255], driven.center_pixel(&session));
 
     driven.release(&session);
@@ -233,7 +234,7 @@ fn the_driver_wake_runs_once_until_a_service() {
     let before = wakes.get();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 4)).unwrap();
     assert_eq!(before + 1, wakes.get());
-    assert_eq!(4, driven.take_one(&session).token.unwrap());
+    assert_eq!(DemandOrigin::Host(4), driven.take_one(&session).origin);
     driven.release(&session);
 }
 
@@ -332,7 +333,7 @@ fn an_abandon_completes_pending_work_at_once() {
     assert!(driver.is_finished());
     let results = session.drain_frame_results().unwrap();
     assert_eq!(1, results.len(), "{results:?}");
-    assert_eq!((6, FrameDisposition::TargetNotReady), (results[0].token.unwrap(), results[0].disposition));
+    assert_eq!((DemandOrigin::Host(6), FrameDisposition::TargetNotReady), (results[0].origin, results[0].disposition));
     wait(session.release());
     wait(other.release());
 }
@@ -600,11 +601,11 @@ fn a_service_from_the_driver_wake_is_never_busy() {
         let want = if token == 1 { 2 } else { tokens.len() + 1 };
         until(&wakes, || {
             FROM_WAKE.with(|driver| driver.borrow().as_ref().map(DriverWork::service)).unwrap().unwrap();
-            tokens.extend(session.drain_frame_results().unwrap().iter().filter_map(|result| result.token));
+            tokens.extend(session.drain_frame_results().unwrap().iter().map(|result| result.origin));
             tokens.len() >= want
         });
     }
-    assert_eq!(vec![1, 2, 3, 4, 5], tokens);
+    assert_eq!((1..=5).map(DemandOrigin::Host).collect::<Vec<_>>(), tokens);
     assert_eq!(0, busy.load(Ordering::SeqCst), "a service from the wake was busy");
     active.store(false, Ordering::SeqCst);
     let driver = FROM_WAKE.with(|slot| slot.borrow_mut().take()).unwrap();
@@ -639,14 +640,14 @@ fn work_sent_inside_a_service_runs_there_without_a_wake() {
     driven.service().unwrap();
     assert!(demanded.load(Ordering::SeqCst));
     let results = session.drain_frame_results().unwrap();
-    let tokens: Vec<_> = results.iter().map(|result| result.token.unwrap()).collect();
-    assert_eq!(vec![1, 2], tokens);
+    let origins: Vec<_> = results.iter().map(|result| result.origin).collect();
+    assert_eq!(vec![DemandOrigin::Host(1), DemandOrigin::Host(2)], origins);
     // The service ran the demand sent inside it without a wake, and the host
     // gets the wake for work that comes after the service.
     assert_eq!(before, wakes.get(), "a wake inside the service");
     session.demand_frame(FrameDemand::new(DemandMode::Force, 3)).unwrap();
     assert!(wakes.get() > before, "no wake for work after the service");
-    assert_eq!(3, driven.take_one(&session).token.unwrap());
+    assert_eq!(DemandOrigin::Host(3), driven.take_one(&session).origin);
     driven.release(&session);
 }
 
@@ -805,7 +806,8 @@ fn each_still_image_ends_its_own_demand() {
     wait(map.camera());
     driven.serviced(second).unwrap();
     let results = session.drain_frame_results().unwrap();
-    let ends: Vec<_> = results.iter().map(|result| (result.token, result.disposition)).collect();
-    assert_eq!(vec![(None, FrameDisposition::NoUpdate), (None, FrameDisposition::Rendered)], ends);
+    let ends: Vec<_> = results.iter().map(|result| (result.origin, result.disposition)).collect();
+    let still = DemandOrigin::StillImage;
+    assert_eq!(vec![(still, FrameDisposition::NoUpdate), (still, FrameDisposition::Rendered)], ends);
     driven.release(&session);
 }

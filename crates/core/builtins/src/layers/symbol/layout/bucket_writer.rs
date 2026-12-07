@@ -19,7 +19,7 @@ use crate::layers::symbol::bucket::{
     Buffer, PaintProperties, PlacedSymbol, QuadCorner, SymbolBucket, SymbolBucketState, SymbolBucketStyle,
     SymbolLayoutFlags, SymbolSizeBinder, max_height_offset,
 };
-use crate::layers::symbol::feature::SymbolFeature;
+use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
 use crate::layers::symbol::instance::{Justification, LaidOutSymbol, SymbolInstance, WritingMode};
 use crate::layers::symbol::pool::PoolRange;
 use crate::layers::symbol::quads::SymbolQuad;
@@ -145,9 +145,18 @@ impl BucketWriter<'_> {
             let tile_distances = PoolRange::extend(&mut buffer.pools.tile_distances, distances);
             let line = PoolRange::extend(&mut buffer.pools.lines, quads.line.iter().copied());
 
-            let mut section = None;
-            let mut populate_section = |section: usize, length: usize| {
-                let section = section_options_to_value(&formatted_text.sections()[section]);
+            // A label laid out vertically can have sections of its own:
+            // font faces shape its upright and sideways runs apart.
+            let vertical_sections = match feature.vertical_text.as_deref() {
+                Some(VerticalText::Shaped(vertical)) => vertical.sections(),
+                _ => formatted_text.sections(),
+            };
+            let mut section: Option<&SectionOptions> = None;
+            let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
+                let section = section.map_or_else(
+                    || Value::Object(mln_style::expression::value::ObjectType::new()),
+                    section_options_to_value,
+                );
                 for binders in paint_properties.values_mut() {
                     binders.text_binders.populate(
                         feature,
@@ -162,15 +171,17 @@ impl BucketWriter<'_> {
                 }
             };
             let mut add = |run_quads: &[SymbolQuad], writing_modes| {
+                let sections =
+                    if writing_modes == WritingMode::Vertical { vertical_sections } else { formatted_text.sections() };
                 let info = run(size, text_offset, writing_modes, line, tile_distances, false);
                 add_run(buffer, &info, run_quads, |quad, length| {
-                    if *section_overrides {
+                    if *section_overrides && let Some(current) = sections.get(quad.section_index) {
                         if let Some(previous) = section
-                            && previous != quad.section_index
+                            && !std::ptr::eq(previous, current)
                         {
-                            populate_section(previous, length);
+                            populate_section(Some(previous), length);
                         }
-                        section = Some(quad.section_index);
+                        section = Some(current);
                     }
                 })
             };
@@ -189,7 +200,7 @@ impl BucketWriter<'_> {
                 text.runs.vertical = Some(add(&quads.vertical, WritingMode::Vertical));
             }
             let length = buffer.attribute_data.len();
-            populate_section(section.unwrap_or(0), length);
+            populate_section(section.or_else(|| formatted_text.sections().first()), length);
         }
         symbol
     }

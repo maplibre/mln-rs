@@ -13,11 +13,11 @@ use mln_gfx::gpu::validation::{
     no_pass, open_pass,
 };
 use mln_gfx::gpu::{
-    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferUsage, Caps, ClipDepthRange, DepthState,
-    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id, IdData,
-    LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId, ShaderKey,
-    SlotMap, StencilClearMethod, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion,
-    TextureUsage, VertexBufferLayout, VertexStep,
+    BindingsDesc, BindingsId, BufferDesc, BufferId, BufferRange, BufferUsage, Caps, ClipDepthRange, DepthState,
+    DepthStencilAttachment, Draw, DrawOffsets, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, Id,
+    IdData, LoadOp, PassDesc, PassState, PipelineDesc, PipelineId, ReadbackId, ResourceId, SamplerId, ShaderId,
+    ShaderKey, SlotMap, StencilClearMethod, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId,
+    TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BlockBinding, TextureSlot};
 use mln_gfx::stencil_mode::StencilMode;
@@ -458,7 +458,7 @@ struct Geometry {
     layouts: Vec<VertexBufferLayout>,
     vertex_buffers: Vec<(BufferID, u64)>,
     index_buffer: BufferID,
-    vertex_arrays: Vec<((i32, u32), VertexArrayID)>,
+    vertex_arrays: Vec<(DrawOffsets, VertexArrayID)>,
     tags: GeometryTags,
 }
 
@@ -467,7 +467,7 @@ struct Geometry {
 ///
 /// The geometry key includes its base vertex and first instance.
 struct OpenPass {
-    state: PassState<(GeometryId, (i32, u32))>,
+    state: PassState<(GeometryId, DrawOffsets)>,
     framebuffer: Option<FramebufferID>,
     /// Whether the pass names a color and a depth-stencil attachment.
     attachments: (bool, bool),
@@ -1157,7 +1157,7 @@ impl GlGpu {
 
     /// Binds the vertex array of `geometry` that draws from `bases`, the
     /// base vertex and first instance, made at its first draw.
-    fn bind_vertex_array(&mut self, geometry: GeometryId, bases: (i32, u32)) -> Result<VertexArrayID, GpuError> {
+    fn bind_vertex_array(&mut self, geometry: GeometryId, bases: DrawOffsets) -> Result<VertexArrayID, GpuError> {
         let entry = self.geometries.get_mut(geometry).ok_or(GpuError::UnknownId("geometry"))?;
         let (gl, state) = self.context.parts();
         if let Some(&(_, vertex_array)) = entry.vertex_arrays.iter().find(|(made, _)| *made == bases) {
@@ -1301,13 +1301,13 @@ impl GlGpu {
 fn attribute_pointers(
     geometry: &Geometry,
     program: &Program,
-    (base_vertex, base_instance): (i32, u32),
+    DrawOffsets { base_vertex, first_instance }: DrawOffsets,
 ) -> Result<Vec<AttributePointer>, GpuError> {
     let mut pointers = Vec::new();
     for (&(object, offset), layout) in geometry.vertex_buffers.iter().zip(&geometry.layouts) {
         let (first, divisor) = match layout.step {
             VertexStep::Vertex => (i64::from(base_vertex), 0),
-            VertexStep::Instance => (i64::from(base_instance), 1),
+            VertexStep::Instance => (i64::from(first_instance), 1),
         };
         for attribute in &layout.attributes {
             // The program reads no such attribute, or optimized it out.
@@ -1316,11 +1316,8 @@ fn attribute_pointers(
             };
             let format = enums::attribute_format(attribute.format);
             let start = offset as i64 + i64::from(attribute.offset) + i64::from(layout.stride) * first;
-            // OpenGL ES 3.0 can't read before where the pointer starts, as
-            // a negative base vertex would.
-            let start = i32::try_from(start).ok().filter(|&start| start >= 0).ok_or_else(|| {
-                GpuError::Invalid(format!("vertex attribute {} at offset {start}", attribute.location))
-            })?;
+            let start = i32::try_from(start)
+                .map_err(|_| GpuError::Invalid(format!("vertex attribute {} at offset {start}", attribute.location)))?;
             pointers.push(AttributePointer {
                 location,
                 buffer: object,
@@ -1745,7 +1742,7 @@ impl Gpu for GlGpu {
         };
         let mut blocks = Vec::with_capacity(program.blocks.len());
         for block in &program.blocks {
-            let (buffer, offset, size) =
+            let BufferRange { buffer, offset, size } =
                 desc.buffer(block.id.into()).ok_or_else(|| invalid(block, "no entry binds it"))?;
             let buffer = self.buffers.require(buffer)?;
             let range = match (buffer.object, &block.elements) {
@@ -1804,16 +1801,17 @@ impl Gpu for GlGpu {
         let vertex_buffers = desc
             .vertex_buffers
             .iter()
-            .map(|&(buffer, offset)| Ok((native(buffer)?, offset)))
+            .map(|binding| Ok((native(binding.slice.buffer)?, binding.slice.offset)))
             .collect::<Result<Vec<_>, GpuError>>()?;
         let index_buffer = native(desc.index_buffer)?;
-        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, desc.layouts), ranges };
+        let layouts = desc.vertex_buffers.iter().map(|binding| binding.layout);
+        let tags = GeometryTags { layout: self.layout_tags.tag(desc.shader, layouts.clone()), ranges };
         Ok(self.dependents.insert_geometry(
             &mut self.geometries,
             desc,
             Geometry {
                 shader: desc.shader,
-                layouts: desc.layouts.to_vec(),
+                layouts: layouts.cloned().collect(),
                 vertex_buffers,
                 index_buffer,
                 vertex_arrays: Vec::new(),
@@ -1952,7 +1950,7 @@ impl Gpu for GlGpu {
             let (elements, spaced) = (&mut self.elements, &mut self.spaced);
             bindings.bind(self.context.parts_with_bytes(), elements, spaced, program, draw.global_index, rebind)?;
         }
-        let bases = (draw.base_vertex, draw.first_instance);
+        let bases = draw.offsets();
         let mode = enums::draw_mode(pipeline.state.primitive);
         if open.state.geometry != Some((draw.geometry, bases)) {
             self.bind_vertex_array(draw.geometry, bases)?;

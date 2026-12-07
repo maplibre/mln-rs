@@ -7,7 +7,7 @@ use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::geometry::Point;
 use mln_style::types::{LineCapType, LineJoinType};
 
-use crate::layers::segments::Indexed;
+use crate::layers::segments::{Indexed, VertexBuffer};
 
 /// Whether a vertex is rounded or sharp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,20 @@ impl LineLayoutVertex {
     }
 }
 
+/// A vertex of a clipped line's mesh, for `line-gradient`: how far along
+/// the clipped line it is, from 0 at its start to 1 at its end, and the row
+/// of the tile's color ramp that covers the clipped line's part of the whole
+/// line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
+pub(crate) struct LineProgressVertex {
+    pub(crate) a1: [f32; 2],
+}
+
+mln_engine::vertex_attributes!(LineProgressVertex {
+    a1 => "progress": Float2,
+});
+
 /// The distance along a line is stored in this fraction of tile units,
 /// trading precision for range.
 const LINE_DISTANCE_SCALE: f64 = 0.5;
@@ -122,10 +136,11 @@ pub(crate) struct LineOptions {
     pub(crate) round_limit: f32,
     /// How many times the tile is magnified past its data's zoom.
     pub(crate) overscaling: u32,
-    /// The part of the whole line that this one is, from and to a fraction
-    /// of its length. Distances along it are then fractions of the whole
-    /// line, which `line-gradient` reads, rather than tile units.
-    pub(crate) clip: Option<(f64, f64)>,
+    /// The part of the whole line that this one is. Distances along it are
+    /// then fractions of the whole line rather than tile units, and its
+    /// vertices also have [`LineProgressVertex`]es, which `line-gradient`
+    /// reads.
+    pub(crate) clip: Option<LineClip>,
 }
 
 impl Default for LineOptions {
@@ -142,6 +157,17 @@ impl Default for LineOptions {
     }
 }
 
+/// The part of a whole line that a clipped line is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LineClip {
+    /// Where the clipped line starts and ends, as fractions of the whole
+    /// line's length.
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    /// The row of the tile's color ramp that covers `start` to `end`.
+    pub(crate) row: u32,
+}
+
 /// The buffers that meshing a line reuses.
 #[derive(Default)]
 pub(crate) struct LineScratch {
@@ -150,10 +176,12 @@ pub(crate) struct LineScratch {
 }
 
 /// Adds the mesh of `line` to `vertices`, and its triangles to `triangles`.
-/// A line of fewer than two distinct points, or a ring of fewer than three,
-/// adds nothing.
+/// A clipped line also adds a [`LineProgressVertex`] for each vertex to
+/// `progress`. A line of fewer than two distinct points, or a ring of fewer
+/// than three, adds nothing.
 pub(crate) fn add_line(
     vertices: &mut Vec<LineLayoutVertex>,
+    progress: &mut Vec<LineProgressVertex>,
     triangles: &mut Indexed<'_>,
     scratch: &mut LineScratch,
     line: &[Point<i16>],
@@ -170,23 +198,42 @@ pub(crate) fn add_line(
         return;
     }
 
-    let clip = options.clip.map(|(start, end)| Clip {
-        start,
-        end,
-        length: points.windows(2).map(|segment| distance(segment[0], segment[1])).sum(),
-    });
+    let clip = options.clip.map(|clip| Clip { clip, length: line_length(points) });
     let first = vertices.len();
     scratch.triangles.clear();
-    Strip { vertices, first, triangles: &mut scratch.triangles, last: [None; 2], distance: 0.0, clip }
+    Strip { vertices, progress, first, triangles: &mut scratch.triangles, last: [None; 2], distance: 0.0, clip }
         .add_line(points, options);
-    triangles.add(vertices, first, scratch.triangles.iter().copied());
+    let mesh = scratch.triangles.iter().copied();
+    if clip.is_some() {
+        triangles.add(&mut WithProgress { vertices, progress }, first, mesh);
+    } else {
+        triangles.add(vertices, first, mesh);
+    }
+}
+
+/// The vertices of a clipped line and their progress, which a mesh too
+/// large for a segment copies together.
+struct WithProgress<'a> {
+    vertices: &'a mut Vec<LineLayoutVertex>,
+    progress: &'a mut Vec<LineProgressVertex>,
+}
+
+impl VertexBuffer for WithProgress<'_> {
+    fn len(&self) -> usize {
+        self.vertices.len()
+    }
+
+    fn push_copy(&mut self, source: usize) {
+        self.vertices.push_copy(source);
+        let progress = self.progress.get(source).copied().unwrap_or_default();
+        self.progress.push(progress);
+    }
 }
 
 /// The part of the whole line a line is; see [`LineOptions::clip`].
 #[derive(Clone, Copy)]
 struct Clip {
-    start: f64,
-    end: f64,
+    clip: LineClip,
     /// The line's length in tile units.
     length: f64,
 }
@@ -305,6 +352,8 @@ impl Corner {
 /// A triangle strip being added to a line's vertices.
 struct Strip<'a> {
     vertices: &'a mut Vec<LineLayoutVertex>,
+    /// The progress of the vertices of a clipped line.
+    progress: &'a mut Vec<LineProgressVertex>,
     /// The line's first vertex, which the triangles count from.
     first: usize,
     triangles: &'a mut Vec<[u32; 3]>,
@@ -491,8 +540,9 @@ impl Strip<'_> {
     fn push(&mut self, at: Point<i16>, extrude: DVec2, offset: DVec2, round: VertexRound, side: VertexSide) -> u32 {
         let distance = match self.clip {
             // The fraction of the whole line, in the buffer's range.
-            Some(clip) => {
-                let fraction = if clip.length > 0.0 { self.distance / clip.length } else { 0.0 };
+            Some(Clip { clip, length }) => {
+                let fraction = if length > 0.0 { self.distance / length } else { 0.0 };
+                self.progress.push(LineProgressVertex { a1: [fraction as f32, clip.row as f32] });
                 (fraction * (clip.end - clip.start) + clip.start) * (MAX_LINE_DISTANCE - 1.0)
             }
             None => self.distance,
@@ -521,6 +571,11 @@ fn distance(a: Point<i16>, b: Point<i16>) -> f64 {
     vec(a).distance(vec(b))
 }
 
+/// The length of `line` in tile units.
+pub(crate) fn line_length(line: &[Point<i16>]) -> f64 {
+    line.windows(2).map(|segment| distance(segment[0], segment[1])).sum()
+}
+
 /// The unit normal of the segment from `a` to `b`.
 fn normal(a: Point<i16>, b: Point<i16>) -> DVec2 {
     (vec(b) - vec(a)).normalize().perp()
@@ -542,7 +597,8 @@ mod tests {
     fn offset_vertices(line: &[Point<i16>], offset: f64, side: VertexSide) -> Vec<DVec2> {
         let (mut vertices, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new());
         let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
-        add_line(&mut vertices, &mut triangles, &mut LineScratch::default(), line, &LineOptions::default());
+        let options = LineOptions::default();
+        add_line(&mut vertices, &mut Vec::new(), &mut triangles, &mut LineScratch::default(), line, &options);
         // The right vertices' offsets are the opposite of the left ones'.
         let sign = if side == VertexSide::Left { 1.0 } else { -1.0 };
         vertices
@@ -553,6 +609,35 @@ mod tests {
                 at + DVec2::new(f64::from(v.a3[0]), f64::from(v.a3[1])) / 63.0 * offset * sign
             })
             .collect()
+    }
+
+    #[test]
+    fn a_clipped_line_too_large_for_a_segment_keeps_its_progress() {
+        // A line of 64,000 points out along y = 0 and back along y = 1000,
+        // two vertices each: more than a segment draws, so later segments
+        // draw copies of its vertices.
+        let out = (-16_000..16_000).map(|x| Point::new(x, 0));
+        let back = (-16_000..16_000).rev().map(|x| Point::new(x, 1000));
+        let line: Vec<_> = out.chain(back).collect();
+        let (mut vertices, mut progress, mut indexes, mut segments) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut triangles = Indexed { indexes: &mut indexes, segments: &mut segments };
+        let options = LineOptions { clip: Some(LineClip { start: 0.25, end: 0.5, row: 5 }), ..LineOptions::default() };
+        add_line(&mut vertices, &mut progress, &mut triangles, &mut LineScratch::default(), &line, &options);
+        assert!(segments.len() > 1);
+
+        // How far along the line a point of it is.
+        let distance = |x: f64, y: f64| match y {
+            0.0 => x + 16_000.0,
+            1000.0 => 31_999.0 + 1000.0 + (15_999.0 - x),
+            _ => 31_999.0 + y,
+        };
+        assert_eq!(progress.len(), vertices.len());
+        for (vertex, progress) in vertices.iter().zip(&progress) {
+            let (x, y) = (f64::from(vertex.a1[0] >> 1), f64::from(vertex.a1[1] >> 1));
+            let [along, row] = progress.a1;
+            assert!((f64::from(along) - distance(x, y) / 64_998.0).abs() < 1e-6, "{x} {y} {along}");
+            assert_eq!(row, 5.0);
+        }
     }
 
     #[test]

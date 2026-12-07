@@ -267,6 +267,15 @@ typedef struct mln_map_options {
    */
   uint64_t terrain_drape_memory_limit
     MLN_BINDING("mask=fields;bit=MLN_MAP_OPTION_TERRAIN_DRAPE_MEMORY_LIMIT");
+  /**
+   * The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`.
+   * Fonts that draw some letters in forms of their own for a language, such
+   * as Serbian Cyrillic's or Traditional Chinese's, draw the text in that
+   * language's forms. It applies to the text that the map shapes with font
+   * files: a style's `font-faces`, `fallback_font_faces` and the system's
+   * fonts. Empty for each font's default forms.
+   */
+  mln_buffer_view text_language;
 } mln_map_options;
 
 /** A point on the screen, in logical pixels from the map's top-left corner. */

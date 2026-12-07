@@ -14,9 +14,9 @@ use mln_engine::storage::resource::Kind;
 use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
-    AttachOptions, DemandMode, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition, FrameResult, LogicalExtent,
-    Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
-    ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
+    AttachOptions, DemandMode, DemandOrigin, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition, FrameResult,
+    LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, RenderedQueryGeometry,
+    RenderedQueryOptions, ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
@@ -158,7 +158,7 @@ fn a_forced_demand_renders_the_map() {
 
     demand(&session, DemandMode::Force, 7);
     let result = session.take_one();
-    assert_eq!(7, result.token.unwrap());
+    assert_eq!(DemandOrigin::Host(7), result.origin);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
     assert_eq!(1, result.frame_generation);
     assert_eq!(SIZE, result.view.unwrap().extent.size);
@@ -177,11 +177,11 @@ fn frame_results_wake_the_host_once_until_it_drains() {
     // The barrier completes after both frames, and their wakes, ran.
     wait(session.barrier());
     assert_eq!(1, wakes.get());
-    let tokens: Vec<u64> = session.drain_frame_results().unwrap().iter().map(|result| result.token.unwrap()).collect();
-    assert_eq!([1, 2], tokens.as_slice());
+    let origins: Vec<_> = session.drain_frame_results().unwrap().iter().map(|result| result.origin).collect();
+    assert_eq!([DemandOrigin::Host(1), DemandOrigin::Host(2)], origins.as_slice());
     assert_eq!(session.drain_frame_results().unwrap(), Vec::<FrameResult>::new());
     demand(&session, DemandMode::Force, 3);
-    assert_eq!(3, session.take_one().token.unwrap());
+    assert_eq!(DemandOrigin::Host(3), session.take_one().origin);
     // The frame's wake reaches the host after its result does.
     wait(session.barrier());
     assert_eq!(2, wakes.get());
@@ -217,7 +217,7 @@ fn a_demand_shows_the_commands_sent_before_it() {
 
     let applied = result_of(moved).unwrap();
     let result = session.take_one();
-    assert_eq!(631, result.token.unwrap());
+    assert_eq!(DemandOrigin::Host(631), result.origin);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
     assert!(result.map_update_generation >= applied.render_update_generation);
     assert_eq!(3.0, result.view.unwrap().camera.zoom);
@@ -405,7 +405,7 @@ fn a_demand_on_a_still_map_does_not_wait_for_the_runtimes_thread() {
     demand(&session, DemandMode::Force, 651);
     let result = session.take_one();
     drop(open);
-    assert_eq!(651, result.token.unwrap());
+    assert_eq!(DemandOrigin::Host(651), result.origin);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
 }
 
@@ -422,7 +422,7 @@ fn a_demand_behind_a_command_without_an_update_finishes() {
     drop(open);
     result_of(logged).unwrap();
     let result = session.take_one();
-    assert_eq!(641, result.token.unwrap());
+    assert_eq!(DemandOrigin::Host(641), result.origin);
     assert_eq!(FrameDisposition::NoUpdate, result.disposition);
 }
 
@@ -441,7 +441,7 @@ fn a_waiting_demand_renders_the_next_map_update() {
     assert_eq!(session.drain_frame_results().unwrap(), Vec::<FrameResult>::new());
     result_of(zoom(&map, 2.0)).unwrap();
     let result = session.take_one();
-    assert_eq!(601, result.token.unwrap());
+    assert_eq!(DemandOrigin::Host(601), result.origin);
     assert_eq!(FrameDisposition::Rendered, result.disposition);
     assert!(result.map_update_generation > idle);
 }
@@ -461,7 +461,7 @@ fn a_burst_of_queued_commands_renders_in_one_frame() {
     let applied: Vec<_> = zooms.into_iter().map(|zoom| result_of(zoom).unwrap()).collect();
     let last = applied.last().unwrap();
     let result = session.take_one();
-    assert_eq!((621, FrameDisposition::Rendered), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(621), FrameDisposition::Rendered), (result.origin, result.disposition));
     assert_eq!(last.render_update_generation, result.map_update_generation);
     assert_eq!(map.snapshot().unwrap().update_generation, result.map_update_generation);
 }
@@ -477,13 +477,13 @@ fn a_waiting_demand_ends_by_supersession_barrier_or_detach() {
     demand(&session, DemandMode::WaitForUpdate, 612);
     wait(session.barrier());
     let results = session.take_results(2);
-    assert_eq!((611, FrameDisposition::Superseded), (results[0].token.unwrap(), results[0].disposition));
-    assert_eq!((612, FrameDisposition::NoUpdate), (results[1].token.unwrap(), results[1].disposition));
+    assert_eq!((DemandOrigin::Host(611), FrameDisposition::Superseded), (results[0].origin, results[0].disposition));
+    assert_eq!((DemandOrigin::Host(612), FrameDisposition::NoUpdate), (results[1].origin, results[1].disposition));
 
     demand(&session, DemandMode::WaitForUpdate, 613);
     wait(session.detach());
     let result = session.take_one();
-    assert_eq!((613, FrameDisposition::TargetNotReady), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(613), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
 }
 
 #[test]
@@ -501,7 +501,7 @@ fn a_detach_ends_a_demand_waiting_for_commands() {
     wait(session.detach());
     assert!(!moved.is_complete());
     let result = session.take_one();
-    assert_eq!((661, FrameDisposition::TargetNotReady), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(661), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
     drop(open);
     result_of(moved).unwrap();
 }
@@ -836,7 +836,7 @@ fn a_demand_made_while_attaching_renders_after_the_attach() {
     // The attach completes before the demand renders.
     assert_eq!(0, completed.recv().unwrap().unwrap());
     let result = session.take_one();
-    assert_eq!((5, FrameDisposition::Rendered), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(5), FrameDisposition::Rendered), (result.origin, result.disposition));
 }
 
 #[test]
@@ -879,7 +879,7 @@ fn abandon_ends_pending_work_and_frees_the_map_at_once() {
     assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
     let other = attach(&map);
     let result = session.take_one();
-    assert_eq!((9, FrameDisposition::TargetNotReady), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(9), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
     assert_eq!(ErrorKind::InvalidState, session.demand_frame(FrameDemand::default()).unwrap_err().kind);
     assert_eq!(ErrorKind::InvalidState, session.abandon().unwrap_err().kind);
     wait(session.release());
@@ -922,7 +922,7 @@ fn an_abandon_that_keeps_graphics_counts_the_renderer_and_its_backend() {
     assert_eq!(2, session.abandon_keeping_graphics().unwrap());
     assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
     let result = session.take_one();
-    assert_eq!((2, FrameDisposition::TargetNotReady), (result.token.unwrap(), result.disposition));
+    assert_eq!((DemandOrigin::Host(2), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
     assert_eq!(ErrorKind::InvalidState, session.abandon_keeping_graphics().unwrap_err().kind);
     wait(session.release());
 
@@ -985,7 +985,7 @@ fn maintenance_work_runs_in_order_with_frames() {
     wait(session.dump_debug_logs());
     let result = session.drain_frame_results().unwrap();
     assert_eq!(1, result.len());
-    assert_eq!((2, FrameDisposition::Rendered), (result[0].token.unwrap(), result[0].disposition));
+    assert_eq!((DemandOrigin::Host(2), FrameDisposition::Rendered), (result[0].origin, result[0].disposition));
     assert_eq!(ErrorKind::Unsupported, session.release_target().unwrap_err().kind);
 }
 
@@ -1010,7 +1010,7 @@ fn maintenance_work_waits_behind_a_demand_for_map_commands() {
     let (result, results) = receiver.recv().unwrap();
     result.unwrap();
     assert_eq!(1, results.len(), "{results:?}");
-    assert_eq!((1, FrameDisposition::Rendered), (results[0].token.unwrap(), results[0].disposition));
+    assert_eq!((DemandOrigin::Host(1), FrameDisposition::Rendered), (results[0].origin, results[0].disposition));
 }
 
 // MARK: - Still images
@@ -1024,7 +1024,7 @@ fn a_static_map_renders_still_images() {
     wait(map.request_still_image());
     let results = session.drain_frame_results().unwrap();
     let last = results.last().unwrap();
-    assert_eq!((None, FrameDisposition::Rendered), (last.token, last.disposition));
+    assert_eq!((DemandOrigin::StillImage, FrameDisposition::Rendered), (last.origin, last.disposition));
     assert_eq!([255, 0, 0, 255], center_pixel(&session, SIZE));
 
     wait(map.set_style_json(solid_style("#00ff00")));
@@ -1136,8 +1136,8 @@ impl HeldTile {
     }
 }
 
-fn tokens_and_dispositions(results: &[FrameResult]) -> Vec<(Option<u64>, FrameDisposition)> {
-    results.iter().map(|result| (result.token, result.disposition)).collect()
+fn origins_and_dispositions(results: &[FrameResult]) -> Vec<(DemandOrigin, FrameDisposition)> {
+    results.iter().map(|result| (result.origin, result.disposition)).collect()
 }
 
 #[test]
@@ -1149,7 +1149,7 @@ fn a_still_image_waits_for_the_next_session() {
     held.wait_for_requests(1);
     wait(first.detach());
     let ended = first.drain_frame_results().unwrap();
-    assert_eq!(vec![(None, FrameDisposition::TargetNotReady)], tokens_and_dispositions(&ended));
+    assert_eq!(vec![(DemandOrigin::StillImage, FrameDisposition::TargetNotReady)], origins_and_dispositions(&ended));
     assert!(!still.is_complete());
 
     // The detach cancelled the held request, so the next session's renderer
@@ -1157,7 +1157,7 @@ fn a_still_image_waits_for_the_next_session() {
     let second = attach(&held.map);
     result_of(still).unwrap();
     let rendered = second.drain_frame_results().unwrap();
-    assert_eq!(vec![(None, FrameDisposition::Rendered)], tokens_and_dispositions(&rendered));
+    assert_eq!(vec![(DemandOrigin::StillImage, FrameDisposition::Rendered)], origins_and_dispositions(&rendered));
     assert_eq!([255, 0, 0, 255], center_pixel(&second, SIZE));
     held.answer();
 }
@@ -1171,7 +1171,7 @@ fn a_barrier_ends_a_still_image_demand_until_the_next() {
     held.wait_for_requests(1);
     wait(session.barrier());
     let ended = session.take_one();
-    assert_eq!((None, FrameDisposition::NoUpdate), (ended.token, ended.disposition));
+    assert_eq!((DemandOrigin::StillImage, FrameDisposition::NoUpdate), (ended.origin, ended.disposition));
     assert!(!still.is_complete());
 
     // The demand that the barrier made again renders the image once the
@@ -1179,7 +1179,7 @@ fn a_barrier_ends_a_still_image_demand_until_the_next() {
     held.answer();
     result_of(still).unwrap();
     let rendered = session.drain_frame_results().unwrap();
-    assert_eq!(vec![(None, FrameDisposition::Rendered)], tokens_and_dispositions(&rendered));
+    assert_eq!(vec![(DemandOrigin::StillImage, FrameDisposition::Rendered)], origins_and_dispositions(&rendered));
 }
 
 #[test]
@@ -1204,12 +1204,15 @@ fn host_demands_and_a_still_image_demand_never_replace_each_other() {
     //   held, that frame shows nothing, and the demand ends with no update;
     //   once the tile has loaded, the demand's frame draws the map.
     wait(session.barrier());
-    let mut results = tokens_and_dispositions(&session.take_results(2));
-    results.sort_by_key(|(token, _)| *token);
+    let mut results = origins_and_dispositions(&session.take_results(2));
+    results.sort_by_key(|(origin, _)| *origin != DemandOrigin::StillImage);
     assert!(
         matches!(
             results[..],
-            [(None, FrameDisposition::Rendered), (Some(7), FrameDisposition::NoUpdate | FrameDisposition::Rendered)]
+            [
+                (DemandOrigin::StillImage, FrameDisposition::Rendered),
+                (DemandOrigin::Host(7), FrameDisposition::NoUpdate | FrameDisposition::Rendered)
+            ]
         ),
         "{results:?}"
     );
@@ -1227,7 +1230,7 @@ fn a_still_image_that_fails_ends_its_demand() {
     let session = attach(&map);
     assert_eq!(ErrorKind::Failed, wait_err(map.request_still_image()).kind);
     let ended = session.take_one();
-    assert_eq!((None, FrameDisposition::NoUpdate), (ended.token, ended.disposition));
+    assert_eq!((DemandOrigin::StillImage, FrameDisposition::NoUpdate), (ended.origin, ended.disposition));
 }
 
 // MARK: - The tile cache
@@ -1508,7 +1511,7 @@ fn a_panic_on_the_sessions_thread_fails_the_session() {
     wait(lends::add_layer(&map, "panics", PanickingLayer));
     demand(&session, DemandMode::Force, 1);
     let result = session.take_one();
-    assert_eq!((Some(1), FrameDisposition::Failed), (result.token, result.disposition));
+    assert_eq!((DemandOrigin::Host(1), FrameDisposition::Failed), (result.origin, result.disposition));
     let snapshot = session.snapshot().unwrap();
     assert_eq!(RenderSessionState::Failed, snapshot.state);
     let failure = snapshot.failure.unwrap();

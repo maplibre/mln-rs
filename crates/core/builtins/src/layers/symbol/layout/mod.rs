@@ -15,8 +15,9 @@ use mln_engine::image::ImageType;
 use mln_engine::layer::{BuildCx, EvaluatedLayer, Layout, LayoutCx, layers_by_id};
 use mln_engine::placement::Overlap;
 use mln_engine::text::glyph::{GlyphFont, GlyphID};
+use mln_engine::text::shaping::upright_characters;
 use mln_engine::text::tagged_string::SectionOptions;
-use mln_engine::text::{TaggedString, shape_arabic};
+use mln_engine::text::{TaggedString, TextOrientation, shape_arabic};
 use mln_engine::tile::cut::{AncestorFeature, Uncut};
 use mln_style::collections::VecMap;
 use mln_style::constants::{EXTENT, TILE_SIZE_D};
@@ -42,7 +43,7 @@ use self::glyph_table::GlyphTypeTables;
 use crate::layers::sort_by_sort_key;
 use crate::layers::symbol::anchor::Anchor;
 use crate::layers::symbol::bucket::{CameraFilter, SortKeyRange, SymbolBucket};
-use crate::layers::symbol::feature::SymbolFeature;
+use crate::layers::symbol::feature::{SymbolFeature, VerticalText};
 use crate::layers::symbol::instance::{LaidOutSymbol, SymbolInstancePools};
 use crate::layers::symbol::merge_lines::merge_joined_lines;
 use crate::layers::symbol::placement::collision::{icon_overlap, text_overlap};
@@ -461,7 +462,7 @@ impl SymbolLayout {
                                     .shapes
                                     .entry(section_font_stack.to_vec())
                                     .or_default()
-                                    .entry(sub_string_type)
+                                    .entry((sub_string_type, TextOrientation::Horizontal))
                                     .or_default()
                                     .insert(sub_string.clone());
                             }
@@ -479,6 +480,31 @@ impl SymbolLayout {
                     }
 
                     add_sub_string(&mut sub_string, sub_string_type, true, &mut formatted_text);
+                }
+
+                // A label that font faces shape and that may be laid out
+                // vertically also shapes its font sections' runs for that
+                // layout: the runs that stand upright top to bottom.
+                if may_be_vertical
+                    && formatted_text.has_font_sections()
+                    && formatted_text.allows_vertical_writing_mode()
+                {
+                    let upright = upright_characters(formatted_text.text(), this.allow_vertical_placement, |i| {
+                        formatted_text.sections()[usize::from(formatted_text.section_index(i))].image_id.is_none()
+                    });
+                    for (range, section_index, orientation) in shaping::vertical_runs(&formatted_text, &upright) {
+                        let section = &formatted_text.sections()[usize::from(section_index)];
+                        if section.font != GlyphFont::FontPBF && section.image_id.is_none() {
+                            cx.glyphs()
+                                .shapes
+                                .entry(section.font_stack.clone())
+                                .or_default()
+                                .entry((section.font, orientation))
+                                .or_default()
+                                .insert(formatted_text.text()[range].to_vec());
+                        }
+                    }
+                    ft.vertical_text = Some(Box::new(VerticalText::Upright(upright)));
                 }
 
                 let can_verticalize_text = *layout.text_rotation_alignment.uniform()

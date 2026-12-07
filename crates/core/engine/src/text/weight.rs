@@ -22,3 +22,11 @@ pub(crate) fn at_weight(font: Font, weight: f32) -> Font {
     }
     font.instance_builder().variations([(skrifa::Tag::new(b"wght"), weight)]).build()
 }
+
+/// `weight` clamped to `font`'s `wght` axis, as `at_weight` draws it, or
+/// `None` when it has no such axis.
+#[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+pub(crate) fn on_axis(font: &Font, weight: f32) -> Option<f32> {
+    let axis = font.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
+    Some(weight.clamp(axis.min_value(), axis.max_value()))
+}

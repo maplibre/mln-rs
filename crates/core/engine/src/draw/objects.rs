@@ -19,9 +19,10 @@ use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::draw_mode::DrawMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType, PrimitiveType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferId, DepthState, Draw, DynamicState, FixedState, GeometryDesc,
-    GeometryId, Gpu, GpuError, MAX_BASE_VERTEX, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
-    StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferSlice, DepthState, Draw, DynamicState, FixedState,
+    GeometryDesc, GeometryId, Gpu, GpuError, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
+    StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferBinding,
+    VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
 use mln_gfx::shaders::program::Program;
@@ -120,17 +121,24 @@ impl Entries {
 }
 
 /// The vertex that a geometry's per-vertex buffers start at
-/// ([`segment_geometry`]), and the geometry. Ranges that start within
-/// [`MAX_BASE_VERTEX`] draw the geometry from vertex 0 at their base vertex;
-/// one that starts past it draws a geometry from its first vertex at base
-/// vertex 0.
+/// ([`segment_geometry`]), and the geometry. Ranges that start at a vertex
+/// a [`Draw::base_vertex`] holds draw the geometry from vertex 0 at their
+/// base vertex; one that starts past it draws a geometry from its first
+/// vertex at base vertex 0 ([`segment_start`]).
 type SegmentGeometry = (usize, Owned<GeometryId>);
 
-/// The shader, layouts, vertex slots, and index buffer that [`segment_geometry`]
+/// The vertex that the geometry of a range from `base_vertex` starts its
+/// per-vertex buffers at, and the base vertex the range draws it at.
+fn segment_start(base_vertex: i32) -> Result<(usize, u16), GpuError> {
+    let start =
+        usize::try_from(base_vertex).map_err(|_| GpuError::Invalid(format!("a base vertex of {base_vertex}")))?;
+    Ok(u16::try_from(start).map_or((start, 0), |base_vertex| (0, base_vertex)))
+}
+
+/// The shader, vertex slots, and index buffer that [`segment_geometry`]
 /// binds into a GPU geometry.
 struct GeometryParts<'a> {
     shader: ShaderId,
-    layouts: &'a [VertexBufferLayout],
     slots: &'a [VertexSlot],
     index_buffer: BufferId,
     index_held: Option<Held>,
@@ -144,18 +152,22 @@ fn segment_geometry(
     parts: GeometryParts<'_>,
     start: usize,
 ) -> Result<Owned<GeometryId>, GpuError> {
-    let GeometryParts { shader, layouts, slots, index_buffer, index_held } = parts;
+    let GeometryParts { shader, slots, index_buffer, index_held } = parts;
     // On the stack: the geometry's handles take the allocation.
-    let mut buffers = [(BufferId::default(), 0); MAX_VERTEX_BUFFERS];
-    for (buffer, slot) in buffers.iter_mut().zip(slots) {
-        let skipped = match slot.layout.step {
-            VertexStep::Vertex => start as u64 * u64::from(slot.layout.stride),
-            VertexStep::Instance => 0,
-        };
-        *buffer = (slot.buffer, slot.offset + skipped);
-    }
-    let geometry =
-        gpu.create_geometry(&GeometryDesc { shader, layouts, vertex_buffers: &buffers[..slots.len()], index_buffer })?;
+    let buffers: SmallVec<[VertexBufferBinding<'_>; MAX_VERTEX_BUFFERS]> = slots
+        .iter()
+        .map(|slot| {
+            let skipped = match slot.layout.step {
+                VertexStep::Vertex => start as u64 * u64::from(slot.layout.stride),
+                VertexStep::Instance => 0,
+            };
+            VertexBufferBinding {
+                layout: &slot.layout,
+                slice: BufferSlice { buffer: slot.buffer, offset: slot.offset + skipped },
+            }
+        })
+        .collect();
+    let geometry = gpu.create_geometry(&GeometryDesc { shader, vertex_buffers: &buffers, index_buffer })?;
     // Of the exact length: geometry is made as tiles come.
     let len = slots.iter().filter(|slot| slot.held.is_some()).count() + usize::from(index_held.is_some());
     let mut held = Vec::with_capacity(len);
@@ -398,9 +410,9 @@ pub(crate) struct DrawObjects {
     /// for.
     pipeline_layouts: Vec<VertexBufferLayout>,
     /// The index buffer its geometry was made with, and the geometry of its
-    /// vertex slots from vertex 0 and from each vertex past
-    /// [`MAX_BASE_VERTEX`] that a range starts at. Inline for the one from
-    /// vertex 0: most meshes draw nothing past it.
+    /// vertex slots from vertex 0 and from each vertex past `u16::MAX` that
+    /// a range starts at. Inline for the one from vertex 0: most meshes draw
+    /// nothing past it.
     geometry: Option<(BufferId, SmallVec<[SegmentGeometry; 1]>)>,
 }
 
@@ -638,24 +650,14 @@ impl DrawObjects {
                 id
             };
             let line_width = if mode.primitive_type() == PrimitiveType::Line { mode.size } else { 1.0 };
-            let (start, base_vertex) = if range.base_vertex <= MAX_BASE_VERTEX {
-                (0, range.base_vertex)
-            } else {
-                (range.base_vertex as usize, 0)
-            };
+            let (start, base_vertex) = segment_start(range.base_vertex)?;
             let geometry = if let Some((_, geometry)) = geometries.iter().find(|(at, _)| *at == start) {
                 geometry.id()
             } else {
                 let geometry = segment_geometry(
                     gpu,
                     context,
-                    GeometryParts {
-                        shader: shader_id,
-                        layouts: &self.pipeline_layouts,
-                        slots,
-                        index_buffer,
-                        index_held: self.indexes.held(),
-                    },
+                    GeometryParts { shader: shader_id, slots, index_buffer, index_held: self.indexes.held() },
                     start,
                 )?;
                 let id = geometry.id();
@@ -1099,4 +1101,28 @@ fn vertex_slots(
         slots.truncate(MAX_VERTEX_BUFFERS);
     }
     slots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GpuError, segment_start};
+
+    #[test]
+    fn a_base_vertex_within_u16_draws_from_the_shared_geometry() {
+        assert_eq!(segment_start(0).unwrap(), (0, 0));
+        assert_eq!(segment_start(4).unwrap(), (0, 4));
+        assert_eq!(segment_start(65_535).unwrap(), (0, u16::MAX));
+    }
+
+    #[test]
+    fn a_base_vertex_past_u16_starts_its_own_geometry() {
+        assert_eq!(segment_start(65_536).unwrap(), (65_536, 0));
+        assert_eq!(segment_start(i32::MAX).unwrap(), (i32::MAX as usize, 0));
+    }
+
+    #[test]
+    fn a_negative_base_vertex_is_invalid() {
+        assert!(matches!(segment_start(-1), Err(GpuError::Invalid(_))));
+        assert!(matches!(segment_start(i32::MIN), Err(GpuError::Invalid(_))));
+    }
 }

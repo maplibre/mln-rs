@@ -5,7 +5,7 @@ use std::any::Any;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use mln_engine::draw::{Draws, LendAt, Lent};
+use mln_engine::draw::{Draws, LendAt, Lent, Pass};
 use mln_engine::layer::dynamic::{
     DynamicBucket, DynamicBuildCx, DynamicEvaluateCx, DynamicEvaluatedLayer, DynamicFrameQuery, DynamicFrameTile,
     DynamicLayerConfig, DynamicLayerHandler, DynamicLayerInstance, DynamicLayerType, DynamicLayerValues,
@@ -23,7 +23,6 @@ use mln_plugin_abi::pod::{
     EvaluationResultPod, LayerBuildTileGeometryReqPod, LayerCreateInstanceReqPod, LayerCreateTileResourcesReqPod,
     LayerEvaluateReqPod, LayerHitFrameReqPod, LayerHitReqPod, LayerPrepareReqPod, LayerQueryRadiusReqPod,
     LayerUpdateReqPod, LendEncoderPod, LendFramePod, LendParametersPod, LendPassPod, LendStagePod, OverlapModePod,
-    RENDER_PASS_OPAQUE, RENDER_PASS_TRANSLUCENT,
 };
 use mln_plugin_abi::wire::{DecodeResourceReq, LayerHitReply};
 use mln_plugin_abi::{GuestOp, decode_json, decode_wire, encode_wire, pod};
@@ -47,8 +46,8 @@ use crate::plugin_host::query::{HostFrameQueryCx, HostHitCx};
 use crate::plugin_host::resources::HostDraws;
 use crate::plugin_host::{
     BorrowedEntry, CallScope, GuestTarget, HandleOwner, HostReply, abi_error, from_projection_variant_pod,
-    instant_to_ns, next_handle, parse_registration_target, to_layer_input, to_translate_anchor_pod, validate_color,
-    with_registration,
+    instant_to_ns, next_handle, parse_registration_target, passes_from_flags, to_layer_input, to_translate_anchor_pod,
+    validate_color, with_registration,
 };
 
 // ---------------------------------------------------------------------------
@@ -268,8 +267,17 @@ impl DynamicLayerInstance for PluginLayerInstance {
             return Evaluation::NONE;
         };
         drop(scope);
-        let opaque = out.passes & RENDER_PASS_OPAQUE != 0;
-        let draws = opaque || (out.passes & RENDER_PASS_TRANSLUCENT != 0);
+        let Some(passes) = passes_from_flags(out.passes) else {
+            tracing::error!(
+                target: log_target::GENERAL,
+                layer_type = self.name,
+                passes = out.passes,
+                "plugin layer evaluate returned unknown render pass bits"
+            );
+            return Evaluation::NONE;
+        };
+        let opaque = passes.contains(Pass::Opaque);
+        let draws = !passes.is_empty();
         let solid = match out.solid_color {
             Some([r, g, b, a]) => match validate_color(r, g, b, a, "evaluation.solid_color") {
                 Ok(color) => Some(color),

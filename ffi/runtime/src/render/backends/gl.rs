@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 #[cfg(has_gl_exported)]
-use mln_gfx::{ExportKind, ExportedRing};
+use mln_gfx::{ExportKind, ExportPlan, ExportedRing};
 #[cfg(has_gl_window)]
 use mln_gfx::{RendererBackend as _, Window};
-use mln_gfx::{SyncKind, SyncKinds};
+use mln_gfx::{SyncKind, SyncPlan};
 use mln_style::error::Error;
 
 #[cfg(has_gl_device)]
@@ -129,7 +129,7 @@ pub(in super::super) fn create_device(options: DeviceOptions) -> Result<Device, 
 }
 
 #[cfg(has_native_gl)]
-pub(in super::super) fn borrowed_sync_kinds_native(device: &mln_gl::Device) -> Result<(SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn borrowed_sync_kinds_native(device: &mln_gl::Device) -> Result<SyncPlan, Error> {
     if !device.is_host() {
         return Err(Error::unsupported("an OpenGL ring renders on a device in the share group of the host's context"));
     }
@@ -137,9 +137,7 @@ pub(in super::super) fn borrowed_sync_kinds_native(device: &mln_gl::Device) -> R
 }
 
 #[cfg(has_webgl)]
-pub(in super::super) fn borrowed_sync_kinds_webgl(
-    device: Option<&mln_gl::WebGlDevice>,
-) -> Result<(SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn borrowed_sync_kinds_webgl(device: Option<&mln_gl::WebGlDevice>) -> Result<SyncPlan, Error> {
     if device.is_none() {
         return Err(Error::unsupported("a WebGL ring renders on a device that wraps your WebGL2 context"));
     }
@@ -147,13 +145,9 @@ pub(in super::super) fn borrowed_sync_kinds_webgl(
 }
 
 #[cfg(has_gl_exported)]
-pub(in super::super) fn export_plan(
-    device: &mln_gl::Device,
-    ring: &ExportedRing,
-) -> Result<(ExportKind, SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn export_plan(device: &mln_gl::Device, ring: &ExportedRing) -> Result<ExportPlan, Error> {
     let kind = mln_gl::exported_target::plan(device, ring).map_err(gfx_error)?;
-    let (producer, consumer) = mln_gl::exported_target::sync_kinds(device);
-    Ok((kind, producer, consumer))
+    Ok(ExportPlan { kind, sync: mln_gl::exported_target::sync_kinds(device) })
 }
 
 impl LocalBackend for mln_gl::RendererBackend {

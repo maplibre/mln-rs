@@ -171,6 +171,13 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         })?;
         Some(faces.to_owned())
     };
+    // SAFETY: the caller's contract.
+    let language = unsafe { buffer::text(options.text_language, "mln_map_options.text_language") }?;
+    if !language.is_empty() && !is_language_tag(language) {
+        return Err(Error::invalid_argument(format!(
+            "mln_map_options.text_language {language:?} isn't a BCP 47 language tag"
+        )));
+    }
     let options = MapOptions {
         map: ::mln_engine::map::MapOptions {
             map_mode: mode,
@@ -185,9 +192,17 @@ unsafe fn map_options(options: *const mln_map_options) -> Result<(MapOptions, f6
         local_ideographs: fields
             .get(MLN_MAP_OPTION_LOCAL_IDEOGRAPHS_ENABLED, options.local_ideographs_enabled)
             .unwrap_or(true),
+        text_language: (!language.is_empty()).then(|| language.to_owned()),
         tile_cache_enabled: fields.get(MLN_MAP_OPTION_TILE_CACHE_ENABLED, options.tile_cache_enabled).unwrap_or(true),
     };
     Ok((options, extent.scale_factor))
+}
+
+/// Whether `tag` is spelled as a BCP 47 language tag: subtags of one to
+/// eight ASCII letters and digits, joined by hyphens. A POSIX locale, such
+/// as `en_US.UTF-8`, isn't.
+fn is_language_tag(tag: &str) -> bool {
+    tag.split('-').all(|subtag| (1..=8).contains(&subtag.len()) && subtag.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// `mln_runtime_create_map()`.
@@ -752,7 +767,7 @@ pub(crate) unsafe extern "C" fn mln_map_invalidate_expression_functions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::generated::types::MLN_STATUS_OK;
+    use crate::generated::types::{MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK};
     use crate::runtime::tests::Waiter;
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -807,6 +822,25 @@ pub(crate) mod tests {
         };
         let expected = TerrainOptions { skirt_length: TerrainSkirtLength::None, drape_memory_limit: Some(1 << 20) };
         assert_eq!(read(set), expected);
+    }
+
+    /// The text language is a BCP 47 tag, or none when it's empty.
+    #[test]
+    fn the_text_language_is_a_language_tag() {
+        let read = |language: &str| {
+            let options = mln_map_options { text_language: view(language), ..options(1.0) };
+            // SAFETY: `language` outlives the call.
+            unsafe { map_options(&raw const options) }.map(|(options, _)| options.text_language)
+        };
+        for (language, expected) in
+            [("", Some(None)), ("sr", Some(Some("sr"))), ("zh-Hant-TW", Some(Some("zh-Hant-TW")))]
+        {
+            assert_eq!(read(language).ok(), expected.map(|tag| tag.map(str::to_owned)), "{language:?}");
+        }
+        for language in ["en_US.UTF-8", "sr-", "-sr", "sr Latn", "toolongsubtag"] {
+            let error = read(language).expect_err(language);
+            assert_eq!(error.status(), MLN_STATUS_INVALID_ARGUMENT, "{language:?}");
+        }
     }
 
     /// System fonts and local ideographs are on unless their bit is set

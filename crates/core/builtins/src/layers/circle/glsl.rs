@@ -23,10 +23,11 @@ const CIRCLE_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     highp_samplers: &["ground_depth"],
 };
 
-pub(crate) const CIRCLE: GlslSource = GlslSource {
-    vertex: concat!(
-        ground_visibility!(),
-        r"
+macro_rules! circle_vertex {
+    ($extrude:literal) => {
+        concat!(
+            ground_visibility!(),
+            r"
 
 MLN_LOC(0) out mediump vec2 v_extrude;
 MLN_LOC(1) out lowp float v_antialiasblur;
@@ -77,9 +78,10 @@ void main() {
     mediump float stroke_width = unpack_mix_float(a_stroke_width, MLN_ELEM(drawableVector).stroke_width_t);
 #endif
 
-    // unencode the extrusion vector that we snuck into the a_pos vector
     vec2 pos = vec2(a_pos);
-    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;
+",
+            $extrude,
+            r"
     vec2 scaled_extrude = extrude * MLN_ELEM(drawableVector).extrude_scale;
 
     // multiply a_pos by 0.5, since we had it * 2 in order to sneak in extrusion data
@@ -186,9 +188,12 @@ void main() {
     v_stroke_opacity = unpack_mix_float(a_stroke_opacity, MLN_ELEM(drawableVector).stroke_opacity_t);
 #endif
 }
-"
-    ),
-    fragment: r"
+",
+        )
+    };
+}
+
+const CIRCLE_FRAGMENT: &str = r"
 
 MLN_LOC(0) in mediump vec2 v_extrude;
 MLN_LOC(1) in lowp float v_antialiasblur;
@@ -273,7 +278,14 @@ void main() {
     fragColor *= v_visibility;
 #endif
 }
-",
-};
+";
+
+pub(crate) const CIRCLE: GlslSource =
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = mod(pos, 2.0) * 2.0 - 1.0;"), fragment: CIRCLE_FRAGMENT };
 
 pub(crate) const CIRCLE_ES: GlslEsSource = CIRCLE.es(&CIRCLE_DECLARATIONS);
+
+pub(crate) const CIRCLE_GRID: GlslSource =
+    GlslSource { vertex: circle_vertex!("    vec2 extrude = a_extrude;"), fragment: CIRCLE_FRAGMENT };
+
+pub(crate) const CIRCLE_GRID_ES: GlslEsSource = CIRCLE_GRID.es(&CIRCLE_DECLARATIONS);

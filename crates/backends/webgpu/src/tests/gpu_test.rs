@@ -8,9 +8,10 @@ use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gfx_types::{AttributeDataType, DrawModeType};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BufferDesc, BufferUsage, ColorAttachment, DepthState, Draw, DynamicState, FixedState,
-    GeometryDesc, Gpu, LoadOp, PassDesc, PipelineDesc, Scissor, ShaderKey, StencilState, TargetFormats, TextureDesc,
-    TextureFormat, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BufferDesc, BufferSlice, BufferUsage, ColorAttachment, DepthState, Draw,
+    DynamicState, FixedState, GeometryDesc, Gpu, LoadOp, PassDesc, PipelineDesc, Scissor, ShaderKey, StencilState,
+    TargetFormats, TextureDesc, TextureFormat, TextureRegion, TextureUsage, VertexAttribute, VertexBufferBinding,
+    VertexBufferLayout, VertexStep,
 };
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
@@ -230,8 +231,10 @@ fn steady_state_draw_runs_cache_in_bundles_and_evict_on_destroy() {
     let geometry = gpu
         .create_geometry(&GeometryDesc {
             shader,
-            layouts: &layouts,
-            vertex_buffers: &[(vertex_buffer, 0)],
+            vertex_buffers: &[VertexBufferBinding {
+                layout: &layouts[0],
+                slice: BufferSlice { buffer: vertex_buffer, offset: 0 },
+            }],
             index_buffer,
         })
         .expect("geometry");

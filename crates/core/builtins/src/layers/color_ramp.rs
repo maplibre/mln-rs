@@ -34,6 +34,35 @@ pub(crate) fn color_ramp_image(
     Some(image)
 }
 
+/// Rows of `width` texels of `color_value`, a `line-gradient` ramp: one row
+/// for each part of a line in `rows`, from and to a fraction of the line's
+/// length, whose texel `i` holds the color `i / (width - 1)` of the way
+/// along that part. Its first and last texels hold the colors at the part's
+/// ends, so the tiles on either side of a part's end agree there. `None`
+/// where the ramp is undefined.
+pub(crate) fn color_ramp_rows(
+    color_value: &ColorRampPropertyValue,
+    width: u32,
+    rows: &[(f64, f64)],
+    global_state: Option<&GlobalStateMap>,
+    camera: Option<CameraContext>,
+) -> Option<PremultipliedImage> {
+    if color_value.is_undefined() {
+        return None;
+    }
+    let height = u32::try_from(rows.len()).ok()?;
+    let mut image = PremultipliedImage::new(Size::new(width, height));
+    let row_texels = image.data.as_chunks_mut::<4>().0.chunks_exact_mut(width as usize);
+    for (texels, &(start, end)) in row_texels.zip(rows) {
+        for (i, texel) in texels.iter_mut().enumerate() {
+            let progress = start + (end - start) * i as f64 / f64::from(width - 1);
+            let color = color_value.evaluate_ramp_with_camera(progress, global_state, camera);
+            *texel = color.to_premultiplied().map(|c| (c * 255.0).floor() as u8);
+        }
+    }
+    Some(image)
+}
+
 /// Tracks the global-state and camera snapshots last used to build a layer's
 /// color ramp and reports when an evaluation invalidates the cached ramp.
 #[derive(Default)]

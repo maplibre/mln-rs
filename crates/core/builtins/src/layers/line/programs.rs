@@ -35,6 +35,10 @@ const LINE_DATA: Attribute = Attribute::new("data", UByte4);
 /// The direction `line-offset` moves a vertex in.
 const LINE_OFFSET_NORMAL: Attribute = Attribute::new("offset_normal", Byte2);
 
+/// A vertex's progress along its clipped line, and the row of the tile's
+/// color ramp that covers the clipped line.
+const LINE_PROGRESS: Attribute = Attribute::new("progress", Float2);
+
 const LINE_COLOR: Attribute = Attribute::new("color", Float4);
 
 const LINE_BLUR: Attribute = Attribute::new("blur", Float2);
@@ -96,6 +100,7 @@ pub static LINE_GRADIENT: Program = Program {
         LINE_POS_NORMAL,
         LINE_DATA,
         LINE_OFFSET_NORMAL,
+        LINE_PROGRESS,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,
@@ -198,6 +203,7 @@ pub static LINE_GRADIENT_SDF: Program = Program {
         LINE_POS_NORMAL,
         LINE_DATA,
         LINE_OFFSET_NORMAL,
+        LINE_PROGRESS,
         LINE_BLUR,
         LINE_OPACITY,
         LINE_GAP_WIDTH,

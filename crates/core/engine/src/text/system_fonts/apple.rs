@@ -4,16 +4,24 @@
 //! that Apple's platforms draw text in when a font lacks a glyph. An iOS app
 //! can't read the system's font files, so a font's bytes come from its
 //! tables, through CoreText.
+//!
+//! Apple's Chinese system fonts keep their outlines only in Apple's `hvgl`
+//! table, which the map doesn't read. CoreText draws those outlines
+//! instead ([`Outlines`]), and a font's bytes leave them out.
 
 #![expect(unsafe_code, reason = "CoreText is the FFI here")]
 
+use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
 use std::ptr::NonNull;
 
 use mln_style::hash::HashMap;
-use objc2_core_foundation::{CFArray, CFRetained, CFString};
+use objc2_core_foundation::{CFArray, CFNumber, CFRetained, CFString};
+use objc2_core_graphics::{CGPath, CGPathElement, CGPathElementType};
 use objc2_core_text::{CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType};
+use skrifa::PathSink;
 
+use crate::text::face::SDF_FONT_SIZE;
 use crate::text::system_fonts::Query;
 use crate::text::system_fonts::sfnt::{self, Table};
 use crate::text::system_fonts::source::Source;
@@ -68,10 +76,118 @@ impl Font {
         Some(data.to_vec())
     }
 
-    /// A font file of all its tables.
+    /// A font file of its tables, but for the outlines that CoreText
+    /// draws, which are tens of megabytes.
     pub(crate) fn file(&self) -> Vec<u8> {
-        sfnt::build(table_tags(&self.font).into_iter().filter_map(|tag| Some((tag, self.table(tag)?))).collect())
+        sfnt::build(
+            table_tags(&self.font)
+                .into_iter()
+                .filter(|tag| !CORE_TEXT_OUTLINES.contains(tag))
+                .filter_map(|tag| Some((tag, self.table(tag)?)))
+                .collect(),
+        )
     }
+
+    /// Whether CoreText draws its outlines: it has `hvgl` outlines and
+    /// none that the map reads.
+    pub(crate) fn has_core_text_outlines(&self) -> bool {
+        let tags = table_tags(&self.font);
+        tags.contains(b"hvgl") && !tags.iter().any(|tag| READ_OUTLINES.contains(tag))
+    }
+}
+
+/// The outline tables that the map reads.
+const READ_OUTLINES: [[u8; 4]; 3] = [*b"glyf", *b"CFF ", *b"CFF2"];
+
+/// The tables of the outlines that CoreText draws for the map: Apple's
+/// `hvgl` and the part map `hvpm` that goes with it.
+const CORE_TEXT_OUTLINES: [[u8; 4]; 2] = [*b"hvgl", *b"hvpm"];
+
+/// A font's glyph outlines from CoreText, at `SDF_FONT_SIZE`, in pixels
+/// with y up.
+#[derive(Clone)]
+pub(crate) struct Outlines {
+    font: CFRetained<CTFont>,
+    glyph_count: usize,
+}
+
+// SAFETY: as for `Font`.
+unsafe impl Send for Outlines {}
+// SAFETY: as for `Font`.
+unsafe impl Sync for Outlines {}
+
+impl Outlines {
+    /// `font`'s outlines, at `weight` on its `wght` axis, or at its own
+    /// weight for `None`.
+    pub(crate) fn new(font: &Font, weight: Option<f32>) -> Self {
+        // SAFETY: a valid font and descriptor, and a null matrix.
+        let font = unsafe {
+            let mut descriptor = font.font.font_descriptor();
+            if let Some(weight) = weight {
+                let axis = CFNumber::new_i32(i32::from_be_bytes(*b"wght"));
+                descriptor = descriptor.copy_with_variation(&axis, f64::from(weight));
+            }
+            CTFont::with_font_descriptor(&descriptor, f64::from(SDF_FONT_SIZE), std::ptr::null())
+        };
+        // SAFETY: a valid font.
+        let glyph_count = usize::try_from(unsafe { font.glyph_count() }).unwrap_or(0);
+        Outlines { font, glyph_count }
+    }
+
+    /// Whether the font has `glyph`.
+    pub(crate) fn has_glyph(&self, glyph: u16) -> bool {
+        usize::from(glyph) < self.glyph_count
+    }
+
+    /// Draws `glyph`'s outline into `sink`; `false` when the font lacks
+    /// the glyph. A glyph without an outline, such as a space, draws
+    /// nothing.
+    pub(crate) fn draw(&self, glyph: u16, mut sink: &mut dyn PathSink) -> bool {
+        if !self.has_glyph(glyph) {
+            return false;
+        }
+        // SAFETY: a valid font and a null matrix.
+        if let Some(path) = unsafe { self.font.path_for_glyph(glyph, std::ptr::null()) } {
+            // SAFETY: `add_element` reads `info` as the sink, which outlives
+            // the call.
+            unsafe { CGPath::apply(Some(&path), (&raw mut sink).cast(), Some(add_element)) };
+        }
+        true
+    }
+}
+
+/// Adds a path's element to the `&mut dyn PathSink` that `info` points to.
+unsafe extern "C-unwind" fn add_element(info: *mut c_void, element: NonNull<CGPathElement>) {
+    let _ = crate::exec::panic::catch(|| {
+        // SAFETY: `Outlines::draw` passes its sink as `info`, and CoreGraphics
+        // passes a valid element.
+        let (sink, element) = unsafe { (&mut *info.cast::<&mut dyn PathSink>(), element.as_ref()) };
+        // SAFETY: an element has as many points as its type takes.
+        let point = |i: usize| unsafe {
+            let point = *element.points.as_ptr().add(i);
+            (point.x as f32, point.y as f32)
+        };
+        match element.r#type {
+            CGPathElementType::MoveToPoint => {
+                let (x, y) = point(0);
+                sink.move_to(x, y);
+            }
+            CGPathElementType::AddLineToPoint => {
+                let (x, y) = point(0);
+                sink.line_to(x, y);
+            }
+            CGPathElementType::AddQuadCurveToPoint => {
+                let ((cx, cy), (x, y)) = (point(0), point(1));
+                sink.quad_to(cx, cy, x, y);
+            }
+            CGPathElementType::AddCurveToPoint => {
+                let ((cx0, cy0), (cx1, cy1), (x, y)) = (point(0), point(1), point(2));
+                sink.curve_to(cx0, cy0, cx1, cy1, x, y);
+            }
+            CGPathElementType::CloseSubpath => sink.close(),
+            _ => {}
+        }
+    });
 }
 
 /// The tags of `font`'s tables.
@@ -90,10 +206,9 @@ fn table_tags(font: &CTFont) -> Vec<[u8; 4]> {
 }
 
 /// Whether `font` has outlines that the map draws: `glyf`, `CFF ` or
-/// `CFF2`. Some of the system's fonts have only Apple's own, and reading
-/// their tables to find out would copy tens of megabytes each.
+/// `CFF2`, which it reads, or `hvgl`, which CoreText draws for it.
 fn has_outlines(font: &CTFont) -> bool {
-    table_tags(font).iter().any(|tag| matches!(tag, b"glyf" | b"CFF " | b"CFF2"))
+    table_tags(font).iter().any(|tag| READ_OUTLINES.contains(tag) || tag == b"hvgl")
 }
 
 /// CoreText's font matcher. It keeps each cascade list it makes, which
@@ -213,9 +328,12 @@ mod tests {
     use skrifa::MetadataProvider;
 
     use super::{CoreText, has_outlines};
+    use crate::text::face::SDF_FONT_SIZE;
+    use crate::text::glyph::GlyphFont;
     use crate::text::system_fonts::Query;
     use crate::text::system_fonts::scripts::SCRIPTS;
-    use crate::text::system_fonts::source::Source;
+    use crate::text::system_fonts::source::{Files, Source};
+    use crate::text::{FontFile, Shaper};
 
     fn query(probe: char, languages: &[String]) -> Query<'_> {
         Query { name: None, family: None, probe, languages, weight: 400, italic: false }
@@ -235,21 +353,48 @@ mod tests {
         }
     }
 
-    /// Each language's first font draws the ideograph. Chinese and Japanese
-    /// can get the same font: the Chinese font of CoreText's cascade list
-    /// may have only Apple's `hvgl` outlines, which the map can't read
-    /// (<https://github.com/maplibre/mln-rs/issues/737>).
+    /// The first font for an ideograph draws it, and it is a font for the
+    /// language asked for: Chinese gets a Chinese font, not the Japanese
+    /// one, though Apple's Chinese fonts keep their outlines in `hvgl`.
     #[test]
-    fn ideographs_take_a_font_that_draws_them() {
-        for language in ["ja-JP", "zh-Hans"] {
-            let first = CoreText::default().candidates(&query('\u{4E2D}', &[language.to_owned()])).remove(0);
-            println!("{language}: {first:?}");
-            let (_, Source::CoreText(font)) = first else { panic!("a CoreText font") };
-            let file = font.file();
-            let parsed = skrifa::FontRef::new(&file).expect("a font");
-            let glyph = parsed.charmap().map('\u{4E2D}').expect("a glyph for the ideograph");
-            assert!(parsed.outline_glyphs().get(glyph).is_some(), "{language}: no outline for the ideograph");
+    fn ideographs_take_a_font_for_the_users_language() {
+        let first_font = |language: &str| {
+            let (_, source) = CoreText::default().candidates(&query('\u{4E2D}', &[language.to_owned()])).remove(0);
+            let data = Files::default().data(&source).expect("the font's bytes");
+            assert!(FontFile::new(data).is_some_and(|file| file.has_char('\u{4E2D}')), "{language}: {source:?}");
+            println!("{language}: {source:?}");
+            source
+        };
+        let japanese = first_font("ja-JP");
+        for language in ["zh-Hans", "zh-Hant", "zh-HK"] {
+            assert_ne!(first_font(language), japanese, "{language}");
         }
+    }
+
+    /// A font whose outlines CoreText draws draws its glyphs at the
+    /// weight asked for, with the advances of its own metrics, and its
+    /// bytes leave those outlines out.
+    #[test]
+    fn core_text_draws_the_outlines_the_map_does_not_read() {
+        let (_, source) = CoreText::default().candidates(&query('\u{4E2D}', &["zh-Hans".to_owned()])).remove(0);
+        let Source::CoreText(font) = &source else { panic!("a CoreText font") };
+        assert!(font.has_core_text_outlines(), "{source:?}");
+        let data = Files::default().data(&source).expect("the font's bytes");
+        let parsed = skrifa::FontRef::from_index(data.as_bytes(), 0).expect("a font");
+        assert!(parsed.table_data(skrifa::Tag::new(b"hvgl")).is_none());
+
+        let ink = |weight: f32| {
+            let shaper = Shaper::at_weight(GlyphFont::SYSTEM, data.clone(), weight);
+            let id = shaper.glyph_of('\u{4E2D}').expect("a glyph for the ideograph");
+            let glyph = shaper.rasterize_glyph(id);
+            let location = parsed.axes().location([("wght", weight)]);
+            let size = skrifa::instance::Size::new(SDF_FONT_SIZE as f32);
+            let advance = parsed.glyph_metrics(size, &location).advance_width(skrifa::GlyphId::new(id.code.into()));
+            assert_eq!(Some(glyph.metrics.advance as f32), advance.map(f32::round), "at {weight}");
+            glyph.bitmap.data.iter().map(|&coverage| u32::from(coverage)).sum::<u32>()
+        };
+        let (regular, semibold) = (ink(400.0), ink(600.0));
+        assert!(0 < regular && regular < semibold, "{regular} {semibold}");
     }
 
     #[test]

@@ -14,8 +14,10 @@ const HEATMAP_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     ..GlslEsDeclarations::DEFAULT
 };
 
-pub(crate) const HEATMAP: GlslSource = GlslSource {
-    vertex: r#"
+macro_rules! heatmap_vertex {
+    ($extrude:literal) => {
+        concat!(
+            r#"
 
 // Effective "0" in the kernel density texture to adjust the kernel size to;
 // this empirically chosen number minimizes artifacts on overlapping kernels
@@ -43,8 +45,9 @@ void main() {
     mediump float radius = unpack_mix_float(a_radius, MLN_ELEM(drawableVector).radius_t);
 #endif
 
-    // unencode the extrusion vector that we snuck into the a_pos vector
-    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;
+"#,
+            $extrude,
+            r#"
 
     // This 'extrude' comes in ranging from [-1, -1], to [1, 1].  We'll use
     // it to produce the vertices of a square mesh framing the point feature
@@ -91,7 +94,11 @@ void main() {
     v_extrude = extrude;
 }
 "#,
-    fragment: r"
+        )
+    };
+}
+
+const HEATMAP_FRAGMENT: &str = r"
 
 // Gaussian kernel coefficient: 1 / sqrt(2 * PI)
 #define GAUSS_COEF 0.3989422804014327
@@ -113,10 +120,19 @@ void main() {
 
     fragColor = vec4(val, 1.0, 1.0, 1.0);
 }
-",
+";
+
+pub(crate) const HEATMAP: GlslSource = GlslSource {
+    vertex: heatmap_vertex!("    vec2 unscaled_extrude = mod(vec2(a_pos), 2.0) * 2.0 - 1.0;"),
+    fragment: HEATMAP_FRAGMENT,
 };
 
 pub(crate) const HEATMAP_ES: GlslEsSource = HEATMAP.es(&HEATMAP_DECLARATIONS);
+
+pub(crate) const HEATMAP_GRID: GlslSource =
+    GlslSource { vertex: heatmap_vertex!("    vec2 unscaled_extrude = a_extrude;"), fragment: HEATMAP_FRAGMENT };
+
+pub(crate) const HEATMAP_GRID_ES: GlslEsSource = HEATMAP_GRID.es(&HEATMAP_DECLARATIONS);
 
 pub(crate) const HEATMAP_TEXTURE: GlslSource = GlslSource {
     vertex: r"

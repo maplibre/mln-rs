@@ -12,7 +12,7 @@ use mln_engine::camera::{Projection, ProjectionData};
 use mln_engine::draw::ground::FrameGround;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass, RenderTile, Resources, Uniforms,
+    Draw, DrawRange, Draws, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Passes, RenderTile, Resources, Uniforms,
     VertexAttribute, VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::{PaintAttributes, PaintBinders as _};
@@ -526,7 +526,7 @@ pub(crate) struct RenderSymbolLayer {
     text_size: f32,
 
     /// The passes the layer's draws were built for.
-    draws_passes: RenderPass,
+    draws_passes: Passes,
 }
 
 impl RenderSymbolLayer {
@@ -654,7 +654,7 @@ impl RenderSymbolLayer {
     fn push_draws(
         cx: &mut PrepareCx<'_, '_, Self>,
         tiles: &[FrameTile<'_, RenderSymbolLayer>],
-        passes: RenderPass,
+        passes: Passes,
         stands: bool,
         out: &mut Draws,
     ) {
@@ -679,7 +679,7 @@ impl RenderSymbolLayer {
                 if let Some(depth) = depth {
                     draw.mesh.set_texture(&mut cx.res, GROUND_DEPTH_SLOT, Some(depth));
                 }
-                let opaque = passes & RenderPass::OPAQUE != RenderPass::NONE;
+                let opaque = passes.contains(Pass::Opaque);
                 let frame_draw = Draw { order: draw.mesh.seq(), opaque, ..Draw::DEFAULT };
                 draw.atlases.bind(&draw.mesh, &mut cx.res, frame);
                 out.main().push_at(&draw.mesh, tile_id, &projection, frame_draw, blocks);
@@ -732,7 +732,7 @@ impl Layer for RenderSymbolLayer {
             renderable_segments: Vec::new(),
             icon_size: 1.0,
             text_size: 16.0,
-            draws_passes: RenderPass::NONE,
+            draws_passes: Passes::EMPTY,
         }
     }
 
@@ -814,7 +814,7 @@ impl Layer for RenderSymbolLayer {
             let Some(mut entry) = cx.tiles.entry(&tile_id) else {
                 continue;
             };
-            let render_data = tile.data_for_pass(passes);
+            let render_data = tile.data_for_any_pass(passes);
             let Some(render_data) = render_data else {
                 *entry.value = None;
                 continue;
@@ -916,11 +916,8 @@ impl Layer for RenderSymbolLayer {
         // Renderables come across tiles, out of order, so the atlases' textures
         // given to a tile's draws are kept by tile.
         let mut tile_atlases: HashMap<UnwrappedTileID, TileAtlases> = HashMap::default();
-        let color_mode = if (passes.bits() & RenderPass::TRANSLUCENT.bits()) != 0 {
-            ColorMode::alpha_blended()
-        } else {
-            ColorMode::unblended()
-        };
+        let color_mode =
+            if passes.contains(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
 
         for group in &renderable_segments {
             let is_text = group.kind == SymbolType::Text;
@@ -930,7 +927,7 @@ impl Layer for RenderSymbolLayer {
                 continue;
             };
             let tile_id = tile.render_tile().id().overscale_to(group.overscaled_z);
-            let Some(render_data) = tile.data_for_pass(passes) else {
+            let Some(render_data) = tile.data_for_any_pass(passes) else {
                 continue;
             };
             let bucket = render_data.bucket;

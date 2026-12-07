@@ -2,9 +2,10 @@
 
 use mln_gfx::shaders::source::WgslSource;
 
-pub(crate) const HEATMAP: WgslSource = WgslSource {
-    vertex: Some(
-        r"
+macro_rules! heatmap_vertex {
+    ($extrude:literal) => {
+        concat!(
+            r"
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
 #ifndef HAS_UNIFORM_u_weight
@@ -35,8 +36,9 @@ fn main(in: VertexInput) -> VertexOutput {
 #endif
 
     let pos = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0),
-                               vec2<f32>(-1.0, -1.0));
+",
+            $extrude,
+            r"
 
     let S = sqrt(-2.0 * log(ZERO / (max(weight, ZERO) * max(props.intensity, ZERO) * GAUSS_COEF))) / 3.0;
     let extrude = S * unscaled_extrude;
@@ -67,9 +69,11 @@ fn main(in: VertexInput) -> VertexOutput {
     return out;
 }
 ",
-    ),
-    fragment: Some(
-        r"
+        )
+    };
+}
+
+const HEATMAP_FRAGMENT: &str = r"
 struct FragmentInput {
 #ifndef HAS_UNIFORM_u_weight
     @location(0) weight: f32,
@@ -90,8 +94,19 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     let val = weight * props.intensity * GAUSS_COEF * exp(d);
     return vec4<f32>(val, 1.0, 1.0, 1.0);
 }
-",
-    ),
+";
+
+pub(crate) const HEATMAP: WgslSource = WgslSource {
+    vertex: Some(heatmap_vertex!(
+        "    let unscaled_extrude = fma(vec2<f32>(f32(in.pos.x & 1), f32(in.pos.y & 1)), vec2<f32>(2.0, 2.0), vec2<f32>(-1.0, -1.0));"
+    )),
+    fragment: Some(HEATMAP_FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const HEATMAP_GRID: WgslSource = WgslSource {
+    vertex: Some(heatmap_vertex!("    let unscaled_extrude = in.extrude;")),
+    fragment: Some(HEATMAP_FRAGMENT),
     prelude: None,
 };
 

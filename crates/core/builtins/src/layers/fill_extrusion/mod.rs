@@ -1,5 +1,5 @@
-//! The fill extrusions' programs, the blocks they read, and their text in each
-//! language.
+//! The fill extrusion layer type, which [`register`] adds to a registry: its
+//! programs, the blocks they read, and their text in each language.
 
 pub(crate) mod bucket;
 pub(crate) mod elevation;
@@ -13,6 +13,14 @@ mod query;
 pub(crate) mod rings;
 pub mod ubo;
 mod wgsl;
+
+/// Adds the `fill-extrusion` layer type. Fails when an earlier registration took its
+/// name.
+pub fn register(
+    builder: &mut mln_engine::RegistryBuilder,
+) -> Result<(), mln_style::expression::functions::RegisterError> {
+    builder.add_layer_type::<layer::RenderFillExtrusionLayer>()
+}
 
 use crate::layers::fill_extrusion::bucket::FillExtrusionStaticVertex;
 use crate::layers::segments::SegmentBase;

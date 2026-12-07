@@ -1,0 +1,130 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "The blue labels are offset from their line onto the red line's labels, and hide where they would overlap them"
+    }
+  },
+  "center": [
+    0,
+    -3
+  ],
+  "zoom": 2,
+  "pitch": 0,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "a": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -60,
+              0
+            ],
+            [
+              60,
+              0
+            ]
+          ]
+        }
+      }
+    },
+    "b": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -60,
+              -6
+            ],
+            [
+              60,
+              -6
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-a",
+      "type": "line",
+      "source": "a",
+      "paint": {
+        "line-color": "#f88"
+      }
+    },
+    {
+      "id": "line-b",
+      "type": "line",
+      "source": "b",
+      "paint": {
+        "line-color": "#88f"
+      }
+    },
+    {
+      "id": "text-a",
+      "type": "symbol",
+      "source": "a",
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 60,
+        "text-field": "OVERLAP",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-pitch-alignment": "viewport",
+        "text-offset": [
+          0,
+          0
+        ]
+      },
+      "paint": {
+        "text-color": "red"
+      }
+    },
+    {
+      "id": "text-b",
+      "type": "symbol",
+      "source": "b",
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 60,
+        "text-field": "OVERLAP",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-pitch-alignment": "viewport",
+        "text-offset": [
+          0,
+          -2.4285714285714284
+        ]
+      },
+      "paint": {
+        "text-color": "blue"
+      }
+    }
+  ]
+}

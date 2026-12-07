@@ -81,11 +81,21 @@ typedef uint32_t mln_frame_demand_flags;
  */
 #define MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE UINT64_MAX
 
+/**
+ * The token of the frame results of the demands of a session's frame pacing,
+ * which mln_render_session_set_frame_pacing() sets. Your own demands can't use
+ * it.
+ */
+#define MLN_FRAME_DEMAND_TOKEN_PACED UINT64_C(0xFFFFFFFFFFFFFFFE)
+
 /** A demand for one frame. */
 typedef struct mln_frame_demand {
   uint32_t size;
   mln_frame_demand_flags flags;
-  /** A value of your choice that the demand's frame result carries. */
+  /**
+   * A value of your choice that the demand's frame result carries, other than
+   * MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.
+   */
   uint64_t token;
 } mln_frame_demand;
 
@@ -93,6 +103,11 @@ typedef struct mln_frame_demand {
 typedef struct mln_render_frame_result {
   uint32_t size;
   mln_render_result disposition;
+  /**
+   * The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
+   * session's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the
+   * session's demand of a still image.
+   */
   uint64_t token;
   /**
    * The map update that a rendered frame shows. The frame includes a command's
@@ -305,7 +320,7 @@ MLN_API mln_status mln_render_session_get_failure(
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when `demand.token` is
- *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE.
+ *   MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE or MLN_FRAME_DEMAND_TOKEN_PACED.
  * - MLN_STATUS_TARGET_LOST or MLN_STATUS_NATIVE_ERROR, as
  *   mln_render_session_snapshot.failure_status reports, when the session has
  *   failed.
@@ -354,10 +369,10 @@ typedef struct mln_frame_pacing_options {
  *
  * At the first display refresh after the session has something new to draw
  * (or immediately when an update lands just after an active follow-up
- * refresh), the library demands a frame without flags and with token 0,
- * unless you demanded one first. Each call replaces the session's pacing,
- * and a null `options` stops it. You can call it once the attach call
- * returns.
+ * refresh), the library demands a frame without flags and with
+ * MLN_FRAME_DEMAND_TOKEN_PACED, unless you demanded one first. Each call
+ * replaces the session's pacing, and a null `options` stops it. You can call it
+ * once the attach call returns.
  *
  * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
  * its own. With mln_frame_pacing_options.view, call it on the main thread.

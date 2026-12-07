@@ -73,7 +73,7 @@ use crate::render::clip_masks::ClipMasks;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::step_opaque_cutoff;
 use crate::render::paint_parameters::{OpenPass, PaintParameters, TransformParameters};
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::tile::TileStamp;
 use crate::tile::OverscaledTileID;
 
@@ -269,7 +269,7 @@ struct DrapeLayer {
 struct LayerKey {
     style: Arc<dyn ErasedLayerStyle>,
     evaluated: Arc<dyn ErasedEvaluatedLayer>,
-    passes: RenderPass,
+    passes: Passes,
     /// The number of the layer's tiles among the key's.
     tiles: usize,
     /// The layer's paint and `update()`-requested resource revision.
@@ -1358,12 +1358,12 @@ impl Drapes {
                 drape_parameters.opaque_pass_cutoff = opaque_pass_cutoff.unwrap_or(0);
                 let drawn_pass = drape_parameters.begin_pass(gpu, pass).and_then(|()| {
                     drape_parameters.depth_range_size = groups.depth_range_size();
-                    drape_parameters.pass = RenderPass::OPAQUE;
+                    drape_parameters.pass = Pass::Opaque;
                     drape_parameters.current_layer = 0;
                     for layer in layers.iter_mut().rev() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::TopDown, None);
                     }
-                    drape_parameters.pass = RenderPass::TRANSLUCENT;
+                    drape_parameters.pass = Pass::Translucent;
                     drape_parameters.current_layer = (groups.count as u32).wrapping_sub(1);
                     for layer in layers.iter_mut() {
                         layer.draws.render(gpu, &mut drape_parameters, DrawOrder::BottomUp, None);

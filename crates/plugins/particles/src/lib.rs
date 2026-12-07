@@ -36,7 +36,7 @@ pub fn register<R: PluginRegistrar>(registrar: &mut R) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use mln_engine::RegistryBuilder;
-    use mln_engine::draw::RenderPass;
+    use mln_engine::draw::{Pass, Passes};
     use mln_style::time::Instant;
     use mln_style::{PropertyEvaluationParameters, Style};
 
@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn overlay_idle_and_repaint_contract() {
-        type EvalCase<'a> = (&'a str, &'a str, f64, Option<Instant>, RenderPass, bool);
+        type EvalCase<'a> = (&'a str, &'a str, f64, Option<Instant>, Passes, bool);
 
         let mut builder = RegistryBuilder::new();
         mln_builtins::register_builtins(&mut builder).unwrap();
@@ -63,7 +63,7 @@ mod tests {
         let layer_type = registry.layer_type(LAYER_TYPE).expect("particle overlay registered");
         let now = Instant::now();
 
-        let eval = |paint_json: &str, zoom: f64, clock: Option<Instant>| -> (RenderPass, bool) {
+        let eval = |paint_json: &str, zoom: f64, clock: Option<Instant>| -> (Passes, bool) {
             let style_json = format!(
                 r#"{{"version": 8, "sources": {{}}, "layers": [{{"id": "fx", "type": "{LAYER_TYPE}", "paint": {paint_json}}}]}}"#
             );
@@ -77,16 +77,16 @@ mod tests {
         };
 
         let cases: &[EvalCase<'_>] = &[
-            ("active animated", "{}", 10.0, Some(now), RenderPass::TRANSLUCENT, true),
-            ("static clock", "{}", 10.0, None, RenderPass::TRANSLUCENT, false),
-            ("frozen at zero", r#"{"particle-time": 0}"#, 10.0, Some(now), RenderPass::TRANSLUCENT, false),
-            ("frozen positive", r#"{"particle-time": 3.5}"#, 10.0, Some(now), RenderPass::TRANSLUCENT, false),
+            ("active animated", "{}", 10.0, Some(now), Passes::only(Pass::Translucent), true),
+            ("static clock", "{}", 10.0, None, Passes::only(Pass::Translucent), false),
+            ("frozen at zero", r#"{"particle-time": 0}"#, 10.0, Some(now), Passes::only(Pass::Translucent), false),
+            ("frozen positive", r#"{"particle-time": 3.5}"#, 10.0, Some(now), Passes::only(Pass::Translucent), false),
             (
                 "motionless",
                 r#"{"particle-speed": 0, "particle-turbulence": 0, "particle-spin": 0}"#,
                 10.0,
                 Some(now),
-                RenderPass::TRANSLUCENT,
+                Passes::only(Pass::Translucent),
                 false,
             ),
             (
@@ -94,7 +94,7 @@ mod tests {
                 r#"{"particle-speed": 0, "particle-turbulence": 12}"#,
                 10.0,
                 Some(now),
-                RenderPass::TRANSLUCENT,
+                Passes::only(Pass::Translucent),
                 true,
             ),
             (
@@ -102,18 +102,18 @@ mod tests {
                 r#"{"particle-speed": 0, "particle-spin": 45}"#,
                 10.0,
                 Some(now),
-                RenderPass::TRANSLUCENT,
+                Passes::only(Pass::Translucent),
                 true,
             ),
-            ("zero opacity", r#"{"particle-opacity": 0}"#, 10.0, Some(now), RenderPass::NONE, false),
-            ("zero density", r#"{"particle-density": 0}"#, 10.0, Some(now), RenderPass::NONE, false),
-            ("zero size", r#"{"particle-size": 0}"#, 10.0, Some(now), RenderPass::NONE, false),
+            ("zero opacity", r#"{"particle-opacity": 0}"#, 10.0, Some(now), Passes::EMPTY, false),
+            ("zero density", r#"{"particle-density": 0}"#, 10.0, Some(now), Passes::EMPTY, false),
+            ("zero size", r#"{"particle-size": 0}"#, 10.0, Some(now), Passes::EMPTY, false),
             (
                 "transparent color",
                 r#"{"particle-color": "rgba(255, 255, 255, 0)"}"#,
                 10.0,
                 Some(now),
-                RenderPass::NONE,
+                Passes::EMPTY,
                 false,
             ),
             (
@@ -121,7 +121,7 @@ mod tests {
                 r#"{"particle-density": ["interpolate", ["linear"], ["zoom"], 4, 0, 8, 4]}"#,
                 4.0,
                 Some(now),
-                RenderPass::NONE,
+                Passes::EMPTY,
                 false,
             ),
             (
@@ -129,7 +129,7 @@ mod tests {
                 r#"{"particle-density": ["interpolate", ["linear"], ["zoom"], 4, 0, 8, 4]}"#,
                 6.0,
                 Some(now),
-                RenderPass::TRANSLUCENT,
+                Passes::only(Pass::Translucent),
                 true,
             ),
             (
@@ -137,7 +137,7 @@ mod tests {
                 r#"{"particle-size": ["interpolate", ["linear"], ["zoom"], 4, 0, 8, 6]}"#,
                 4.0,
                 Some(now),
-                RenderPass::NONE,
+                Passes::EMPTY,
                 false,
             ),
             (
@@ -145,7 +145,7 @@ mod tests {
                 r#"{"particle-size": ["interpolate", ["linear"], ["zoom"], 4, 0, 8, 6]}"#,
                 6.0,
                 Some(now),
-                RenderPass::TRANSLUCENT,
+                Passes::only(Pass::Translucent),
                 true,
             ),
         ];

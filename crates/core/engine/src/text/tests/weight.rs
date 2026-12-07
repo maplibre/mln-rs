@@ -12,7 +12,7 @@ use approx::assert_abs_diff_eq;
 
 use crate::text::glyph::{Glyph, GlyphFont};
 use crate::text::weight::{REGULAR_WEIGHT, at_weight};
-use crate::text::{GlyphAdjust, ShapedText, Shaper};
+use crate::text::{GlyphAdjust, ShapeDirection, ShapedText, Shaper};
 
 const VARIABLE: &[u8] = include_bytes!("../../../tests/fixtures/cjk-vf.otf");
 const REGULAR: &[u8] = include_bytes!("../../../tests/fixtures/cjk-400.otf");
@@ -24,7 +24,7 @@ fn shape(font: &[u8]) -> (Vec<GlyphAdjust>, Vec<Glyph>) {
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), font.to_vec());
     assert!(shaper.valid());
     let mut shaped = ShapedText::default();
-    shaper.shape(&['中', 'A'], false, &mut shaped);
+    shaper.shape(&['中', 'A'], ShapeDirection::LeftToRight, None, &mut shaped);
     assert_eq!(shaped.glyphs.len(), 2);
     let glyphs = shaped.glyphs.iter().map(|&id| shaper.rasterize_glyph(id)).collect();
     (shaped.adjusts, glyphs)

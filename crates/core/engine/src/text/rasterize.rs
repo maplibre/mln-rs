@@ -1,5 +1,6 @@
 //! A font face's glyph bitmaps: the glyph's hinted outline at
-//! `SDF_FONT_SIZE` from skrifa, filled by `ab_glyph_rasterizer`.
+//! `SDF_FONT_SIZE` from skrifa, or its outline from CoreText for a system
+//! font whose outlines skrifa doesn't read, filled by `ab_glyph_rasterizer`.
 //!
 //! The bitmap covers the outline's control box, points and control points
 //! alike, rounded out to whole pixels. A glyph whose outline flags
@@ -196,6 +197,25 @@ fn render(segments: &[Segment], left: f32, top: f32, width: usize, rows: usize, 
     coverage.into_iter().map(|c| (c / samples * 256.0 + rounding).min(255.0) as u8).collect()
 }
 
+/// Draws `glyph`'s outline into `outline`, and returns its advance and
+/// whether its contours can overlap; `None` when the face can't draw it.
+fn draw(face: &Face, glyph: u16, outline: &mut Outline) -> Option<(f32, bool)> {
+    let id = GlyphId::new(u32::from(glyph));
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    if let Some(outlines) = face.core_text_outlines() {
+        if !outlines.draw(glyph, outline) {
+            return None;
+        }
+        // The font's own advance, which shaping uses too, rather than
+        // CoreText's, which can differ. An `hvgl` glyph is built of parts,
+        // whose contours can overlap.
+        return Some((face.scaler()?.linear_glyph_metrics().h_advance(id), true));
+    }
+    let scaled = face.scaler()?.outline(id)?;
+    let metrics = scaled.draw(DrawMemory::Scratch, outline).ok()?;
+    Some((metrics.h_advance.unwrap_or(0.0), metrics.has_overlaps))
+}
+
 pub(crate) fn rasterize_glyph(face: &Face, glyph: GlyphID) -> Glyph {
     RASTER_SCRATCH.with(|cell| {
         let mut scratch = cell.take();
@@ -210,17 +230,13 @@ fn rasterize_glyph_with(face: &Face, glyph: GlyphID, scratch: &mut RasterScratch
     let mut fixed_metrics = Glyph { id: glyph, ..Glyph::default() };
 
     scratch.outline.clear();
-    let mut advance = 0.0;
-    let mut overlap = false;
-    if let Some(scaled) = face.scaler().and_then(|s| s.outline(GlyphId::new(u32::from(glyph.code)))) {
-        if let Ok(metrics) = scaled.draw(DrawMemory::Scratch, &mut scratch.outline) {
-            scratch.outline.close_contour();
-            advance = metrics.h_advance.unwrap_or(0.0).round();
-            overlap = metrics.has_overlaps;
-        } else {
-            scratch.outline.clear();
-        }
-    }
+    let (advance, overlap) = if let Some((advance, overlap)) = draw(face, glyph.code, &mut scratch.outline) {
+        scratch.outline.close_contour();
+        (advance.round(), overlap)
+    } else {
+        scratch.outline.clear();
+        (0.0, false)
+    };
 
     // The bitmap box: the control box rounded out to whole pixels. A glyph
     // too large for a 16-bit bitmap is empty.

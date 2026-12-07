@@ -24,7 +24,7 @@ use crate::placement::TestedShape;
 use crate::render::clip_masks::ClipMasks;
 use crate::render::frame::Frame;
 use crate::render::layer_composite::LayerComposite;
-use crate::render::pass::RenderPass;
+use crate::render::pass::Pass;
 use crate::render::terrain::FrameGround;
 use crate::tile::UnwrappedTileID;
 
@@ -222,7 +222,7 @@ pub struct PaintParameters<'a> {
     /// The light of the frame.
     pub(crate) light: &'a crate::render::light::EvaluatedLight,
 
-    pub(crate) pass: RenderPass,
+    pub(crate) pass: Pass,
 
     pub(crate) pixel_ratio: f32,
     pub(crate) renderable_size: Size,
@@ -317,7 +317,7 @@ impl<'a> PaintParameters<'a> {
             time_point: frame.time_point,
             collision_shapes: frame.collision_shapes.as_deref().map_or(&[], Vec::as_slice),
             light: &frame.light,
-            pass: RenderPass::OPAQUE,
+            pass: Pass::Opaque,
             pixel_ratio: target.pixel_ratio,
             renderable_size: target.renderable_size,
             pixels_to_gl_units,
@@ -373,7 +373,7 @@ impl<'a> PaintParameters<'a> {
             time_point: self.time_point,
             collision_shapes: self.collision_shapes,
             light: self.light,
-            pass: RenderPass::OPAQUE,
+            pass: Pass::Opaque,
             pixel_ratio: self.pixel_ratio,
             renderable_size: size,
             pixels_to_gl_units: [

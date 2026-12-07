@@ -189,7 +189,7 @@ fn wait_for_paced_frame(session: mln_render_session, generation: u64) {
     loop {
         let seen = frame_wakes();
         for result in drain(session) {
-            assert_eq!(result.token, 0, "only the pacing demands frames");
+            assert_eq!(result.token, PACED_TOKEN, "only the pacing demands frames");
             if result.disposition == MLN_RENDER_RESULT_RENDERED && result.map_update_generation >= generation {
                 return;
             }
