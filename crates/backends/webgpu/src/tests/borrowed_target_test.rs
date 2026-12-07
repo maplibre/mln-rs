@@ -68,7 +68,7 @@ fn ending_a_queue_order_frame_flushes_recorded_work() {
     })
     .expect("pass");
     gpu.end_pass().expect("end pass");
-    assert!(matches!(target.end_frame(gpu), Handoff::GivenBack { slot: 0, .. }));
+    assert!(matches!(target.end_frame(gpu), Ok(Handoff::GivenBack { slot: 0, .. })));
 
     // A separate backend reads the texture without flushing the first.
     let mut reader = RendererBackend::new(&device);

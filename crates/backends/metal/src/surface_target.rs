@@ -275,14 +275,14 @@ impl SurfaceTarget {
     }
 
     /// Draws the overlay over the frame, reads it back if asked, and
-    /// presents it. Returns whether the frame had a drawable. Call it in an
-    /// autorelease pool.
-    fn present(&mut self, gpu: &mut MetalGpu) -> bool {
+    /// presents it. Call it in an autorelease pool.
+    fn present(&mut self, gpu: &mut MetalGpu) -> Result<Handoff, Error> {
         let Some(Frame { drawable, color }) = self.frame.take() else {
-            return false;
+            return Ok(Handoff::Dropped);
         };
         let texture = drawable.texture();
         let size = Size::new(texture.width() as u32, texture.height() as u32);
+        let mut overlay_error = None;
         if let Some(overlay) = self.overlay.as_mut() {
             gpu.take_waits_into_next_submit(color);
             let device = &self.device;
@@ -291,6 +291,7 @@ impl SurfaceTarget {
             });
             if let Err(error) = submitted {
                 tracing::error!(target: log_target::RENDER, error = %error, "Submitting the overlay failed");
+                overlay_error = Some(Error::failed(format!("Submitting the overlay failed: {error}")));
             }
         }
 
@@ -310,10 +311,15 @@ impl SurfaceTarget {
 
         gpu.take_waits_into_next_submit(color);
         gpu.present_after_next_submit(ProtocolObject::from_ref(&*drawable));
-        if let Err(error) = gpu.flush(false) {
-            tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
-        }
+        let presented = gpu.flush(false);
         destroy_unused(gpu, [ResourceId::Texture(color)]);
+        if let Err(error) = presented {
+            if let Some(id) = readback {
+                destroy_unused(gpu, [ResourceId::Readback(id)]);
+            }
+            tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
+            return Err(overlay_error.unwrap_or_else(|| Error::failed(format!("Presenting the frame failed: {error}"))));
+        }
 
         if let Some(id) = readback {
             match gpu.take_readback(id, true) {
@@ -326,10 +332,15 @@ impl SurfaceTarget {
                 Ok(None) => {}
                 Err(error) => {
                     tracing::error!(target: log_target::RENDER, error = %error, "Reading the frame back failed");
+                    return Err(overlay_error
+                        .unwrap_or_else(|| Error::failed(format!("Reading the frame back failed: {error}"))));
                 }
             }
         }
-        true
+        if let Some(error) = overlay_error {
+            return Err(error);
+        }
+        Ok(Handoff::Presented)
     }
 }
 
@@ -348,8 +359,8 @@ impl FrameTarget for SurfaceTarget {
         autoreleasepool(|_| self.frame_image(gpu))
     }
 
-    fn end_frame(&mut self, gpu: &mut MetalGpu) -> Handoff {
-        if autoreleasepool(|_| self.present(gpu)) { Handoff::Presented } else { Handoff::Dropped }
+    fn end_frame(&mut self, gpu: &mut MetalGpu) -> Result<Handoff, Error> {
+        autoreleasepool(|_| self.present(gpu))
     }
 
     fn tear_down(&mut self, gpu: &mut MetalGpu) {

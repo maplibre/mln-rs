@@ -36,10 +36,10 @@ use objc2::{Message, sel};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::{
     MTLBinding, MTLBindingType, MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBuffer, MTLBufferBinding,
-    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction,
-    MTLCompileOptions, MTLCullMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLEvent,
-    MTLFunction, MTLGPUFamily, MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction, MTLOrigin,
-    MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
+    MTLCompareFunction, MTLCompileOptions, MTLCullMode, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice,
+    MTLDrawable, MTLEvent, MTLFunction, MTLGPUFamily, MTLIndexType, MTLLanguageVersion, MTLLibrary, MTLLoadAction,
+    MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineReflection, MTLRenderPipelineState, MTLResource, MTLResourceOptions,
     MTLSamplerAddressMode, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
     MTLScissorRect, MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture,
@@ -320,25 +320,40 @@ fn encode_uploads(command_buffer: &ProtocolObject<dyn MTLCommandBuffer>, copies:
 /// unretained references until it runs its own handler, so a resource
 /// freed on the status alone can fail validation.
 #[derive(Default)]
+enum CompletionState {
+    #[default]
+    Pending,
+    /// Completed, with the GPU error message when `status() == Error`.
+    Done(Option<String>),
+}
+
+#[derive(Default)]
 struct Completion {
-    done: Mutex<bool>,
+    state: Mutex<CompletionState>,
     changed: Condvar,
 }
 
 impl Completion {
     fn is_done(&self) -> bool {
-        *self.done.lock()
+        matches!(*self.state.lock(), CompletionState::Done(_))
     }
 
     /// Blocks until the completed handler has run.
     fn wait(&self) {
-        let mut done = self.done.lock();
-        self.changed.wait_while(&mut done, |done| !*done);
+        let mut state = self.state.lock();
+        self.changed.wait_while(&mut state, |state| matches!(state, CompletionState::Pending));
     }
 
-    fn set(&self) {
-        *self.done.lock() = true;
+    fn set(&self, error: Option<String>) {
+        *self.state.lock() = CompletionState::Done(error);
         self.changed.notify_all();
+    }
+
+    fn take_error(&self) -> Option<String> {
+        match &mut *self.state.lock() {
+            CompletionState::Pending => None,
+            CompletionState::Done(error) => error.take(),
+        }
     }
 }
 
@@ -393,6 +408,9 @@ pub struct MetalGpu {
     /// The committed command buffers whose completed handlers may not have
     /// run, by their number, oldest first.
     in_flight: VecDeque<(u64, Arc<Completion>)>,
+    /// The first GPU fault reported by a retired command buffer, drained on
+    /// the next flush or readback.
+    pending_error: Option<String>,
     readbacks: SlotMap<ReadbackId, Readback>,
     /// The events the frame's command buffer waits for, once made, with
     /// their values: those of the textures it uses.
@@ -451,6 +469,7 @@ impl MetalGpu {
             pass: None,
             submitted: 0,
             in_flight: VecDeque::new(),
+            pending_error: None,
             readbacks: SlotMap::with_key(),
             waits: Vec::new(),
             signals: Vec::new(),
@@ -521,11 +540,17 @@ impl MetalGpu {
         !(self.waits.is_empty() && self.signals.is_empty() && self.presents.is_empty())
     }
 
-    /// Forgets the command buffers whose completed handlers have run, and
-    /// frees the staging memory they leave that later flushes don't reuse.
+    /// Forgets the command buffers whose completed handlers have run, records
+    /// any GPU fault they reported, and frees the staging memory they leave
+    /// that later flushes don't reuse.
     fn retire(&mut self) {
         while self.in_flight.front().is_some_and(|(_, completion)| completion.is_done()) {
-            self.in_flight.pop_front();
+            if let Some((_, completion)) = self.in_flight.pop_front()
+                && let Some(error) = completion.take_error()
+            {
+                tracing::error!(target: crate::log_target::RENDER, error = %error, "Metal command buffer failed");
+                self.pending_error.get_or_insert(error);
+            }
         }
         self.staging.trim(self.finished(), drop);
         #[cfg(feature = "bench")]
@@ -628,7 +653,23 @@ impl MetalGpu {
         let completion = Arc::new(Completion::default());
         let handler = RcBlock::new({
             let completion = Arc::clone(&completion);
-            move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| completion.set()
+            move |cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // SAFETY: Metal invokes the completed handler with the
+                    // finished command buffer.
+                    let cb = unsafe { cb.as_ref() };
+                    (cb.status() == MTLCommandBufferStatus::Error).then(|| {
+                        autoreleasepool(|_| {
+                            cb.error().map_or_else(
+                                || "Metal command buffer failed".to_owned(),
+                                |error| error.localizedDescription().to_string(),
+                            )
+                        })
+                    })
+                }))
+                .unwrap_or_else(|_| Some("Metal completed handler panicked".to_owned()));
+                completion.set(error);
+            }
         });
         // SAFETY: the block is valid, and Metal copies it.
         unsafe { command_buffer.addCompletedHandler(RcBlock::as_ptr(&handler)) };
@@ -1884,6 +1925,9 @@ impl Gpu for MetalGpu {
             self.wait_for(self.submitted);
             self.retire();
         }
+        if let Some(error) = self.pending_error.take() {
+            return Err(GpuError::Invalid(error));
+        }
         Ok(())
     }
 
@@ -1920,6 +1964,9 @@ impl Gpu for MetalGpu {
             return Ok(None);
         }
         let Readback { buffer, len, .. } = self.readbacks.remove(readback).ok_or(GpuError::UnknownId("readback"))?;
+        if let Some(error) = self.pending_error.take() {
+            return Err(GpuError::Invalid(error));
+        }
         Ok(Some(buffer_bytes(&buffer, len).to_vec()))
     }
 }

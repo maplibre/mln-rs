@@ -226,7 +226,7 @@ fn draw_without_ending(target: &mut BorrowedTarget, gpu: &mut crate::VulkanGpu) 
 fn sync_file(producer: &mut BorrowedTarget, gpu: &mut crate::VulkanGpu) -> mln_gfx::ConsumerSync {
     use std::os::fd::BorrowedFd;
     draw_without_ending(producer, gpu);
-    let mln_gfx::frame::Handoff::GivenBack { sync, .. } = producer.end_frame(gpu) else { panic!("a handed frame") };
+    let Ok(mln_gfx::frame::Handoff::GivenBack { sync, .. }) = producer.end_frame(gpu) else { panic!("a handed frame") };
     match sync.kind {
         SyncKind::SyncFd => {
             // SAFETY: the producer keeps the file open until its slot is given back.

@@ -17,12 +17,12 @@
 //   presented.
 
 use ash::vk;
-use mln_gfx::frame::FrameImage;
+use mln_gfx::frame::{FrameImage, Handoff};
 use mln_gfx::gpu::{
     Gpu as _, ReadbackId, ResourceId, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion,
     TextureUsage, destroy_unused,
 };
-use mln_gfx::{FramePixels, Size};
+use mln_gfx::{Error, FramePixels, Size};
 
 use crate::device::Device;
 use crate::gpu::{ImportedImage, VulkanGpu};
@@ -606,16 +606,16 @@ impl SurfaceResource {
     }
 
     /// Has the overlay draw over the acquired image in a submit of its own.
-    fn draw_overlay(&mut self, gpu: &mut VulkanGpu, texture: TextureId) {
+    fn draw_overlay(&mut self, gpu: &mut VulkanGpu, texture: TextureId) -> Result<(), Error> {
         let Some(overlay) = self.overlay.as_mut() else {
-            return;
+            return Ok(());
         };
         let begun = gpu.load_pass(texture).and_then(|pass| Ok((pass, gpu.begin_recording()?)));
         let ((render_pass, framebuffer, extent), command_buffer) = match begun {
             Ok(begun) => begun,
             Err(error) => {
                 tracing::error!(target: log_target::RENDER, error = %error, "Beginning the overlay failed");
-                return;
+                return Err(Error::failed(format!("Beginning the overlay failed: {error}")));
             }
         };
         let device = self.device.shared.device();
@@ -641,23 +641,25 @@ impl SurfaceResource {
         gpu.take_waits_into_next_submit(texture);
         if let Err(error) = gpu.submit_recording(command_buffer) {
             tracing::error!(target: log_target::RENDER, error = %error, "Submitting the overlay failed");
+            return Err(Error::failed(format!("Submitting the overlay failed: {error}")));
         }
+        Ok(())
     }
 
     /// Draws the overlay over the acquired image, reads it back if asked,
-    /// and presents it. Returns whether the frame had an image to present.
-    pub(crate) fn end_frame(&mut self, gpu: &mut VulkanGpu) -> bool {
+    /// and presents it.
+    pub(crate) fn end_frame(&mut self, gpu: &mut VulkanGpu) -> Result<Handoff, Error> {
         let Some(acquired) = self.state.acquired.take() else {
-            return false;
+            return Ok(Handoff::Dropped);
         };
         let (texture, present_semaphore, swapchain, readable) = {
             let state = &self.state;
             let Some(image) = state.images.get(acquired.image as usize) else {
-                return false;
+                return Ok(Handoff::Dropped);
             };
             (image.texture, image.present_semaphore, state.swapchain, state.readable)
         };
-        self.draw_overlay(gpu, texture);
+        let overlay = self.draw_overlay(gpu, texture);
         if std::mem::take(&mut self.read_requested) {
             if readable {
                 let extent = self.extent();
@@ -688,7 +690,9 @@ impl SurfaceResource {
             // swapchain takes it back.
             tracing::error!(target: log_target::RENDER, error = %error, "Submitting the frame failed");
             self.request_surface_update(false);
-            return false;
+            return Err(overlay
+                .err()
+                .unwrap_or_else(|| Error::failed(format!("Submitting the frame failed: {error}"))));
         }
 
         let swapchains = [swapchain];
@@ -700,21 +704,29 @@ impl SurfaceResource {
             .image_indices(&image_indices);
         // The image was acquired from the swapchain, and the submit signals
         // the semaphore.
-        match self.device.present(&present_info) {
-            Ok(true) => self.request_surface_update(true),
-            Ok(false) => {}
+        let handoff = match self.device.present(&present_info) {
+            Ok(true) => {
+                self.request_surface_update(true);
+                Ok(Handoff::Presented)
+            }
+            Ok(false) => Ok(Handoff::Presented),
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::ERROR_MEMORY_MAP_FAILED) => {
                 self.request_surface_update(false);
+                Ok(Handoff::Dropped)
             }
             Err(vk::Result::ERROR_SURFACE_LOST_KHR) => {
                 // The frame was submitted, recreate the surface before the
                 // next one.
                 self.state.lost = true;
                 self.request_surface_update(false);
+                Ok(Handoff::Dropped)
             }
-            Err(error) => tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed"),
-        }
-        true
+            Err(error) => {
+                tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
+                Err(Error::failed(format!("Presenting the frame failed: {error}")))
+            }
+        };
+        overlay.and(handoff)
     }
 
     /// The last frame read back, once its readback has finished, if any.

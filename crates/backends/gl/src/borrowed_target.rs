@@ -245,12 +245,13 @@ impl FrameTarget for HostSurfaceTarget {
         self.image.get_or_import(|| default_framebuffer(gpu, size))
     }
 
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut GlGpu) -> Result<Handoff, Error> {
         if !self.image.release(gpu) {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         }
         let _current = gpu.enter();
-        if self.swap.swap() { Handoff::Presented } else { Handoff::Dropped }
+        self.swap.swap()?;
+        Ok(Handoff::Presented)
     }
 
     fn tear_down(&mut self, gpu: &mut GlGpu) {

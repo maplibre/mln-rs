@@ -389,8 +389,10 @@ impl SurfaceTarget {
     }
 
     /// Draws the overlay over the frame's buffer.
-    fn draw_overlay(&mut self, gpu: &mut D3d12Gpu, color: TextureId, size: Size) {
-        let Some(overlay) = self.overlay.as_mut() else { return };
+    fn draw_overlay(&mut self, gpu: &mut D3d12Gpu, color: TextureId, size: Size) -> Result<(), Error> {
+        let Some(overlay) = self.overlay.as_mut() else {
+            return Ok(());
+        };
         overlay.prepare(&mut OverlayTarget { gpu, size, format: DXGI_FORMAT_B8G8R8A8_UNORM });
         let pass = PassDesc {
             label: "overlay",
@@ -408,7 +410,9 @@ impl SurfaceTarget {
         });
         if let Err(error) = drawn {
             tracing::error!(target: log_target::RENDER, error = %error, "Drawing the overlay failed");
+            return Err(Error::failed(format!("Drawing the overlay failed: {error}")));
         }
+        Ok(())
     }
 }
 
@@ -478,32 +482,34 @@ impl FrameTarget for SurfaceTarget {
     }
 
     /// Draws the overlay over the frame, submits it, and presents it.
-    fn end_frame(&mut self, gpu: &mut D3d12Gpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut D3d12Gpu) -> Result<Handoff, Error> {
         let Some((_, image)) = self.frame.take() else {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         };
-        self.draw_overlay(gpu, image.color, image.size);
+        let overlay = self.draw_overlay(gpu, image.color, image.size);
         if let Err(error) = gpu.flush(false) {
             tracing::error!(target: log_target::RENDER, error = %error, "Submitting the frame failed");
-            return Handoff::Dropped;
+            return Err(overlay
+                .err()
+                .unwrap_or_else(|| Error::failed(format!("Submitting the frame failed: {error}"))));
         }
         // SAFETY: the frame's work went to the queue that the swap chain
         // presents on.
         let presented = unsafe { self.swap_chain.Present(0, DXGI_PRESENT(0)) };
         self.waited = false;
-        match presented {
-            DXGI_STATUS_OCCLUDED => Handoff::Dropped,
-            result if result.is_ok() => Handoff::Presented,
+        let handoff = match presented {
+            DXGI_STATUS_OCCLUDED => Ok(Handoff::Dropped),
+            result if result.is_ok() => Ok(Handoff::Presented),
             result => {
-                let reason = self.device.removed_reason();
-                tracing::error!(
-                    target: log_target::RENDER,
-                    error = %reason.unwrap_or_else(|| windows::core::Error::from_hresult(result).to_string()),
-                    "Presenting failed"
-                );
-                Handoff::Dropped
+                let reason = self
+                    .device
+                    .removed_reason()
+                    .unwrap_or_else(|| windows::core::Error::from_hresult(result).to_string());
+                tracing::error!(target: log_target::RENDER, error = %reason, "Presenting failed");
+                Err(Error::failed(format!("Presenting failed: {reason}")))
             }
-        }
+        };
+        overlay.and(handoff)
     }
 
     /// Destroys the buffers' textures and the overlay's objects, and waits

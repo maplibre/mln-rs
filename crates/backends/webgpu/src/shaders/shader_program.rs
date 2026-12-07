@@ -44,22 +44,34 @@ pub(crate) struct BindingInfo {
     pub(crate) min_size: u64,
 }
 
-/// Runs `create` inside a validation error scope and returns the error the
-/// scope caught. On a browser's WebGPU the scope is skipped: popping it waits for the browser, which in
-/// the middle of a frame expires the canvas texture. Errors there reach the
-/// device's uncaptured-error callback instead.
+/// Runs `create` inside error scopes for validation, out-of-memory, and
+/// internal errors and returns the first error caught. On a browser's WebGPU
+/// the scopes are skipped here: popping them waits for the browser, which in
+/// the middle of a frame expires the canvas texture. Errors there reach
+/// per-submit async scopes or the device's uncaptured-error callback instead.
+#[cfg_attr(target_family = "wasm", expect(clippy::unnecessary_wraps, reason = "native scopes fail synchronously"))]
 pub(crate) fn validated<T>(device: &wgpu::Device, create: impl FnOnce() -> T) -> Result<T, wgpu::Error> {
     // The browser's WebGPU is wgpu's only backend in the browser build
     // (Cargo.toml). Asking the device for its backend would copy the
     // adapter's names on every call.
-    if cfg!(target_family = "wasm") {
-        return Ok(create());
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = device;
+        Ok(create())
     }
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let value = create();
-    match pollster::block_on(scope.pop()) {
-        None => Ok(value),
-        Some(error) => Err(error),
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let value = create();
+        let validation = pollster::block_on(validation.pop());
+        let internal = pollster::block_on(internal.pop());
+        let oom = pollster::block_on(oom.pop());
+        match validation.or(internal).or(oom) {
+            None => Ok(value),
+            Some(error) => Err(error),
+        }
     }
 }
 

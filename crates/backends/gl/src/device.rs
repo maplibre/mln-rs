@@ -852,22 +852,22 @@ pub(crate) enum SurfaceSwap {
 }
 
 impl SurfaceSwap {
-    /// Presents the frame, and returns whether the surface took it.
-    pub(crate) fn swap(&self) -> bool {
+    /// Presents the frame.
+    pub(crate) fn swap(&self) -> Result<(), Error> {
         match self {
             SurfaceSwap::Egl { egl, display, surface } => match egl.swap_buffers(*display, *surface) {
-                Ok(()) => true,
+                Ok(()) => Ok(()),
                 Err(e) => {
                     tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglSwapBuffers() failed");
-                    false
+                    Err(Error::failed(format!("eglSwapBuffers() failed: {e}")))
                 }
             },
             #[cfg(windows)]
             SurfaceSwap::Wgl(dc) => match crate::wgl::swap_buffers(*dc) {
-                Ok(()) => true,
+                Ok(()) => Ok(()),
                 Err(e) => {
                     tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Swapping the WGL buffers failed");
-                    false
+                    Err(Error::failed(format!("Swapping the WGL buffers failed: {e}")))
                 }
             },
         }

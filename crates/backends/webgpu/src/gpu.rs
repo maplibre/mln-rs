@@ -444,6 +444,10 @@ pub struct WebGpu {
     pending_draws: Vec<BundleDraw>,
     /// Cached `wgpu::RenderBundle`s for steady-state draw runs.
     bundles: BundleCache,
+    /// The first error reported asynchronously by a browser submit error
+    /// scope, drained on the next flush.
+    #[cfg(target_family = "wasm")]
+    pending_error: Arc<parking_lot::Mutex<Option<String>>>,
     /// The pipeline statistics and timestamp queries of each pass, where
     /// the device has them.
     #[cfg(feature = "bench")]
@@ -513,6 +517,8 @@ impl WebGpu {
             pass: None,
             pending_draws: Vec::new(),
             bundles: BundleCache::default(),
+            #[cfg(target_family = "wasm")]
+            pending_error: Arc::default(),
         }
     }
 
@@ -546,8 +552,27 @@ impl WebGpu {
         self.readbacks.get(readback).map(|readback| &readback.buffer)
     }
 
+    /// Drains any pending asynchronous WebGPU error or device loss.
+    fn take_error(&self) -> Result<(), GpuError> {
+        if let Some(reason) = self.device.lost() {
+            return Err(GpuError::Invalid(reason.to_owned()));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let error = self.pending_error.lock().take();
+            if let Some(error) = error {
+                return Err(GpuError::Invalid(error));
+            }
+            if let Some(error) = self.device.take_uncaptured_error() {
+                return Err(GpuError::Invalid(error));
+            }
+        }
+        Ok(())
+    }
+
     /// Submits the commands since the last flush after the copies of the
     /// writes made so far, with `then` recorded after them.
+    #[cfg_attr(target_family = "wasm", expect(clippy::unnecessary_wraps, reason = "native submits fail synchronously"))]
     fn submit(&mut self, then: impl FnOnce(&mut wgpu::CommandEncoder)) -> Result<wgpu::SubmissionIndex, GpuError> {
         let mut encoder = self.encoder.take().unwrap_or_else(|| {
             self.device.device().create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") })
@@ -555,11 +580,43 @@ impl WebGpu {
         then(&mut encoder);
         #[cfg(feature = "bench")]
         let measured = self.queries.as_mut().and_then(|queries| queries.resolve(self.device.device(), &mut encoder));
-        // wgpu reports what it rejects in the passes when they finish. The
-        // writes stay for the next flush.
-        let command_buffer = self.validated("flush", |_| encoder.finish())?;
-        let writes = self.writes.encode(self.device.device(), self.device.queue());
-        let submission = self.device.queue().submit(writes.into_iter().chain([command_buffer]));
+        #[cfg(not(target_family = "wasm"))]
+        let submission = {
+            // wgpu reports what it rejects in the passes when they finish. The
+            // writes stay for the next flush.
+            let command_buffer = self.validated("flush", |_| encoder.finish())?;
+            let device = self.device.device();
+            let queue = self.device.queue();
+            validated(device, || {
+                let writes = self.writes.encode(device, queue);
+                queue.submit(writes.into_iter().chain([command_buffer]))
+            })
+            .map_err(|error| GpuError::Invalid(format!("submit: {error}")))?
+        };
+        #[cfg(target_family = "wasm")]
+        let submission = {
+            let device = self.device.device();
+            let queue = self.device.queue();
+            let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let command_buffer = encoder.finish();
+            let writes = self.writes.encode(device, queue);
+            let submission = queue.submit(writes.into_iter().chain([command_buffer]));
+            let validation = validation.pop();
+            let internal = internal.pop();
+            let oom = oom.pop();
+            let pending = Arc::clone(&self.pending_error);
+            wasm_bindgen_futures::spawn_local(async move {
+                let (validation, internal, oom) = (validation.await, internal.await, oom.await);
+                if let Some(error) = validation.or(internal).or(oom) {
+                    let message = format!("submit: {error}");
+                    tracing::error!(target: crate::log_target::RENDER, error = %message, "WebGPU submit failed");
+                    pending.lock().get_or_insert(message);
+                }
+            });
+            submission
+        };
         self.writes.submitted();
         self.uniform_pages.release();
         self.geometry_pages.release();
@@ -1677,19 +1734,22 @@ impl Gpu for WebGpu {
         if self.pass.is_some() {
             return Err(open_pass("a flush"));
         }
+        if let Some(reason) = self.device.lost() {
+            return Err(GpuError::Invalid(reason.to_owned()));
+        }
         if !wait && self.encoder.is_none() && self.writes.is_empty() {
             // The work that read the retired slots is all submitted.
             self.uniform_pages.release();
             self.geometry_pages.release();
-            return Ok(());
+            return self.take_error();
         }
         let submission = self.submit(|_| {})?;
         #[cfg(not(target_family = "wasm"))]
         if wait {
-            return self.wait_for(Some(&submission));
+            self.wait_for(Some(&submission))?;
         }
         let _ = (wait, submission);
-        Ok(())
+        self.take_error()
     }
 
     /// Copies into a buffer that is mapped once the copy is done: the last

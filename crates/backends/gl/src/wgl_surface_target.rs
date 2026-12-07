@@ -185,9 +185,9 @@ impl FrameTarget for SurfaceTarget {
     }
 
     /// Presents the frame, with the overlay over it.
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut GlGpu) -> Result<Handoff, Error> {
         let Some(image) = self.image.get() else {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         };
         let mut current = gpu.enter();
         let gpu = &mut *current;
@@ -197,8 +197,9 @@ impl FrameTarget for SurfaceTarget {
         self.image.release(gpu);
         if let Err(e) = wgl::swap_buffers(self.dc) {
             tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "Swapping the WGL buffers failed");
+            return Err(Error::failed(format!("Swapping the WGL buffers failed: {e}")));
         }
-        Handoff::Presented
+        Ok(Handoff::Presented)
     }
 
     /// The overlay goes with the context current.
@@ -258,7 +259,7 @@ mod tests {
         gpu.begin_pass(&pass).unwrap();
         gpu.end_pass().unwrap();
         gpu.flush(false).unwrap();
-        target.end_frame(&mut gpu)
+        target.end_frame(&mut gpu).unwrap()
     }
 
     // The overlay draws over each frame into the window's framebuffer, with

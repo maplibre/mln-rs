@@ -16,7 +16,6 @@
 use std::sync::{Arc, OnceLock};
 
 use mln_gfx::Error;
-#[cfg(not(target_family = "wasm"))]
 use parking_lot::Mutex;
 
 use crate::log_target;
@@ -36,6 +35,10 @@ pub struct Device {
     surface_format: Option<wgpu::TextureFormat>,
     /// Why the library's device was lost, once it is.
     lost: Arc<OnceLock<String>>,
+    /// The first uncaptured error reported on the library's browser device
+    /// since the last drain.
+    #[cfg(target_family = "wasm")]
+    uncaptured: Arc<Mutex<Option<String>>>,
 }
 
 /// How to make the library's device.
@@ -222,14 +225,30 @@ impl Device {
         Ok(Device::library(instance, adapter, device, queue))
     }
 
-    /// The library's device, which logs its uncaptured errors: wgpu's
+    /// The library's device, which logs its uncaptured errors (and records
+    /// them on browser WebGPU, where creation scopes are skipped): wgpu's
     /// default handler panics.
     fn library(instance: wgpu::Instance, adapter: wgpu::Adapter, device: wgpu::Device, queue: wgpu::Queue) -> Device {
-        device.on_uncaptured_error(Arc::new(|error: wgpu::Error| {
-            tracing::error!(target: log_target::RENDER, error = %error, "WebGPU validation error");
+        #[cfg(target_family = "wasm")]
+        let uncaptured = Arc::new(Mutex::new(None));
+        #[cfg(target_family = "wasm")]
+        let record = Arc::clone(&uncaptured);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            tracing::error!(target: log_target::RENDER, error = %error, "WebGPU uncaptured error");
+            #[cfg(target_family = "wasm")]
+            record.lock().get_or_insert_with(|| error.to_string());
         }));
         let lost = watch_for_loss(&device);
-        Device { instance: Some(instance), adapter: Some(adapter), device, queue, surface_format: None, lost }
+        Device {
+            instance: Some(instance),
+            adapter: Some(adapter),
+            device,
+            queue,
+            surface_format: None,
+            lost,
+            #[cfg(target_family = "wasm")]
+            uncaptured,
+        }
     }
 
     /// The host's device and queue. Window surfaces need the `instance` that
@@ -244,7 +263,16 @@ impl Device {
         queue: wgpu::Queue,
         surface_format: Option<wgpu::TextureFormat>,
     ) -> Device {
-        Device { instance, adapter: None, device, queue, surface_format, lost: Arc::default() }
+        Device {
+            instance,
+            adapter: None,
+            device,
+            queue,
+            surface_format,
+            lost: Arc::default(),
+            #[cfg(target_family = "wasm")]
+            uncaptured: Arc::default(),
+        }
     }
 
     #[must_use]
@@ -276,6 +304,13 @@ impl Device {
     #[must_use]
     pub fn lost(&self) -> Option<&str> {
         self.lost.get().map(String::as_str)
+    }
+
+    /// Takes the first uncaptured error reported on the library's browser
+    /// device since the last drain, if any.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn take_uncaptured_error(&self) -> Option<String> {
+        self.uncaptured.lock().take()
     }
 
     /// The adapter the device is on (name, backend, driver).

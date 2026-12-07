@@ -471,7 +471,8 @@ impl Worker {
             state.graphics_objects = state.graphics_objects.max(Gfx::OBJECTS);
         }
         let mut events = self.renderer_events.take();
-        let dropped = gfx.target.is_presenting() && matches!(handoff, Some(Handoff::Dropped));
+        let dropped = matches!(handoff, Some(Err(_)))
+            || (gfx.target.is_presenting() && matches!(handoff, Some(Ok(Handoff::Dropped))));
         let outcome = if token.is_some() {
             FrameOutcome::ForDemand
         } else if dropped {
@@ -482,7 +483,8 @@ impl Worker {
         disown_still(&mut events, outcome);
         if dropped {
             let result = FrameResult::unrendered(token, FrameDisposition::TargetNotReady, update.generation);
-            return RenderedFrame { result, events, slot: None };
+            let slot = slot.map(|slot| (slot, None));
+            return RenderedFrame { result, events, slot };
         }
         let projection = gfx.target.renderer().and_then(Renderer::frame_projection);
         // The previous render's sources may hold the last references to
@@ -527,12 +529,12 @@ impl Worker {
         };
         let slot = slot.map(|slot| {
             let published = match handoff {
-                Some(Handoff::GivenBack { slot: given, sync }) if given == slot && result.view.is_some() => {
+                Some(Ok(Handoff::GivenBack { slot: given, sync })) if given == slot && result.view.is_some() => {
                     let device = self.gfx.as_ref().map(|gfx| gfx.target.device().clone());
                     let texture = self.ring.as_ref().zip(device).and_then(|(ring, device)| ring.texture(slot, &device));
                     Some(Published { result: result.clone(), sync, texture })
                 }
-                Some(Handoff::Queued { slot: given, sync }) if given == slot && result.view.is_some() => {
+                Some(Ok(Handoff::Queued { slot: given, sync })) if given == slot && result.view.is_some() => {
                     let texture = self.gfx.as_ref().and_then(|gfx| gfx.target.exported_texture(slot));
                     Some(Published { result: result.clone(), sync, texture })
                 }

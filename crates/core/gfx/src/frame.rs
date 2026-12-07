@@ -3,6 +3,7 @@
 //! and the target ends the frame, which hands the image off. Each step
 //! takes the backend's `Gpu`, which the caller lends to all three.
 
+use crate::error::Error;
 use crate::gpu::{Gpu, TargetFormats, TextureId};
 use crate::size::Size;
 
@@ -210,7 +211,11 @@ pub trait FrameTarget {
 
     /// Hands the frame's image off, once the renderer has submitted the
     /// frame's passes to `gpu`.
-    fn end_frame(&mut self, gpu: &mut Self::Gpu) -> Handoff;
+    ///
+    /// Returns [`Handoff::Dropped`] when there is no image to hand off (for
+    /// example, no frame was begun, or the surface is occluded or out of date),
+    /// and `Err` when flushing, synchronizing, or presenting the frame fails.
+    fn end_frame(&mut self, gpu: &mut Self::Gpu) -> Result<Handoff, Error>;
 
     /// Draws the next frames at `size` physical pixels. A target whose
     /// textures the host or the target's owner sizes ignores it.

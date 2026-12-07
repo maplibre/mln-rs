@@ -26,7 +26,7 @@ fn clear_and_read((backend, target): &mut (RendererBackend, OffscreenTarget), co
     gpu.begin_pass(&pass).expect("a pass");
     gpu.end_pass().expect("the pass's end");
     gpu.flush(false).expect("a flush");
-    target.end_frame(gpu);
+    target.end_frame(gpu).expect("the frame");
     let image = target.read_image(gpu).expect("a frame");
     assert_eq!(image.size, SIZE);
     image.data.as_chunks::<4>().0.to_vec()

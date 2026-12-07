@@ -39,7 +39,7 @@ fn draw(backend: &mut RendererBackend, target: &mut BorrowedTarget, slot: usize)
     .expect("the frame");
     gpu.end_pass().expect("the frame");
     gpu.flush(false).expect("the frame");
-    assert!(matches!(target.end_frame(&mut gpu), Handoff::GivenBack { slot: given, .. } if given == slot));
+    assert!(matches!(target.end_frame(&mut gpu), Ok(Handoff::GivenBack { slot: given, .. }) if given == slot));
     target.release(&mut gpu, slot, ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).expect("the release");
     (image.color, image.depth_stencil)
 }

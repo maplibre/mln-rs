@@ -120,6 +120,8 @@ enum Fail {
     Shaders(&'static str),
     /// Submitting the frame.
     Submits,
+    /// Handing off the frame at `end_frame`.
+    Handoff,
 }
 
 /// A GPU that fails what `fail` says, and does the rest on `gpu`.
@@ -178,7 +180,7 @@ impl Gpu for Failing<'_> {
         match self.fail {
             Fail::Passes(label) if desc.label == label => return failed(),
             Fail::DrawsIn(label) => self.failing_pass = desc.label == label,
-            Fail::Passes(_) | Fail::Shaders(_) | Fail::Submits => {}
+            Fail::Passes(_) | Fail::Shaders(_) | Fail::Submits | Fail::Handoff => {}
         }
         self.gpu.begin_pass(desc)
     }
@@ -306,12 +308,21 @@ impl FailingMap {
             } else {
                 self.renderer.render(gpu, &image, frame)
             };
-            // A frame fails through a shader only once it draws with it.
+            // A frame fails through a shader only once it draws with it, and a
+            // handoff failure arrives after `render`.
             let failed = drawn.error().is_some();
             let shader = matches!(self.fail, Fail::Shaders(_));
-            assert!(failed == failing || (failing && shader), "{:?} failed: {:?}", self.fail, drawn.error());
+            let handoff_fail = matches!(self.fail, Fail::Handoff);
+            assert!(
+                failed == (failing && !handoff_fail) || (failing && shader),
+                "{:?} failed: {:?}",
+                self.fail,
+                drawn.error()
+            );
             let handoff = self.target.end_frame(gpu);
             self.shown = Some(self.target.read_image(gpu).expect("the frame's pixels").data);
+            let handoff =
+                if failing && handoff_fail { Err(mln_gfx::Error::failed("failed on purpose")) } else { handoff };
             self.renderer.finish_frame(gpu, drawn, handoff);
         }
     }
@@ -382,13 +393,14 @@ fn assert_failed(ended: Option<Result<Vec<u8>, Error>>, fail: Fail) {
 }
 
 /// The kinds of failures of a map.
-const FAILURES: [Fail; 6] = [
+const FAILURES: [Fail; 7] = [
     Fail::Passes("main buffer"),
     Fail::Passes("render target"),
     Fail::DrawsIn("main buffer"),
     Fail::DrawsIn("render target"),
     Fail::Shaders("Line"),
     Fail::Submits,
+    Fail::Handoff,
 ];
 
 /// A still whose one frame fails, in any of its passes or draws, ends with

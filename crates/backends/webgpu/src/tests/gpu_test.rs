@@ -414,3 +414,44 @@ fn steady_state_draw_runs_cache_in_bundles_and_evict_on_destroy() {
     assert_eq!(gpu.bundle_stats().0, 0, "destroying bindings evicts cached bundles");
     assert_halves(&mut gpu, "destroy frame");
 }
+
+#[test]
+fn a_submit_error_fails_flush() {
+    let Some(device) = super::device() else {
+        return;
+    };
+    let mut gpu = WebGpu::new(&device);
+    let src = device.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("destroyed src"),
+        size: 16,
+        usage: wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let dst = device.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("dst"),
+        size: 16,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    gpu.lend(&mut |lent| {
+        let lent = lent.downcast_mut::<CustomLayerEncoder>().expect("encoder");
+        lent.encoder.copy_buffer_to_buffer(&src, 0, &dst, 0, 16);
+    })
+    .expect("lend");
+    // Destroying the source buffer after encoding lets `encoder.finish()`
+    // succeed and makes `queue.submit()` fail.
+    src.destroy();
+    assert!(gpu.flush(false).is_err(), "queue.submit error should fail flush");
+    gpu.flush(false).expect("subsequent flush succeeds");
+}
+
+#[test]
+fn a_lost_device_fails_flush() {
+    let Ok(device) = Device::new(None) else {
+        return;
+    };
+    let mut gpu = WebGpu::new(&device);
+    device.device().destroy();
+    let _ = device.device().poll(wgpu::PollType::Poll);
+    assert!(gpu.flush(false).is_err(), "lost device should fail flush");
+}

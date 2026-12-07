@@ -354,8 +354,8 @@ impl FrameTarget for SurfaceTarget {
 
     /// Draws the overlay over the frame, reads it back if asked, and
     /// presents it.
-    fn end_frame(&mut self, gpu: &mut VulkanGpu) -> Handoff {
-        if self.resource.end_frame(gpu) { Handoff::Presented } else { Handoff::Dropped }
+    fn end_frame(&mut self, gpu: &mut VulkanGpu) -> Result<Handoff, Error> {
+        self.resource.end_frame(gpu)
     }
 
     fn tear_down(&mut self, gpu: &mut VulkanGpu) {

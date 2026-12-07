@@ -204,3 +204,34 @@ fn flushes_wait_for_and_signal_events() {
     gpu.flush(true).unwrap();
     assert_eq!(shared.signaledValue(), 2);
 }
+
+#[test]
+fn a_faulted_command_buffer_fails_flush_and_readback() {
+    let device = Device::new(None).expect("Metal device");
+    let mut gpu = MetalGpu::new(&device);
+    let fault = Arc::new(Completion::default());
+    fault.set(Some("GPU page fault".to_owned()));
+    gpu.submitted += 1;
+    gpu.in_flight.push_back((gpu.submitted, fault));
+    let error = gpu.flush(false).expect_err("a faulted command buffer fails flush");
+    assert!(error.to_string().contains("GPU page fault"), "{error}");
+    gpu.flush(false).expect("drained after reporting once");
+
+    let target = gpu
+        .create_texture(&TextureDesc {
+            label: "target",
+            size: Size { width: 4, height: 4 },
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsage { render_target: true, copy_src: true, ..Default::default() },
+            mipmapped: false,
+        })
+        .unwrap();
+    let fault = Arc::new(Completion::default());
+    fault.set(Some("readback fault".to_owned()));
+    gpu.submitted += 1;
+    gpu.in_flight.push_back((gpu.submitted, fault));
+    let readback = gpu.read_texture(target, TextureRegion::whole(Size { width: 4, height: 4 })).unwrap();
+    let error = gpu.take_readback(readback, true).expect_err("a faulted command buffer fails readback");
+    assert!(error.to_string().contains("readback fault"), "{error}");
+    assert!(matches!(gpu.take_readback(readback, false), Err(GpuError::UnknownId("readback"))));
+}

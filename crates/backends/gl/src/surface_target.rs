@@ -430,15 +430,15 @@ impl EglWindow {
         }
     }
 
-    /// Presents the frame, and returns whether the window took it: not when
-    /// the window went away, which leaves its surface invalid.
-    fn swap(&self) -> bool {
-        let Some(surface) = self.surface else { return false };
+    /// Presents the frame: `Ok(false)` when there is no surface, `Err` when
+    /// `eglSwapBuffers` fails (as when the window went away).
+    fn swap(&self) -> Result<bool, Error> {
+        let Some(surface) = self.surface else { return Ok(false) };
         match self.egl.swap_buffers(self.display, surface) {
-            Ok(()) => true,
+            Ok(()) => Ok(true),
             Err(e) => {
                 tracing::error!(target: log_target::GRAPHICS_BACKEND, error = %e, "eglSwapBuffers() failed");
-                false
+                Err(Error::failed(format!("eglSwapBuffers() failed: {e}")))
             }
         }
     }
@@ -634,12 +634,11 @@ impl FrameTarget for SurfaceTarget {
         Some(image)
     }
 
-    /// Presents the frame, with the overlay over it. A frame that the window
-    /// doesn't take, having gone away, is dropped.
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
+    /// Presents the frame, with the overlay over it.
+    fn end_frame(&mut self, gpu: &mut GlGpu) -> Result<Handoff, Error> {
         self.in_frame = false;
         let Some(image) = self.image.get() else {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         };
         let mut current = gpu.enter();
         let gpu = &mut *current;
@@ -656,13 +655,13 @@ impl FrameTarget for SurfaceTarget {
         }
         self.image.release(gpu);
         let Some(window) = gpu.context_mut().platform().window() else {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         };
         let swapped = window.swap();
         if window.surfaceless {
             window.context_state = ContextState::Idle;
         }
-        if swapped { Handoff::Presented } else { Handoff::Dropped }
+        if swapped? { Ok(Handoff::Presented) } else { Ok(Handoff::Dropped) }
     }
 
     /// Stops presenting to the window: the overlay goes with the context

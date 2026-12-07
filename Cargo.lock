@@ -3383,6 +3383,7 @@ dependencies = [
  "parking_lot",
  "pollster",
  "tracing",
+ "wasm-bindgen-futures",
  "web-sys",
  "web-time",
  "wgpu",

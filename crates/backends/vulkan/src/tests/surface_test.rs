@@ -353,7 +353,7 @@ fn render_frame(
     }
     gpu.end_pass().expect("the pass's end");
     gpu.flush(false).expect("the flush");
-    target.end_frame(gpu);
+    target.end_frame(gpu).expect("the frame");
 
     let image = backend.take_readback();
     assert_eq!(image.is_some(), read, "a frame is read back when asked, once");

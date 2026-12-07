@@ -107,8 +107,8 @@ impl<G: Gpu + ?Sized> FrameTarget for OffscreenTarget<G> {
     }
 
     /// The frame is read back when it is read.
-    fn end_frame(&mut self, _gpu: &mut G) -> Handoff {
-        if self.image.is_some() { Handoff::ReadBack } else { Handoff::Dropped }
+    fn end_frame(&mut self, _gpu: &mut G) -> Result<Handoff, Error> {
+        Ok(if self.image.is_some() { Handoff::ReadBack } else { Handoff::Dropped })
     }
 
     /// Destroys the textures of the last frame, which the `Gpu` keeps until

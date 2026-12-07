@@ -314,8 +314,8 @@ impl Renderer {
     /// Ends `frame`, which [`render`](Self::render) drew, once the host's
     /// target handed it off as `handoff`: destroys what the frame replaced
     /// and reports the frame with its rendering stats, and with its error
-    /// if it failed.
-    pub fn finish_frame(&mut self, gpu: &mut dyn Gpu, frame: DrawnFrame, handoff: Handoff) {
+    /// if drawing or handing off failed.
+    pub fn finish_frame(&mut self, gpu: &mut dyn Gpu, frame: DrawnFrame, handoff: Result<Handoff, mln_gfx::Error>) {
         self.encoder.finish(gpu, self.events.as_ref(), frame, handoff);
     }
 
@@ -706,7 +706,13 @@ impl Encoder {
     /// The end of a frame that [`encode`](Self::encode) drew, once its
     /// target handed it off as `handoff`: destroys what the uploads and the
     /// passes replaced, and reports the frame with the rendering stats.
-    fn finish(&mut self, gpu: &mut dyn Gpu, events: Option<&RendererEvents>, frame: DrawnFrame, handoff: Handoff) {
+    fn finish(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        events: Option<&RendererEvents>,
+        frame: DrawnFrame,
+        handoff: Result<Handoff, mln_gfx::Error>,
+    ) {
         let DrawnFrame {
             error,
             mode,
@@ -721,13 +727,15 @@ impl Encoder {
             layers_uploaded,
             start_rendering,
         } = frame;
+        let read_back = matches!(handoff, Ok(Handoff::ReadBack));
+        let error = error.or_else(|| handoff.err().map(|error| Error::failed(error.message)));
         let submitted = Instant::now();
         let context = &mut self.context;
         {
             let stats = context.rendering_stats();
             // The frame read back counts as a framebuffer, as an offscreen
             // texture does.
-            stats.num_frame_buffers = i32::from(handoff == Handoff::ReadBack);
+            stats.num_frame_buffers = i32::from(read_back);
             stats.rendering_time = (submitted - start_rendering).as_secs_f64();
         }
         // What the uploads and the passes replaced.

@@ -10,6 +10,7 @@ use crate::device::Device;
 use crate::gpu::{WebGpu, from_wgpu_format};
 use crate::log_target;
 use crate::renderer_backend::RendererBackend;
+use crate::shaders::shader_program::validated;
 
 /// How a surface's frames composite with what is behind them. A browser's
 /// canvas shows the page where the map draws nothing, as a WebGL2 canvas
@@ -357,7 +358,7 @@ impl FrameTarget for SurfaceTarget {
 
     /// Draws the overlay over the frame, reads it back if that was asked
     /// for, and presents it.
-    fn end_frame(&mut self, gpu: &mut WebGpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut WebGpu) -> Result<Handoff, Error> {
         self.state.end_frame(gpu)
     }
 
@@ -384,12 +385,12 @@ impl State {
         Some(FrameImage { size, color, depth_stencil: Some(depth_stencil), keeps_depth: false, targets })
     }
 
-    fn end_frame(&mut self, gpu: &mut WebGpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut WebGpu) -> Result<Handoff, Error> {
         if let Some(color) = self.color_import.take() {
             destroy_unused(gpu, [ResourceId::Texture(color)]);
         }
         let Some(current) = self.current.take() else {
-            return Handoff::Dropped;
+            return Ok(Handoff::Dropped);
         };
         if let Some(overlay) = self.overlay.as_mut() {
             let view = current.texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -407,8 +408,14 @@ impl State {
             // loop maps it later.
             self.finish_readback(gpu, true);
         }
-        self.device.queue().present(current);
-        Handoff::Presented
+        validated(self.device.device(), || self.device.queue().present(current)).map_err(|error| {
+            tracing::error!(target: log_target::RENDER, error = %error, "Presenting the frame failed");
+            Error::failed(format!("Presenting the frame failed: {error}"))
+        })?;
+        if let Some(reason) = self.device.lost() {
+            return Err(Error::failed(reason.to_owned()));
+        }
+        Ok(Handoff::Presented)
     }
 }
 

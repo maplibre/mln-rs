@@ -249,7 +249,7 @@ fn clear_frame<B: mln_gfx::RendererBackend>(
     gpu.begin_pass(&pass).ok()?;
     gpu.end_pass().ok()?;
     gpu.flush(false).ok()?;
-    Some(target.end_frame(&mut gpu))
+    target.end_frame(&mut gpu).ok()
 }
 
 // A Vulkan target finds a minimized window out through its surface alone,

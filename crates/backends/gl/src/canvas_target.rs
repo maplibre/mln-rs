@@ -250,9 +250,9 @@ impl FrameTarget for CanvasTarget {
     }
 
     /// The browser presents the canvas after the task that drew into it.
-    fn end_frame(&mut self, gpu: &mut GlGpu) -> Handoff {
+    fn end_frame(&mut self, gpu: &mut GlGpu) -> Result<Handoff, Error> {
         self.image.release(gpu);
-        Handoff::Presented
+        Ok(Handoff::Presented)
     }
 
     fn tear_down(&mut self, gpu: &mut GlGpu) {
