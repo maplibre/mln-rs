@@ -105,8 +105,12 @@ mod linux {
         if persona < 0 || persona & libc::ADDR_NO_RANDOMIZE != 0 {
             return;
         }
+        #[cfg(target_os = "android")]
+        let next = (persona | libc::ADDR_NO_RANDOMIZE) as libc::c_uint;
+        #[cfg(not(target_os = "android"))]
+        let next = (persona | libc::ADDR_NO_RANDOMIZE) as libc::c_ulong;
         // SAFETY: as above; the persona applies to the program exec runs.
-        if unsafe { libc::personality((persona | libc::ADDR_NO_RANDOMIZE) as libc::c_ulong) } < 0 {
+        if unsafe { libc::personality(next) } < 0 {
             return;
         }
         let Ok(binary) = std::env::current_exe() else { return };
