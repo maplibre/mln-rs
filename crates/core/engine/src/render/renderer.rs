@@ -469,6 +469,18 @@ impl Renderer {
         self.orchestrator.set_tile_cache_enabled(enable);
     }
 
+    /// Shapes the text it draws from font files (a style's font faces, the
+    /// fallback faces and the device's fonts) in `language`, a BCP 47 tag
+    /// such as "sr" or "zh-Hant": each font draws the forms it has for that
+    /// language, such as Serbian Cyrillic's. `None`, the default, draws the
+    /// fonts' default forms. Glyph PBFs' text doesn't change.
+    ///
+    /// Tiles laid out before the call keep their text's shapes until they
+    /// lay out again, so set it before the first frame.
+    pub fn set_text_language(&mut self, language: Option<&str>) {
+        self.orchestrator.set_text_language(language);
+    }
+
     /// Whether the renderer keeps tiles that left the view, to show them
     /// again without loading them.
     #[must_use]

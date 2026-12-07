@@ -814,6 +814,21 @@ fn shaped_text_is_shared_until_its_face_loads() {
     assert_eq!(engine.loads(), 1);
 }
 
+/// Font-face text shapes in the store's language, and again when it changes.
+#[test]
+fn font_face_text_shapes_in_the_stores_language() {
+    let engine = Arc::new(DeferredEngine::default());
+    let fixture = font_face_fixture(&engine);
+    engine.report(&Ok(()));
+    let codes = || face_codes(&fixture.answered(font_face_dependencies()));
+
+    assert_eq!(codes(), [5, 6]);
+    fixture.glyphs().set_language(Some("sr"));
+    assert_eq!(codes(), [0x15, 0x16]);
+    fixture.glyphs().set_language(None);
+    assert_eq!(codes(), [5, 6]);
+}
+
 /// A face that holds its font file, as an app's fallback faces can, loads it
 /// without a request.
 #[test]
@@ -922,7 +937,7 @@ fn script_fonts(c: char) -> Option<&'static str> {
 
 /// Loads each font as a shaper that maps each character to the glyph of
 /// that index, in its font's type, and shapes it as that glyph, reversed for
-/// right-to-left text.
+/// right-to-left text, and as the glyph 0x10 past it in a language.
 #[derive(Default)]
 struct LetterEngine {
     /// The type and weight of each font loaded.
@@ -951,10 +966,13 @@ struct LetterShaper {
 }
 
 impl FontFaceShaper for LetterShaper {
-    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
+    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
         let mut glyphs: Vec<GlyphID> = Vec::new();
         for &c in text {
-            glyphs.push(GlyphID::with_type(c as u16, self.font));
+            // In a language, a letter takes another form: the glyph 0x10
+            // past its own.
+            let form = if language.is_some() { 0x10 } else { 0 };
+            glyphs.push(GlyphID::with_type(c as u16 + form, self.font));
             if self.splits {
                 glyphs.push(GlyphID::with_type(1, self.font));
             }
@@ -1371,7 +1389,7 @@ fn background_font_face_loading_runs_off_render_thread() {
     }
     struct BgShaper;
     impl FontFaceShaper for BgShaper {
-        fn shape(&self, _: &[char], _: ShapeDirection, _: &mut ShapedText) {}
+        fn shape(&self, _: &[char], _: ShapeDirection, _: Option<&str>, _: &mut ShapedText) {}
         fn glyph_of(&self, _: char) -> Option<GlyphID> {
             None
         }

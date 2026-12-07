@@ -51,13 +51,14 @@ pub struct Face {
 #[wasm_bindgen]
 impl Face {
     /// Shapes `text` in the direction `ShapeDirection::code` numbered
-    /// `direction`: per glyph, its index, then its x offset, y offset and
+    /// `direction`, in `language`, a BCP 47 tag, or empty for the font's
+    /// default forms: per glyph, its index, then its x offset, y offset and
     /// advance. An unknown direction shapes nothing.
-    pub fn shape(&self, text: &str, direction: u8) -> Vec<f32> {
+    pub fn shape(&self, text: &str, direction: u8, language: &str) -> Vec<f32> {
         let text: Vec<char> = text.chars().collect();
         let mut shaped = ShapedText::default();
         if let Some(direction) = ShapeDirection::from_code(direction) {
-            self.shaper.shape(&text, direction, &mut shaped);
+            self.shaper.shape(&text, direction, Some(language).filter(|tag| !tag.is_empty()), &mut shaped);
         }
         shaped
             .glyphs
@@ -98,13 +99,14 @@ impl Face {
         js_sys::Array::of2(&metrics, &bitmap)
     }
 
-    /// Shapes a batch of concatenated UTF-8 runs in one Wasm call, each in
-    /// the direction `ShapeDirection::code` numbers, returning
-    /// `[counts: Uint32Array, glyphs: Float32Array]` where each glyph takes
-    /// 4 floats (`[code, x_offset, y_offset, advance]`). A run in an unknown
-    /// direction shapes nothing.
+    /// Shapes a batch of concatenated UTF-8 runs in `language`, as `shape`
+    /// does, in one Wasm call, each in the direction `ShapeDirection::code`
+    /// numbers, returning `[counts: Uint32Array, glyphs: Float32Array]`
+    /// where each glyph takes 4 floats (`[code, x_offset, y_offset,
+    /// advance]`). A run in an unknown direction shapes nothing.
     #[wasm_bindgen(js_name = shapeBatch)]
-    pub fn shape_batch(&self, texts: &str, byte_lengths: &[u32], directions: &[u8]) -> js_sys::Array {
+    pub fn shape_batch(&self, texts: &str, byte_lengths: &[u32], directions: &[u8], language: &str) -> js_sys::Array {
+        let language = Some(language).filter(|tag| !tag.is_empty());
         let mut counts = Vec::with_capacity(byte_lengths.len());
         let mut glyphs = Vec::new();
         let mut chars = Vec::new();
@@ -117,7 +119,7 @@ impl Face {
             shaped.adjusts.clear();
             if let (Some(slice), Some(direction)) = (texts.get(offset..end), ShapeDirection::from_code(direction)) {
                 chars.extend(slice.chars());
-                self.shaper.shape(&chars, direction, &mut shaped);
+                self.shaper.shape(&chars, direction, language, &mut shaped);
             }
             offset = end;
             counts.push(shaped.glyphs.len() as u32);

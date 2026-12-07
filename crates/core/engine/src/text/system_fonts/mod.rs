@@ -263,7 +263,12 @@ mod tests {
                 sample.chars().map(|c| font.charmap().map(c).map_or(0, |glyph| glyph.to_u32() as u16)).collect();
             let shaper = Shaper::at_weight(face.font, data, f32::from(face.weight));
             let mut shaped = ShapedText::default();
-            shaper.shape(&sample.chars().collect::<Vec<_>>(), crate::text::ShapeDirection::LeftToRight, &mut shaped);
+            shaper.shape(
+                &sample.chars().collect::<Vec<_>>(),
+                crate::text::ShapeDirection::LeftToRight,
+                None,
+                &mut shaped,
+            );
             let glyphs: Vec<u16> = shaped.glyphs.iter().map(|id| id.code).collect();
             let moved = shaped.adjusts.iter().any(|adjust| adjust.x_offset != 0.0 || adjust.y_offset != 0.0);
             println!("{}: {sample} {nominal:?} -> {glyphs:?}{}", face.url, if moved { " moved" } else { "" });

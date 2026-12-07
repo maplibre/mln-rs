@@ -17,7 +17,7 @@ fn inked_rows(text: &str) -> Vec<(f32, f32)> {
     let shaper = Shaper::new(GlyphFont::face(NonZeroU16::MIN), UNPOSITIONED_MARKS.to_vec());
     let text: Vec<char> = text.chars().collect();
     let mut shaped = ShapedText::default();
-    shaper.shape(&text, ShapeDirection::LeftToRight, &mut shaped);
+    shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
     let border = f32::from(Glyph::BORDER_SIZE);
     shaped
         .glyphs

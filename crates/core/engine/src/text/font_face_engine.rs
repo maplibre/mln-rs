@@ -17,8 +17,9 @@ use crate::text::{ShapeDirection, ShapedText};
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
     /// Appends the glyphs of `text`, one run of one direction in logical
-    /// order, in visual order, and their positions.
-    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText);
+    /// order, in visual order, and their positions, with the forms the font
+    /// draws for `language`, a BCP 47 tag (`Shaper::shape`).
+    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText);
 
     /// The glyph the font maps `c` to, unshaped: `None` unless it has one
     /// that `rasterize` draws.
@@ -27,13 +28,13 @@ pub trait FontFaceShaper {
     /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
 
-    /// Shapes a batch of `(text, direction)` runs in one call, returning
-    /// one [`ShapedText`] per run in the same order.
-    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)]) -> Vec<ShapedText> {
+    /// Shapes a batch of `(text, direction)` runs in `language` in one call,
+    /// returning one [`ShapedText`] per run in the same order.
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
         runs.iter()
             .map(|&(text, direction)| {
                 let mut shaped = ShapedText::default();
-                self.shape(text, direction, &mut shaped);
+                self.shape(text, direction, language, &mut shaped);
                 shaped
             })
             .collect()
@@ -152,8 +153,8 @@ mod in_process {
     }
 
     impl FontFaceShaper for Shaper {
-        fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
-            Shaper::shape(self, text, direction, shaped);
+        fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
+            Shaper::shape(self, text, direction, language, shaped);
         }
 
         fn glyph_of(&self, c: char) -> Option<GlyphID> {

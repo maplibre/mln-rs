@@ -18,7 +18,7 @@ fn digits_around_a_fraction_slash_shape_as_a_fraction() {
     let shape = |text: &str| {
         let text: Vec<char> = text.chars().collect();
         let mut shaped = ShapedText::default();
-        shaper.shape(&text, ShapeDirection::LeftToRight, &mut shaped);
+        shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
         shaped
     };
 

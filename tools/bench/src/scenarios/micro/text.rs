@@ -205,7 +205,7 @@ fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let mut glyphs = BTreeSet::new();
     for japanese in labels(&fixtures, tile).iter().filter_map(|label| label.japanese.as_ref()) {
         let mut shaped = ShapedText::default();
-        shaper.shape(japanese, ShapeDirection::LeftToRight, &mut shaped);
+        shaper.shape(japanese, ShapeDirection::LeftToRight, None, &mut shaped);
         glyphs.extend(shaped.glyphs);
     }
     for _ in 0..repeats {
@@ -242,7 +242,7 @@ fn font_shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
             let mut total = 0usize;
             for text in &texts {
                 let mut shaped = ShapedText::default();
-                shaper.shape(text, ShapeDirection::LeftToRight, &mut shaped);
+                shaper.shape(text, ShapeDirection::LeftToRight, None, &mut shaped);
                 total += shaped.glyphs.len();
             }
             black_box(total)

@@ -1,5 +1,6 @@
 // Text shapes with HarfRust on the face's font, with its own character map
-// and advances, at 24 px in 26.6 fixed point, and:
+// and advances, at 24 px in 26.6 fixed point, in the language it's given
+// (the font's default forms without one), and:
 // - the font's tables, including the AAT ones (morx, kerx, trak and the
 //   rest) and `kern`: some system fonts, like Apple's Tibetan font Kailasa,
 //   shape only through `morx`;
@@ -10,7 +11,7 @@
 
 use std::cell::Cell;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use mln_style::hash::HashMap;
@@ -86,12 +87,6 @@ pub struct ShapedText {
     pub adjusts: Vec<GlyphAdjust>,
 }
 
-/// The language all text shapes in: "c", the C locale's.
-fn default_language() -> Option<&'static Language> {
-    static LANG: OnceLock<Option<Language>> = OnceLock::new();
-    LANG.get_or_init(|| Language::new("c")).as_ref()
-}
-
 thread_local! {
     /// Reusable HarfRust buffer so shaping avoids per-run allocations.
     static SHAPE_BUFFER: Cell<Buffer> = Cell::new(Buffer::new());
@@ -108,14 +103,15 @@ pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     harfrust::unicode::script(u32::from(c)).tag().to_be_bytes()
 }
 
-/// Shape plans by script tag and direction.
-type ShapePlans = HashMap<([u8; 4], ShapeDirection), Arc<ShapePlan>>;
+/// Shape plans by script tag, direction and language.
+type ShapePlans = HashMap<([u8; 4], ShapeDirection, Option<Language>), Arc<ShapePlan>>;
 
 /// A font file that shapes text with HarfRust and draws its glyphs.
 pub struct Shaper {
     font: GlyphFont,
     face: Face,
-    /// Shape plans, cached per segment properties (script and direction).
+    /// Shape plans, cached per segment properties (script, direction and
+    /// language).
     plans: Mutex<ShapePlans>,
 }
 
@@ -157,18 +153,23 @@ impl Shaper {
         font: &harfrust::Font,
         script: [u8; 4],
         direction: ShapeDirection,
-        language: &Language,
+        language: Option<&Language>,
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
-        Arc::clone(plans.entry((script, direction)).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), Some(language), &[]))
+        Arc::clone(plans.entry((script, direction, language.cloned())).or_insert_with(|| {
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), language, &[]))
         }))
     }
 
     /// Appends the glyphs of `text`, one run of one direction in logical
     /// order, and where each goes. Glyphs come back in visual order, so a
     /// right-to-left run's glyphs come back reversed.
-    pub fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
+    ///
+    /// `language`, a BCP 47 tag such as "sr" or "zh-Hant", picks the forms
+    /// the font draws for that language, such as Serbian Cyrillic's or
+    /// Traditional Chinese's. Without it, or for a language the font has no
+    /// forms of its own for, the font draws its default forms.
+    pub fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
         struct TextPart {
             range: Range<usize>,
             script: [u8; 4],
@@ -226,9 +227,7 @@ impl Shaper {
             }
         }
 
-        let Some(language) = default_language() else {
-            return;
-        };
+        let language = language.and_then(Language::new);
         let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64);
 
         SHAPE_BUFFER.with(|cell| {
@@ -237,14 +236,14 @@ impl Shaper {
                 buffer.clear();
                 buffer.set_direction(to_direction(direction));
                 buffer.set_script(Some(to_script(text_part.script)));
-                buffer.set_language(Some(language.clone()));
+                buffer.set_language(language.clone());
                 // Each character is a cluster of its own, with no pre- or
                 // post-context.
                 for (cluster, &c) in (0..).zip(&text[text_part.range.clone()]) {
                     buffer.push(u32::from(c), cluster);
                 }
 
-                let plan = self.plan(font, text_part.script, direction, language);
+                let plan = self.plan(font, text_part.script, direction, language.as_ref());
                 let options = ShapeOptions::new().plan(Some(&plan));
                 // hb_shape cannot fail on a valid buffer; HarfRust only fails on
                 // plan/buffer mismatches, which cannot happen here.

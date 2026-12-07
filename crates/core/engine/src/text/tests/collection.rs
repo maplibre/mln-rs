@@ -21,7 +21,7 @@ fn inked_glyphs(index: u32, text: &str) -> Option<usize> {
     }
     let text: Vec<char> = text.chars().collect();
     let mut shaped = ShapedText::default();
-    shaper.shape(&text, crate::text::ShapeDirection::LeftToRight, &mut shaped);
+    shaper.shape(&text, crate::text::ShapeDirection::LeftToRight, None, &mut shaped);
     let ids = shaped.glyphs;
     Some(
         ids.iter().filter(|id| id.code != 0 && shaper.rasterize_glyph(**id).bitmap.data.iter().any(|&a| a > 0)).count(),

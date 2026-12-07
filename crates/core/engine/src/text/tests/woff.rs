@@ -25,7 +25,7 @@ fn shape(font: &[u8]) -> (Vec<GlyphID>, Vec<GlyphAdjust>, Vec<crate::text::glyph
     assert!(shaper.valid());
     let text: Vec<char> = KHMER.chars().collect();
     let mut shaped = ShapedText::default();
-    shaper.shape(&text, ShapeDirection::LeftToRight, &mut shaped);
+    shaper.shape(&text, ShapeDirection::LeftToRight, None, &mut shaped);
     let (ids, adjusts) = (shaped.glyphs, shaped.adjusts);
     let glyphs = ids.iter().map(|&id| shaper.rasterize_glyph(id)).collect();
     (ids, adjusts, glyphs)

@@ -37,6 +37,8 @@ pub(crate) struct Init {
     pub(crate) tile_worker_instances: usize,
     /// How the renderer draws glyphs from local fonts.
     pub(crate) local_glyphs: LocalGlyphs,
+    /// The language the renderer shapes text in.
+    pub(crate) text_language: Option<Arc<str>>,
     /// Why the session's device couldn't be made before the build: in the
     /// browser, whose WebGPU makes devices asynchronously.
     pub(crate) failure: Option<Error>,
@@ -166,6 +168,8 @@ pub(super) struct Gfx {
     web_plugins: crate::web::tile_workers::WebPluginsHandle,
     /// How the renderer draws glyphs from local fonts (`Init`).
     local_glyphs: LocalGlyphs,
+    /// The language the renderer shapes text in (`Init`).
+    text_language: Option<Arc<str>>,
     /// Where the renderer's background work runs (`Init`).
     pool: Pool,
     /// The worker instances of the renderer's tile workers (`Init`).
@@ -192,6 +196,7 @@ impl Gfx {
             tile_cache_enabled,
             tile_worker_instances,
             local_glyphs,
+            text_language,
             failure,
             pool,
         } = init;
@@ -216,6 +221,7 @@ impl Gfx {
             #[cfg(target_family = "wasm")]
             web_plugins,
             local_glyphs,
+            text_language,
             pool,
             tile_worker_instances,
         };
@@ -235,6 +241,7 @@ impl Gfx {
             #[cfg(target_family = "wasm")]
             web_plugins,
             local_glyphs,
+            text_language,
             pool,
             tile_worker_instances,
         } = self;
@@ -250,6 +257,7 @@ impl Gfx {
                 pool,
             );
             renderer.set_tile_cache_enabled(tile_cache_enabled);
+            renderer.set_text_language(text_language.as_deref());
             renderer.set_event_queue(Some(events.clone()));
             set_tile_workers(
                 &mut renderer,

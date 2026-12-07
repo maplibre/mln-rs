@@ -43,12 +43,16 @@
 // face holds its font file, and loads, waits for the engine and shapes as
 // the style's faces do.
 //
+// Text shapes in the store's language (`set_language`), with the forms each
+// font draws for it.
+//
 // Shaped text is kept across the tiles that shape it (`ShapeCache`): the
 // same label is shaped once, not once per tile, and non-system font faces are
 // shared across font stacks. What a text shapes to changes only when a shaper
 // loads, a device font is chosen, a stack is evicted, or the style's font
-// faces change — each of which moves `shaping_revision` (while PBF range loads
-// leave the cache intact). The cache also empties when it is full.
+// faces or the language change — each of which moves `shaping_revision`
+// (while PBF range loads leave the cache intact). The cache also empties when
+// it is full.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -85,8 +89,8 @@ use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
 struct SharedShaper(Arc<dyn FontFaceShaper + Send + Sync>);
 
 impl FontFaceShaper for SharedShaper {
-    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
-        self.0.shape(text, direction, shaped);
+    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
+        self.0.shape(text, direction, language, shaped);
     }
 
     fn glyph_of(&self, c: char) -> Option<GlyphID> {
@@ -97,8 +101,8 @@ impl FontFaceShaper for SharedShaper {
         self.0.rasterize(glyph)
     }
 
-    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)]) -> Vec<ShapedText> {
-        self.0.shape_batch(runs)
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
+        self.0.shape_batch(runs, language)
     }
 
     fn rasterize_sdf_batch(&self, glyphs: &[GlyphID]) -> Vec<Glyph> {
@@ -322,6 +326,9 @@ pub(crate) struct GlyphStore {
     recovered: GlyphRanges,
 
     // Shaping objects
+    /// The language text shapes in, a BCP 47 tag: `None` for the fonts'
+    /// default forms.
+    language: Option<Box<str>>,
     font_faces: Option<Arc<FontFaces>>,
     engine: Arc<dyn FontFaceEngine>,
     /// Whether `engine.prepare` was called.
@@ -366,6 +373,7 @@ impl GlyphStore {
             revision: 0,
             shaping_revision: 0,
             recovered: GlyphRanges::default(),
+            language: None,
             font_faces: None,
             engine,
             engine_prepared: false,
@@ -895,7 +903,7 @@ impl GlyphStore {
                     if !missed_texts.is_empty() {
                         let run_slices: Vec<(&[char], ShapeDirection)> =
                             all_runs.iter().map(|(text, direction)| (text.as_slice(), *direction)).collect();
-                        let mut batch_out = shaper.shape_batch(&run_slices).into_iter();
+                        let mut batch_out = shaper.shape_batch(&run_slices, self.language.as_deref()).into_iter();
                         for (str_, count) in missed_texts.into_iter().zip(run_counts) {
                             let mut combined = ShapedText::default();
                             for _ in 0..count {
@@ -985,7 +993,7 @@ impl GlyphStore {
         }
         for (font, piece) in pieces {
             if let Some(shaper) = self.shaper(font) {
-                shaper.shape(&piece, ShapeDirection::horizontal(run.rtl), shaped);
+                shaper.shape(&piece, ShapeDirection::horizontal(run.rtl), self.language.as_deref(), shaped);
             }
         }
     }
@@ -1225,6 +1233,17 @@ impl GlyphStore {
             .get(font_stack)
             .and_then(|entry| entry.find_glyph(glyph_id))
             .unwrap_or_else(|| Arc::new(Glyph::default()))
+    }
+
+    /// Shapes text from font files in `language`, a BCP 47 tag, from now on:
+    /// `None` for the fonts' default forms.
+    pub(crate) fn set_language(&mut self, language: Option<&str>) {
+        if self.language.as_deref() != language {
+            self.language = language.map(Box::from);
+            self.revision += 1;
+            self.shaping_revision += 1;
+            self.shape_cache.clear(self.shaping_revision);
+        }
     }
 
     /// Sets the style's font faces. Once a style has font faces, the engine

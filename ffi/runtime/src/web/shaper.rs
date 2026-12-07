@@ -37,7 +37,7 @@ extern "C" {
     type Face;
 
     #[wasm_bindgen(method, catch)]
-    fn shape(this: &Face, text: &str, direction: u8) -> Result<Vec<f32>, JsValue>;
+    fn shape(this: &Face, text: &str, direction: u8, language: &str) -> Result<Vec<f32>, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = glyphOf)]
     fn glyph_of(this: &Face, c: char) -> Result<Option<u16>, JsValue>;
@@ -46,8 +46,13 @@ extern "C" {
     fn rasterize(this: &Face, code: u16) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = shapeBatch)]
-    fn shape_batch(this: &Face, texts: &str, byte_lengths: &[u32], directions: &[u8])
-    -> Result<js_sys::Array, JsValue>;
+    fn shape_batch(
+        this: &Face,
+        texts: &str,
+        byte_lengths: &[u32],
+        directions: &[u8],
+        language: &str,
+    ) -> Result<js_sys::Array, JsValue>;
 
     #[wasm_bindgen(method, catch, js_name = rasterizeSdfBatch)]
     fn rasterize_sdf_batch(this: &Face, codes: &[u16]) -> Result<js_sys::Array, JsValue>;
@@ -190,8 +195,8 @@ struct ShaperFace {
 }
 
 impl FontFaceShaper for ShaperFace {
-    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
-        match self.face.shape(&text.iter().collect::<String>(), direction.code()) {
+    fn shape(&self, text: &[char], direction: ShapeDirection, language: Option<&str>, shaped: &mut ShapedText) {
+        match self.face.shape(&text.iter().collect::<String>(), direction.code(), language.unwrap_or_default()) {
             Ok(glyphs) => {
                 for glyph in glyphs.as_chunks::<4>().0 {
                     shaped.glyphs.push(GlyphID::with_type(glyph[0] as u16, self.font));
@@ -246,7 +251,7 @@ impl FontFaceShaper for ShaperFace {
         }
     }
 
-    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)]) -> Vec<ShapedText> {
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)], language: Option<&str>) -> Vec<ShapedText> {
         if runs.is_empty() {
             return Vec::new();
         }
@@ -259,7 +264,7 @@ impl FontFaceShaper for ShaperFace {
             byte_lengths.push((texts.len() - start) as u32);
             directions.push(direction.code());
         }
-        let parts = match self.face.shape_batch(&texts, &byte_lengths, &directions) {
+        let parts = match self.face.shape_batch(&texts, &byte_lengths, &directions, language.unwrap_or_default()) {
             Ok(parts) => parts,
             Err(error) => {
                 tracing::error!(target: log_target::GLYPH, error = %message(&error), "Batch shaping with a font face failed");

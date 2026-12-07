@@ -149,6 +149,7 @@ fn attach_unlocked<R>(
                 tile_cache_enabled: map.tile_cache_enabled(),
                 tile_worker_instances: map.tile_worker_instances(),
                 local_glyphs: map.local_glyphs(),
+                text_language: map.text_language(),
                 failure: None,
                 pool: map.pool(),
             })),

@@ -1133,6 +1133,13 @@ pub struct mln_map_options {
  it, the terrain farthest from the center of the view looks blurrier.
  Without it, there's no limit.*/
     pub terrain_drape_memory_limit: u64,
+    /** The language of the map's text, a BCP 47 tag such as `sr` or `zh-Hant`.
+ Fonts that draw some letters in forms of their own for a language, such
+ as Serbian Cyrillic's or Traditional Chinese's, draw the text in that
+ language's forms. It applies to the text that the map shapes with font
+ files: a style's `font-faces`, `fallback_font_faces` and the system's
+ fonts. Empty for each font's default forms.*/
+    pub text_language: mln_buffer_view,
 }
 /// A point on the screen, in logical pixels from the map's top-left corner.
 #[repr(C)]
