@@ -36,7 +36,7 @@ fn cover(transform: &Transform, z: u8) -> Vec<OverscaledTileID> {
 }
 
 fn bounded(transform: &mut Transform, bounds: LatLngBounds) {
-    let limits = CameraLimits { bounds, ..*transform.state().limits() };
+    let limits = CameraLimits { bounds: Some(bounds), ..*transform.state().limits() };
     transform.set_limits(limits).unwrap();
 }
 

@@ -8,7 +8,7 @@ use std::ops::{Deref, DerefMut};
 use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
-use mln_style::size::Size;
+use mln_style::range::Range;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 
@@ -59,16 +59,15 @@ impl DerefMut for TestCamera {
 }
 
 impl GestureCamera for TestCamera {
-    fn viewport(&self) -> ScreenCoordinate {
-        let size = self.transform.state().view().size();
-        ScreenCoordinate::new(f64::from(size.width), f64::from(size.height))
+    fn viewport(&self) -> Size {
+        self.transform.state().view().size()
     }
 
     fn camera(&self) -> CameraOptions {
         self.transform.camera_options(None)
     }
 
-    fn zoom_range(&self) -> (f64, f64) {
+    fn zoom_range(&self) -> Range<f64> {
         let state = self.transform.state();
         crate::gestures::zoom_range(state, state.view().center(WrapMode::Unwrapped).latitude())
     }
@@ -789,8 +788,8 @@ fn notches_past_a_zoom_limit_dont_hold_the_zoom_there() {
         let mut rig = Rig::new();
         rig.input.camera.jump_to(&CameraOptions { zoom: Some(zoom), ..Default::default() });
         let (limit, back) = spin_into_a_limit_and_back(&mut rig, at, direction);
-        let (min, max) = rig.input.camera.zoom_range();
-        assert_abs_diff_eq!(limit, if direction > 0.0 { min } else { max }, epsilon = 1e-6);
+        let range = rig.input.camera.zoom_range();
+        assert_abs_diff_eq!(limit, if direction > 0.0 { range.min } else { range.max }, epsilon = 1e-6);
         assert_abs_diff_eq!(back, limit + direction / 3.0, epsilon = 1e-6);
     }
 }
@@ -816,7 +815,7 @@ fn notches_zoom_out_to_the_floor_screen_bounds_set() {
     let mut rig = Rig::new();
     rig.input.camera.set_constrain_mode(ConstrainMode::Screen);
     let bounds = LatLngBounds::hull(LatLng::new(52.3, 4.8).unwrap(), LatLng::new(52.4, 5.0).unwrap());
-    let limits = CameraLimits { bounds, ..*rig.input.camera.state().limits() };
+    let limits = CameraLimits { bounds: Some(bounds), ..*rig.input.camera.state().limits() };
     rig.input.camera.set_limits(limits).unwrap();
     rig.input.camera.jump_to(&CameraOptions {
         center: Some(LatLng::new(52.35, 4.9).unwrap()),

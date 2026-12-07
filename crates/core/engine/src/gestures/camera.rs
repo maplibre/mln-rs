@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use mln_style::geo::LatLng;
+use mln_style::range::Range;
+use mln_style::size::Size;
 use parking_lot::Mutex;
 
 use crate::camera::{CameraDelta, CameraOptions, CameraUpdate, TransformState, TransitionEnd};
@@ -16,11 +18,11 @@ use crate::geo::ScreenCoordinate;
 /// only tie to the map.
 pub trait GestureCamera {
     /// The viewport's width and height, in logical pixels.
-    fn viewport(&self) -> ScreenCoordinate;
+    fn viewport(&self) -> Size;
     fn camera(&self) -> CameraOptions;
     /// The least and greatest zoom the camera may take at its center (see
     /// [`zoom_range`]).
-    fn zoom_range(&self) -> (f64, f64);
+    fn zoom_range(&self) -> Range<f64>;
     fn lat_lng_for_pixel(&self, pixel: ScreenCoordinate) -> Option<LatLng>;
     /// Applies a delta as [`Map::apply_camera_delta`](crate::map::Map::apply_camera_delta)
     /// does. The recognizer only sends valid deltas.
@@ -61,11 +63,11 @@ impl PendingEnd {
 /// globe the least falls toward the poles, and `ConstrainMode::Screen` bounds
 /// raise it to the zoom they fill the screen at.
 #[must_use]
-pub fn zoom_range(state: &TransformState, latitude: f64) -> (f64, f64) {
+pub fn zoom_range(state: &TransformState, latitude: f64) -> Range<f64> {
     let min = state.min_zoom_at_latitude(latitude);
     let min = state.min_zoom_for_screen_bounds().map_or(min, |bounds| min.max(bounds));
     let max = state.limits().max_zoom;
     // Bounds too small to fill the screen at the greatest zoom hold the
     // camera there.
-    (min.min(max), max)
+    Range::new(min.min(max), max)
 }
