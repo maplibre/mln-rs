@@ -118,40 +118,43 @@ impl fmt::Display for Type {
     }
 }
 
-#[must_use]
-pub(crate) fn error_message(expected: &Type, t: &Type) -> String {
-    format!("Expected {} but found {} instead.", to_string(expected), to_string(t))
+/// A type that isn't a subtype of the type expected of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TypeMismatch {
+    pub(crate) expected: Type,
+    pub(crate) found: Type,
 }
 
-#[expect(
-    clippy::question_mark,
-    reason = "`if err.is_none() { return None; }` returns success: a member matched, so `None` isn't an error to pass on"
-)]
-#[must_use]
-pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Option<String> {
+impl fmt::Display for TypeMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Expected {} but found {} instead.", self.expected, self.found)
+    }
+}
+
+pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Result<(), TypeMismatch> {
+    let mismatch = || Err(TypeMismatch { expected: expected.clone(), found: t.clone() });
     if *t == Type::Error {
-        return None;
+        return Ok(());
     }
 
     match expected {
         Type::Array(expected_array) => {
             let Type::Array(actual_array) = t else {
-                return Some(error_message(expected, t));
+                return mismatch();
             };
-            if actual_array.n.is_none_or(|n| n != 0) || actual_array.item_type != Type::Value {
-                let err = check_subtype(&expected_array.item_type, &actual_array.item_type);
-                if err.is_some() {
-                    return Some(error_message(expected, t));
-                }
+            if (actual_array.n.is_none_or(|n| n != 0) || actual_array.item_type != Type::Value)
+                && check_subtype(&expected_array.item_type, &actual_array.item_type).is_err()
+            {
+                return mismatch();
             }
             if expected_array.n.is_some() && expected_array.n != actual_array.n {
-                return Some(error_message(expected, t));
+                return mismatch();
             }
-            None
+            Ok(())
         }
         Type::Value => {
             if *t == Type::Value {
-                return None;
+                return Ok(());
             }
 
             let members = [
@@ -170,19 +173,16 @@ pub(crate) fn check_subtype(expected: &Type, t: &Type) -> Option<String> {
                 Array::new(Type::Value).into(),
             ];
 
-            for member in &members {
-                let err = check_subtype(member, t);
-                if err.is_none() {
-                    return None;
-                }
+            if members.iter().any(|member| check_subtype(member, t).is_ok()) {
+                return Ok(());
             }
-            Some(error_message(expected, t))
+            mismatch()
         }
         _ => {
             if expected != t {
-                return Some(error_message(expected, t));
+                return mismatch();
             }
-            None
+            Ok(())
         }
     }
 }

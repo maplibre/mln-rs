@@ -116,7 +116,7 @@ impl Assertion {
         let mut mismatch = Value::Null;
         for input in &self.inputs {
             let value = input.evaluate(params)?;
-            if check_subtype(&self.ty, &type_of(&value)).is_none() {
+            if check_subtype(&self.ty, &type_of(&value)).is_ok() {
                 return Ok(value);
             }
             mismatch = value;
@@ -158,7 +158,7 @@ impl Assertion {
                 continue;
             }
             let value = input.evaluate(params)?;
-            if check_subtype(&self.ty, &type_of(&value)).is_none() {
+            if check_subtype(&self.ty, &type_of(&value)).is_ok() {
                 return T::from_value(value);
             }
             if is_last {

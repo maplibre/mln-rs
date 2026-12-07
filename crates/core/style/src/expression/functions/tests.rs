@@ -95,6 +95,31 @@ fn a_compound_expression_crosses_by_name() {
     assert!(mln_wire::from_slice_in::<Expr>(&encoded, &Functions::new()).is_err());
 }
 
+#[test]
+fn a_compound_expression_decodes_only_with_arguments_its_overload_takes() {
+    let with_twice = |params| {
+        let mut functions = Functions::new();
+        register_builtin_functions(&mut functions).unwrap();
+        functions.add("twice", vec![spec(params, Role::Plain)]).unwrap();
+        Arc::new(functions)
+    };
+    let expression = parse(&with_twice(Params::Fixed(vec![Type::Number])), r#"["twice", ["get", "x"]]"#).unwrap();
+    let encoded = mln_wire::to_vec(&expression).unwrap();
+
+    let mismatch = Err("arguments that don't match their function's overload".to_owned());
+    let cases = [
+        (Params::Varargs(Type::Number), Ok(())),
+        (Params::Fixed(vec![]), mismatch.clone()),
+        (Params::Fixed(vec![Type::Number, Type::Number]), mismatch.clone()),
+        (Params::Fixed(vec![Type::String]), mismatch.clone()),
+        (Params::Varargs(Type::String), mismatch),
+    ];
+    for (params, expected) in cases {
+        let decoded = mln_wire::from_slice_in::<Expr>(&encoded, &*with_twice(params.clone()));
+        assert_eq!(decoded.map(drop).map_err(|error| error.to_string()), expected, "{params:?}");
+    }
+}
+
 #[derive(Debug)]
 struct ScaleBy(Arc<AtomicU64>);
 

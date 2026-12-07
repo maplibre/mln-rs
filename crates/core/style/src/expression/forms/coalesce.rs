@@ -62,7 +62,7 @@ impl Coalesce {
         // enclosing coalesce expression with it instead.
         let needs_annotation = expected_type
             .as_ref()
-            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.ty()).is_some()));
+            .is_some_and(|expected| args.iter().any(|arg| check_subtype(expected, &arg.ty()).is_err()));
 
         Some(Coalesce::new_expr(if needs_annotation { Type::Value } else { output_type }, args))
     }
