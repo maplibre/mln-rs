@@ -147,6 +147,7 @@ export type CameraFull = [
 /** Host-level effect emitted by the Rust Lab inside the map worker. */
 export type WebLabHostEffect =
   | { type: "syncClock"; unix_seconds: number }
+  | { type: "fetchJson"; request_id: number; url: string }
   | { type: "loadCatalogStyle"; key: string }
   | { type: "restoreCatalogStyle" }
   | { type: "probeStyleDark"; dark: boolean }

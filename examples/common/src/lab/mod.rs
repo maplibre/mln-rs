@@ -45,6 +45,8 @@ pub enum LabEffect {
     SyncOpeningHoursClock(i64),
     /// Run `RenderSession::query_rendered_features` and feed results back to [`Lab::on_query_result`].
     QueryRenderedFeatures { screen: ScreenCoordinate, layers: Option<Vec<String>> },
+    /// Fetch a JSON document over HTTP(S) and feed the response back to [`Lab::on_fetch_result`].
+    FetchJson { request_id: u64, url: String },
 }
 
 /// Context passed into `Probe` hooks to mutate the live map and queue [`LabEffect`]s.
@@ -52,11 +54,19 @@ pub(crate) struct ProbeCx<'a> {
     map: &'a Map,
     effects: &'a mut Vec<LabEffect>,
     popup: &'a mut Option<MapPopup>,
+    next_fetch_id: &'a mut u64,
 }
 
 impl ProbeCx<'_> {
     pub(crate) fn emit(&mut self, effect: LabEffect) {
         self.effects.push(effect);
+    }
+
+    pub(crate) fn fetch_json(&mut self, url: impl Into<String>) -> u64 {
+        let request_id = *self.next_fetch_id;
+        *self.next_fetch_id += 1;
+        self.effects.push(LabEffect::FetchJson { request_id, url: url.into() });
+        request_id
     }
 
     pub(crate) fn camera(&mut self, update: CameraUpdate) {
@@ -77,6 +87,17 @@ impl ProbeCx<'_> {
 
     pub(crate) fn add_layer_json(&self, json: &str, before: Option<&str>) {
         log_sent(self.map.add_style_layer_json(json, before.map(str::to_owned)));
+    }
+
+    pub(crate) fn add_layer_json_before_first(&self, json: &str, candidates: &[&'static str]) {
+        let json = json.to_owned();
+        let candidates: Vec<&'static str> = candidates.to_vec();
+        log_sent(self.map.with_core(move |map| {
+            map.edit_loaded_style(|style| {
+                let before = candidates.iter().copied().find(|id| style.layer(id).is_some());
+                style.add_layer_json(&json, before)
+            })
+        }));
     }
 
     pub(crate) fn remove_layer(&self, id: &str) {
@@ -114,6 +135,12 @@ pub(crate) trait Probe: Send {
     /// Called when a `QueryRenderedFeatures` effect initiated by this showcase finishes.
     fn on_query_result(&mut self, _tap: TapEvent, _hits: &[QueryHit], _cx: &mut ProbeCx<'_>) {}
 
+    /// Called when a `FetchJson` effect initiated by this showcase finishes.
+    /// Returns `true` if UI controls changed.
+    fn on_fetch_result(&mut self, _request_id: u64, _result: Result<String, String>, _cx: &mut ProbeCx<'_>) -> bool {
+        false
+    }
+
     /// Returns true while this showcase wants periodic [`tick`](Self::tick) calls.
     fn needs_tick(&self) -> bool {
         false
@@ -145,6 +172,8 @@ pub struct Lab {
     /// Camera update deferred until a restored catalog style finishes loading
     /// (e.g. leaving a custom planar projection for Mercator).
     pending_camera: Option<Box<CameraUpdate>>,
+    /// Next request ID allocated by [`ProbeCx::fetch_json`].
+    next_fetch_id: u64,
     /// Incremented whenever UI-visible state changes so hosts can diff cheaply.
     revision: u64,
 }
@@ -166,6 +195,7 @@ impl Lab {
             popup: None,
             last_tap: None,
             pending_camera: None,
+            next_fetch_id: 1,
             revision: 1,
         }
     }
@@ -270,7 +300,12 @@ impl Lab {
         if let Some(prev) = self.active.take()
             && let Some(probe) = self.probes.get_mut(prev)
         {
-            let mut cx = ProbeCx { map, effects: &mut deactivate_effects, popup: &mut self.popup };
+            let mut cx = ProbeCx {
+                map,
+                effects: &mut deactivate_effects,
+                popup: &mut self.popup,
+                next_fetch_id: &mut self.next_fetch_id,
+            };
             probe.deactivate(&mut cx);
         }
 
@@ -297,7 +332,12 @@ impl Lab {
             && let Some(probe) = self.probes.get_mut(idx)
         {
             let mut activate_effects = Vec::new();
-            let mut cx = ProbeCx { map, effects: &mut activate_effects, popup: &mut self.popup };
+            let mut cx = ProbeCx {
+                map,
+                effects: &mut activate_effects,
+                popup: &mut self.popup,
+                next_fetch_id: &mut self.next_fetch_id,
+            };
             probe.activate(&mut cx);
             if prev_owned_style && !next_owns_style {
                 for effect in activate_effects {
@@ -328,7 +368,12 @@ impl Lab {
         if let Some(prev) = self.active.take()
             && let Some(probe) = self.probes.get_mut(prev)
         {
-            let mut cx = ProbeCx { map, effects: &mut deactivate_effects, popup: &mut self.popup };
+            let mut cx = ProbeCx {
+                map,
+                effects: &mut deactivate_effects,
+                popup: &mut self.popup,
+                next_fetch_id: &mut self.next_fetch_id,
+            };
             probe.deactivate(&mut cx);
         }
         for effect in deactivate_effects {
@@ -346,7 +391,8 @@ impl Lab {
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             probe.on_control(id, value, &mut cx);
             self.revision += 1;
         }
@@ -389,7 +435,8 @@ impl Lab {
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             probe.on_style_loaded(&mut cx);
         }
         apply_tool_overlays(map, self.tools);
@@ -405,7 +452,8 @@ impl Lab {
             && let Some(probe) = self.probes.get_mut(idx)
             && probe.meta().needs_tap
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             probe.on_tap(tap, &mut cx);
             handled_by_probe = true;
             self.revision += 1;
@@ -428,7 +476,8 @@ impl Lab {
             && probe.meta().needs_tap
         {
             let before = self.popup.clone();
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             probe.on_query_result(tap, hits, &mut cx);
             probe_set_popup = self.popup != before && self.popup.is_some();
         }
@@ -441,6 +490,21 @@ impl Lab {
         effects
     }
 
+    /// Delivers the result of a [`LabEffect::FetchJson`] back into the Lab.
+    pub fn on_fetch_result(&mut self, request_id: u64, result: Result<String, String>, map: &Map) -> Vec<LabEffect> {
+        let mut effects = Vec::new();
+        if let Some(idx) = self.active
+            && let Some(probe) = self.probes.get_mut(idx)
+        {
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
+            if probe.on_fetch_result(request_id, result, &mut cx) {
+                self.revision += 1;
+            }
+        }
+        effects
+    }
+
     /// Periodic tick for animated showcases (call only while [`needs_tick`](Self::needs_tick) is true).
     pub fn tick(&mut self, dt_ms: f64, map: &Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
@@ -448,7 +512,8 @@ impl Lab {
             && let Some(probe) = self.probes.get_mut(idx)
             && probe.needs_tick()
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             if probe.tick(dt_ms, &mut cx) {
                 self.revision += 1;
             }
@@ -463,7 +528,8 @@ impl Lab {
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
         {
-            let mut cx = ProbeCx { map, effects: &mut effects, popup: &mut self.popup };
+            let mut cx =
+                ProbeCx { map, effects: &mut effects, popup: &mut self.popup, next_fetch_id: &mut self.next_fetch_id };
             if probe.on_camera_change(change, &mut cx) {
                 self.revision += 1;
             }

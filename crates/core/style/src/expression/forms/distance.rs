@@ -28,13 +28,26 @@ type MultiLineString<T> = Vec<LineString<T>>;
 type Polygon<T> = Vec<LineString<T>>;
 
 #[derive(Clone, Debug, PartialEq)]
+struct BoundedPolygon {
+    rings: Polygon<f64>,
+    bbox: BBox<f64>,
+}
+
+impl BoundedPolygon {
+    fn new(rings: Polygon<f64>) -> Self {
+        let bbox = polygon_bbox(&rings);
+        Self { rings, bbox }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum Geometry<T> {
     Point(Point<T>),
     MultiPoint(MultiPoint<T>),
     LineString(LineString<T>),
     MultiLineString(MultiLineString<T>),
-    Polygon(Polygon<T>),
-    MultiPolygon(Vec<Polygon<T>>),
+    Polygon(BoundedPolygon),
+    MultiPolygon(Vec<BoundedPolygon>),
     /// A geometry collection, which has no distance.
     Collection,
 }
@@ -45,7 +58,7 @@ impl Geometry<f64> {
         let polygon = |p: &geo_types::Polygon<f64>| {
             // A polygon of no rings has an empty exterior.
             let exterior = (!p.exterior().0.is_empty() || !p.interiors().is_empty()).then(|| p.exterior());
-            exterior.into_iter().chain(p.interiors()).map(line).collect::<Vec<_>>()
+            BoundedPolygon::new(exterior.into_iter().chain(p.interiors()).map(line).collect())
         };
         match geometry {
             geo_types::Geometry::Point(p) => Geometry::Point(p.0.into()),
@@ -329,33 +342,34 @@ fn line_to_polygon_range_distance(
 }
 
 fn polygon_to_polygon_distance(
-    polygon1: &Polygon<f64>,
-    polygon2: &Polygon<f64>,
+    polygon1: &BoundedPolygon,
+    polygon2: &BoundedPolygon,
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
-    let bbox1 = polygon_bbox(polygon1);
-    let bbox2 = polygon_bbox(polygon2);
-    if current_mini_dist != INFINITE_DISTANCE && bbox_to_bbox_distance(&bbox1, &bbox2, ruler)? >= current_mini_dist {
+    let bbox_dist = bbox_to_bbox_distance(&polygon1.bbox, &polygon2.bbox, ruler)?;
+    if current_mini_dist != INFINITE_DISTANCE && bbox_dist >= current_mini_dist {
         return Some(current_mini_dist);
     }
-    let polygon_intersect = |poly1: &Polygon<f64>, poly2: &Polygon<f64>| {
-        poly1.iter().flatten().any(|p| point_within_polygon(p, poly2, BoundaryMode::Inside))
-    };
-    if box_within_box(&bbox1, &bbox2) {
-        if polygon_intersect(polygon1, polygon2) {
+    if bbox_dist == 0.0 {
+        let polygon_intersect = |poly1: &Polygon<f64>, poly2: &Polygon<f64>| {
+            poly1.iter().flatten().any(|p| point_within_polygon(p, poly2, BoundaryMode::Inside))
+        };
+        if box_within_box(&polygon1.bbox, &polygon2.bbox) {
+            if polygon_intersect(&polygon1.rings, &polygon2.rings) {
+                return Some(0.0);
+            }
+        } else if polygon_intersect(&polygon2.rings, &polygon1.rings) {
             return Some(0.0);
         }
-    } else if polygon_intersect(polygon2, polygon1) {
-        return Some(0.0);
     }
 
-    let mut dist = INFINITE_DISTANCE;
-    for ring1 in polygon1 {
+    let mut dist = current_mini_dist;
+    for ring1 in &polygon1.rings {
         for (p1, p2) in ring_edges(ring1) {
-            for ring2 in polygon2 {
+            for ring2 in &polygon2.rings {
                 for (q1, q2) in ring_edges(ring2) {
-                    if segment_intersect_segment(p1, p2, q1, q2) {
+                    if bbox_dist == 0.0 && segment_intersect_segment(p1, p2, q1, q2) {
                         return Some(0.0);
                     }
                     dist = dist.min(segment_to_segment_distance(p1, p2, q1, q2, ruler));
@@ -402,11 +416,11 @@ fn dist_queue() -> BinaryHeap<DistPair> {
 /// Precondition: `points` and `polygon` are valid.
 fn points_to_polygon_distance(
     points: &MultiPoint<f64>,
-    polygon: &Polygon<f64>,
+    polygon: &BoundedPolygon,
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
-    let mut mini_dist = ruler.distance(points[0], polygon[0][0]).min(current_mini_dist);
+    let mut mini_dist = ruler.distance(points[0], polygon.rings[0][0]).min(current_mini_dist);
     if mini_dist == 0.0 {
         return Some(mini_dist);
     }
@@ -414,7 +428,7 @@ fn points_to_polygon_distance(
     let mut dist_queue = dist_queue();
     dist_queue.push(DistPair(0.0, (0, points.len() - 1), (0, 0)));
 
-    let poly_bbox = polygon_bbox(polygon);
+    let poly_bbox = polygon.bbox;
     while let Some(DistPair(dist, range, _)) = dist_queue.pop() {
         if dist >= mini_dist {
             continue;
@@ -428,7 +442,7 @@ fn points_to_polygon_distance(
                 return None;
             }
             for p in &points[range.0..=range.1] {
-                let temp_dist = point_to_polygon_distance(p, polygon, ruler);
+                let temp_dist = point_to_polygon_distance(p, &polygon.rings, ruler);
                 mini_dist = mini_dist.min(temp_dist);
                 if mini_dist == 0.0 {
                     return Some(0.0);
@@ -453,11 +467,11 @@ fn points_to_polygon_distance(
 /// Precondition: `line` and `polygon` are valid.
 fn line_to_polygon_distance(
     line: &LineString<f64>,
-    polygon: &Polygon<f64>,
+    polygon: &BoundedPolygon,
     ruler: &Ruler,
     current_mini_dist: f64,
 ) -> Option<f64> {
-    let mut mini_dist = ruler.distance(line[0], polygon[0][0]).min(current_mini_dist);
+    let mut mini_dist = ruler.distance(line[0], polygon.rings[0][0]).min(current_mini_dist);
     if mini_dist == 0.0 {
         return Some(mini_dist);
     }
@@ -465,7 +479,7 @@ fn line_to_polygon_distance(
     let mut dist_queue = dist_queue();
     dist_queue.push(DistPair(0.0, (0, line.len() - 1), (0, 0)));
 
-    let poly_bbox = polygon_bbox(polygon);
+    let poly_bbox = polygon.bbox;
     while let Some(DistPair(dist, range, _)) = dist_queue.pop() {
         if dist >= mini_dist {
             continue;
@@ -474,7 +488,7 @@ fn line_to_polygon_distance(
         // In case the set size are relatively small, we could use
         // brute-force directly
         if range_size(&range) <= MIN_LINE_POINTS_SIZE {
-            let temp_dist = line_to_polygon_range_distance(line, &range, polygon, ruler)?;
+            let temp_dist = line_to_polygon_range_distance(line, &range, &polygon.rings, ruler)?;
             if temp_dist == 0.0 {
                 return Some(temp_dist);
             }
@@ -674,7 +688,7 @@ fn points_to_geometry_distance(points: &MultiPoint<f64>, geo_set: &Geometry<f64>
             points_to_lines_distance(points, lines, &ruler)
         }
         Geometry::Polygon(polygon) => {
-            if !is_polygon_valid(polygon) {
+            if !is_polygon_valid(&polygon.rings) {
                 return None;
             }
             points_to_polygon_distance(points, polygon, &ruler, INFINITE_DISTANCE)
@@ -682,7 +696,7 @@ fn points_to_geometry_distance(points: &MultiPoint<f64>, geo_set: &Geometry<f64>
         Geometry::MultiPolygon(polygons) => {
             let mut dist = INFINITE_DISTANCE;
             for polygon in polygons {
-                if !is_polygon_valid(polygon) {
+                if !is_polygon_valid(&polygon.rings) {
                     return None;
                 }
                 let temp_dist = points_to_polygon_distance(points, polygon, &ruler, dist)?;
@@ -724,7 +738,7 @@ fn line_to_geometry_distance(line: &LineString<f64>, geo_set: &Geometry<f64>) ->
             line_to_lines_distance(line, lines, &ruler)
         }
         Geometry::Polygon(polygon) => {
-            if !is_polygon_valid(polygon) {
+            if !is_polygon_valid(&polygon.rings) {
                 return None;
             }
             line_to_polygon_distance(line, polygon, &ruler, INFINITE_DISTANCE)
@@ -732,7 +746,7 @@ fn line_to_geometry_distance(line: &LineString<f64>, geo_set: &Geometry<f64>) ->
         Geometry::MultiPolygon(polygons) => {
             let mut dist = INFINITE_DISTANCE;
             for polygon in polygons {
-                if !is_polygon_valid(polygon) {
+                if !is_polygon_valid(&polygon.rings) {
                     return None;
                 }
                 let temp_dist = line_to_polygon_distance(line, polygon, &ruler, dist)?;
@@ -747,30 +761,34 @@ fn line_to_geometry_distance(line: &LineString<f64>, geo_set: &Geometry<f64>) ->
     }
 }
 
-fn polygon_to_geometry_distance(polygon: &Polygon<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
-    if !is_polygon_valid(polygon) {
+fn polygon_to_geometry_distance(
+    polygon: &BoundedPolygon,
+    geo_set: &Geometry<f64>,
+    current_mini_dist: f64,
+) -> Option<f64> {
+    if !is_polygon_valid(&polygon.rings) {
         return None;
     }
-    let first = polygon.first()?.first()?;
+    let first = polygon.rings.first()?.first()?;
     let ruler = Ruler::new(first.y);
     match geo_set {
-        Geometry::Point(p) => Some(point_to_polygon_distance(p, polygon, &ruler)),
+        Geometry::Point(p) => Some(point_to_polygon_distance(p, &polygon.rings, &ruler)),
         Geometry::MultiPoint(points) => {
             if is_multi_point_valid(points) {
-                points_to_polygon_distance(points, polygon, &ruler, INFINITE_DISTANCE)
+                points_to_polygon_distance(points, polygon, &ruler, current_mini_dist)
             } else {
                 None
             }
         }
         Geometry::LineString(line) => {
             if is_line_string_valid(line) {
-                line_to_polygon_distance(line, polygon, &ruler, INFINITE_DISTANCE)
+                line_to_polygon_distance(line, polygon, &ruler, current_mini_dist)
             } else {
                 None
             }
         }
         Geometry::MultiLineString(lines) => {
-            let mut dist = INFINITE_DISTANCE;
+            let mut dist = current_mini_dist;
             for line in lines {
                 if !is_line_string_valid(line) {
                     return None;
@@ -784,18 +802,25 @@ fn polygon_to_geometry_distance(polygon: &Polygon<f64>, geo_set: &Geometry<f64>)
             Some(dist)
         }
         Geometry::Polygon(polygon1) => {
-            if is_polygon_valid(polygon1) {
-                polygon_to_polygon_distance(polygon, polygon1, &ruler, INFINITE_DISTANCE)
+            if is_polygon_valid(&polygon1.rings) {
+                polygon_to_polygon_distance(polygon, polygon1, &ruler, current_mini_dist)
             } else {
                 None
             }
         }
         Geometry::MultiPolygon(polygons) => {
-            let mut dist = INFINITE_DISTANCE;
+            // Seed with a cheap vertex-to-vertex upper bound so distant polygons skip exact edge checks.
+            let mut dist = current_mini_dist;
             for polygon1 in polygons {
-                if !is_polygon_valid(polygon1) {
+                if !is_polygon_valid(&polygon1.rings) {
                     return None;
                 }
+                dist = dist.min(ruler.distance(*first, polygon1.rings[0][0]));
+                if dist == 0.0 {
+                    return Some(0.0);
+                }
+            }
+            for polygon1 in polygons {
                 let temp_dist = polygon_to_polygon_distance(polygon, polygon1, &ruler, dist)?;
                 if temp_dist == 0.0 {
                     return Some(temp_dist);
@@ -825,7 +850,7 @@ fn calculate_distance(
     let geometry = Geometry::from_geo(&geometry);
     let mut dist = INFINITE_DISTANCE;
     for geo_set in geo_sets {
-        let Some(temp_dist) = geometry_to_geometry_distance(&geometry, geo_set) else {
+        let Some(temp_dist) = geometry_to_geometry_distance(&geometry, geo_set, dist) else {
             return Ok(None);
         };
         if temp_dist == 0.0 {
@@ -836,13 +861,17 @@ fn calculate_distance(
     Ok(Some(dist))
 }
 
-fn geometry_to_geometry_distance(geometry: &Geometry<f64>, geo_set: &Geometry<f64>) -> Option<f64> {
+fn geometry_to_geometry_distance(
+    geometry: &Geometry<f64>,
+    geo_set: &Geometry<f64>,
+    current_mini_dist: f64,
+) -> Option<f64> {
     match geometry {
         Geometry::Point(point) => points_to_geometry_distance(&vec![*point], geo_set),
         Geometry::MultiPoint(points) => points_to_geometry_distance(points, geo_set),
         Geometry::LineString(line) => line_to_geometry_distance(line, geo_set),
         Geometry::MultiLineString(lines) => {
-            let mut dist = INFINITE_DISTANCE;
+            let mut dist = current_mini_dist;
             for line in lines {
                 let temp_dist = line_to_geometry_distance(line, geo_set)?;
                 if temp_dist == 0.0 {
@@ -852,11 +881,11 @@ fn geometry_to_geometry_distance(geometry: &Geometry<f64>, geo_set: &Geometry<f6
             }
             Some(dist)
         }
-        Geometry::Polygon(polygon) => polygon_to_geometry_distance(polygon, geo_set),
+        Geometry::Polygon(polygon) => polygon_to_geometry_distance(polygon, geo_set, current_mini_dist),
         Geometry::MultiPolygon(polygons) => {
-            let mut dist = INFINITE_DISTANCE;
+            let mut dist = current_mini_dist;
             for polygon in polygons {
-                let temp_dist = polygon_to_geometry_distance(polygon, geo_set)?;
+                let temp_dist = polygon_to_geometry_distance(polygon, geo_set, dist)?;
                 if temp_dist == 0.0 {
                     return Some(temp_dist);
                 }
@@ -1191,24 +1220,24 @@ mod tests {
     fn invalid_geometries_are_none() {
         let point = points(1, 7, 24.90);
         let line = points(2, 8, 24.94);
-        let polygon = vec![points(3, 9, 24.95)];
+        let polygon = BoundedPolygon::new(vec![points(3, 9, 24.95)]);
         for geometry in [
             Geometry::MultiPoint(vec![]),
             Geometry::LineString(point.clone()),
             Geometry::MultiLineString(vec![point.clone()]),
-            Geometry::Polygon(vec![]),
-            Geometry::Polygon(vec![point.clone()]),
-            Geometry::MultiPolygon(vec![vec![point.clone()]]),
+            Geometry::Polygon(BoundedPolygon::new(vec![])),
+            Geometry::Polygon(BoundedPolygon::new(vec![point.clone()])),
+            Geometry::MultiPolygon(vec![BoundedPolygon::new(vec![point.clone()])]),
             Geometry::Collection,
         ] {
             assert_eq!(points_to_geometry_distance(&point, &geometry), None);
             assert_eq!(line_to_geometry_distance(&line, &geometry), None);
-            assert_eq!(polygon_to_geometry_distance(&polygon, &geometry), None);
+            assert_eq!(polygon_to_geometry_distance(&polygon, &geometry, INFINITE_DISTANCE), None);
         }
         let geometry = Geometry::Point(point[0]);
         assert_eq!(points_to_geometry_distance(&vec![], &geometry), None);
         assert_eq!(line_to_geometry_distance(&point, &geometry), None);
-        assert_eq!(polygon_to_geometry_distance(&vec![], &geometry), None);
+        assert_eq!(polygon_to_geometry_distance(&BoundedPolygon::new(vec![]), &geometry, INFINITE_DISTANCE), None);
         assert_eq!(points_to_geometry_distance(&point, &geometry), Some(0.0));
     }
 
@@ -1253,13 +1282,14 @@ mod tests {
     #[test]
     fn divide_and_conquer_matches_brute_force() {
         let ruler = Ruler::new(60.16);
-        let polygon: Polygon<f64> = vec![vec![
+        let polygon_rings: Polygon<f64> = vec![vec![
             Point::new(24.95, 60.162),
             Point::new(24.96, 60.162),
             Point::new(24.96, 60.168),
             Point::new(24.95, 60.168),
             Point::new(24.95, 60.162),
         ]];
+        let polygon = BoundedPolygon::new(polygon_rings.clone());
         for (size1, size2) in [(1, 1), (2, 3), (60, 2), (101, 51), (250, 130)] {
             let set1 = points(size1, size1 as u64, 24.90);
             let set2 = points(size2, 1000 + size2 as u64, 24.925);
@@ -1284,7 +1314,7 @@ mod tests {
                     line_to_line_distance(&set1, &set2, &ruler, INFINITE_DISTANCE).unwrap(),
                     max_relative = 1e-6
                 );
-                let brute = line_to_polygon_range_distance(&set1, &(0, size1 - 1), &polygon, &ruler).unwrap();
+                let brute = line_to_polygon_range_distance(&set1, &(0, size1 - 1), &polygon_rings, &ruler).unwrap();
                 assert_relative_eq!(
                     brute,
                     line_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),
@@ -1292,7 +1322,7 @@ mod tests {
                 );
             }
             let brute =
-                set1.iter().map(|p| point_to_polygon_distance(p, &polygon, &ruler)).fold(f64::INFINITY, f64::min);
+                set1.iter().map(|p| point_to_polygon_distance(p, &polygon_rings, &ruler)).fold(f64::INFINITY, f64::min);
             assert_relative_eq!(
                 brute,
                 points_to_polygon_distance(&set1, &polygon, &ruler, INFINITE_DISTANCE).unwrap(),

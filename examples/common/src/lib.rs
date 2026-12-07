@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use mln_camera_scale::CameraScalePlugin;
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
+use mln_gltf::GltfPlugin;
 use mln_location_puck::LocationPuckPlugin;
 use mln_opening_hours::IsOpenNowPlugin;
 pub use mln_opening_hours::{IS_OPEN_NOW_EXPRESSION, OpeningHoursClock};
@@ -59,6 +60,7 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
     builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
     builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
+    builder.add_layer_plugin(GltfPlugin::new()).expect("gltf registers once");
     mln_image_process::register(&mut builder).expect("image-process registers once");
 
     // Expression plugins
@@ -108,6 +110,7 @@ mod tests {
         assert!(style.layer_type(mln_debug_overlays::COLLISION_BOXES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::TILE_BOUNDARIES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_location_puck::LAYER_TYPE).is_some());
+        assert!(style.layer_type(mln_gltf::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_image_process::LAYER_TYPE).is_some());
         assert!(style.functions().get(mln_camera_scale::CAMERA_SCALE_EXPRESSION).is_some());
         assert!(style.functions().get(mln_debug_overlays::TILE_DEBUG_COLOR_EXPRESSION).is_some());

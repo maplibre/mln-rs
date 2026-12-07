@@ -19,6 +19,7 @@ geo-types.workspace = true
 mln_camera_scale.workspace = true
 mln_debug_overlays.workspace = true
 mln_engine.workspace = true
+mln_gltf.workspace = true
 mln_image_process.workspace = true
 mln_location_puck.workspace = true
 mln_opening_hours.workspace = true

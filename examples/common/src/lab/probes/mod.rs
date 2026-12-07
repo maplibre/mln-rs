@@ -3,6 +3,7 @@
 mod city_flights;
 mod floor_plan;
 mod image_effects;
+mod landmarks;
 mod live_location;
 mod open_now;
 mod street_names;
@@ -14,6 +15,7 @@ use crate::lab::Probe;
 #[must_use]
 pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
+        Box::new(landmarks::LandmarksProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
         Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
@@ -37,7 +39,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 7);
+        assert_eq!(snapshot.showcases.len(), 8);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();

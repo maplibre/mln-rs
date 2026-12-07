@@ -114,6 +114,11 @@ pub(crate) enum Message {
         screen: ScreenCoordinate,
         hits: Vec<QueryHit>,
     },
+    /// Completed HTTP JSON fetch for a Lab showcase.
+    FetchResult {
+        request_id: u64,
+        result: Result<String, String>,
+    },
 }
 
 /// What the render thread asks of the main thread.

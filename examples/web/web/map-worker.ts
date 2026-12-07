@@ -483,6 +483,33 @@ async function run({
               });
             }
           }
+        } else if (effect.type === "fetchJson") {
+          const { request_id, url } = effect;
+          fetch(url)
+            .then(async (response) => {
+              const buffer = await response.arrayBuffer();
+              if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+              }
+              return new TextDecoder().decode(buffer);
+            })
+            .then(
+              (text) => {
+                if (stopped) return;
+                map.lab_fetch_result(request_id, true, text);
+                syncLab();
+                requestFrame();
+              },
+              (err: unknown) => {
+                if (stopped) return;
+                map.lab_fetch_result(
+                  request_id,
+                  false,
+                  err instanceof Error ? err.message : String(err),
+                );
+                syncLab();
+              },
+            );
         } else {
           post({ type: "labHostEffect", effect });
         }

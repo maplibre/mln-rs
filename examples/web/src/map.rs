@@ -137,6 +137,7 @@ type PendingQueries = Arc<Mutex<Vec<(ScreenCoordinate, Vec<QueryHit>)>>>;
 #[serde(tag = "type", rename_all = "camelCase")]
 enum WebLabHostEffect {
     SyncClock { unix_seconds: f64 },
+    FetchJson { request_id: u64, url: String },
     LoadCatalogStyle { key: String },
     RestoreCatalogStyle,
     ProbeStyleDark { dark: bool },
@@ -890,6 +891,13 @@ impl WebMap {
     pub fn lab_clock_synced(&self) {
         sent(self.map.invalidate_expression_functions(vec![IS_OPEN_NOW_EXPRESSION.to_owned()]));
     }
+
+    /// Delivers the result of a `WebLabHostEffect::FetchJson` back into the Lab.
+    pub fn lab_fetch_result(&mut self, request_id: f64, ok: bool, payload: String) {
+        let result = if ok { Ok(payload) } else { Err(payload) };
+        let effects = self.lab.on_fetch_result(request_id as u64, result, &self.map);
+        self.run_lab_effects(effects);
+    }
 }
 
 #[cfg(feature = "gpu-check")]
@@ -1076,6 +1084,9 @@ impl WebMap {
                             }
                         });
                     }
+                }
+                LabEffect::FetchJson { request_id, url } => {
+                    self.lab_effects.push(WebLabHostEffect::FetchJson { request_id, url });
                 }
             }
         }

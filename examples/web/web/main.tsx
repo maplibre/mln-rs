@@ -631,9 +631,13 @@ function applyLabSnapshot(snapshot: LabSnapshot) {
 
 function applyLabHostEffect(effect: WebLabHostEffect) {
   switch (effect.type) {
-    case "loadCatalogStyle":
-      loadCatalogStyle(styleFor(effect.key), false);
+    case "loadCatalogStyle": {
+      const next = styleFor(effect.key);
+      if (probeOwnsStyle || !sameStyle(next, current)) {
+        loadCatalogStyle(next, false);
+      }
       break;
+    }
     case "restoreCatalogStyle":
       loadCatalogStyle(current, false);
       break;

@@ -46,6 +46,8 @@ use mln_engine::gestures::{DragAction, GestureEvent, GestureRecognizer, Input, N
 use mln_engine::map::MapEvent;
 use mln_engine::query::RenderedQueryOptions;
 use mln_engine::storage::constants::DEFAULT_MAX_CACHE_SIZE;
+use mln_engine::storage::network_status::{NetworkController, NetworkGuard};
+use mln_engine::storage::{FileSourceExt, OnlineFileSource, Request, Resource};
 use mln_example_common::catalog::{self, ProjectionOverride, StyleEntry, StyleSource};
 use mln_example_common::lab::{
     Lab, LabEffect, LabSnapshot, LiveCamera, QueryHit, TapEvent, gesture_options_for_follow,
@@ -60,6 +62,7 @@ use mln_runtime::{
 };
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::EventLoopProxy;
@@ -289,6 +292,8 @@ pub(crate) fn run(launch: Launch) -> Result<(), String> {
         lab_snapshot,
         lab_snapshot_rev: 0,
         last_lab_tick: Instant::now(),
+        lab_http: None,
+        lab_fetches: HashMap::default(),
         next_backend: None,
         frame_report: String::new(),
         benchmark,
@@ -472,6 +477,9 @@ struct View {
     lab_snapshot: LabSnapshot,
     lab_snapshot_rev: u64,
     last_lab_tick: Instant,
+    /// Lazy HTTP source and in-flight requests for `LabEffect::FetchJson`.
+    lab_http: Option<(NetworkGuard, OnlineFileSource)>,
+    lab_fetches: HashMap<u64, Request>,
     /// The backend the controls asked for, which the next frame switches to.
     next_backend: Option<Kind>,
     frame_report: String,
@@ -572,8 +580,10 @@ impl View {
                     log_failure(self.map.set_style_json(json));
                 }
                 LabEffect::LoadCatalogStyle(key) => {
-                    let style = catalog::style_for(key);
-                    self.load_style(style);
+                    if self.style.key.as_deref() != Some(key) {
+                        let style = catalog::style_for(key);
+                        self.load_style(style);
+                    }
                 }
                 LabEffect::RestoreCatalogStyle => {
                     let style = self.style.clone();
@@ -623,6 +633,27 @@ impl View {
                             Err(e) => tracing::debug!(error = %e.message, "rendered query failed"),
                         }
                     }
+                }
+                LabEffect::FetchJson { request_id, url } => {
+                    let (_, online) = self.lab_http.get_or_insert_with(|| {
+                        let controller = NetworkController::global();
+                        let guard = controller.acquire();
+                        let online = OnlineFileSource::new(Arc::clone(controller.status()));
+                        (guard, online)
+                    });
+                    let inbox = Arc::clone(&self.inbox);
+                    let resource = Resource::source(&url);
+                    let req = online.request(&resource, move |response| {
+                        let result = if let Some(err) = response.error {
+                            Err(err.message)
+                        } else if let Some(data) = response.data {
+                            String::from_utf8(data.to_vec()).map_err(|e| format!("invalid UTF-8: {e}"))
+                        } else {
+                            Err("empty response".to_owned())
+                        };
+                        inbox.send(Message::FetchResult { request_id, result });
+                    });
+                    self.lab_fetches.insert(request_id, req);
                 }
             }
         }
@@ -860,6 +891,12 @@ impl View {
             Message::CacheReset => self.clear_renderer(),
             Message::QueryResult { screen, hits } => {
                 let effects = self.lab.on_query_result(screen, &hits, &self.map);
+                self.run_lab_effects(effects);
+            }
+            Message::FetchResult { request_id, result } => {
+                self.lab_fetches.remove(&request_id);
+                self.idle = false;
+                let effects = self.lab.on_fetch_result(request_id, result, &self.map);
                 self.run_lab_effects(effects);
             }
         }
@@ -1256,7 +1293,7 @@ impl View {
             self.run_gesture_test();
         }
 
-        if self.readback_path.is_some() && self.idle && self.style_loaded {
+        if self.readback_path.is_some() && self.idle && self.style_loaded && self.lab_fetches.is_empty() {
             self.read_back();
         }
 
