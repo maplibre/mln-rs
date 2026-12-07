@@ -98,15 +98,15 @@ trait PlatformGeneration<Layout, Memory> {
     fn blit_slot(slot: Self::Slot) -> <Self::Blit as PlatformBlit>::Slot;
 }
 
-trait PlatformBlit: Copy {
+trait PlatformBlit {
     type Slot: Copy;
     const NEEDS_UNBIND: bool = false;
 
-    fn lock(self, _slot: Self::Slot) -> bool {
+    fn lock(&self, _slot: Self::Slot) -> bool {
         true
     }
 
-    fn unlock(self, _slot: Self::Slot) -> bool {
+    fn unlock(&self, _slot: Self::Slot) -> bool {
         true
     }
 }

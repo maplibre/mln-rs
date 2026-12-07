@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOW
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_QUERY_DESC, D3D11_QUERY_EVENT,
     D3D11_RESOURCE_MISC_SHARED, D3D11_RESOURCE_MISC_SHARED_NTHANDLE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext, ID3D11Query, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{
@@ -215,10 +215,45 @@ fn luid_from_bytes([l0, l1, l2, l3, h0, h1, h2, h3]: [u8; 8]) -> LUID {
     LUID { LowPart: u32::from_le_bytes([l0, l1, l2, l3]), HighPart: i32::from_le_bytes([h0, h1, h2, h3]) }
 }
 
+/// Flushes and waits for a D3D11 device context to finish queued work on the GPU.
+#[derive(Clone)]
+struct D3d11Sync {
+    context: ID3D11DeviceContext,
+    query: ID3D11Query,
+}
+
+impl D3d11Sync {
+    fn new(device: &ID3D11Device, context: ID3D11DeviceContext) -> Result<Self, Error> {
+        let mut query = None;
+        let done = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+        // SAFETY: plain D3D11 call on a live device with a local out pointer.
+        unsafe { device.CreateQuery(&raw const done, Some(&raw mut query)) }
+            .map_err(|e| Error::failed(format!("D3D11 can't make a query: {e}")))?;
+        let query = query.ok_or_else(|| Error::failed("D3D11 made no query"))?;
+        Ok(Self { context, query })
+    }
+
+    fn wait_idle(&self) -> Result<(), Error> {
+        // SAFETY: live D3D11 immediate context and event query on its device.
+        unsafe {
+            self.context.End(&self.query);
+            self.context.Flush();
+            let mut finished = BOOL(0);
+            while !finished.as_bool() {
+                self.context
+                    .GetData(&self.query, Some((&raw mut finished).cast()), size_of::<BOOL>() as u32, 0)
+                    .map_err(|e| Error::failed(format!("Waiting for D3D11 failed: {e}")))?;
+                std::thread::yield_now();
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A D3D11 device on one DXGI adapter, owning one generation's shared textures.
 struct TextureDevice {
     device: ID3D11Device,
-    context: ID3D11DeviceContext,
+    sync: D3d11Sync,
     luid: [u8; 8],
 }
 
@@ -245,11 +280,10 @@ impl TextureDevice {
             )
             .ok()
             .map_err(|e| Error::failed(format!("D3D11CreateDevice failed: {e}")))?;
-            Ok(TextureDevice {
-                device: ID3D11Device::from_raw(device),
-                context: ID3D11DeviceContext::from_raw(context),
-                luid,
-            })
+            let device = ID3D11Device::from_raw(device);
+            let context = ID3D11DeviceContext::from_raw(context);
+            let sync = D3d11Sync::new(&device, context)?;
+            Ok(TextureDevice { device, sync, luid })
         }
     }
 
@@ -291,21 +325,7 @@ impl TextureDevice {
                 .map_err(native("D3D11 can't share the texture"))?;
             let shared = Memory { texture, handle: OwnedHandle::from_raw_handle(handle.0) };
             // Flush any implicit driver initialization before WGL locks it.
-            let mut query = None;
-            let done = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
-            self.device
-                .CreateQuery(&raw const done, Some(&raw mut query))
-                .map_err(native("D3D11 can't make a query"))?;
-            let query = query.ok_or_else(|| Error::failed("D3D11 made no query"))?;
-            self.context.End(&query);
-            self.context.Flush();
-            let mut finished = BOOL(0);
-            while !finished.as_bool() {
-                self.context
-                    .GetData(&query, Some((&raw mut finished).cast()), size_of::<BOOL>() as u32, 0)
-                    .map_err(native("Waiting for D3D11 failed"))?;
-                std::thread::yield_now();
-            }
+            self.sync.wait_idle()?;
             Ok(shared)
         }
     }
@@ -494,18 +514,20 @@ pub(super) struct GenerationBackend {
     interop_device: *mut c_void,
 }
 
-/// Copyable handles for locking and unlocking a slot around the frame blit.
-#[derive(Clone, Copy)]
+/// Handles for locking and unlocking a slot around the frame blit, and flushing
+/// the owning D3D11 device so cross-device DXGI readers see the blitted pixels.
+#[derive(Clone)]
 pub(super) struct BlitBackend {
     interop: InteropFunctions,
     interop_device: *mut c_void,
+    sync: D3d11Sync,
 }
 
 impl PlatformBlit for BlitBackend {
     type Slot = *mut c_void;
     const NEEDS_UNBIND: bool = true;
 
-    fn lock(self, slot: *mut c_void) -> bool {
+    fn lock(&self, slot: *mut c_void) -> bool {
         let ok = self.interop.lock(self.interop_device, slot);
         if !ok {
             tracing::error!(target: log_target::RENDER, "wglDXLockObjectsNV failed before exported blit");
@@ -513,12 +535,25 @@ impl PlatformBlit for BlitBackend {
         ok
     }
 
-    fn unlock(self, slot: *mut c_void) -> bool {
+    fn unlock(&self, slot: *mut c_void) -> bool {
         let ok = self.interop.unlock(self.interop_device, slot);
         if !ok {
             tracing::error!(target: log_target::RENDER, "wglDXUnlockObjectsNV failed after exported blit");
+            return false;
         }
-        ok
+        // `wglDXUnlockObjectsNV` returns the texture to the owning D3D11 device
+        // without necessarily flushing that D3D11 context; wait for D3D11 to
+        // complete so another DXGI device sees the blitted frame immediately
+        // under `SyncKind::CpuComplete`.
+        if let Err(error) = self.sync.wait_idle() {
+            tracing::error!(
+                target: log_target::RENDER,
+                error = %error.message,
+                "Flushing D3D11 after exported WGL blit failed"
+            );
+            return false;
+        }
+        true
     }
 }
 
@@ -567,7 +602,7 @@ impl PlatformGeneration<Layout, Memory> for GenerationBackend {
     }
 
     fn blit_backend(&self) -> BlitBackend {
-        BlitBackend { interop: self.interop, interop_device: self.interop_device }
+        BlitBackend { interop: self.interop, interop_device: self.interop_device, sync: self.textures.sync.clone() }
     }
 
     fn blit_slot(slot: *mut c_void) -> *mut c_void {

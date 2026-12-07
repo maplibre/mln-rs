@@ -104,6 +104,7 @@ libc.workspace = true
 # The host's windows and WGL contexts of the OpenGL tests, which read the
 # frames back.
 [target.'cfg(windows)'.dev-dependencies]
+windows.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
@@ -113,3 +114,4 @@ mln_runtime = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
+
