@@ -18,10 +18,10 @@ use crate::layer::{
 use crate::program::{Program, ProgramDesc, TextureSlot};
 use crate::source::TileResponse;
 use crate::types::{
-    Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
-    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPass, RenderPasses,
+    Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, IndexStreamId, LatLng,
+    LendAt, LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPass, RenderPasses,
     SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges,
-    TileId, TileTransform, Vec2, ViewInfo,
+    TileId, TileTransform, Vec2, VertexStreamId, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -192,10 +192,10 @@ pub trait FrameBackend {
 
 pub trait TileGeometryBackend {
     fn vertex_stream_count(&self) -> usize;
-    fn vertex_count(&self, stream_index: usize) -> usize;
-    fn vertex_stride(&self, stream_index: usize) -> u32;
+    fn vertex_count(&self, stream: VertexStreamId) -> usize;
+    fn vertex_stride(&self, stream: VertexStreamId) -> u32;
     fn index_stream_count(&self) -> usize;
-    fn index_count(&self, stream_index: usize) -> usize;
+    fn index_count(&self, stream: IndexStreamId) -> usize;
     fn draw_ranges(&self) -> Cow<'_, [DrawRange]>;
     fn metadata(&self) -> &[u8];
     fn max_elevation(&self) -> f32;
@@ -209,8 +209,8 @@ pub trait TileBackend {
     fn render_passes(&self) -> RenderPasses;
     fn has_data_for_pass(&self, pass: RenderPass) -> bool;
     fn geometry(&self) -> Option<TileGeometry<'_>>;
-    fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer>;
-    fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer>;
+    fn geometry_vertices(&self, stream: VertexStreamId) -> Option<VertexBuffer>;
+    fn geometry_indexes(&self, stream: IndexStreamId) -> Option<IndexBuffer>;
     fn paint_attributes(&self, res: &mut Resources<'_>, evaluated: EvaluatedLayer<'_>) -> Option<PaintAttributes>;
     fn raster_info(&self) -> Option<RasterTileInfo<'_>>;
     /// The tile's draw resource at `index`, once it has loaded and decoded.
@@ -303,8 +303,8 @@ pub trait TileBuildCxBackend {
 }
 
 pub trait TileGeometryBuilderBackend {
-    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<usize>;
-    fn add_indexes(&mut self, indexes: &[u16]) -> Result<usize>;
+    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> Result<VertexStreamId>;
+    fn add_indexes(&mut self, indexes: &[u16]) -> Result<IndexStreamId>;
     fn add_draw_range(&mut self, range: DrawRange) -> Result<()>;
     fn set_metadata(&mut self, bytes: &[u8]) -> Result<()>;
     fn set_max_elevation(&mut self, max_elevation: f32) -> Result<()>;

@@ -72,7 +72,7 @@ impl LayerPlugin for PlacingPlugin {
                 elevation: 0.0,
                 base_box_px: [-16.0, -16.0, 16.0, 16.0],
                 sort_key,
-                cross_tile_key: 0,
+                cross_tile_key: None,
                 feature_index: info.feature_index as u32,
             })?;
             cx.index_current_feature()?;

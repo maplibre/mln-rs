@@ -2,6 +2,7 @@
 //! and `RegistryBuilder` dynamic registration hooks.
 
 use std::any::Any;
+use std::num::NonZeroU64;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -1512,7 +1513,7 @@ fn dynamic_placement_collides_by_sort_key_overlap_and_cross_tile_key() {
                     elevation: 0.0,
                     base_box_px: [-12.0, -12.0, 12.0, 12.0],
                     sort_key: 0.0,
-                    cross_tile_key: 0,
+                    cross_tile_key: None,
                     feature_index: 0,
                 });
             } else {
@@ -1522,7 +1523,7 @@ fn dynamic_placement_collides_by_sort_key_overlap_and_cross_tile_key() {
                     elevation: 0.0,
                     base_box_px: [-12.0, -12.0, 12.0, 12.0],
                     sort_key: 20.0,
-                    cross_tile_key: 0,
+                    cross_tile_key: None,
                     feature_index: 0,
                 });
                 // Item 1: center, sort_key 5.0 (wins within bottom layer)
@@ -1531,7 +1532,7 @@ fn dynamic_placement_collides_by_sort_key_overlap_and_cross_tile_key() {
                     elevation: 0.0,
                     base_box_px: [-12.0, -12.0, 12.0, 12.0],
                     sort_key: 5.0,
-                    cross_tile_key: 0,
+                    cross_tile_key: None,
                     feature_index: 1,
                 });
                 // Item 2: distant, cross_tile_key 999 (places)
@@ -1540,7 +1541,7 @@ fn dynamic_placement_collides_by_sort_key_overlap_and_cross_tile_key() {
                     elevation: 0.0,
                     base_box_px: [-8.0, -8.0, 8.0, 8.0],
                     sort_key: 1.0,
-                    cross_tile_key: 999,
+                    cross_tile_key: NonZeroU64::new(999),
                     feature_index: 2,
                 });
                 // Item 3: another distant location with the SAME cross_tile_key 999 (deduped)
@@ -1549,7 +1550,7 @@ fn dynamic_placement_collides_by_sort_key_overlap_and_cross_tile_key() {
                     elevation: 0.0,
                     base_box_px: [-8.0, -8.0, 8.0, 8.0],
                     sort_key: 2.0,
-                    cross_tile_key: 999,
+                    cross_tile_key: NonZeroU64::new(999),
                     feature_index: 3,
                 });
             }
@@ -1800,7 +1801,7 @@ fn dynamic_placement_continuous_fade_and_opacity_change() {
                 elevation: 0.0,
                 base_box_px: [-10.0, -10.0, 10.0, 10.0],
                 sort_key: 1.0,
-                cross_tile_key: 0,
+                cross_tile_key: None,
                 feature_index: 0,
             });
             Ok(Some(bucket))

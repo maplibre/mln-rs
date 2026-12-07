@@ -1,6 +1,7 @@
 //! Host-agnostic value types shared across plugin layers and sources.
 
 use core::ffi::c_void;
+use core::num::NonZeroU64;
 
 /// Straight (non-premultiplied) extended-sRGB RGBA color.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -185,6 +186,40 @@ impl TileId {
     #[must_use]
     pub fn pixels_to_tile_units(self, pixels: f32, zoom: f32) -> f32 {
         pixels * (TILE_EXTENT as f32 / (512.0 * 2.0f32.powf(zoom - self.canonical_z as f32)))
+    }
+}
+
+/// A tile geometry's vertex stream: the `index`-th stream added with
+/// [`TileGeometryBuilder::add_vertices`](crate::TileGeometryBuilder::add_vertices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VertexStreamId(u32);
+
+impl VertexStreamId {
+    #[must_use]
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+}
+
+/// A tile geometry's index stream: the `index`-th stream added with
+/// [`TileGeometryBuilder::add_indexes`](crate::TileGeometryBuilder::add_indexes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IndexStreamId(u32);
+
+impl IndexStreamId {
+    #[must_use]
+    pub const fn new(index: u32) -> Self {
+        Self(index)
+    }
+
+    #[must_use]
+    pub const fn index(self) -> u32 {
+        self.0
     }
 }
 
@@ -590,8 +625,9 @@ pub struct CollisionItem {
     pub base_box_px: [f32; 4],
     /// Per-item sort key (ascending placement priority; NaN sorts last).
     pub sort_key: f32,
-    /// Optional cross-tile deduplication key (`0` = no cross-tile dedup).
-    pub cross_tile_key: u64,
+    /// Items with the same key in one layer and world copy place at most
+    /// once across tiles; `None` places the item on its own.
+    pub cross_tile_key: Option<NonZeroU64>,
     /// Index of the source tile feature this item represents (for
     /// `query_rendered_features`).
     pub feature_index: u32,

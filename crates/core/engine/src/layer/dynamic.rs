@@ -10,6 +10,7 @@
 //! feature queries with full [`Wire`] worker support.
 
 use std::any::Any;
+use std::num::NonZeroU64;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -330,8 +331,9 @@ pub struct DynamicCollisionItem {
     pub base_box_px: [f32; 4],
     /// Per-item sort key (ascending placement priority; NaN sorts last).
     pub sort_key: f32,
-    /// Optional cross-tile deduplication key (`0` = no cross-tile dedup).
-    pub cross_tile_key: u64,
+    /// Items with the same key in one layer and world copy place at most
+    /// once across tiles; `None` places the item on its own.
+    pub cross_tile_key: Option<NonZeroU64>,
     /// Index of the source tile feature this item represents (for
     /// `query_rendered_features`).
     pub feature_index: u32,

@@ -14,7 +14,7 @@ use mln_plugin::{
     PropertyDefault, PropertyDesc, RenderPass, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId,
     ResourceUse, Resources, Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile,
     TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding,
-    VertexBuffer, ViewInfo, WeakResource,
+    VertexBuffer, VertexStreamId, ViewInfo, WeakResource,
 };
 
 use crate::glb;
@@ -209,7 +209,7 @@ impl GltfInstance {
         render_mode: RenderMode,
         groups: &[ResourceGroup],
     ) -> Result<Vec<TileDraw>> {
-        let Some(tile_anchors) = tile.geometry_vertices(0) else {
+        let Some(tile_anchors) = tile.geometry_vertices(VertexStreamId::new(0)) else {
             return Ok(Vec::new());
         };
         let paint = tile.paint_attributes(res, evaluated);

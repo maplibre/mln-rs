@@ -9,6 +9,7 @@
 //! continuity, collision debug shapes, and `query_rendered_features`.
 
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use glam::{DMat4, DVec2, DVec4, Vec2};
@@ -42,7 +43,7 @@ type CollisionBoundaries = [f32; 4];
 /// Cross-tile deduplication identity: `(layer_hash, world_wrap, cross_tile_key)`.
 /// Scoping by `world_wrap` deduplicates overlapping tiles within the same world
 /// copy without suppressing separate visible world copies on a flat map.
-type CrossTileId = (u64, i16, u64);
+type CrossTileId = (u64, i16, NonZeroU64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ItemKey {
@@ -56,11 +57,16 @@ fn hash_layer_id(id: &str) -> u64 {
     hasher.finish()
 }
 
-fn item_key(layer_hash: u64, wrap: i16, bucket_instance_id: u32, item_index: usize, cross_tile_key: u64) -> ItemKey {
-    if cross_tile_key != 0 {
-        ItemKey::CrossTile((layer_hash, wrap, cross_tile_key))
-    } else {
-        ItemKey::BucketItem(bucket_instance_id, item_index as u32)
+fn item_key(
+    layer_hash: u64,
+    wrap: i16,
+    bucket_instance_id: u32,
+    item_index: usize,
+    cross_tile_key: Option<NonZeroU64>,
+) -> ItemKey {
+    match cross_tile_key {
+        Some(key) => ItemKey::CrossTile((layer_hash, wrap, key)),
+        None => ItemKey::BucketItem(bucket_instance_id, item_index as u32),
     }
 }
 
@@ -405,12 +411,12 @@ fn try_place_item(
 ) {
     let ItemRef { item_index, sort_index, item } = item_ref;
     let wrap = placed_bucket.data.tile.id.wrap;
-    let cross_id = (placed_bucket.layer_hash, wrap, item.cross_tile_key);
+    let cross_id = item.cross_tile_key.map(|key| (placed_bucket.layer_hash, wrap, key));
     let key = item_key(placed_bucket.layer_hash, wrap, placed_bucket.instance_id, item_index, item.cross_tile_key);
     let params = &placed_bucket.params;
 
     // Cross-tile dedup: if another tile or earlier item in the same layer and world copy already placed this key, skip.
-    if item.cross_tile_key != 0 && run.cross_tile_winners.contains_key(&cross_id) {
+    if cross_id.is_some_and(|id| run.cross_tile_winners.contains_key(&id)) {
         run.next.entry(key).or_insert(RunPlacement { placed: false, offscreen: false });
         return;
     }
@@ -456,7 +462,7 @@ fn try_place_item(
             stands_at: Some(ev.stands_at),
         };
         cx.index.insert(&[Some(ev.shape)], &insert_item, group);
-        if item.cross_tile_key != 0 {
+        if let Some(cross_id) = cross_id {
             run.cross_tile_winners.insert(cross_id, (placed_bucket.instance_id, item_index));
         }
         run.next.insert(key, RunPlacement { placed: true, offscreen: cx.index.is_offscreen(&ev.bounds) });
@@ -795,9 +801,10 @@ impl ErasedPlacement for DynamicPlacement {
             }
             let wrap = placed_bucket.data.tile.id.wrap;
             for (idx, item) in bucket.collision_items.iter().enumerate() {
-                let won_cross_tile = item.cross_tile_key == 0
-                    || self.cross_tile_winners.get(&(placed_bucket.layer_hash, wrap, item.cross_tile_key))
-                        == Some(&(placed_bucket.instance_id, idx));
+                let won_cross_tile = item.cross_tile_key.is_none_or(|key| {
+                    self.cross_tile_winners.get(&(placed_bucket.layer_hash, wrap, key))
+                        == Some(&(placed_bucket.instance_id, idx))
+                });
                 let state = if won_cross_tile {
                     let key =
                         item_key(placed_bucket.layer_hash, wrap, placed_bucket.instance_id, idx, item.cross_tile_key);
@@ -913,7 +920,7 @@ mod tests {
             elevation: 0.0,
             base_box_px: [-10.0, -10.0, 10.0, 10.0],
             sort_key: 1.0,
-            cross_tile_key,
+            cross_tile_key: NonZeroU64::new(cross_tile_key),
             feature_index: 0,
         }
     }

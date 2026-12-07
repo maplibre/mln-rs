@@ -38,18 +38,18 @@ use mln_plugin::{
     Error as PluginError, EvaluateCx, EvaluatedLayer, Evaluation as PluginEvaluation, FeatureId as PluginFeatureId,
     FeatureType as PluginFeatureType, Frame as PluginFrame, FrameInfo, FrameQueryCx,
     GroundHeights as PluginGroundHeights, Hit as PluginHit, HitCx, HitInfo, Host, ImageAlpha,
-    IndexBuffer as PluginIndexBuffer, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance, LayerPlugin,
-    LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LightAnchor, LightInfo, LoadedFeatureInfo,
-    LoadedResource, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc, OverlapMode,
-    PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx, ProjectedPoint,
-    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPass, RenderPasses,
-    ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState,
-    ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode,
+    IndexBuffer as PluginIndexBuffer, IndexStreamId, LatLng as PluginLatLng, LayerBlend, LayerInput, LayerInstance,
+    LayerPlugin, LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LightAnchor, LightInfo,
+    LoadedFeatureInfo, LoadedResource, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc,
+    OverlapMode, PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx,
+    ProjectedPoint, ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPass,
+    RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult,
+    SamplerState, ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode,
     Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot,
     TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId,
     TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2,
-    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo,
-    WeakResource,
+    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, VertexStreamId, View as PluginView,
+    ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -1243,20 +1243,20 @@ impl TileGeometryBackend for EngineTileGeometry<'_> {
         self.inner.vertices.len()
     }
 
-    fn vertex_count(&self, stream_index: usize) -> usize {
-        self.inner.vertices.get(stream_index).map_or(0, |s| s.vertex_count)
+    fn vertex_count(&self, stream: VertexStreamId) -> usize {
+        self.inner.vertices.get(stream.index() as usize).map_or(0, |s| s.vertex_count)
     }
 
-    fn vertex_stride(&self, stream_index: usize) -> u32 {
-        self.inner.vertices.get(stream_index).map_or(0, |s| s.stride)
+    fn vertex_stride(&self, stream: VertexStreamId) -> u32 {
+        self.inner.vertices.get(stream.index() as usize).map_or(0, |s| s.stride)
     }
 
     fn index_stream_count(&self) -> usize {
         self.inner.indexes.len()
     }
 
-    fn index_count(&self, stream_index: usize) -> usize {
-        self.inner.indexes.get(stream_index).map_or(0, crate::layer::bucket_geometry::GeometryVec::len)
+    fn index_count(&self, stream: IndexStreamId) -> usize {
+        self.inner.indexes.get(stream.index() as usize).map_or(0, crate::layer::bucket_geometry::GeometryVec::len)
     }
 
     fn draw_ranges(&self) -> Cow<'_, [PluginDrawRange]> {
@@ -1321,20 +1321,20 @@ impl TileBackend for EngineTile<'_> {
         self.bucket.as_ref().map(|b| TileGeometry::from_backend(b))
     }
 
-    fn geometry_vertices(&self, stream_index: usize) -> Option<PluginVertexBuffer> {
+    fn geometry_vertices(&self, stream: VertexStreamId) -> Option<PluginVertexBuffer> {
         let DynamicTileData::Geometry { bucket, geometry, .. } = self.inner.data() else {
             return None;
         };
-        let stream = bucket.vertices.get(stream_index)?;
+        let stream = bucket.vertices.get(stream.index() as usize)?;
         let buf = bucket_vertices(geometry, &stream.bytes)?;
         Some(PluginVertexBuffer::from_handle(Box::new(EngineVertexBuffer { inner: buf })))
     }
 
-    fn geometry_indexes(&self, stream_index: usize) -> Option<PluginIndexBuffer> {
+    fn geometry_indexes(&self, stream: IndexStreamId) -> Option<PluginIndexBuffer> {
         let DynamicTileData::Geometry { bucket, geometry, .. } = self.inner.data() else {
             return None;
         };
-        let indexes = bucket.indexes.get(stream_index)?;
+        let indexes = bucket.indexes.get(stream.index() as usize)?;
         let buf = bucket_indexes(geometry, indexes)?;
         Some(PluginIndexBuffer::from_handle(Box::new(EngineIndexBuffer { inner: buf })))
     }
@@ -2363,7 +2363,7 @@ impl EngineTileGeometryBuilder {
 }
 
 impl TileGeometryBuilderBackend for EngineTileGeometryBuilder {
-    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> PluginResult<usize> {
+    fn add_vertices(&mut self, bytes: &[u8], vertex_count: usize, stride: u32) -> PluginResult<VertexStreamId> {
         if stride == 0 {
             return Err(PluginError::invalid_argument("stride must not be zero"));
         }
@@ -2376,11 +2376,17 @@ impl TileGeometryBuilderBackend for EngineTileGeometryBuilder {
                 bytes.len()
             )));
         }
-        Ok(self.bucket.add_vertices(bytes.to_vec(), vertex_count, stride))
+        let index = u32::try_from(self.bucket.vertices.len())
+            .map_err(|_| PluginError::invalid_argument("too many vertex streams"))?;
+        self.bucket.add_vertices(bytes.to_vec(), vertex_count, stride);
+        Ok(VertexStreamId::new(index))
     }
 
-    fn add_indexes(&mut self, indexes: &[u16]) -> PluginResult<usize> {
-        Ok(self.bucket.add_indexes(indexes.to_vec()))
+    fn add_indexes(&mut self, indexes: &[u16]) -> PluginResult<IndexStreamId> {
+        let index = u32::try_from(self.bucket.indexes.len())
+            .map_err(|_| PluginError::invalid_argument("too many index streams"))?;
+        self.bucket.add_indexes(indexes.to_vec());
+        Ok(IndexStreamId::new(index))
     }
 
     fn add_draw_range(&mut self, range: PluginDrawRange) -> PluginResult<()> {
