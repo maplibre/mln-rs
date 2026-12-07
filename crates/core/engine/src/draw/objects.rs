@@ -1104,5 +1104,25 @@ fn vertex_slots(
 }
 
 #[cfg(test)]
-#[path = "objects_test.rs"]
-mod tests;
+mod tests {
+    use super::{GpuError, segment_start};
+
+    #[test]
+    fn a_base_vertex_within_u16_draws_from_the_shared_geometry() {
+        assert_eq!(segment_start(0).unwrap(), (0, 0));
+        assert_eq!(segment_start(4).unwrap(), (0, 4));
+        assert_eq!(segment_start(65_535).unwrap(), (0, u16::MAX));
+    }
+
+    #[test]
+    fn a_base_vertex_past_u16_starts_its_own_geometry() {
+        assert_eq!(segment_start(65_536).unwrap(), (65_536, 0));
+        assert_eq!(segment_start(i32::MAX).unwrap(), (i32::MAX as usize, 0));
+    }
+
+    #[test]
+    fn a_negative_base_vertex_is_invalid() {
+        assert!(matches!(segment_start(-1), Err(GpuError::Invalid(_))));
+        assert!(matches!(segment_start(i32::MIN), Err(GpuError::Invalid(_))));
+    }
+}
