@@ -4,8 +4,9 @@
 //
 // The map runs on the runtime's threads, and the runner waits for its
 // results. Arming the watchdog sets a deadline for the runner's thread; each
-// wait of the runner (`recv`, `sleep`) waits no longer than it, and panics
-// with `TestTimedOut` once it passes. The runner's `catch_unwind` around the
+// wait of the runner (`recv`, or a wait that checks `remaining` and
+// `check_deadline`) waits no longer than it, and panics with `TestTimedOut`
+// once it passes. The runner's `catch_unwind` around the
 // test turns that into an errored test and drops the map.
 
 use std::cell::Cell;
@@ -108,18 +109,5 @@ pub(crate) fn recv<T>(receiver: &Receiver<T>) -> Option<T> {
             Err(RecvTimeoutError::Disconnected) => return None,
             Err(RecvTimeoutError::Timeout) => check(DEADLINE.get()),
         }
-    }
-}
-
-/// Sleeps for `duration`. Panics with [`TestTimedOut`] when the test's
-/// deadline passes first.
-pub(crate) fn sleep(duration: Duration) {
-    let deadline = DEADLINE.get();
-    match deadline {
-        Some((at, _)) if at.saturating_duration_since(Instant::now()) <= duration => {
-            std::thread::sleep(at.saturating_duration_since(Instant::now()));
-            check(deadline);
-        }
-        _ => std::thread::sleep(duration),
     }
 }
