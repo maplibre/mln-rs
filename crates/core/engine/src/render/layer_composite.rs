@@ -18,10 +18,10 @@
 
 use mln_gfx::color_mode::{BlendFunction, LinearBlend};
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, BufferUsage, ColorAttachment, DepthState, DepthStencilAttachment, Draw,
-    DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp, PipelineKey, SamplerId, Scissor,
-    ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureUsage,
-    VertexAttribute, VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, BufferUsage, ColorAttachment, DepthState,
+    DepthStencilAttachment, Draw, DynamicState, FixedState, GeometryDesc, GeometryId, Gpu, GpuError, LoadOp,
+    PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats, TextureDesc,
+    TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferBinding, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID, TextureSlot};
@@ -534,8 +534,10 @@ impl LayerComposite {
         } else {
             let geometry = gpu.create_geometry(&GeometryDesc {
                 shader: shader_id,
-                layouts: &[layout()],
-                vertex_buffers: &[(quad.vertices.id(), 0)],
+                vertex_buffers: &[VertexBufferBinding {
+                    layout: &layout(),
+                    slice: BufferSlice { buffer: quad.vertices.id(), offset: 0 },
+                }],
                 index_buffer: quad.indices.id(),
             })?;
             quad.geometry = Some(context.own(geometry, Vec::new()));

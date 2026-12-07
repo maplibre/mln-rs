@@ -541,13 +541,28 @@ pub struct BindingsDesc<'a> {
     pub entries: &'a [BindGroupEntry],
 }
 
+/// `size` bytes of `buffer` from `offset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferRange {
+    pub buffer: BufferId,
+    pub offset: u64,
+    pub size: u64,
+}
+
+/// `buffer` from `offset` to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferSlice {
+    pub buffer: BufferId,
+    pub offset: u64,
+}
+
 impl BindingsDesc<'_> {
-    /// The buffer bound at `id`: `(buffer, offset, size)`.
+    /// The range of the buffer bound at `id`.
     #[must_use]
-    pub fn buffer(&self, id: BufferBinding) -> Option<(BufferId, u64, u64)> {
+    pub fn buffer(&self, id: BufferBinding) -> Option<BufferRange> {
         self.entries.iter().find_map(|entry| match *entry {
             BindGroupEntry::Buffer { id: entry_id, buffer, offset, size } if entry_id == id => {
-                Some((buffer, offset, size))
+                Some(BufferRange { buffer, offset, size })
             }
             _ => None,
         })
@@ -565,16 +580,21 @@ impl BindingsDesc<'_> {
     }
 }
 
+/// A vertex buffer slot of geometry: the slice its elements start at, and
+/// their layout, as the pipelines that draw the geometry have it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VertexBufferBinding<'a> {
+    pub layout: &'a VertexBufferLayout,
+    pub slice: BufferSlice,
+}
+
 /// What [`Gpu::create_geometry`] makes geometry of.
 #[derive(Clone, Copy, Debug)]
 pub struct GeometryDesc<'a> {
     /// The shader whose draws read it.
     pub shader: ShaderId,
-    /// The layout of each vertex buffer, as the pipelines that draw it have
-    /// them.
-    pub layouts: &'a [VertexBufferLayout],
-    /// The buffer of each layout, and the offset its elements start at.
-    pub vertex_buffers: &'a [(BufferId, u64)],
+    /// Each vertex buffer slot, from slot 0.
+    pub vertex_buffers: &'a [VertexBufferBinding<'a>],
     /// The 16-bit indices, from the buffer's start.
     pub index_buffer: BufferId,
 }
@@ -695,14 +715,10 @@ pub struct DynamicState {
     pub line_width: f32,
 }
 
-/// The largest [`Draw::base_vertex`]. Apple's paravirtual GPU, that of macOS
-/// virtual machines, draws nothing at a base vertex past it.
-pub const MAX_BASE_VERTEX: i32 = u16::MAX as i32;
-
 /// A draw of `index_count` of the geometry's indices from `first_index`,
-/// offset by `base_vertex`, from 0 to [`MAX_BASE_VERTEX`], for each of
-/// `instance_count` instances from `first_instance`. A vertex's index, as a
-/// shader reads it, includes `base_vertex`.
+/// offset by `base_vertex`, for each of `instance_count` instances from
+/// `first_instance`. A vertex's index, as a shader reads it, includes
+/// `base_vertex`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
     pub pipeline: PipelineId,
@@ -710,13 +726,31 @@ pub struct Draw {
     pub geometry: GeometryId,
     pub first_index: u32,
     pub index_count: u32,
-    pub base_vertex: i32,
+    /// A `u16`: Apple's paravirtual GPU, that of macOS virtual machines,
+    /// draws nothing at a base vertex past `u16::MAX`.
+    pub base_vertex: u16,
     pub first_instance: u32,
     pub instance_count: u32,
     /// The value shaders read as `globalIndex`: the index of the draw's
     /// elements in the storage buffers its bindings bind.
     pub global_index: u32,
     pub dynamic: DynamicState,
+}
+
+impl Draw {
+    /// Its base vertex and first instance.
+    #[must_use]
+    pub fn offsets(&self) -> DrawOffsets {
+        DrawOffsets { base_vertex: self.base_vertex, first_instance: self.first_instance }
+    }
+}
+
+/// The vertex and the instance that a [`Draw`] reads its per-vertex and
+/// per-instance buffers from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DrawOffsets {
+    pub base_vertex: u16,
+    pub first_instance: u32,
 }
 
 /// A GPU backend. It owns what its `create_*` calls make, until

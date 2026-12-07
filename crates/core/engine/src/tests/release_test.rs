@@ -1,8 +1,8 @@
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{
-    BindGroupEntry, BindingsDesc, BindingsId, ColorAttachment, Draw, DynamicState, GeometryDesc, GeometryId, GpuError,
-    LoadOp, PassDesc, Scissor, ShaderKey, TextureDesc, TextureFormat, TextureRegion, TextureUsage, VertexAttribute,
-    VertexBufferLayout, VertexStep,
+    BindGroupEntry, BindingsDesc, BindingsId, BufferSlice, ColorAttachment, Draw, DynamicState, GeometryDesc,
+    GeometryId, GpuError, LoadOp, PassDesc, Scissor, ShaderKey, TextureDesc, TextureFormat, TextureRegion,
+    TextureUsage, VertexAttribute, VertexBufferBinding, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::shaders::bindings::{PROJECTION_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
@@ -45,8 +45,10 @@ fn bindings_and_geometry_go_before_what_they_were_made_of() {
         let geometry = gpu
             .create_geometry(&GeometryDesc {
                 shader,
-                layouts: &[layout],
-                vertex_buffers: &[(vertices_id, 0)],
+                vertex_buffers: &[VertexBufferBinding {
+                    layout: &layout,
+                    slice: BufferSlice { buffer: vertices_id, offset: 0 },
+                }],
                 index_buffer: indices_id,
             })
             .expect("the geometry");

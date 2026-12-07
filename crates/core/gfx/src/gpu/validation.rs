@@ -13,8 +13,8 @@
 
 use super::{
     BindGroupEntry, BindingsDesc, BindingsId, BufferId, BufferUsage, Draw, GeometryDesc, GeometryId, GpuError,
-    MAX_BASE_VERTEX, PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, SlotMap, TargetFormats, TextureDesc,
-    TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
+    PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, SlotMap, TargetFormats, TextureDesc, TextureFormat,
+    TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
 use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::size::Size;
@@ -214,24 +214,17 @@ pub struct GeometryRanges {
     pub instances: u32,
 }
 
-/// Checks `desc`: a buffer for each layout, of
-/// [`Vertex`](BufferUsage::Vertex) usage from an offset inside it, and an
-/// index buffer of [`Index`](BufferUsage::Index) usage. Returns what the
-/// buffers hold.
+/// Checks `desc`: vertex buffers of [`Vertex`](BufferUsage::Vertex) usage
+/// from an offset inside them, and an index buffer of
+/// [`Index`](BufferUsage::Index) usage. Returns what the buffers hold.
 pub fn check_geometry(
     desc: &GeometryDesc<'_>,
     buffer: &dyn Fn(BufferId) -> Option<BufferInfo>,
 ) -> Result<GeometryRanges, GpuError> {
-    if desc.vertex_buffers.len() != desc.layouts.len() {
-        return Err(GpuError::Invalid(format!(
-            "{} vertex buffers for {} layouts",
-            desc.vertex_buffers.len(),
-            desc.layouts.len()
-        )));
-    }
     let mut instances = u32::MAX;
-    for (slot, (&(id, offset), layout)) in desc.vertex_buffers.iter().zip(desc.layouts).enumerate() {
-        let info = buffer(id).ok_or(GpuError::UnknownId("buffer"))?;
+    for (slot, binding) in desc.vertex_buffers.iter().enumerate() {
+        let (layout, offset) = (binding.layout, binding.slice.offset);
+        let info = buffer(binding.slice.buffer).ok_or(GpuError::UnknownId("buffer"))?;
         if info.usage != BufferUsage::Vertex {
             return Err(GpuError::Invalid(format!("a {:?} buffer in vertex buffer slot {slot}", info.usage)));
         }
@@ -283,14 +276,19 @@ pub struct LayoutTags {
 impl LayoutTags {
     /// The tag of `shader` reading `layouts`, the same for every equal
     /// pair.
-    pub fn tag(&mut self, shader: ShaderId, layouts: &[VertexBufferLayout]) -> u32 {
+    pub fn tag<'a, I>(&mut self, shader: ShaderId, layouts: I) -> u32
+    where
+        I: IntoIterator<Item = &'a VertexBufferLayout>,
+        I::IntoIter: Clone,
+    {
+        let layouts = layouts.into_iter();
         let tags = self.tags.entry(shader).or_default();
-        if let Some(&(_, tag)) = tags.iter().find(|(made, _)| made == layouts) {
+        if let Some(&(_, tag)) = tags.iter().find(|(made, _)| made.iter().eq(layouts.clone())) {
             return tag;
         }
         let tag = self.next;
         self.next += 1;
-        tags.push((layouts.to_vec(), tag));
+        tags.push((layouts.cloned().collect(), tag));
         tag
     }
 }
@@ -347,7 +345,7 @@ impl Dependents {
     pub fn geometry(&mut self, geometry: GeometryId, desc: &GeometryDesc<'_>) {
         #[cfg(debug_assertions)]
         {
-            let buffers = desc.vertex_buffers.iter().map(|&(buffer, _)| buffer).chain([desc.index_buffer]);
+            let buffers = desc.vertex_buffers.iter().map(|binding| binding.slice.buffer).chain([desc.index_buffer]);
             let of = [desc.shader.into()].into_iter().chain(buffers.map(ResourceId::Buffer)).collect();
             self.made(geometry.into(), of);
         }
@@ -461,8 +459,7 @@ pub struct GeometryTags {
 /// one has a format with no [`TextureFormat`]), of a pipeline, bindings and
 /// geometry of these tags: they were made for one shader and layout, the
 /// pipeline for the attachments, the draw's indices, instances and global
-/// index are inside them, and its base vertex is from 0 to
-/// [`MAX_BASE_VERTEX`].
+/// index are inside them.
 pub fn check_draw(
     draw: &Draw,
     targets: Option<TargetFormats>,
@@ -478,9 +475,6 @@ pub fn check_draw(
     }
     if geometry.layout != pipeline.layout {
         return Err(GpuError::Invalid("geometry of other vertex layouts than the pipeline's".to_owned()));
-    }
-    if !(0..=MAX_BASE_VERTEX).contains(&draw.base_vertex) {
-        return Err(GpuError::Invalid(format!("a base vertex of {}", draw.base_vertex)));
     }
     let past = |first: u32, count: u32, limit: u32| u64::from(first) + u64::from(count) > u64::from(limit);
     if draw.index_count > 0 && past(draw.first_index, draw.index_count, geometry.ranges.indices) {
@@ -610,7 +604,7 @@ pub fn check_readback(info: Option<TextureInfo>, region: TextureRegion) -> Resul
 mod tests {
     use super::*;
     use crate::gfx_types::AttributeDataType;
-    use crate::gpu::{ColorAttachment, LoadOp, VertexAttribute as Attribute};
+    use crate::gpu::{BufferSlice, ColorAttachment, LoadOp, VertexAttribute as Attribute, VertexBufferBinding};
     use crate::shaders::bindings::VERTEX_DRAW_ID;
 
     fn lookup(buffers: &SlotMap<BufferId, BufferInfo>) -> impl Fn(BufferId) -> Option<BufferInfo> + '_ {
@@ -669,19 +663,20 @@ mod tests {
             step,
             attributes: vec![Attribute { location: 0, format: AttributeDataType::Short2, offset: 4 }],
         };
-        let check = |layouts: &[VertexBufferLayout], vertex_buffers: &[(BufferId, u64)], index_buffer| {
-            let buffer = lookup(&buffers);
-            check_geometry(&GeometryDesc { shader, layouts, vertex_buffers, index_buffer }, &buffer)
+        let (per_vertex, per_instance) = (layout(VertexStep::Vertex), layout(VertexStep::Instance));
+        let check = |layout: Option<&VertexBufferLayout>, buffer: BufferId, offset: u64, index_buffer| {
+            let lookup = lookup(&buffers);
+            let binding = layout.map(|layout| VertexBufferBinding { layout, slice: BufferSlice { buffer, offset } });
+            let vertex_buffers = binding.as_slice();
+            check_geometry(&GeometryDesc { shader, vertex_buffers, index_buffer }, &lookup)
         };
-        let ranges = check(&[layout(VertexStep::Instance)], &[(vertices, 0)], indices).unwrap();
+        let ranges = check(Some(&per_instance), vertices, 0, indices).unwrap();
         assert_eq!(ranges, GeometryRanges { indices: 6, instances: 2 });
-        let ranges = check(&[layout(VertexStep::Instance)], &[(vertices, 8)], indices).unwrap();
-        assert_eq!(ranges.instances, 1);
-        assert_eq!(check(&[layout(VertexStep::Vertex)], &[(vertices, 0)], indices).unwrap().instances, u32::MAX);
-        assert!(check(&[layout(VertexStep::Vertex)], &[], indices).is_err(), "no buffer for the layout");
-        assert!(check(&[layout(VertexStep::Vertex)], &[(vertices, 16)], indices).is_err(), "from the end");
-        assert!(check(&[layout(VertexStep::Vertex)], &[(indices, 0)], indices).is_err(), "indices as vertices");
-        assert!(check(&[], &[], vertices).is_err(), "vertices as indices");
+        assert_eq!(check(Some(&per_instance), vertices, 8, indices).unwrap().instances, 1);
+        assert_eq!(check(Some(&per_vertex), vertices, 0, indices).unwrap().instances, u32::MAX);
+        assert!(check(Some(&per_vertex), vertices, 16, indices).is_err(), "from the end");
+        assert!(check(Some(&per_vertex), indices, 0, indices).is_err(), "indices as vertices");
+        assert!(check(None, vertices, 0, vertices).is_err(), "vertices as indices");
     }
 
     #[test]
@@ -714,9 +709,6 @@ mod tests {
         assert!(check(draw, geometry).is_ok());
         assert!(check(Draw { first_index: 1, ..draw }, geometry).is_err(), "past the indices");
         assert!(check(Draw { global_index: 2, ..draw }, geometry).is_err(), "past the elements");
-        assert!(check(Draw { base_vertex: MAX_BASE_VERTEX, ..draw }, geometry).is_ok());
-        assert!(check(Draw { base_vertex: MAX_BASE_VERTEX + 1, ..draw }, geometry).is_err(), "past the base vertices");
-        assert!(check(Draw { base_vertex: -1, ..draw }, geometry).is_err(), "a negative base vertex");
         assert!(check(draw, GeometryTags { layout: 1, ..geometry }).is_err(), "another layout");
         let srgb = TargetFormats { color: Some(TextureFormat::Rgba8UnormSrgb), ..targets };
         assert!(check_draw(&draw, Some(srgb), &pipeline, &bindings, &geometry).is_err(), "other targets");
