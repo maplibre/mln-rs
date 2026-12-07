@@ -1421,6 +1421,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "geo-straight-skeleton"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa81297af607f4dfc27767c772b82022282574b739bcf126751a568ff50db56"
+
+[[package]]
 name = "geo-traits"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2676,6 +2682,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wasmparser",
+]
+
+[[package]]
+name = "mln-rs-building"
+version = "0.0.24"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "earcut",
+ "geo-straight-skeleton",
+ "glam",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
 ]
 
 [[package]]
