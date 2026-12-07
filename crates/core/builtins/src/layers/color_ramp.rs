@@ -36,8 +36,10 @@ pub(crate) fn color_ramp_image(
 
 /// Rows of `width` texels of `color_value`, a `line-gradient` ramp: one row
 /// for each part of a line in `rows`, from and to a fraction of the line's
-/// length, whose texel `i` holds the color at the middle of the `i`th of
-/// `width` equal pieces of that part. `None` where the ramp is undefined.
+/// length, whose texel `i` holds the color `i / (width - 1)` of the way
+/// along that part. Its first and last texels hold the colors at the part's
+/// ends, so the tiles on either side of a part's end agree there. `None`
+/// where the ramp is undefined.
 pub(crate) fn color_ramp_rows(
     color_value: &ColorRampPropertyValue,
     width: u32,
