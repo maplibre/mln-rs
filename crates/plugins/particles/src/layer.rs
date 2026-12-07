@@ -3,8 +3,8 @@
 use mln_plugin::{
     Alignment, AttributeFormat, ColorMode, Composite, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Host, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, Mesh,
-    MeshDesc, PrepareCx, Program, ProjectionVariant, RenderPasses, Resources, Result, TerrainMode, TileOrder,
-    TileTransform, VertexAttribute, VertexBinding, VertexBuffer,
+    MeshDesc, PrepareCx, Program, ProjectionVariant, RenderPasses, Resources, Result, TerrainMode, TextureSlot,
+    TileOrder, TileTransform, VertexAttribute, VertexBinding, VertexBuffer,
 };
 
 use crate::camera::{overlay_camera_state, quantized_instance_count, target_count_for_viewport};
@@ -26,9 +26,14 @@ pub const LAYER_TYPE: &str = "org.maplibre.particle-overlay";
 /// `mln_plugin_c::RegistryBuilder::register_layer(ParticleOverlayPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct ParticleOverlayPlugin {
-    program: Option<Program>,
-    sprite_slot: u32,
-    ground_depth_slot: u32,
+    program: Option<(Program, TextureSlots)>,
+}
+
+/// The slots of the overlay program's textures.
+#[derive(Clone, Copy, Debug)]
+struct TextureSlots {
+    sprite: TextureSlot,
+    ground_depth: TextureSlot,
 }
 
 impl ParticleOverlayPlugin {
@@ -36,15 +41,14 @@ impl ParticleOverlayPlugin {
     /// register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None, sprite_slot: 0, ground_depth_slot: 0 }
+        Self { program: None }
     }
 }
 
 /// Per-layer render-thread instance for [`ParticleOverlayPlugin`].
 pub struct ParticleOverlayInstance {
     program: Program,
-    sprite_slot: u32,
-    ground_depth_slot: u32,
+    slots: TextureSlots,
     quad: UnitQuad,
     slots_buffer: Option<(u32, VertexBuffer)>,
     mesh: Option<(ProjectionVariant, u32, Mesh)>,
@@ -127,21 +131,22 @@ impl LayerPlugin for ParticleOverlayPlugin {
 
     fn init(&mut self, host: &Host<'_>) -> Result<()> {
         let program = create_program(host)?;
-        self.sprite_slot = program.texture_slot("sprite_tex")?;
-        self.ground_depth_slot = program.texture_slot("ground_depth")?;
-        self.program = Some(program);
+        let slots = TextureSlots {
+            sprite: program.texture_slot("sprite_tex")?,
+            ground_depth: program.texture_slot("ground_depth")?,
+        };
+        self.program = Some((program, slots));
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let program = self
+        let (program, slots) = self
             .program
             .clone()
             .ok_or_else(|| Error::invalid_state("ParticleOverlayPlugin::init must run before create_instance"))?;
         Ok(ParticleOverlayInstance {
             program,
-            sprite_slot: self.sprite_slot,
-            ground_depth_slot: self.ground_depth_slot,
+            slots,
             quad: UnitQuad::default(),
             slots_buffer: None,
             mesh: None,
@@ -214,8 +219,8 @@ impl LayerInstance for ParticleOverlayInstance {
         let Some((_, _, mesh)) = &self.mesh else {
             return;
         };
-        let _ = mesh.set_texture(&mut res, self.sprite_slot, Some(&sprite.texture));
-        let _ = mesh.set_texture(&mut res, self.ground_depth_slot, ground_depth.as_ref());
+        let _ = mesh.set_texture(&mut res, self.slots.sprite, Some(&sprite.texture));
+        let _ = mesh.set_texture(&mut res, self.slots.ground_depth, ground_depth.as_ref());
 
         let (basis, lattice) = overlay_camera_state(frame);
         let Ok(projection) = frame.tile_projection(
