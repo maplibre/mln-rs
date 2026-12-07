@@ -30,8 +30,8 @@ pub(crate) const BACKGROUND_PATTERN: GlslSource = GlslSource {
         pattern_pos!(),
         r"
 
-MLN_LOC(0) out mediump vec2 v_pos_a;
-MLN_LOC(1) out mediump vec2 v_pos_b;
+MLN_LOC(0) out highp vec2 v_pos_a;
+MLN_LOC(1) out highp vec2 v_pos_b;
 
 void main() {
     v_pos_a = get_pattern_pos(MLN_ELEM(drawableVector).pixel_coord_upper,
@@ -50,8 +50,8 @@ void main() {
 ",
     ),
     fragment: r"
-MLN_LOC(0) in mediump vec2 v_pos_a;
-MLN_LOC(1) in mediump vec2 v_pos_b;
+MLN_LOC(0) in highp vec2 v_pos_a;
+MLN_LOC(1) in highp vec2 v_pos_b;
 
 void main() {
     // A crossfade at 0 or 1 shows one pattern, so skip the other.

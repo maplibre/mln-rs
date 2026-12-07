@@ -49,8 +49,9 @@
 // - The fill, fill outline, fill extrusion and line pattern fragment shaders
 //   set `precision highp float` on GL ES: overzoomed past a
 //   source's maxzoom, their pattern positions outgrow a 16-bit mediump
-//   float. The background pattern draws at the current zoom, so its
-//   positions stay small.
+//   float. The background pattern's positions are `highp` too: a mediump
+//   float resolves a position across a tile to about 1/2000 of the tile, a
+//   quarter of a pixel at any zoom, enough to sample a neighbouring texel.
 // - The clipping mask program projects through the projection block as the
 //   other shaders do, and has a globe variant.
 // - On the globe, points on the sphere are offsets from the tile's anchor,
