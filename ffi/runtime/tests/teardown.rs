@@ -202,3 +202,49 @@ fn dropping_a_released_runtime_doesnt_wait_for_its_thread() {
     saw_host.recv().expect("the runtime's thread saw this one go on");
     released.wait().unwrap();
 }
+
+#[test]
+fn orderly_release_retires_session_wakes_and_joins_session_threads() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SetOnDrop(Arc<AtomicBool>);
+    impl Drop for SetOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+    let map = map(&runtime);
+
+    // Releasing a session retires its wakes before completion, even when the
+    // caller still holds the RenderSession handle.
+    let wake_dropped = Arc::new(AtomicBool::new(false));
+    let guard = SetOnDrop(Arc::clone(&wake_dropped));
+    let target = RenderTarget::Offscreen { size: Size::new(64, 64), device: None };
+    let options = AttachOptions {
+        frame_wake: Some(Arc::new(move || {
+            let _ = &guard;
+        })),
+        ..AttachOptions::default()
+    };
+    let (session, attached) = map.attach(target, options).unwrap();
+    attached.wait().unwrap();
+    let ended_attached = session_thread(&session);
+    wait(session.release());
+    assert!(wake_dropped.load(Ordering::SeqCst), "the session's wake outlived its release");
+    drop(session);
+
+    // Detaching first and then releasing also tracks the session thread for
+    // Runtime::release to join.
+    let session = attach(&map);
+    let ended_detached = session_thread(&session);
+    wait(session.detach());
+    wait(session.release());
+
+    wait(map.release());
+    wait(runtime.release());
+    assert!(ended_attached.has(), "released session thread still ran after runtime release");
+    assert!(ended_detached.has(), "detached-then-released session thread still ran after runtime release");
+}

@@ -92,16 +92,19 @@ fn attach_unlocked<R>(
     let presentation = matches!(target, TargetInit::Surface { .. });
     let queue = SessionQueue::default();
     let driver_armed = Arc::new(AtomicBool::new(true));
-    if options.driver == Driver::CallerThread
-        && let Some(wake) = options.driver_work_wake
-    {
-        let armed = Arc::clone(&driver_armed);
-        queue.set_waker(Some(Arc::new(move || {
-            if armed.swap(false, Ordering::SeqCst) {
-                wake_unlocked(&wake);
-            }
-        })));
-    }
+    let driver_work_wake = if options.driver == Driver::CallerThread {
+        if let Some(wake) = options.driver_work_wake {
+            let armed = Arc::clone(&driver_armed);
+            queue.set_waker(Some(Arc::new(move || {
+                if armed.swap(false, Ordering::SeqCst) {
+                    wake_unlocked(&wake);
+                }
+            })));
+        }
+        None
+    } else {
+        options.driver_work_wake
+    };
     let scale_factor = map.scale_factor();
     let shared = Arc::new(SessionShared {
         id,
@@ -109,6 +112,10 @@ fn attach_unlocked<R>(
         queue: queue.clone(),
         thread: Arc::default(),
         runtime_thread: map.runtime_thread(),
+        #[cfg(not(target_family = "wasm"))]
+        detached_sessions: map.detached_sessions(),
+        #[cfg(not(target_family = "wasm"))]
+        thread_exited: Arc::new(AtomicBool::new(false)),
         state: Mutex::new(SessionState {
             lifecycle: RenderSessionState::Attaching,
             released: false,
@@ -154,11 +161,12 @@ fn attach_unlocked<R>(
             pending_retargets: 0,
             views: 0,
             viewed_teardown: false,
+            frame_wake: options.frame_wake,
+            redraw_wake: options.redraw_wake,
+            driver_work_wake,
         }),
         gate: Mutex::new(()),
         lease,
-        frame_wake: options.frame_wake,
-        redraw_wake: options.redraw_wake,
         capabilities: RenderSessionCapabilities {
             driver: options.driver,
             texture_ring_depth: ring.map_or(1, |(depth, _, _)| depth as u32),
@@ -223,7 +231,14 @@ fn attach_unlocked<R>(
 /// runs the session's queue until the session ends.
 #[cfg(not(target_family = "wasm"))]
 fn start_thread(shared: Arc<SessionShared>) -> Result<(ThreadId, Option<Joined>), Error> {
+    struct NotifyExit(crate::runtime::DetachedSessions, Arc<AtomicBool>);
+    impl Drop for NotifyExit {
+        fn drop(&mut self) {
+            self.0.on_thread_exit(&self.1, std::thread::current().id());
+        }
+    }
     let thread = mln_engine::exec::thread::spawn("RenderSession", move || {
+        let _notify_exit = NotifyExit(shared.detached_sessions.clone(), Arc::clone(&shared.thread_exited));
         let queue = shared.queue.clone();
         let mut worker = None;
         worker::build(&shared, &mut worker, &mut None);

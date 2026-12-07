@@ -44,6 +44,13 @@ thread_local! {
     static LIBRARY: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Whether the current thread was started by [`spawn`].
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub(crate) fn is_library_thread() -> bool {
+    LIBRARY.try_with(Cell::get).unwrap_or(false)
+}
+
 /// A library thread that ends by itself once its owner lets go of it, which
 /// this waits for when it drops on a host's thread, unless it was
 /// [`detach`](Self::detach)ed. On a library thread, whose locals are still
@@ -61,6 +68,13 @@ impl Joined {
     /// Leaves the thread to end alone: the drop no longer waits for it.
     pub fn detach(&self) {
         self.0.lock().take();
+    }
+
+    /// Takes the thread handle out so another owner can join it instead of
+    /// `Drop`.
+    #[must_use]
+    pub fn take(&self) -> Option<JoinHandle<()>> {
+        self.0.lock().take()
     }
 }
 

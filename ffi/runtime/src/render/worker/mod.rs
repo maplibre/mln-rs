@@ -536,21 +536,37 @@ impl Worker {
         self.finish(outbox);
     }
 
-    /// Ends the session: it lets go of the map, then completes the detach
+    /// Ends the session: it lets go of the map and wakes, completes the detach
     /// and the releases, and stops the session's thread.
     pub(crate) fn finish(&mut self, outbox: &mut Outbox) {
-        let (waiters, map) = {
+        let (waiters, map, wakes) = {
             let mut state = self.shared.state.lock();
-            if state.lifecycle == RenderSessionState::Detaching {
-                state.lifecycle = RenderSessionState::Detached;
-            }
-            (state.take_waiters(), state.map.take())
+            (state.take_waiters(), state.map.take(), state.take_wakes())
         };
         if let Some(map) = &map {
             map.release_session_claim(self.shared.id);
         }
-        outbox.push(move || drop(map));
-        outbox.push(move || waiters.settle(&Ok(()), target_lost));
+        let shared = Arc::clone(&self.shared);
+        let clear_driver_waker = self.viewed.is_none().then(|| self.shared.queue.clone());
+        // Keep the session in `Detaching` until the wakes have retired so a
+        // racing `release()` queues here instead of resolving before `wakes`
+        // and the caller-driven queue waker drop.
+        outbox.push(move || {
+            drop(wakes);
+            if let Some(queue) = clear_driver_waker {
+                queue.set_waker(None);
+            }
+            drop(map);
+            let extra = {
+                let mut state = shared.state.lock();
+                if state.lifecycle == RenderSessionState::Detaching {
+                    state.lifecycle = RenderSessionState::Detached;
+                }
+                state.take_waiters()
+            };
+            waiters.settle(&Ok(()), target_lost);
+            extra.settle(&Ok(()), target_lost);
+        });
         self.finished = true;
         // A target that views keep stops the queue once they end.
         if self.shared.driver == Driver::CoreWorker && self.viewed.is_none() {

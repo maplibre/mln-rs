@@ -210,7 +210,8 @@ impl<S> Queue<S> {
     /// run it. A timed task calls it when it's posted, not when its deadline
     /// passes.
     pub fn set_waker(&self, waker: Option<Waker>) {
-        *self.inner.waker.lock() = waker;
+        let previous = std::mem::replace(&mut *self.inner.waker.lock(), waker);
+        drop(previous);
     }
 
     /// Wakes the queue's thread, as a task would.

@@ -582,7 +582,7 @@ impl Worker {
             state.frame_generation = state.frame_generation.max(result.frame_generation);
             let wake = !state.frame_woken;
             state.frame_woken = true;
-            wake.then(|| self.shared.frame_wake.clone()).flatten()
+            wake.then(|| state.frame_wake.clone()).flatten()
         };
         if let Some(wake) = wake {
             outbox.push(move || wake());

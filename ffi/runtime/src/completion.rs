@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::thread::ThreadId;
 
+use mln_engine::exec::pool::Pool;
 use mln_style::error::Error;
 use parking_lot::{Condvar, Mutex};
 
@@ -25,6 +26,14 @@ enum State<T> {
 pub(crate) enum Home {
     Anywhere,
     Thread(ThreadId),
+    /// The runtime's thread, its worker pool, and any released core-worker
+    /// session threads that an orderly runtime release joins before resolving.
+    RuntimeRelease {
+        thread: ThreadId,
+        pool: Pool,
+        #[cfg(not(target_family = "wasm"))]
+        detached_session_ids: Arc<[ThreadId]>,
+    },
     /// The thread that the cell names once it is set, and a thread whose
     /// work the result waits for on the way.
     Later(Arc<OnceLock<ThreadId>>, ThreadId),
@@ -36,6 +45,18 @@ impl Home {
         match self {
             Home::Anywhere => false,
             Home::Thread(thread) => *thread == current,
+            Home::RuntimeRelease {
+                thread,
+                pool,
+                #[cfg(not(target_family = "wasm"))]
+                detached_session_ids,
+            } => {
+                #[cfg(not(target_family = "wasm"))]
+                let in_session = detached_session_ids.contains(&current);
+                #[cfg(target_family = "wasm")]
+                let in_session = false;
+                *thread == current || pool.is_worker() || in_session
+            }
             Home::Later(thread, via) => thread.get() == Some(&current) || *via == current,
         }
     }

@@ -393,7 +393,7 @@ impl RenderSession {
         let request = {
             let mut state = shared.state.lock();
             check_usable(&state)?;
-            if shared.redraw_wake.is_some() {
+            if state.redraw_wake.is_some() {
                 return Err(Error::invalid_state("a render session with a redraw wake takes no frame pacer"));
             }
             let same = match (&state.pacing, &pacer) {
@@ -771,9 +771,13 @@ impl RenderSession {
     }
 
     /// Releases the session, detaching it first when it is attached. The
-    /// completion reports when the session has let go of its map and its
-    /// graphics objects, and nothing waits for its thread to end after
-    /// that. Every call on the session fails with
+    /// completion reports when the session has let go of its map, its
+    /// graphics objects, and its wake registrations (running unqueued wake
+    /// releases, or enqueuing retirement on their delivery queues). On a
+    /// native core worker (unless a [`FrameView`] keeps the target alive),
+    /// the session's OS thread handle is handed to the runtime so
+    /// [`Runtime::release`](crate::Runtime::release) joins it before
+    /// completing. Every call on the session fails with
     /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) after.
     ///
     /// A caller-driven session detaches at the host's next service, so keep
@@ -781,16 +785,8 @@ impl RenderSession {
     /// such as while it attaches or after it failed, is abandoned instead,
     /// and so is one whose map is released before that service.
     pub fn release(&self) -> Result<Completion<()>, Error> {
-        {
-            let state = self.shared().state.lock();
-            let live = matches!(state.lifecycle, RenderSessionState::Attaching | RenderSessionState::Attached);
-            if live && !state.released && state.acquired_frames != 0 {
-                return Err(Error::invalid_state("release every acquired frame before the session is released"));
-            }
-        }
         let (completion, resolver) = self.shared().completion();
-        self.shared().dispose(Some(resolver))?;
-        self.detach_thread();
+        self.shared().release(resolver, self.handle.thread_end.as_ref())?;
         Ok(completion)
     }
 

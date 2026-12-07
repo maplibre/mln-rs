@@ -50,10 +50,6 @@ pub(crate) struct SessionObject {
     /// The scale factor that the caller created the map with, which the
     /// session's extents and views report exactly.
     pub(crate) initial_scale_factor: f64,
-    /// Held so that its user data lives as long as the session's handle: a
-    /// core worker never runs it, and a caller-driven session lets go of it
-    /// once its driver work finishes.
-    _driver_work_wake: Arc<Wake>,
     /// Keeps the map's registry plugin registrations alive while this session
     /// is live.
     _keep_alive: crate::registry::KeepAlive,
@@ -79,12 +75,11 @@ impl QueuedWake {
     /// caller for work it already took: work that comes after the withdraw
     /// queues it again. A `take` that fails leaves the call as it was.
     fn answer<T>(&self, take: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let wake = self.0.as_ref().and_then(Weak::upgrade);
-        let withdrawn = wake.as_ref().is_some_and(|wake| wake.withdraw());
+        let withdrawn = self.0.as_ref().and_then(Weak::upgrade).is_some_and(|wake| wake.withdraw());
         let taken = take();
         if taken.is_err()
             && withdrawn
-            && let Some(wake) = &wake
+            && let Some(wake) = self.0.as_ref().and_then(Weak::upgrade)
         {
             wake.notify();
         }
@@ -202,7 +197,6 @@ pub(crate) fn attach(
     let revoke = |request: &Option<AttachRequest>| {
         request.iter().flat_map(AttachRequest::wakes).for_each(Wake::revoke);
     };
-    let driver_work_wake = Arc::clone(&request.driver_work_wake);
     let queued_wakes = [&request.frame_wake, &request.redraw_wake, &request.driver_work_wake].map(QueuedWake::new);
     let mut request = Some(request);
     let sent = map.map.attach_then(target, options, |session, completion| {
@@ -211,7 +205,6 @@ pub(crate) fn attach(
             session: session.clone(),
             map: map.map.clone(),
             initial_scale_factor: map.scale_factor,
-            _driver_work_wake: driver_work_wake,
             _keep_alive: Arc::clone(&map.keep_alive),
             frame_wake,
             redraw_wake,
@@ -1538,6 +1531,162 @@ mod driver_tests {
         };
         assert_eq!(status, MLN_STATUS_UNSUPPORTED);
         attached.unused();
+        release_map(map);
+        release(runtime);
+    }
+
+    #[test]
+    fn releasing_a_session_retires_its_wakes_before_the_release_callback_runs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+
+        use crate::generated::types::mln_completion_result;
+
+        struct Probe {
+            released_wakes: AtomicUsize,
+            observed: mpsc::Sender<usize>,
+        }
+
+        unsafe extern "C" fn wake_nop(_: *mut c_void) {}
+        unsafe extern "C" fn release_wake(user_data: *mut c_void) {
+            // SAFETY: pointer to `Probe` alive until after completion.
+            let probe = unsafe { &*user_data.cast::<Probe>() };
+            probe.released_wakes.fetch_add(1, Ordering::SeqCst);
+        }
+        unsafe extern "C" fn on_release(user_data: *mut c_void, result: *const mln_completion_result) {
+            // SAFETY: pointer to `Probe` alive until after completion.
+            let probe = unsafe { &*user_data.cast::<Probe>() };
+            // SAFETY: result is valid for the callback.
+            assert_eq!(unsafe { (*result).status }, MLN_STATUS_OK);
+            probe.observed.send(probe.released_wakes.load(Ordering::SeqCst)).unwrap();
+        }
+
+        let runtime = create();
+        let map = create_map(runtime, &options(1.0));
+        let (tx, rx) = mpsc::channel();
+        let probe = Box::new(Probe { released_wakes: AtomicUsize::new(0), observed: tx });
+        let probe_ptr = core::ptr::from_ref(&*probe).cast_mut().cast::<c_void>();
+        let wake = mln_wake {
+            callback: Some(wake_nop),
+            user_data: probe_ptr,
+            release_user_data: Some(release_wake),
+            queue: 0,
+        };
+        let opts = mln_render_session_attach_options {
+            frame_wake: wake,
+            redraw_wake: wake,
+            driver_work_wake: wake,
+            ..attach_options()
+        };
+        let target = offscreen_target(16, 16);
+        let (mut session, attached) = (0, Waiter::new());
+        // SAFETY: local arguments.
+        assert_eq!(
+            unsafe {
+                mln_map_attach(
+                    map,
+                    &raw const target,
+                    0,
+                    &raw const opts,
+                    &raw mut session,
+                    &raw const attached.descriptor,
+                    NO_DIAGNOSTIC,
+                )
+            },
+            MLN_STATUS_OK
+        );
+        assert_eq!(attached.status(), MLN_STATUS_OK);
+
+        let completion = mln_completion {
+            size: size_of::<mln_completion>() as u32,
+            callback: Some(on_release),
+            user_data: probe_ptr,
+            release_user_data: None,
+            queue: 0,
+        };
+        // SAFETY: local arguments.
+        assert_eq!(unsafe { mln_render_session_release(session, &raw const completion, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(rx.recv().unwrap(), 3, "all three wakes must release before the release callback runs");
+        drop(probe);
+        release_map(map);
+        release(runtime);
+    }
+
+    #[test]
+    fn releasing_a_caller_driven_session_retires_its_wakes_before_the_release_callback_runs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+
+        use crate::generated::types::mln_completion_result;
+
+        struct Probe {
+            host: Host,
+            released_wakes: AtomicUsize,
+            observed: mpsc::Sender<usize>,
+        }
+
+        unsafe extern "C" fn wake_nop(_: *mut c_void) {}
+        unsafe extern "C" fn wake_driver(user_data: *mut c_void) {
+            // SAFETY: pointer to `Probe` alive until after completion.
+            let probe = unsafe { &*user_data.cast::<Probe>() };
+            probe.host.tell(|told| told.wakes += 1);
+        }
+        unsafe extern "C" fn release_wake(user_data: *mut c_void) {
+            // SAFETY: pointer to `Probe` alive until after completion.
+            let probe = unsafe { &*user_data.cast::<Probe>() };
+            probe.released_wakes.fetch_add(1, Ordering::SeqCst);
+        }
+        unsafe extern "C" fn on_release(user_data: *mut c_void, result: *const mln_completion_result) {
+            // SAFETY: pointer to `Probe` alive until after completion.
+            let probe = unsafe { &*user_data.cast::<Probe>() };
+            // SAFETY: result is valid for the callback.
+            assert_eq!(unsafe { (*result).status }, MLN_STATUS_OK);
+            probe.observed.send(probe.released_wakes.load(Ordering::SeqCst)).unwrap();
+        }
+
+        let runtime = create();
+        let map = create_map(runtime, &options(1.0));
+        let (tx, rx) = mpsc::channel();
+        let probe: &'static Probe =
+            Box::leak(Box::new(Probe { host: Host::default(), released_wakes: AtomicUsize::new(0), observed: tx }));
+        let probe_ptr = core::ptr::from_ref(probe).cast_mut().cast::<c_void>();
+        let wake = mln_wake {
+            callback: Some(wake_nop),
+            user_data: probe_ptr,
+            release_user_data: Some(release_wake),
+            queue: 0,
+        };
+        let driver_wake = mln_wake { callback: Some(wake_driver), ..wake };
+        let opts = mln_render_session_attach_options {
+            driver: MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
+            frame_wake: wake,
+            redraw_wake: wake,
+            driver_work_wake: driver_wake,
+            ..attach_options()
+        };
+        // SAFETY: local options.
+        let request = unsafe { super::attach_options(&raw const opts) }.unwrap();
+        let target = RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
+        let mut session = None;
+        attach(&map::resolve(map).unwrap(), target, request, |handle, completion| {
+            completion.on_complete(|_| probe.host.tell(|told| told.attached = true));
+            session = Some(handle);
+        })
+        .unwrap();
+        let session = session.unwrap();
+        probe.host.service_until_attached(session);
+
+        let completion = mln_completion {
+            size: size_of::<mln_completion>() as u32,
+            callback: Some(on_release),
+            user_data: probe_ptr,
+            release_user_data: None,
+            queue: 0,
+        };
+        // SAFETY: local arguments.
+        assert_eq!(unsafe { mln_render_session_release(session, &raw const completion, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(service(session), MLN_STATUS_OK);
+        assert_eq!(rx.recv().unwrap(), 3, "all three wakes must release before the release callback runs");
         release_map(map);
         release(runtime);
     }

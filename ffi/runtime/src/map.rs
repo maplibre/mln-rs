@@ -808,6 +808,11 @@ impl Map {
         self.shared.runtime.thread()
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn detached_sessions(&self) -> crate::runtime::DetachedSessions {
+        self.shared.runtime.detached_sessions()
+    }
+
     /// The map's scale factor: device pixels per logical pixel. It is the
     /// pixel ratio of the map's options until a render session's
     /// [`resize`](crate::RenderSession::resize) sets another, and the map's

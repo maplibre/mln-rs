@@ -4,12 +4,16 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::ThreadId;
 
 use mln_engine::Registry;
 use mln_engine::exec::pool::Pool;
+#[cfg(not(target_family = "wasm"))]
+use mln_engine::exec::queue::WeakQueue;
 use mln_engine::exec::queue::{Queue, TimedTask};
 use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
@@ -25,7 +29,7 @@ use mln_style::error::Error;
 use mln_style::time::Instant;
 use parking_lot::Mutex;
 
-use crate::completion::{Completion, Resolver};
+use crate::completion::{Completion, Home, Resolver};
 use crate::event::{EventHandler, RuntimeEvent};
 use crate::log_target;
 use crate::map::{Applied, Map, MapEntry, MapId, MapOptions, MapShared, Published};
@@ -107,6 +111,105 @@ struct Lifecycle {
     shut_down: bool,
 }
 
+/// Core-worker session threads detached by [`RenderSession::release`], reaped
+/// on the runtime's thread as they exit and joined before orderly
+/// [`Runtime::release`] completes.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone)]
+pub(crate) struct DetachedSessions(Arc<DetachedSessionsInner>);
+
+#[cfg(not(target_family = "wasm"))]
+struct DetachedSessionsInner {
+    queue: WeakQueue<Option<RuntimeCore>>,
+    list: Mutex<DetachedSessionList>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct DetachedSessionList {
+    handles: Vec<std::thread::JoinHandle<()>>,
+    frozen: bool,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl DetachedSessions {
+    fn new(queue: WeakQueue<Option<RuntimeCore>>) -> Self {
+        Self(Arc::new(DetachedSessionsInner { queue, list: Mutex::default() }))
+    }
+
+    pub(crate) fn track(&self, handle: std::thread::JoinHandle<()>, exited: &AtomicBool) {
+        let id = handle.thread().id();
+        let reap_now = {
+            let mut list = self.0.list.lock();
+            if list.frozen {
+                return;
+            }
+            list.handles.push(handle);
+            exited.load(Ordering::Relaxed)
+        };
+        if reap_now {
+            self.post_join(id);
+        }
+    }
+
+    /// Called by a core-worker session thread once its queue is closed and its
+    /// [`Worker`](crate::render::worker::Worker) has dropped, so only OS thread
+    /// exit remains. If `RenderSession::release` has already tracked this
+    /// thread, schedules it to be joined on the runtime's thread.
+    pub(crate) fn on_thread_exit(&self, exited: &AtomicBool, id: ThreadId) {
+        let reap_now = {
+            let list = self.0.list.lock();
+            exited.store(true, Ordering::Relaxed);
+            list.handles.iter().any(|handle| handle.thread().id() == id)
+        };
+        if reap_now {
+            self.post_join(id);
+        }
+    }
+
+    fn post_join(&self, id: ThreadId) {
+        if let Some(queue) = self.0.queue.upgrade() {
+            let sessions = self.clone();
+            queue.post(move |_| sessions.join_one(id));
+        }
+    }
+
+    fn join_one(&self, id: ThreadId) {
+        let handle = {
+            let mut list = self.0.list.lock();
+            let index = list.handles.iter().position(|handle| handle.thread().id() == id);
+            index.map(|index| list.handles.swap_remove(index))
+        };
+        if let Some(handle) = handle
+            && handle.thread().id() != std::thread::current().id()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    /// Freezes tracking and returns the fixed set of session threads that
+    /// [`Runtime::release`] will join, together with their thread IDs for its
+    /// completion's deadlock guard.
+    fn take_for_release(&self) -> (Vec<std::thread::JoinHandle<()>>, Arc<[ThreadId]>) {
+        let mut list = self.0.list.lock();
+        list.frozen = true;
+        let handles = std::mem::take(&mut list.handles);
+        let ids: Arc<[ThreadId]> = handles.iter().map(|handle| handle.thread().id()).collect();
+        (handles, ids)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.list.lock().handles.len()
+    }
+}
+
+struct OrderlyRelease {
+    done: Resolver<()>,
+    #[cfg(not(target_family = "wasm"))]
+    session_threads: Vec<std::thread::JoinHandle<()>>,
+}
+
 pub(crate) struct RuntimeShared {
     queue: CoreQueue,
     /// The tasks that [`post`](Self::post) sent and the thread hasn't run.
@@ -131,6 +234,10 @@ pub(crate) struct RuntimeShared {
     /// Where the runtime's background work runs: its maps', and their
     /// render sessions'.
     pub(crate) pool: Pool,
+    /// Core-worker session threads detached by orderly `RenderSession::release`,
+    /// joined before orderly `Runtime::release` completes.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) detached_sessions: DetachedSessions,
     /// How many worker instances behind the worker codec the tile workers
     /// of the renderers that sessions make from now on run in, or 0 for
     /// none: they run on `pool` (`testing::set_tile_worker_codec`).
@@ -200,6 +307,11 @@ impl RuntimeShared {
         self.thread
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn detached_sessions(&self) -> DetachedSessions {
+        self.detached_sessions.clone()
+    }
+
     /// A completion that the runtime's thread resolves.
     pub(crate) fn completion<T: Send + 'static>(&self) -> (Completion<T>, Resolver<T>) {
         Completion::new(Some(self.thread))
@@ -241,13 +353,28 @@ impl RuntimeShared {
     }
 
     /// Tears the runtime down on its thread, after the commands sent before.
-    fn shut_down(&self, done: Option<Resolver<()>>) {
+    fn shut_down(&self, release: Option<OrderlyRelease>) {
         let queue = self.queue.clone();
+        let pool = self.pool.clone();
         self.queue.post(move |core| {
             // Dropping the database waits for its work, whose results queue
             // up behind this task, so they resolve before `done`.
             drop(core.take());
-            if let Some(done) = done {
+            if let Some(release) = release {
+                // Join released session threads while the pool is still active
+                // (in case a session is finishing renderer teardown), then stop
+                // and join the pool's workers before completing the release.
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let current = std::thread::current().id();
+                    for handle in release.session_threads {
+                        if handle.thread().id() != current {
+                            let _ = handle.join();
+                        }
+                    }
+                }
+                pool.shut_down_and_wait();
+                let done = release.done;
                 queue.post(move |_| done.resolve(Ok(())));
             }
             queue.stop();
@@ -794,6 +921,8 @@ impl Runtime {
             Arc::clone(&registry),
             pool.clone(),
         )?;
+        #[cfg(not(target_family = "wasm"))]
+        let detached_sessions = DetachedSessions::new(queue.downgrade());
         Ok(Runtime {
             shared: Arc::new(RuntimeShared {
                 queue,
@@ -808,6 +937,8 @@ impl Runtime {
                 #[cfg(target_family = "wasm")]
                 web_plugins,
                 pool,
+                #[cfg(not(target_family = "wasm"))]
+                detached_sessions,
                 tile_worker_instances: AtomicUsize::new(0),
                 thread_end,
             }),
@@ -1128,8 +1259,11 @@ impl Runtime {
     }
 
     /// Shuts the runtime down. The completion reports when its thread has
-    /// let go of its maps' resources and its file sources, and nothing waits
-    /// for the thread to end after that.
+    /// let go of its maps' resources, its file sources, its worker pool, and
+    /// any released core-worker render sessions' threads (joining those
+    /// threads, subject to the 1-second cap on stuck HTTP lookups/connects).
+    /// Only the runtime's own thread still returns after delivering the
+    /// completion.
     ///
     /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) while the
     /// runtime has maps that aren't released, or when the runtime was
@@ -1147,8 +1281,19 @@ impl Runtime {
             lifecycle.shut_down = true;
         }
         self.shared.detach_thread();
-        let (completion, resolver) = self.shared.completion();
-        self.shared.shut_down(Some(resolver));
+        #[cfg(not(target_family = "wasm"))]
+        let (session_threads, detached_session_ids) = self.shared.detached_sessions.take_for_release();
+        let (completion, resolver) = Completion::at(Home::RuntimeRelease {
+            thread: self.shared.thread,
+            pool: self.shared.pool.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            detached_session_ids,
+        });
+        self.shared.shut_down(Some(OrderlyRelease {
+            done: resolver,
+            #[cfg(not(target_family = "wasm"))]
+            session_threads,
+        }));
         Ok(completion)
     }
 
@@ -1190,3 +1335,113 @@ const _: () = {
     assert_send_sync::<Runtime>();
     assert_send_sync::<Map>();
 };
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::channel;
+
+    use mln_style::error::ErrorKind;
+
+    use super::{Runtime, RuntimeOptions};
+
+    #[test]
+    fn releasing_a_runtime_joins_its_worker_pool_threads() {
+        struct SetOnDrop(Arc<AtomicBool>);
+        impl Drop for SetOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        thread_local! {
+            static ENDED: Cell<Option<SetOnDrop>> = const { Cell::new(None) };
+        }
+
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let ended = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&ended);
+        let (started, worker_started) = channel();
+        runtime.shared.pool.spawn(move || {
+            ENDED.with(|slot| slot.set(Some(SetOnDrop(flag))));
+            started.send(()).unwrap();
+        });
+        worker_started.recv().unwrap();
+        runtime.release().unwrap().wait().unwrap();
+        assert!(ended.load(Ordering::SeqCst), "the runtime's worker pool thread still ran after release completed");
+    }
+
+    #[test]
+    fn waiting_on_runtime_release_from_a_pool_worker_fails_instead_of_deadlocking() {
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let clone = runtime.clone();
+        let (result, outcome) = channel();
+        runtime.shared.pool.spawn(move || {
+            let released = clone.release().unwrap();
+            let err = released.wait().unwrap_err();
+            result.send(err.kind).unwrap();
+        });
+        assert_eq!(outcome.recv().unwrap(), ErrorKind::InvalidState);
+    }
+
+    #[test]
+    fn releasing_sessions_reaps_their_threads_before_runtime_release() {
+        use std::sync::mpsc::Sender;
+
+        use mln_style::size::Size;
+
+        use crate::map::MapOptions;
+        use crate::render::{AttachOptions, RenderSession, RenderTarget};
+
+        struct SignalOnDrop(Sender<()>);
+        impl Drop for SignalOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        thread_local! {
+            static SESSION_ENDED: Cell<Option<SignalOnDrop>> = const { Cell::new(None) };
+        }
+
+        let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
+        let (map, created) = runtime.create_map(MapOptions::default()).unwrap();
+        created.wait().unwrap();
+
+        for detach_first in [false, true] {
+            let target = RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
+            let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+            attached.wait().unwrap();
+
+            let (tx, rx) = channel();
+            let (installed_tx, installed_rx) = channel();
+            session
+                .send_then(RenderSession::barrier, move |_| {
+                    SESSION_ENDED.with(|slot| slot.set(Some(SignalOnDrop(tx))));
+                    installed_tx.send(()).unwrap();
+                })
+                .unwrap();
+            installed_rx.recv().unwrap();
+
+            if detach_first {
+                session.detach().unwrap().wait().unwrap();
+                rx.recv().unwrap();
+                session.release().unwrap().wait().unwrap();
+            } else {
+                session.release().unwrap().wait().unwrap();
+                rx.recv().unwrap();
+            }
+            // A command posted after `on_thread_exit` / `track` runs after `join_one`
+            // on the FIFO runtime queue, so the handle must already be reaped.
+            runtime.clear_event_handler().unwrap().wait().unwrap();
+            assert_eq!(
+                runtime.shared.detached_sessions.len(),
+                0,
+                "detached session handle was not reaped while runtime stayed alive (detach_first={detach_first})"
+            );
+        }
+
+        map.release().unwrap().wait().unwrap();
+        runtime.release().unwrap().wait().unwrap();
+    }
+}

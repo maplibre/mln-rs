@@ -17,7 +17,6 @@ use std::thread::ThreadId;
 use parking_lot::{Condvar, Mutex};
 
 #[cfg(not(target_family = "wasm"))]
-#[cfg(not(target_family = "wasm"))]
 use crate::exec::thread::Joined;
 
 /// A task that runs on a pool.
@@ -74,6 +73,9 @@ struct Shared {
     max_threads: usize,
     /// The workers started so far.
     threads: Mutex<Threads>,
+    /// Signalled when an in-progress join of the pool's workers finishes.
+    #[cfg(not(target_family = "wasm"))]
+    threads_done: Condvar,
     /// Whether the pool stopped. Set under the ring's lock, which the workers
     /// wait on, and read without it by threads that hold a lane's lock.
     stopped: AtomicBool,
@@ -84,6 +86,8 @@ struct Threads {
     #[cfg(not(target_family = "wasm"))]
     joined: Vec<Joined>,
     ids: Vec<ThreadId>,
+    #[cfg(not(target_family = "wasm"))]
+    joining: usize,
 }
 
 /// The lanes that may start a task, each once, in the order the workers
@@ -92,6 +96,10 @@ struct Threads {
 #[derive(Default)]
 struct Ring {
     lanes: VecDeque<Arc<Lane>>,
+    /// Serial lanes currently executing a task on a worker (and therefore out
+    /// of `lanes`), so [`Shared::stop`] can drain tasks queued behind them
+    /// before joining workers.
+    active_serial: Vec<Arc<Lane>>,
     /// The workers started, or starting.
     started: usize,
     /// The workers waiting for a task.
@@ -157,7 +165,15 @@ impl Pool {
     /// drop at once. For an owner whose work may still be held where it
     /// can't drop, such as a renderer forgotten with its graphics.
     pub fn shut_down(&self) {
-        self.workers.shared.stop();
+        self.workers.shared.stop(false);
+    }
+
+    /// Stops the pool as [`shut_down`](Self::shut_down) does, and waits for
+    /// its worker threads to end even when called from another library thread
+    /// (such as a runtime's), unless called from one of the pool's own
+    /// workers.
+    pub fn shut_down_and_wait(&self) {
+        self.workers.shared.stop(true);
     }
 
     /// Calls `waker`, from the spawning thread, whenever a task arrives
@@ -197,7 +213,8 @@ impl Pool {
     }
 
     /// Whether this thread is one of the pool's workers.
-    fn is_worker(&self) -> bool {
+    #[must_use]
+    pub fn is_worker(&self) -> bool {
         self.workers.shared.threads.lock().ids.contains(&std::thread::current().id())
     }
 }
@@ -295,6 +312,8 @@ impl Shared {
             panic_handler: Mutex::new(None),
             max_threads,
             threads: Mutex::default(),
+            #[cfg(not(target_family = "wasm"))]
+            threads_done: Condvar::new(),
             stopped: AtomicBool::new(false),
         }
     }
@@ -311,14 +330,22 @@ impl Shared {
             // lane's other tasks, not for a worker.
             (joins, joins || !state.serial)
         };
-        let (was_idle, start) = {
+        let (was_idle, start, dropped) = {
             let mut ring = self.ring.lock();
-            let was_idle = joins && self.enter(&mut ring, lane);
-            // Every worker is busy: another starts, if the pool may run one.
-            let start = startable && ring.idle == 0 && !self.is_stopped() && ring.started < self.max_threads;
-            ring.started += usize::from(start);
-            (was_idle, start)
+            if self.is_stopped() {
+                // Stop ran concurrently: drop queued tasks outside the locks so
+                // captures can't outlive the drain.
+                let dropped = std::mem::take(&mut lane.state.lock().tasks);
+                (false, false, dropped)
+            } else {
+                let was_idle = joins && self.enter(&mut ring, lane);
+                // Every worker is busy: another starts, if the pool may run one.
+                let start = startable && ring.idle == 0 && ring.started < self.max_threads;
+                ring.started += usize::from(start);
+                (was_idle, start, VecDeque::new())
+            }
         };
+        drop(dropped);
         if start {
             self.start_worker();
         }
@@ -363,6 +390,9 @@ impl Shared {
                 self.work.notify_one();
             } else {
                 state.in_ring = false;
+                if state.serial && !ring.active_serial.iter().any(|active| Arc::ptr_eq(active, &lane)) {
+                    ring.active_serial.push(Arc::clone(&lane));
+                }
             }
             drop(state);
             return Some((lane, task));
@@ -382,20 +412,34 @@ impl Shared {
         impl Drop for Ended<'_> {
             fn drop(&mut self) {
                 let Ended(shared, lane) = *self;
-                let (joins, dropped) = {
+                let (joins, was_serial, dropped) = {
                     let mut state = lane.state.lock();
                     state.running -= 1;
                     // On a stopped pool, the tasks a serial lane held back
                     // behind this one drop rather than start.
                     let dropped = if shared.is_stopped() { std::mem::take(&mut state.tasks) } else { VecDeque::new() };
-                    (state.join(), dropped)
+                    (state.join(), state.serial, dropped)
                 };
                 lane.ended.notify_all();
                 drop(dropped);
-                if joins {
+                if joins || was_serial {
                     // The ring's lock is released before the waker, which may
-                    // spawn.
-                    let was_empty = shared.enter(&mut shared.ring.lock(), lane);
+                    // spawn. If stop ran concurrently, drop the lane's tasks
+                    // outside the locks so captures can't outlive the drain.
+                    let (was_empty, dropped) = {
+                        let mut ring = shared.ring.lock();
+                        if was_serial && lane.state.lock().running == 0 {
+                            ring.active_serial.retain(|active| !Arc::ptr_eq(active, lane));
+                        }
+                        if !joins {
+                            (false, VecDeque::new())
+                        } else if shared.is_stopped() {
+                            (false, std::mem::take(&mut lane.state.lock().tasks))
+                        } else {
+                            (shared.enter(&mut ring, lane), VecDeque::new())
+                        }
+                    };
+                    drop(dropped);
                     if was_empty {
                         shared.wake();
                     }
@@ -417,23 +461,57 @@ impl Shared {
     }
 
     /// Stops the workers once their tasks return, and waits for them unless
-    /// this runs on a library thread (`thread::Joined`), such as one of them.
-    /// The tasks waiting in the ring drop, and those spawned later drop at
-    /// once.
-    fn stop(&self) {
-        {
-            let _ring = self.ring.lock();
+    /// this runs on a library thread (`thread::Joined`) without
+    /// `join_from_library_thread`, or on one of the pool's own workers.
+    /// The tasks waiting in the ring drop before joining, and those spawned
+    /// later drop at once.
+    fn stop(&self, join_from_library_thread: bool) {
+        let (lanes, active_serial) = {
+            let mut ring = self.ring.lock();
             self.stopped.store(true, Ordering::SeqCst);
-        }
+            (std::mem::take(&mut ring.lanes), std::mem::take(&mut ring.active_serial))
+        };
         self.work.notify_all();
-        // Joined outside the lock, which a task that spawns takes.
-        let threads = std::mem::take(&mut *self.threads.lock());
-        drop(threads);
-        // The tasks left, dropped here rather than with the last worker.
-        let lanes = std::mem::take(&mut self.ring.lock().lanes);
+        // Drop queued tasks before joining workers so a running worker waiting
+        // on a channel whose sender is captured by a queued task can unblock.
         let tasks: Vec<VecDeque<Task>> =
-            lanes.iter().map(|lane| std::mem::take(&mut lane.state.lock().tasks)).collect();
+            lanes.iter().chain(active_serial.iter()).map(|lane| std::mem::take(&mut lane.state.lock().tasks)).collect();
         drop(tasks);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            struct Finish<'a>(&'a Shared);
+            impl Drop for Finish<'_> {
+                fn drop(&mut self) {
+                    let mut threads = self.0.threads.lock();
+                    threads.joining -= 1;
+                    self.0.threads_done.notify_all();
+                }
+            }
+            let current = std::thread::current().id();
+            let mut threads = self.threads.lock();
+            let will_join = !threads.ids.contains(&current)
+                && (join_from_library_thread || !crate::exec::thread::is_library_thread());
+            if !will_join {
+                return;
+            }
+            while threads.joining > 0 {
+                self.threads_done.wait(&mut threads);
+            }
+            let joined = std::mem::take(&mut threads.joined);
+            if joined.is_empty() {
+                return;
+            }
+            threads.joining += 1;
+            drop(threads);
+            let _finish = Finish(self);
+            for thread in &joined {
+                if let Some(handle) = thread.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = join_from_library_thread;
     }
 
     /// Starts the worker that `push` counted started.
@@ -442,6 +520,9 @@ impl Shared {
         #[cfg(not(target_family = "wasm"))]
         {
             let mut threads = self.threads.lock();
+            if self.is_stopped() {
+                return;
+            }
             let shared = Arc::clone(self);
             match crate::exec::thread::spawn(format!("Worker {}", threads.ids.len() + 1), move || shared.work()) {
                 Ok(thread) => {
@@ -511,7 +592,7 @@ impl LaneState {
 
 impl Drop for Workers {
     fn drop(&mut self) {
-        self.shared.stop();
+        self.shared.stop(false);
     }
 }
 
@@ -885,6 +966,57 @@ mod tests {
         drop(release);
         group.wait();
         assert_eq!(ran.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn shut_down_and_wait_joins_workers_from_another_library_thread() {
+        let pool = Pool::new(1);
+        let (started, start) = mpsc::channel();
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let finished = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&finished);
+        pool.spawn(move || {
+            started.send(()).unwrap();
+            let _ = blocked.recv();
+            done.store(true, Ordering::SeqCst);
+        });
+        start.recv().unwrap();
+        // Queued task holds the only sender that unblocks the running worker:
+        // dropping queued tasks before joining unblocks the worker cleanly.
+        pool.spawn(move || {
+            let _keep = unblock;
+        });
+        // A prior non-waiting shut_down on a library thread must not discard
+        // the join handles before shut_down_and_wait runs.
+        let non_waiting = pool.clone();
+        crate::exec::thread::spawn("non-waiting", move || non_waiting.shut_down()).unwrap().join().unwrap();
+        let shut = pool;
+        crate::exec::thread::spawn("runtime", move || shut.shut_down_and_wait()).unwrap().join().unwrap();
+        assert!(finished.load(Ordering::SeqCst), "shut_down_and_wait joined the running worker");
+    }
+
+    #[test]
+    fn shut_down_and_wait_drops_tasks_queued_behind_an_active_serial_task() {
+        let pool = Pool::new(1);
+        let group = TaskGroup::serial(&pool);
+        let (started, start) = mpsc::channel();
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let finished = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&finished);
+        group.spawn(move || {
+            started.send(()).unwrap();
+            let _ = blocked.recv();
+            done.store(true, Ordering::SeqCst);
+        });
+        start.recv().unwrap();
+        // Queued behind the active serial task (so the lane is outside the ring):
+        // shutdown must still drain this task before joining the worker.
+        group.spawn(move || {
+            let _keep = unblock;
+        });
+        let shut = pool;
+        crate::exec::thread::spawn("runtime", move || shut.shut_down_and_wait()).unwrap().join().unwrap();
+        assert!(finished.load(Ordering::SeqCst), "shut_down_and_wait unblocked and joined the serial worker");
     }
 
     #[test]
