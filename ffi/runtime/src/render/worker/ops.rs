@@ -182,6 +182,10 @@ impl Worker {
     /// resized.
     pub(crate) fn resize(&mut self, size: Size, scale_factor: f64, outbox: &mut Outbox) -> Result<(), Error> {
         let physical = physical_size(size, scale_factor)?;
+        if self.size() == size && self.scale_factor == scale_factor {
+            let _ = self.gfx.as_ref().ok_or_else(target_lost)?;
+            return Ok(());
+        }
         self.set_scale_factor(scale_factor)?;
         let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
         match gfx.target.exported_size() {
@@ -227,6 +231,7 @@ impl Worker {
             None => gfx.target.resize(physical),
         }
         self.target_changed(size, None);
+        self.wake_for_redraw(outbox);
         Ok(())
     }
 
@@ -291,6 +296,10 @@ impl Worker {
         {
             let mut state = self.shared.state.lock();
             state.has_target = false;
+            state.redraw_armed = true;
+            if let Some(pacing) = state.pacing.as_mut() {
+                pacing.clear();
+            }
             for slot in &mut state.ring {
                 slot.frame = None;
                 slot.quarantined = false;

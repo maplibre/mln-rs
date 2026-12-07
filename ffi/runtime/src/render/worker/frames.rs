@@ -14,6 +14,8 @@ use crate::runtime::Outbox;
 /// A host's frame demand on its way, and the last command sent before it.
 pub(super) struct PendingDemand {
     pub(super) demand: FrameDemand,
+    /// How many of the session's resizes must land first.
+    pub(super) resizes: u64,
     pub(super) sequence: u64,
     /// The map's frame sample that the demand waits for, or 0.
     pub(super) sample: u64,
@@ -103,10 +105,12 @@ struct FrameReport {
 }
 
 impl Worker {
-    /// Whether the map ran what `pending` waits for: the commands sent
-    /// before it, and its frame sample.
+    /// Whether the resizes and map work that `pending` waits for have landed:
+    /// earlier resizes, commands sent before it, and its frame sample.
     fn ran(&self, pending: &PendingDemand) -> bool {
-        pending.sequence <= self.map_applied && pending.sample <= self.map_sampled
+        pending.resizes <= self.resizes_landed
+            && pending.sequence <= self.map_applied
+            && pending.sample <= self.map_sampled
     }
 
     /// Takes a host's demand, which supersedes the demands with its mode on
@@ -114,6 +118,7 @@ impl Worker {
     pub(crate) fn demand(
         &mut self,
         demand: FrameDemand,
+        resizes: u64,
         sequence: u64,
         sample: u64,
         guard: DemandGuard,
@@ -138,7 +143,14 @@ impl Worker {
             }
         }
         self.demands_received += 1;
-        self.queue.push_back(PendingDemand { demand, sequence, sample, serial: self.demands_received, _guard: guard });
+        self.queue.push_back(PendingDemand {
+            demand,
+            resizes,
+            sequence,
+            sample,
+            serial: self.demands_received,
+            _guard: guard,
+        });
         self.pump(outbox);
     }
 
@@ -612,6 +624,9 @@ impl Worker {
     /// Ends every demand on its way as a barrier does, then demands the
     /// still image again, if one waits, once the barrier ran.
     pub(crate) fn barrier(&mut self, outbox: &mut Outbox) {
+        if let Some(pacing) = self.shared.state.lock().pacing.as_mut() {
+            pacing.clear_credit();
+        }
         let ended = self.end_demands(FrameDisposition::NoUpdate, outbox);
         if ended && self.gfx.is_some() && self.latest().is_some_and(|update| update.generation != self.rendered_update)
         {
@@ -630,7 +645,7 @@ impl Worker {
 
     pub(super) fn resize_landed(&mut self, outbox: &mut Outbox) {
         self.resizes_landed += 1;
-        self.run_queued(outbox);
+        self.pump(outbox);
     }
 }
 

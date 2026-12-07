@@ -9,7 +9,7 @@ use std::time::Duration;
 use mln_runtime::frame_pacer::Limit;
 use mln_runtime::frame_pacer::{FramePacer, VsyncSource, Vsyncs};
 use mln_runtime::{
-    AttachOptions, DemandMode, ErrorKind, FrameDemand, FrameDisposition, FrameResult, Map, RenderTarget,
+    AttachOptions, DemandMode, ErrorKind, FrameDemand, FrameDisposition, FrameResult, LogicalExtent, Map, RenderTarget,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
@@ -166,6 +166,143 @@ fn a_paced_session_draws_each_change_at_the_next_refresh() {
         assert_eq!((results[0].token, results[0].disposition), (Some(0), FrameDisposition::Rendered));
         assert!(results[0].map_update_generation >= generation);
     }
+}
+
+#[test]
+fn a_paced_session_draws_a_late_update_after_an_active_refresh() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let display = Arc::new(FakeDisplay::default());
+    let session = settled_session(&map);
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
+
+    // First update renders at vsync 1 and arms a follow-up refresh.
+    let first = paint(&map, "red");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, first, || {});
+
+    // Vsync 2 fires before the host's next update arrives (as when host UI
+    // runs just after the pacer on a shared display vsync).
+    display.refresh_when_scheduled();
+
+    // The late update spends the refresh credit immediately without needing a
+    // third refresh.
+    let second = paint(&map, "blue");
+    poll_for_paced_frame(&session, second, || {});
+}
+
+#[test]
+fn a_paced_session_goes_idle_after_unused_refreshes_without_spurious_results() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let display = Arc::new(FakeDisplay::default());
+    let session = settled_session(&map);
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
+
+    let first = paint(&map, "red");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, first, || {});
+
+    // One idle refresh grants a refresh credit; the next expires it and stops
+    // requesting refreshes.
+    display.refresh_when_scheduled();
+    display.refresh_when_scheduled();
+    wait(session.barrier());
+    assert_eq!(display.scheduled(), 0, "the idle pacer should stop scheduling refreshes");
+    assert_eq!(tokens(&drain(&session)), []);
+
+    // A later update once idle waits for its own refresh rather than rendering
+    // off-vsync on a stale credit.
+    let second = paint(&map, "blue");
+    display.wait_until_scheduled();
+    assert_eq!(tokens(&drain(&session)), []);
+    assert!(display.refresh());
+    poll_for_paced_frame(&session, second, || {});
+}
+
+#[test]
+fn a_resize_during_a_refresh_credit_renders_at_the_new_size() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let display = Arc::new(FakeDisplay::default());
+    let session = settled_session(&map);
+    session.set_frame_pacer(Some(display.pacer())).unwrap();
+
+    let first = paint(&map, "red");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, first, || {});
+
+    // An idle follow-up refresh leaves a refresh credit available.
+    display.refresh_when_scheduled();
+
+    let resized = Size::new(32, 24);
+    wait(session.resize(LogicalExtent::new(resized, 1.0)));
+    // The resize spends the credit once the resized target has landed, drawing
+    // directly into the resized backing target without needing another refresh.
+    let mut results = Vec::new();
+    until(&session.frame_wakes, || {
+        results.extend(drain(&session));
+        !results.is_empty()
+    });
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!((results[0].token, results[0].disposition), (Some(0), FrameDisposition::Rendered));
+    assert_eq!(results[0].view.as_ref().unwrap().extent.size, resized);
+    let image = wait(session.read_texture());
+    assert_eq!(image.size, resized);
+}
+
+#[test]
+fn stopping_pacing_or_demanding_a_frame_clears_refresh_credit_silently() {
+    let runtime = runtime();
+    let map = map(&runtime);
+    let display = Arc::new(FakeDisplay::default());
+    let pacer = display.pacer();
+    let session = settled_session(&map);
+    session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
+
+    // Stopping pacing while a refresh credit is active emits no result and
+    // leaves later updates unrendered.
+    let first = paint(&map, "red");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, first, || {});
+    display.refresh_when_scheduled();
+    session.set_frame_pacer(None).unwrap();
+    assert!(display.refresh());
+    wait(session.barrier());
+    assert_eq!(display.scheduled(), 0);
+    assert_eq!(tokens(&drain(&session)), []);
+    paint(&map, "blue");
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), []);
+
+    // A host demand while a refresh credit is active clears it silently.
+    session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
+    let second = paint(&map, "green");
+    wait(session.barrier());
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, second, || {});
+    display.refresh_when_scheduled();
+    session.demand_frame(FrameDemand::new(DemandMode::Force, 7)).unwrap();
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), [Some(7)]);
+    assert!(display.refresh());
+    wait(session.barrier());
+    assert_eq!(display.scheduled(), 0);
+    assert_eq!(tokens(&drain(&session)), []);
+
+    // A barrier while a refresh credit is active clears it so a later update
+    // waits for its own refresh.
+    let third = paint(&map, "yellow");
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, third, || {});
+    display.refresh_when_scheduled();
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), []);
+    let fourth = paint(&map, "purple");
+    wait(session.barrier());
+    assert_eq!(tokens(&drain(&session)), []);
+    display.refresh_when_scheduled();
+    poll_for_paced_frame(&session, fourth, || {});
 }
 
 #[test]

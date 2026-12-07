@@ -352,10 +352,12 @@ typedef struct mln_frame_pacing_options {
 /**
  * Paces the session's frames to the display.
  *
- * At the first display refresh after the session has something new to draw,
- * the library demands a frame without flags and with token 0, unless you
- * demanded one first. Each call replaces the session's pacing, and a null
- * `options` stops it. You can call it once the attach call returns.
+ * At the first display refresh after the session has something new to draw
+ * (or immediately when an update lands just after an active follow-up
+ * refresh), the library demands a frame without flags and with token 0,
+ * unless you demanded one first. Each call replaces the session's pacing,
+ * and a null `options` stops it. You can call it once the attach call
+ * returns.
  *
  * On iOS, macOS, and tvOS, the library uses a `CADisplayLink` on a thread of
  * its own. With mln_frame_pacing_options.view, call it on the main thread.

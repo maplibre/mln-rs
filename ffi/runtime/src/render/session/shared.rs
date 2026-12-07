@@ -105,7 +105,7 @@ pub(crate) struct SessionState {
     pub(crate) pending_demands: usize,
     /// The frame pacer that takes the redraw wake's place, while one paces
     /// the session.
-    pub(super) pacing: Option<Pacing>,
+    pub(crate) pacing: Option<Pacing>,
     /// The attach's completion, until the map binds the session.
     pub(crate) attach: Option<Resolver<()>>,
     /// The completions of the detaches on their way.
@@ -216,17 +216,48 @@ pub(crate) enum Abandoner {
     Library,
 }
 
+/// Where a paced session is across consecutive display refreshes.
+///
+/// After demanding a frame on a refresh, the session asks the pacer for one
+/// follow-up refresh (`FollowUp`). If that refresh fires before the host's
+/// next update lands (as when host UI and the pacer share a display vsync),
+/// the session holds that refresh's unused slot as `Credit` and schedules one
+/// final refresh. The next redraw wake spends the credit immediately instead
+/// of waiting for the following refresh; if no update arrives before the final
+/// refresh, the credit expires back to `Idle` and the pacer sleeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PacingPhase {
+    Idle,
+    FollowUp,
+    Credit,
+}
+
 /// A session's frame pacer, and what waits for its refreshes.
-pub(super) struct Pacing {
+pub(crate) struct Pacing {
     pub(super) pacer: Arc<FramePacer>,
     /// The session, as the pacer calls it back. Each pacing has its own, so
     /// a refresh that an earlier pacing asked for demands nothing.
     waiter: Arc<dyn RefreshWaiter>,
+    phase: PacingPhase,
 }
 
 impl Pacing {
     pub(super) fn new(pacer: Arc<FramePacer>, session: Weak<SessionShared>) -> Self {
-        Self { pacer, waiter: Arc::new(PacedSession(session)) }
+        Self { pacer, waiter: Arc::new(PacedSession(session)), phase: PacingPhase::Idle }
+    }
+
+    /// Drops any follow-up or refresh credit so the next update waits for its
+    /// own refresh.
+    pub(crate) fn clear(&mut self) {
+        self.phase = PacingPhase::Idle;
+    }
+
+    /// Drops an unspent refresh credit without cancelling an already-scheduled
+    /// follow-up refresh.
+    pub(crate) fn clear_credit(&mut self) {
+        if self.phase == PacingPhase::Credit {
+            self.phase = PacingPhase::Idle;
+        }
     }
 
     /// What asks the pacer for a refresh, in place of the redraw wake.
@@ -234,6 +265,13 @@ impl Pacing {
         let (pacer, waiter) = (Arc::clone(&self.pacer), Arc::clone(&self.waiter));
         Arc::new(move || pacer.request(&waiter))
     }
+}
+
+/// What a redraw wake should do: notify the host/pacer, or immediately spend a
+/// paced session's unspent refresh credit.
+pub(crate) enum RedrawAction {
+    Wake(Wake),
+    Demand { demand: FrameDemand, resizes: u64, sequence: u64, sample: u64, guard: DemandGuard, follow_up: Wake },
 }
 
 /// A paced session, as its pacer holds it while it waits for a refresh.
@@ -317,39 +355,86 @@ impl SessionShared {
         self.state.lock().released
     }
 
-    /// The redraw wake that tells the host the map has something new to
-    /// draw, unless the host was told since its last demand, a demand is on
-    /// its way, or the session has no target. The host isn't told again until
-    /// its next demand.
-    pub(crate) fn take_redraw_wake(&self) -> Option<Wake> {
+    /// Takes the action for a redraw wake on the worker thread: either a wake
+    /// for the host/pacer, or an immediate demand that spends an unspent
+    /// refresh credit inline before later queued work (such as a barrier).
+    pub(crate) fn take_redraw_action(self: &Arc<Self>) -> Option<RedrawAction> {
         let mut state = self.state.lock();
         let wake = state.redraw_armed
             && state.pending_demands == 0
             && state.has_target
             && state.lifecycle == RenderSessionState::Attached;
-        state.redraw_armed &= !wake;
         if !wake {
             return None;
         }
+        if state.pacing.as_ref().is_some_and(|pacing| pacing.phase == PacingPhase::Credit) {
+            let demand = FrameDemand::new(crate::render::DemandMode::IfChanged, 0);
+            if let Ok((resizes, sequence, sample, guard)) = self.prepare_demand_locked(&mut state)
+                && let Some(pacing) = state.pacing.as_mut()
+            {
+                pacing.phase = PacingPhase::FollowUp;
+                return Some(RedrawAction::Demand {
+                    demand,
+                    resizes,
+                    sequence,
+                    sample,
+                    guard,
+                    follow_up: pacing.request(),
+                });
+            }
+            return None;
+        }
+        state.redraw_armed = false;
         match &state.pacing {
-            Some(pacing) => Some(pacing.request()),
-            None => state.redraw_wake.clone(),
+            Some(pacing) => Some(RedrawAction::Wake(pacing.request())),
+            None => state.redraw_wake.clone().map(RedrawAction::Wake),
         }
     }
 
-    /// Sends `demand` to the session's thread. The state is locked.
-    pub(super) fn demand_locked(self: &Arc<Self>, state: &mut SessionState, demand: FrameDemand) -> Result<(), Error> {
+    /// The redraw wake that tells the host the map has something new to
+    /// draw, unless the host was told since its last demand, a demand is on
+    /// its way, or the session has no target. The host isn't told again until
+    /// its next demand.
+    ///
+    /// When a paced session holds an unspent refresh credit, this spends it by
+    /// queuing the frame demand and returns the follow-up refresh request.
+    pub(crate) fn take_redraw_wake(self: &Arc<Self>) -> Option<Wake> {
+        with_unlocked_wakes(|| match self.take_redraw_action()? {
+            RedrawAction::Wake(wake) => Some(wake),
+            RedrawAction::Demand { demand, resizes, sequence, sample, guard, follow_up } => {
+                worker::post(&self.queue, move |worker, outbox| {
+                    worker.demand(demand, resizes, sequence, sample, guard, outbox);
+                });
+                Some(follow_up)
+            }
+        })
+    }
+
+    /// Records a demand against the session's state and returns its ordering
+    /// markers and pending guard. The state is locked.
+    fn prepare_demand_locked(
+        self: &Arc<Self>,
+        state: &mut SessionState,
+    ) -> Result<(u64, u64, u64, DemandGuard), Error> {
         check_usable(state)?;
         if !state.ring.is_empty() && state.ring.iter().all(|slot| slot.quarantined) {
             return Err(Error::invalid_state(
                 "every texture of the ring is quarantined: give the session new textures",
             ));
         }
+        let resizes = state.resizes_sent;
         let (sequence, sample) = state.map.as_ref().map_or((0, 0), |map| (map.sent_sequence(), map.frame_demanded()));
         state.redraw_armed = true;
         state.pending_demands += 1;
-        let guard = DemandGuard(Arc::clone(self));
-        worker::post(&self.queue, move |worker, outbox| worker.demand(demand, sequence, sample, guard, outbox));
+        Ok((resizes, sequence, sample, DemandGuard(Arc::clone(self))))
+    }
+
+    /// Sends `demand` to the session's thread. The state is locked.
+    pub(super) fn demand_locked(self: &Arc<Self>, state: &mut SessionState, demand: FrameDemand) -> Result<(), Error> {
+        let (resizes, sequence, sample, guard) = self.prepare_demand_locked(state)?;
+        worker::post(&self.queue, move |worker, outbox| {
+            worker.demand(demand, resizes, sequence, sample, guard, outbox);
+        });
         Ok(())
     }
 
@@ -357,14 +442,42 @@ impl SessionShared {
     /// unless a demand came first or `waiter`'s pacing ended.
     fn demand_paced(self: &Arc<Self>, waiter: &PacedSession) {
         with_unlocked_wakes(|| {
-            let mut state = self.state.lock();
-            let current = state
-                .pacing
-                .as_ref()
-                .is_some_and(|pacing| core::ptr::addr_eq(Arc::as_ptr(&pacing.waiter), core::ptr::from_ref(waiter)));
-            if current && !state.redraw_armed {
-                // A session that failed or ended since it asked takes no demand.
-                let _ = self.demand_locked(&mut state, FrameDemand::new(crate::render::DemandMode::IfChanged, 0));
+            let next_refresh = {
+                let mut state = self.state.lock();
+                let current = state
+                    .pacing
+                    .as_ref()
+                    .is_some_and(|pacing| core::ptr::addr_eq(Arc::as_ptr(&pacing.waiter), core::ptr::from_ref(waiter)));
+                if !current {
+                    return;
+                }
+                if state.redraw_armed || !state.has_target {
+                    let has_target = state.has_target;
+                    let Some(pacing) = state.pacing.as_mut() else { return };
+                    match pacing.phase {
+                        PacingPhase::FollowUp if has_target => {
+                            pacing.phase = PacingPhase::Credit;
+                            Some(pacing.request())
+                        }
+                        PacingPhase::FollowUp | PacingPhase::Credit | PacingPhase::Idle => {
+                            pacing.phase = PacingPhase::Idle;
+                            None
+                        }
+                    }
+                } else if self
+                    .demand_locked(&mut state, FrameDemand::new(crate::render::DemandMode::IfChanged, 0))
+                    .is_ok()
+                    && let Some(pacing) = state.pacing.as_mut()
+                {
+                    pacing.phase = PacingPhase::FollowUp;
+                    Some(pacing.request())
+                } else {
+                    state.redraw_armed = true;
+                    None
+                }
+            };
+            if let Some(request) = next_refresh {
+                request();
             }
         });
     }

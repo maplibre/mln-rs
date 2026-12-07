@@ -21,7 +21,7 @@ pub(crate) use self::init::prepare;
 pub(crate) use self::init::{Init, TargetInit, build};
 use super::frame::{FrameDisposition, FrameResult};
 use super::local::LocalTarget;
-use super::session::{RenderSessionState, SessionShared, WorkId};
+use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId};
 use super::target::{BorrowedRing, Driver, SurfaceOverlay};
 use crate::completion::Resolver;
 use crate::log_target;
@@ -349,10 +349,17 @@ impl Worker {
     }
 
     /// Tells the host that the map has something new to draw, unless it was
-    /// told since its last demand, or the session has no target.
-    fn wake_for_redraw(&self, outbox: &mut Outbox) {
-        if let Some(wake) = self.shared.take_redraw_wake() {
-            outbox.push(move || wake());
+    /// told since its last demand, or the session has no target. When a paced
+    /// session has an unspent refresh credit, runs the demand inline so work
+    /// queued behind this task (such as a barrier) sees the frame.
+    fn wake_for_redraw(&mut self, outbox: &mut Outbox) {
+        match self.shared.take_redraw_action() {
+            Some(RedrawAction::Wake(wake)) => outbox.push(move || wake()),
+            Some(RedrawAction::Demand { demand, resizes, sequence, sample, guard, follow_up }) => {
+                outbox.push(move || follow_up());
+                self.demand(demand, resizes, sequence, sample, guard, outbox);
+            }
+            None => {}
         }
     }
 

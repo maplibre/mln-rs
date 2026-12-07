@@ -18,7 +18,7 @@ use mln_style::size::Size;
 
 pub use self::acquired::{AcquiredFrame, FrameView};
 pub(crate) use self::attach::attach;
-pub(crate) use self::shared::{Abandoner, Published, SessionId, SessionShared, WorkId};
+pub(crate) use self::shared::{Abandoner, Published, RedrawAction, SessionId, SessionShared, WorkId};
 use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
 use super::frame::{FrameDemand, FrameResult};
@@ -379,12 +379,20 @@ impl RenderSession {
     /// [`FrameDisposition::TargetNotReady`](super::FrameDisposition).
     pub fn demand_frame(&self, demand: FrameDemand) -> Result<(), Error> {
         let shared = self.shared();
-        with_unlocked_wakes(|| shared.demand_locked(&mut shared.state.lock(), demand))
+        with_unlocked_wakes(|| {
+            let mut state = shared.state.lock();
+            shared.demand_locked(&mut state, demand)?;
+            if let Some(pacing) = state.pacing.as_mut() {
+                pacing.clear();
+            }
+            Ok(())
+        })
     }
 
     /// Paces the session's frames with `pacer`, or with none, stops. At the
     /// first refresh that the pacer allows after the map has something new to
-    /// draw, it demands a frame in
+    /// draw (or immediately when an update lands just after an active
+    /// follow-up refresh), it demands a frame in
     /// [`DemandMode::IfChanged`](super::DemandMode::IfChanged) with token 0,
     /// unless a demand came first. One pacer can pace many sessions.
     ///
@@ -534,6 +542,9 @@ impl RenderSession {
             check_usable(&state)?;
             if state.acquired_frames != 0 {
                 return Err(Error::invalid_state("release every acquired frame before the target"));
+            }
+            if let Some(pacing) = state.pacing.as_mut() {
+                pacing.clear();
             }
             // No frame is acquired until the release runs: its textures go
             // with it.
