@@ -11,7 +11,7 @@ use crate::camera::{overlay_camera_state, quantized_instance_count, target_count
 use crate::program::{ParticleOverlayUbo, create_program};
 use crate::schema::{
     OVERLAY_PROPERTIES, OverlayProps, SLOT_IMAGE, SLOT_LAYER_BLEND, SLOT_TIME, layer_blend_from_index,
-    overlay_is_visible,
+    overlay_has_motion, overlay_is_visible,
 };
 use crate::sprite::{QUAD_CORNERS, SpriteCache, UnitQuad};
 
@@ -49,6 +49,9 @@ pub struct ParticleOverlayInstance {
     slots_buffer: Option<(u32, VertexBuffer)>,
     mesh: Option<(ProjectionVariant, u32, Mesh)>,
     sprites: SpriteCache,
+    /// Host frame clock timestamp recorded on first live render so per-layer
+    /// `f32` simulation time starts near `0.0` even in long-running processes.
+    clock_origin_ns: Option<i64>,
 }
 
 impl ParticleOverlayInstance {
@@ -143,6 +146,7 @@ impl LayerPlugin for ParticleOverlayPlugin {
             slots_buffer: None,
             mesh: None,
             sprites: SpriteCache::default(),
+            clock_origin_ns: None,
         })
     }
 }
@@ -156,7 +160,9 @@ impl LayerInstance for ParticleOverlayInstance {
             return Evaluation::passes(RenderPasses::NONE);
         }
         let particle_time = evaluated.paint_f32(SLOT_TIME).unwrap_or(-1.0);
-        let animated = (!particle_time.is_finite() || particle_time < 0.0) && cx.time_point_ns().is_some();
+        let animated = overlay_has_motion(evaluated)
+            && (!particle_time.is_finite() || particle_time < 0.0)
+            && cx.time_point_ns().is_some();
         let layer_blend = layer_blend_from_index(evaluated.paint_enum(SLOT_LAYER_BLEND).unwrap_or(0));
         let blends = layer_blend != LayerBlend::Normal;
         let reads_backdrop = !matches!(layer_blend, LayerBlend::Normal | LayerBlend::Screen | LayerBlend::PlusLighter);
@@ -178,7 +184,11 @@ impl LayerInstance for ParticleOverlayInstance {
         let frame = cx.frame();
         let finfo = frame.info();
         let vinfo = frame.view().info();
-        let props = OverlayProps::read(evaluated, finfo.time_point_ns);
+        let elapsed_ns = finfo.time_point_ns.map(|ns| {
+            let origin = *self.clock_origin_ns.get_or_insert(ns);
+            ns.saturating_sub(origin)
+        });
+        let props = OverlayProps::read(evaluated, elapsed_ns);
 
         let ratio = f64::from(finfo.pixel_ratio.max(1e-6));
         let viewport_w = f64::from(finfo.width) / ratio;

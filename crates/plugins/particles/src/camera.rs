@@ -81,8 +81,8 @@ pub(crate) struct CameraBasis {
     pub(crate) anchor_geo: [f32; 4],
     /// Ground meters per logical ground pixel (used for globe elevation offsets).
     pub(crate) m_per_px: f32,
-    /// Eye altitude above flat ground in logical px (`>= 0`), or `< 0` when
-    /// flat-ground clipping is disabled (3D terrain or globe).
+    /// Eye altitude above sea level in logical px (`>= 0`), or `< 0` when
+    /// sea-level clipping is disabled (3D terrain uses `ground_depth`).
     pub(crate) ground_clip_z: f32,
 }
 
@@ -189,8 +189,7 @@ pub(crate) fn overlay_camera_state(frame: Frame<'_>) -> (CameraBasis, VolumeLatt
 
     let m = frame.camera_relative_projection(eye, false);
     let inv_world = (1.0 / world_size) as f32;
-    let ground_clip_z =
-        if finfo.has_ground || vinfo.is_globe { -1.0 } else { (eye[2] / meters_per_px).max(0.0) as f32 };
+    let ground_clip_z = if finfo.has_ground { -1.0 } else { (eye[2] / meters_per_px).max(0.0) as f32 };
     let basis = CameraBasis {
         center_tile,
         c: col(&m, 3),

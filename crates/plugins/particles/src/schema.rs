@@ -131,6 +131,15 @@ pub(crate) fn overlay_is_visible(evaluated: EvaluatedLayer<'_>) -> bool {
     opacity > 0.0 && density > 0.0 && color_a > 0.0 && size > 0.0
 }
 
+/// Returns whether the evaluated overlay layer has any time-dependent motion.
+#[must_use]
+pub(crate) fn overlay_has_motion(evaluated: EvaluatedLayer<'_>) -> bool {
+    let speed = evaluated.paint_f32(SLOT_SPEED).unwrap_or(80.0);
+    let turbulence = evaluated.paint_f32(SLOT_TURBULENCE).unwrap_or(0.0);
+    let spin = evaluated.paint_f32(SLOT_SPIN).unwrap_or(0.0);
+    speed > 0.0 || turbulence > 0.0 || spin > 0.0
+}
+
 /// Evaluated and clamped paint properties for one `org.maplibre.particle-overlay`
 /// frame.
 #[derive(Clone, Copy, Debug)]

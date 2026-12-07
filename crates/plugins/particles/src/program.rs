@@ -34,7 +34,7 @@ pub(crate) struct ParticleOverlayUbo {
     /// Pool 1: `(phase_east, phase_north, phase_up, scale1)`.
     pub(crate) pool1: [f32; 4],
     /// `(weight0, weight1, target_count, ground_clip_z)`.
-    /// `ground_clip_z < 0` disables flat-ground clipping (terrain `ground_depth` or globe).
+    /// `ground_clip_z < 0` disables sea-level clipping when 3D terrain `ground_depth` is active.
     pub(crate) volume_ctrl: [f32; 4],
     /// Premultiplied `particle-color` scaled by `particle-opacity`.
     pub(crate) color: [f32; 4],
