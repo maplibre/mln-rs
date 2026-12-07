@@ -15,8 +15,6 @@ pub const MAX_FIELD_OF_VIEW: f64 = 150.0 * std::f64::consts::PI / 180.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraLimits {
     /// The area the center stays within, or `None` when no area limits it.
-    /// [`TransformState::set_limits`](crate::camera::TransformState::set_limits)
-    /// stores infinite bounds as `None`.
     pub bounds: Option<LatLngBounds>,
     pub min_zoom: f64,
     pub max_zoom: f64,
