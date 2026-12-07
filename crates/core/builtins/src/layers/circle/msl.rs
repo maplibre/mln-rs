@@ -3,12 +3,11 @@
 use mln_engine::draw::ground::msl::ground_visibility;
 use mln_gfx::shaders::source::MslSource;
 
-pub(crate) const CIRCLE: MslSource = MslSource {
-    vertex_main_function: r"vertexMain",
-    fragment_main_function: r"fragmentMain",
-    source: concat!(
-        ground_visibility!(),
-        r"
+macro_rules! circle_source {
+    ($extrude:literal) => {
+        concat!(
+            ground_visibility!(),
+            r"
 
 struct FragmentStage {
     float4 position [[position, invariant]];
@@ -58,8 +57,9 @@ FragmentStage vertex vertexMain(thread const VertexStage vertx [[stage_in]] MLN_
     const auto stroke_width = unpack_mix_float(vertx.stroke_width, drawable.stroke_width_t);
 #endif
 
-    // unencode the extrusion vector that we snuck into the a_pos vector
-    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;
+",
+            $extrude,
+            r"
     const float2 scaled_extrude = extrude * drawable.extrude_scale;
 
     // multiply a_pos by 0.5, since we had it * 2 in order to sneak in extrusion data
@@ -213,7 +213,21 @@ half4 fragment fragmentMain(FragmentStage in [[stage_in]] MLN_FRAGMENT_BINDINGS)
     return half4(opacity_t * mix(color * opacity, stroke_color * stroke_opacity, color_t));
 #endif
 }
-"
-    ),
+",
+        )
+    };
+}
+
+pub(crate) const CIRCLE: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: circle_source!("    const float2 extrude = glMod(float2(vertx.pos), 2.0) * 2.0 - 1.0;"),
+    fast_math: true,
+};
+
+pub(crate) const CIRCLE_GRID: MslSource = MslSource {
+    vertex_main_function: r"vertexMain",
+    fragment_main_function: r"fragmentMain",
+    source: circle_source!("    const float2 extrude = vertx.extrude;"),
     fast_math: true,
 };

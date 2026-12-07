@@ -5,11 +5,11 @@
 use std::rc::Rc;
 
 use glam::dcamera::rh::proj::opengl::orthographic;
-use mln_engine::draw::ground::StandingDraw;
+use mln_engine::draw::ground::height_binding;
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
 use mln_engine::draw::{
     Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Target, Texture, Textures, Uniforms,
-    VertexBinding, VertexBuffer, refresh_paint_attributes,
+    VertexBinding, VertexBuffer,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -35,6 +35,9 @@ use crate::layers::heatmap::bucket::{HeatmapBinders, HeatmapLayoutVertex};
 use crate::layers::heatmap::layout::HeatmapLayout;
 use crate::layers::heatmap::programs;
 use crate::layers::heatmap::ubo::{HeatmapDrawableUBO, HeatmapEvaluatedPropsUBO, HeatmapTexturePropsUBO};
+use crate::layers::point_grid::{
+    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, needs_globe_grid, per_quad,
+};
 use crate::layers::quads::{QUAD_RANGE, quad_triangle_indices};
 use crate::layers::segments::SegmentBase;
 
@@ -60,6 +63,9 @@ pub(crate) struct RenderHeatmapLayer {
     /// The texture of the color ramp image that `texture` samples, made
     /// again for a new image.
     color_ramp_texture: Option<(Rc<PremultipliedImage>, Texture)>,
+    /// Shared 3 by 3 grid template instanced for large kernels on the globe,
+    /// created on first use.
+    grid: Option<PointGridTemplate>,
 }
 
 impl RenderHeatmapLayer {
@@ -84,7 +90,7 @@ impl RenderHeatmapLayer {
 impl Layer for RenderHeatmapLayer {
     type Style = Heatmap;
     type Input = Features<HeatmapLayout>;
-    type Tile = StandingDraw;
+    type Tile = PointDraw;
 
     const TERRAIN: OnTerrain = OnTerrain::Stands { hides_behind_ground: false };
 
@@ -96,6 +102,7 @@ impl Layer for RenderHeatmapLayer {
             shared_texture_vertices: None,
             texture: None,
             color_ramp_texture: None,
+            grid: None,
         }
     }
 
@@ -114,8 +121,8 @@ impl Layer for RenderHeatmapLayer {
         cx: &mut TileCx<'_, '_, Self>,
         tile: FrameTile<'_, RenderHeatmapLayer>,
         _data: TileData<'_, RenderHeatmapLayer>,
-        _previous: Option<StandingDraw>,
-    ) -> Option<StandingDraw> {
+        _previous: Option<PointDraw>,
+    ) -> Option<PointDraw> {
         let render_data = tile.data_for_pass(RENDER_PASS)?;
         let bucket = render_data.bucket;
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
@@ -142,7 +149,7 @@ impl Layer for RenderHeatmapLayer {
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures: Textures::default(),
         });
-        Some(StandingDraw::new(mesh))
+        Some(PointDraw::new(mesh))
     }
 
     /// Pushes the tiles' draws into the layer's target, of half the
@@ -161,7 +168,7 @@ impl Layer for RenderHeatmapLayer {
             .target
             .get_or_insert_with(|| cx.res.target(size, TextureChannelDataType::HalfFloat, Rgba::TRANSPARENT));
         target.set_size(&mut cx.res, size);
-        Self::draw_tiles(cx, render_tiles, out.target(target));
+        Self::draw_tiles(&mut self.grid, cx, render_tiles, out.target(target));
         self.draw_texture(cx, out);
     }
 }
@@ -170,13 +177,20 @@ impl RenderHeatmapLayer {
     /// Pushes the tiles' draws into `target`, the group of the layer's
     /// target, with their meshes in the tiles' values.
     fn draw_tiles(
+        grid_template: &mut Option<PointGridTemplate>,
         cx: &mut PrepareCx<'_, '_, Self>,
         render_tiles: &[FrameTile<'_, RenderHeatmapLayer>],
         target: &mut Group,
     ) {
+        /// Effective zero and Gaussian coefficient matching the heatmap vertex
+        /// shader, used to bound the extruded kernel quad radius.
+        const ZERO: f32 = 1.0 / 255.0 / 16.0;
+        const GAUSS_COEF: f32 = 0.398_942_3;
+
         let PrepareCx { base, values, tiles, res, frame, .. } = cx;
 
         let evaluated = &values.evaluated.paint;
+        let intensity = *evaluated.heatmap_intensity.uniform();
         for tile in render_tiles {
             let tile_id = tile.id();
 
@@ -190,21 +204,70 @@ impl RenderHeatmapLayer {
             let Some((changes, draw)) = tiles.take_changes(&tile_id) else {
                 continue;
             };
-            refresh_paint_attributes(&draw.mesh, res, changes, |res| {
+            if changes.paint {
                 let geometry = render_data.geometry();
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
-                binders.paint(evaluated, paint.as_ref()).vertices
-            });
+                if let Some(paint) = binders.paint(evaluated, paint.as_ref()).vertices {
+                    draw.set_paint(res, &paint);
+                }
+            }
             // Over terrain, the kernels stand on the frame's ground. They
             // don't hide behind it: their density adds up on the screen.
             let ground = frame.ground.as_deref();
             let centers = &bucket.centers;
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", centers);
             let (drawable, projection) = Self::tile_uniforms(&tile_id, binders, frame);
+            let max_radius = binders.heatmap_radius.statistics.max().unwrap_or_else(|| {
+                evaluated.heatmap_radius.constant_or(&HeatmapPaintProperties::default_heatmap_radius())
+            });
+            let max_weight = binders.heatmap_weight.statistics.max().unwrap_or_else(|| {
+                evaluated.heatmap_weight.constant_or(&HeatmapPaintProperties::default_heatmap_weight())
+            });
+            let scale =
+                (-2.0 * (ZERO / (max_weight.max(ZERO) * intensity.max(ZERO) * GAUSS_COEF)).ln()).max(0.0).sqrt() / 3.0;
+            // The heatmap target is half the viewport's resolution per axis, so
+            // 2 * MAX_QUAD_SAG_PX screen pixels of outer-quad sag is MAX_QUAD_SAG_PX
+            // heatmap texels.
+            let use_grid = !bucket.segments.is_empty()
+                && needs_globe_grid(
+                    projection.projection_transition,
+                    drawable.globe_extrude_scale,
+                    max_radius * scale,
+                    2.0 * MAX_QUAD_SAG_PX,
+                );
+            let projection_variant = base.projection_variant;
+            let mesh = draw.mesh(use_grid, |heights_buffer| {
+                let geometry = render_data.geometry();
+                let vertices = bucket_vertices(geometry, &bucket.vertices)?;
+                let buffer = &binders.interleaved_vertex_buffer;
+                let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
+                let paint = binders.paint(evaluated, paint.as_ref());
+                let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
+                let mut instances = vec![per_quad(VertexBinding::of::<HeatmapLayoutVertex>(&vertices))];
+                if let Some(paint) = paint.vertices {
+                    instances.push(per_quad(paint));
+                }
+                if let Some(heights) = heights_buffer {
+                    instances.push(per_quad(height_binding(heights, "ground_height")));
+                }
+                let shader = res.shader_key(&programs::HEATMAP_GRID, paint.uniforms, projection_variant);
+                Some(res.mesh(MeshDesc {
+                    shader,
+                    color_mode: ColorMode::additive(),
+                    cull_face_mode: CullFaceMode::disabled(),
+                    mode: DrawMode::Triangles(),
+                    vertices: vec![template.vertex_binding()],
+                    vertex_count: GRID_VERTICES,
+                    instances: Some(instances),
+                    indexes: template.indexes(),
+                    ranges: vec![PointGridTemplate::range(bucket.vertices.len() / 4)],
+                    textures: Textures::default(),
+                }))
+            });
             // The draws keep the order they're pushed in, the tiles'.
             let target_draw = Draw { depth: Depth::Off, ..Draw::DEFAULT };
-            target.push_at(&draw.mesh, tile_id, &projection, target_draw, drawable);
+            target.push_at(mesh, tile_id, &projection, target_draw, drawable);
         }
 
         target.block(&Self::tile_props(evaluated));

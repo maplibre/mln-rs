@@ -3,10 +3,11 @@
 use mln_engine::draw::ground::wgsl::ground_visibility;
 use mln_gfx::shaders::source::WgslSource;
 
-pub(crate) const CIRCLE: WgslSource = WgslSource {
-    vertex: Some(concat!(
-        ground_visibility!(),
-        r"
+macro_rules! circle_vertex {
+    ($extrude:literal) => {
+        concat!(
+            ground_visibility!(),
+            r"
 // The key's DEVICE_PIXEL_RATIO, which the pipeline sets.
 override DEVICE_PIXEL_RATIO: f32 = 1.0;
 
@@ -50,7 +51,9 @@ fn main(in: VertexInput) -> VertexOutput {
     let pitch_with_map = props.pitch_with_map != 0;
 
     let pos_f = vec2<f32>(f32(in.pos.x), f32(in.pos.y));
-    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);
+",
+            $extrude,
+            r"
     let scaled_extrude = extrude * drawable.extrude_scale;
     let circle_center = floor(pos_f * 0.5);
 
@@ -157,10 +160,12 @@ fn main(in: VertexInput) -> VertexOutput {
 
     return out;
 }
-"
-    )),
-    fragment: Some(
-        r"
+",
+        )
+    };
+}
+
+const CIRCLE_FRAGMENT: &str = r"
 struct FragmentInput {
     @location(0) extrude: vec2<f32>,
     @location(1) antialiasblur: f32,
@@ -247,7 +252,16 @@ fn main(in: FragmentInput) -> @location(0) vec4<f32> {
     return opacity_t * final_color;
 #endif
 }
-",
-    ),
+";
+
+pub(crate) const CIRCLE: WgslSource = WgslSource {
+    vertex: Some(circle_vertex!("    let extrude = glMod2v(pos_f, vec2<f32>(2.0, 2.0)) * 2.0 - vec2<f32>(1.0, 1.0);")),
+    fragment: Some(CIRCLE_FRAGMENT),
+    prelude: None,
+};
+
+pub(crate) const CIRCLE_GRID: WgslSource = WgslSource {
+    vertex: Some(circle_vertex!("    let extrude = in.extrude;")),
+    fragment: Some(CIRCLE_FRAGMENT),
     prelude: None,
 };

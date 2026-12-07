@@ -17,6 +17,7 @@ pub mod hillshade;
 pub mod line;
 mod pattern;
 mod pattern_layout;
+mod point_grid;
 mod quads;
 pub mod raster;
 mod segments;
