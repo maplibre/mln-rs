@@ -66,27 +66,30 @@ static mln_status attach(
   mln_render_session* out_session, const mln_completion* completion
 ) {
   // Each session's device wraps the host's with the lock.
-  const mln_vulkan_device_descriptor host = {
-    .size = sizeof(mln_vulkan_device_descriptor),
-    .context =
-      {
-        .instance = context->vulkan_instance,
-        .physical_device = context->vulkan_physical_device,
-        .device = context->vulkan_device,
-        .graphics_queue = context->vulkan_queue,
-        .graphics_queue_family_index = context->vulkan_queue_family_index,
-        .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
-        .get_device_proc_addr = context->vulkan_get_device_proc_addr,
+  const mln_gpu_device_descriptor host = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_VULKAN,
+    .data.vulkan = {
+      .context =
+        {
+          .instance = context->vulkan_instance,
+          .physical_device = context->vulkan_physical_device,
+          .device = context->vulkan_device,
+          .graphics_queue = context->vulkan_queue,
+          .graphics_queue_family_index = context->vulkan_queue_family_index,
+          .get_instance_proc_addr = context->vulkan_get_instance_proc_addr,
+          .get_device_proc_addr = context->vulkan_get_device_proc_addr,
+        },
+      .queue_lock = {
+        .lock = session_locks_queue,
+        .unlock = session_unlocks_queue,
+        .user_data = &queue_lock,
+        .release_user_data = session_releases_queue_lock,
       },
-    .queue_lock = {
-      .lock = session_locks_queue,
-      .unlock = session_unlocks_queue,
-      .user_data = &queue_lock,
-      .release_user_data = session_releases_queue_lock,
     },
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  const mln_status wrapped = mln_gpu_device_wrap_vulkan(&host, &device, NULL);
+  const mln_status wrapped = mln_gpu_device_wrap(&host, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
   const mln_vulkan_borrowed_texture entry = {
     .image = texture->vulkan_image,

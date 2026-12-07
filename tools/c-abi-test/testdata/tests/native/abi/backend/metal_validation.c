@@ -1,7 +1,7 @@
-// Metal rings and devices: what attach, set_target, and
-// mln_gpu_device_wrap_metal() reject before they reach a device. Every build
-// validates a Metal ring before it reports that it carries no Metal backend,
-// so these tables run on every preset.
+// Metal rings and devices: what attach, set_target, and mln_gpu_device_wrap()
+// reject before they reach a device. Every build validates a Metal ring before
+// it reports that it carries no Metal backend, so these tables run on every
+// preset.
 
 #include "support/attach_table.h"
 #include "support/host_graphics.h"
@@ -123,11 +123,12 @@ static void metal_attach_rejects_malformed_calls(void) {
   TEST_ASSERT_NOT_NULL(other_format_texture);
   describe_ring(&call, texture_info.metal_texture);
   // The ring's checks against its textures need their device.
-  const mln_metal_device_descriptor host = {
-    .size = sizeof(mln_metal_device_descriptor),
-    .device = context.metal_device,
+  const mln_gpu_device_descriptor host = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_METAL,
+    .data.metal = {.device = context.metal_device},
   };
-  MLN_TEST_OK(mln_gpu_device_wrap_metal(&host, &call.device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&host, &call.device, NULL));
 #else
   describe_ring(&call, MLN_TEST_FAKE_HANDLE);
 #endif
@@ -220,25 +221,26 @@ static void metal_set_target_rejects_malformed_replacements(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-// mln_gpu_device_wrap_metal() checks its descriptor, and a build without Metal
+// mln_gpu_device_wrap() checks its Metal descriptor, and a build without Metal
 // wraps none.
 static void wrap_metal_rejects_malformed_descriptors(void) {
-  const mln_metal_device_descriptor fake = {
-    .size = sizeof(mln_metal_device_descriptor),
-    .device = MLN_TEST_FAKE_HANDLE,
+  const mln_gpu_device_descriptor fake = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_METAL,
+    .data.metal = {.device = MLN_TEST_FAKE_HANDLE},
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_metal(NULL, &device, NULL));
-  MLN_TEST_INVALID(mln_gpu_device_wrap_metal(&fake, NULL, NULL));
-  mln_metal_device_descriptor edited = fake;
-  edited.size = sizeof(mln_metal_device_descriptor) - 1;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_metal(&edited, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, NULL));
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL));
+  mln_gpu_device_descriptor edited = fake;
+  edited.size = sizeof(mln_gpu_device_descriptor) - 1;
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
   edited = fake;
-  edited.device = NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_metal(&edited, &device, NULL));
+  edited.data.metal.device = NULL;
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&edited, &device, NULL));
   if (!metal_build()) {
     MLN_TEST_STATUS(
-      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap_metal(&fake, &device, NULL)
+      MLN_STATUS_UNSUPPORTED, mln_gpu_device_wrap(&fake, &device, NULL)
     );
   }
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);

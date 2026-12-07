@@ -68,24 +68,38 @@ static void create_rejects_malformed_options(void) {
   mln_gpu_device_release(MLN_HANDLE_NULL);
 }
 
-static void wrap_web_gpu_rejects_malformed_contexts(void) {
+static void wrap_rejects_malformed_descriptors(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, MLN_TEST_DIAGNOSTIC));
+  mln_gpu_device_descriptor descriptor = {
+    .size = sizeof(mln_gpu_device_descriptor) - 1,
+    .kind = MLN_GPU_DEVICE_KIND_WEB_GPU,
+    .data.web_gpu = {.device = 1},
+  };
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(NULL, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
-  mln_web_gpu_context_descriptor context = {0};
+  descriptor.size = sizeof(mln_gpu_device_descriptor);
+  descriptor.kind = (mln_gpu_device_kind)0;
   MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+  );
+  descriptor.kind = (mln_gpu_device_kind)UINT32_MAX;
+  MLN_TEST_INVALID(
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+  );
+  descriptor.kind = MLN_GPU_DEVICE_KIND_WEB_GPU;
+  descriptor.data.web_gpu.device = 0;
+  MLN_TEST_INVALID(
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
   // Validation reads the handle, which names no object outside a browser.
-  context.device = 1;
-  MLN_TEST_INVALID(
-    mln_gpu_device_wrap_web_gpu(&context, NULL, MLN_TEST_DIAGNOSTIC)
-  );
+  descriptor.data.web_gpu.device = 1;
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&descriptor, NULL, MLN_TEST_DIAGNOSTIC));
   // No build wraps a GPUDevice yet.
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_gpu_device_wrap_web_gpu(&context, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
 }
@@ -462,7 +476,7 @@ static void a_released_device_lasts_until_its_session_detaches(void) {
 MLN_TEST_GROUP {
   RUN_TEST(create_rejects_malformed_options);
   RUN_TEST(create_reports_each_backend_that_the_build_lacks);
-  RUN_TEST(wrap_web_gpu_rejects_malformed_contexts);
+  RUN_TEST(wrap_rejects_malformed_descriptors);
   RUN_TEST(a_device_reports_its_backend_and_renders_offscreen);
   RUN_TEST(create_reports_a_missing_adapter);
 #if !defined(MLN_FFI_TEST_OPENGL_EGL)

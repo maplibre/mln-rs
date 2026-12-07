@@ -24,25 +24,25 @@ use crate::acquired_frame::{
     mln_acquired_frame_release, mln_render_session_acquire_frame,
 };
 use crate::generated::types::{
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
-    MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_CPU_COMPLETE,
-    MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES,
-    MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL, MLN_RENDER_BACKEND_OPEN_GL,
-    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
-    MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
-    MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
-    MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE,
-    MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_diagnostic, mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device,
-    mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target, mln_open_gl_context_descriptor,
-    mln_open_gl_context_descriptor_data, mln_open_gl_surface_target, mln_open_gl_texture_frame, mln_render_session,
-    mln_render_session_capabilities, mln_render_target, mln_render_target_data, mln_wgl_context_descriptor,
-    mln_win32_window_target,
+    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_KIND_WGL, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API, MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE,
+    MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
+    MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL,
+    MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
+    MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
+    MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING,
+    MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
+    MLN_RENDER_TARGET_KIND_OPEN_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_OPEN_GL_SURFACE,
+    MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_diagnostic,
+    mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
+    mln_gpu_device_descriptor, mln_gpu_device_descriptor_data, mln_gpu_device_options, mln_gpu_sync, mln_logical_size,
+    mln_map, mln_open_gl_borrowed_texture, mln_open_gl_borrowed_textures_target, mln_open_gl_surface_target,
+    mln_open_gl_texture_frame, mln_render_session, mln_render_session_capabilities, mln_render_target,
+    mln_render_target_data, mln_wgl_context_descriptor, mln_win32_window_target,
 };
 use crate::gpu_device::{
-    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap_open_gl,
+    mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release, mln_gpu_device_wrap,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
@@ -372,9 +372,10 @@ fn a_win32_window_target_presents_on_a_wgl_device() {
 fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     let window = HostWindow::new();
     let host = HostContext::new(window.0);
-    let descriptor = mln_open_gl_context_descriptor {
-        platform: MLN_OPEN_GL_CONTEXT_PLATFORM_WGL,
-        data: mln_open_gl_context_descriptor_data {
+    let descriptor = mln_gpu_device_descriptor {
+        size: size_of::<mln_gpu_device_descriptor>() as u32,
+        kind: MLN_GPU_DEVICE_KIND_WGL,
+        data: mln_gpu_device_descriptor_data {
             wgl: mln_wgl_context_descriptor {
                 device_context: host.dc,
                 share_context: host.context,
@@ -384,7 +385,7 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
     };
     let mut device = 0;
     // SAFETY: local arguments, and the host's live context.
-    let status = unsafe { mln_gpu_device_wrap_open_gl(&raw const descriptor, &raw mut device, NO_DIAGNOSTIC) };
+    let status = unsafe { mln_gpu_device_wrap(&raw const descriptor, &raw mut device, NO_DIAGNOSTIC) };
     assert_eq!(status, MLN_STATUS_OK);
     let kinds = MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_SURFACE | MLN_RENDER_TARGET_KIND_FLAG_OPEN_GL_BORROWED_TEXTURES;
     assert_eq!(device_capabilities(device).target_kinds & kinds, kinds);

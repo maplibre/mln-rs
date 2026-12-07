@@ -48,10 +48,6 @@ const _: () = assert!(core::mem::offset_of!(mln_completion_result, size) == 0);
 unsafe impl crate::abi::Versioned for mln_completion_result {
     const NAME: &'static str = "mln_completion_result";
 }
-const _: () = assert!(core::mem::offset_of!(mln_d3d12_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_d3d12_device_descriptor {
-    const NAME: &'static str = "mln_d3d12_device_descriptor";
-}
 const _: () = assert!(core::mem::offset_of!(mln_d3d12_texture_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_d3d12_texture_frame {
     const NAME: &'static str = "mln_d3d12_texture_frame";
@@ -117,6 +113,10 @@ const _: () = assert!(
 );
 unsafe impl crate::abi::Versioned for mln_gpu_device_d3d12_context_result {
     const NAME: &'static str = "mln_gpu_device_d3d12_context_result";
+}
+const _: () = assert!(core::mem::offset_of!(mln_gpu_device_descriptor, size) == 0);
+unsafe impl crate::abi::Versioned for mln_gpu_device_descriptor {
+    const NAME: &'static str = "mln_gpu_device_descriptor";
 }
 const _: () = assert!(core::mem::offset_of!(mln_gpu_device_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_device_options {
@@ -185,10 +185,6 @@ unsafe impl crate::abi::Versioned for mln_map_view {
 const _: () = assert!(core::mem::offset_of!(mln_map_viewport_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_map_viewport_options {
     const NAME: &'static str = "mln_map_viewport_options";
-}
-const _: () = assert!(core::mem::offset_of!(mln_metal_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_metal_device_descriptor {
-    const NAME: &'static str = "mln_metal_device_descriptor";
 }
 const _: () = assert!(core::mem::offset_of!(mln_metal_texture_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_metal_texture_frame {
@@ -345,10 +341,6 @@ unsafe impl crate::abi::Versioned for mln_style_image_options {
 const _: () = assert!(core::mem::offset_of!(mln_style_transition_options, size) == 0);
 unsafe impl crate::abi::Versioned for mln_style_transition_options {
     const NAME: &'static str = "mln_style_transition_options";
-}
-const _: () = assert!(core::mem::offset_of!(mln_vulkan_device_descriptor, size) == 0);
-unsafe impl crate::abi::Versioned for mln_vulkan_device_descriptor {
-    const NAME: &'static str = "mln_vulkan_device_descriptor";
 }
 const _: () = assert!(core::mem::offset_of!(mln_vulkan_texture_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_vulkan_texture_frame {

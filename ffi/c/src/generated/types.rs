@@ -3152,42 +3152,6 @@ pub struct mln_gpu_sync {
     pub handle: u64,
     pub value: u64,
 }
-/// The Metal device that a render session uses.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_metal_context_descriptor {
-    /// An `MTLDevice`.
-    pub device: *mut ::core::ffi::c_void,
-}
-/** The Vulkan device and queue that a render session uses.
-
- Keep these objects alive until a detach or release of the session
- completes, or an abandon of it returns.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_vulkan_context_descriptor {
-    /// A `VkInstance`.
-    pub instance: *mut ::core::ffi::c_void,
-    /// A `VkPhysicalDevice`.
-    pub physical_device: *mut ::core::ffi::c_void,
-    /// A `VkDevice`.
-    pub device: *mut ::core::ffi::c_void,
-    /** A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
- you submit to it too, give the device your mln_queue_lock.*/
-    pub graphics_queue: *mut ::core::ffi::c_void,
-    pub graphics_queue_family_index: u32,
-    /// Your `vkGetInstanceProcAddr`, or null to use the Vulkan loader's.
-    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
-    /// Your `vkGetDeviceProcAddr`, or null to look it up from the instance.
-    pub get_device_proc_addr: *mut ::core::ffi::c_void,
-}
-/// The WebGPU device that a render session uses.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gpu_context_descriptor {
-    /// Your `GPUDevice`. Sessions submit to its `queue`.
-    pub device: mln_web_object,
-}
 pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL: mln_open_gl_context_provider_flag = 1;
 pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL: mln_open_gl_context_provider_flag = 2;
 pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider_flag = 4;
@@ -3195,67 +3159,11 @@ pub const MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL: mln_open_gl_context_provider
 pub type mln_open_gl_context_provider_flag = u32;
 /// A set of mln_open_gl_context_provider_flag bits.
 pub type mln_open_gl_context_provider_flags = u32;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_UNSPECIFIED: mln_open_gl_context_platform = 0;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WGL: mln_open_gl_context_platform = 1;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_EGL: mln_open_gl_context_platform = 2;
-pub const MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL: mln_open_gl_context_platform = 3;
-/// The platform API that provides an OpenGL context.
-pub type mln_open_gl_context_platform = u32;
 pub const MLN_OPEN_GL_CLIENT_API_UNSPECIFIED: mln_open_gl_client_api = 0;
 pub const MLN_OPEN_GL_CLIENT_API_GL: mln_open_gl_client_api = 1;
 pub const MLN_OPEN_GL_CLIENT_API_GLES: mln_open_gl_client_api = 2;
 /// The OpenGL API that a context renders with.
 pub type mln_open_gl_client_api = u32;
-/// Your WGL context, which each session's context shares objects with.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_wgl_context_descriptor {
-    /// An `HDC` with the pixel format of `share_context`.
-    pub device_context: *mut ::core::ffi::c_void,
-    /// Your `HGLRC`.
-    pub share_context: *mut ::core::ffi::c_void,
-    /// Your `wglGetProcAddress`, or null to use the system's.
-    pub get_proc_address: *mut ::core::ffi::c_void,
-}
-/** Your EGL context, which each session's context shares objects with.
-
- Each session makes its context on `display` with `config` and the client API
- and version of `share_context`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_egl_context_descriptor {
-    /// An `EGLDisplay`, which you initialized.
-    pub display: *mut ::core::ffi::c_void,
-    /// The `EGLConfig` of `share_context`.
-    pub config: *mut ::core::ffi::c_void,
-    /// Your `EGLContext`.
-    pub share_context: *mut ::core::ffi::c_void,
-    /// Your `eglGetProcAddress`, or null to use the system's.
-    pub get_proc_address: *mut ::core::ffi::c_void,
-}
-/// The WebGL2 context that an OpenGL device wraps.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_web_gl_context_descriptor {
-    /// Your `WebGL2RenderingContext`.
-    pub context: mln_web_object,
-}
-/// The WGL, EGL, or WebGL part of an OpenGL context descriptor.
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub union mln_open_gl_context_descriptor_data {
-    pub wgl: mln_wgl_context_descriptor,
-    pub egl: mln_egl_context_descriptor,
-    pub web_gl: mln_web_gl_context_descriptor,
-}
-/** Your OpenGL context, for mln_gpu_device_wrap_open_gl(): the root of the
- share group that the device's sessions join.*/
-#[repr(C)]
-#[derive(Copy, Clone)]
-pub struct mln_open_gl_context_descriptor {
-    pub platform: mln_open_gl_context_platform,
-    pub data: mln_open_gl_context_descriptor_data,
-}
 /// An image that the session allocates, and that you read back.
 pub const MLN_RENDER_TARGET_KIND_OFFSCREEN: mln_render_target_kind = 1;
 /// A `CAMetalLayer`.
@@ -3443,7 +3351,7 @@ pub struct mln_vulkan_surface_target {
     pub surface: mln_vulkan_non_dispatchable_handle,
 }
 /** Your OpenGL surface to present to, with the context that
- mln_gpu_device_wrap_open_gl() wrapped.
+ mln_gpu_device_wrap() wrapped.
 
  The session makes its context current on the surface for each frame, and
  swaps the surface's buffers to present.*/
@@ -3557,7 +3465,7 @@ pub struct mln_open_gl_borrowed_texture {
     pub texture: u32,
 }
 /** A ring of your OpenGL textures to render into, on an OpenGL device that
- mln_gpu_device_wrap_open_gl() made from your context.
+ mln_gpu_device_wrap() made from your context.
 
  `physical_width` and `physical_height` give the textures' size in pixels,
  which is usually `logical_size` times the map's scale factor. Each texture
@@ -3591,7 +3499,7 @@ pub struct mln_web_gl_borrowed_texture {
     pub texture: mln_web_object,
 }
 /** A ring of your WebGL2 textures to render into, on an OpenGL device that
- mln_gpu_device_wrap_open_gl() made from your `WebGL2RenderingContext`.
+ mln_gpu_device_wrap() made from your `WebGL2RenderingContext`.
 
  `physical_width` and `physical_height` give the textures' size in pixels,
  which is usually `logical_size` times the map's scale factor. Each texture
@@ -3639,8 +3547,9 @@ pub struct mln_web_gpu_borrowed_texture {
  size of `textures`, `depth_format`, one layer, one mip level, one sample, and
  `GPUTextureUsage.RENDER_ATTACHMENT`.
 
- The ring renders on a device from mln_gpu_device_wrap_web_gpu(), which no
- build has yet: an attach with it fails with MLN_STATUS_UNSUPPORTED.*/
+ The ring renders on a device from mln_gpu_device_wrap() with
+ MLN_GPU_DEVICE_KIND_WEB_GPU, which no build has yet: an attach with it fails
+ with MLN_STATUS_UNSUPPORTED.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gpu_borrowed_textures_target {
@@ -3934,7 +3843,29 @@ pub struct mln_gpu_device_capabilities {
  can be here.*/
     pub depth_export_kinds: mln_gpu_export_kind_flags,
 }
-/** Your Vulkan device and queue, for mln_gpu_device_wrap_vulkan().
+/** The Vulkan device and queue that a render session uses.
+
+ Keep these objects alive until every session on the device detaches or is
+ released, or is abandoned, and you release the device.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_vulkan_context_descriptor {
+    /// A `VkInstance`.
+    pub instance: *mut ::core::ffi::c_void,
+    /// A `VkPhysicalDevice`.
+    pub physical_device: *mut ::core::ffi::c_void,
+    /// A `VkDevice`.
+    pub device: *mut ::core::ffi::c_void,
+    /** A `VkQueue` from `graphics_queue_family_index` that supports graphics. If
+ you submit to it too, give the device your mln_queue_lock.*/
+    pub graphics_queue: *mut ::core::ffi::c_void,
+    pub graphics_queue_family_index: u32,
+    /// Your `vkGetInstanceProcAddr`, or null to use the Vulkan loader's.
+    pub get_instance_proc_addr: *mut ::core::ffi::c_void,
+    /// Your `vkGetDeviceProcAddr`, or null to look it up from the instance.
+    pub get_device_proc_addr: *mut ::core::ffi::c_void,
+}
+/** Your Vulkan device and queue, for mln_gpu_device_wrap().
 
  The device must have the extensions that its sessions use enabled:
  `VK_KHR_swapchain` for windows and Vulkan surfaces,
@@ -3949,7 +3880,6 @@ pub struct mln_gpu_device_capabilities {
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_device_descriptor {
-    pub size: u32,
     pub context: mln_vulkan_context_descriptor,
     /** Your lock on `context.graphics_queue`, when you submit to it yourself.
  Give every device that wraps the queue the same lock.*/
@@ -3962,11 +3892,10 @@ pub struct mln_vulkan_device_descriptor {
     pub enabled_extensions: *const mln_buffer_view,
     pub enabled_extension_count: usize,
 }
-/// Your Metal device and command queue, for mln_gpu_device_wrap_metal().
+/// Your Metal device and command queue, for mln_gpu_device_wrap().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_device_descriptor {
-    pub size: u32,
     /// Your `MTLDevice`.
     pub device: *mut ::core::ffi::c_void,
     /** Your `MTLCommandQueue` on `device`, or null for a queue of the library's.
@@ -3974,18 +3903,94 @@ pub struct mln_metal_device_descriptor {
  MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
 }
-/** Your D3D12 device and direct command queue, for
- mln_gpu_device_wrap_d3d12().*/
+/// Your D3D12 device and direct command queue, for mln_gpu_device_wrap().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_device_descriptor {
-    pub size: u32,
     /// Your `ID3D12Device`.
     pub device: *mut ::core::ffi::c_void,
     /** Your `ID3D12CommandQueue` of `D3D12_COMMAND_LIST_TYPE_DIRECT` on `device`,
  which sessions on the device submit to. Submit your reads of a borrowed or
  exported ring's textures to it for MLN_GPU_SYNC_QUEUE_ORDER.*/
     pub command_queue: *mut ::core::ffi::c_void,
+}
+/// Your WGL context, which each session's context shares objects with.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_wgl_context_descriptor {
+    /// An `HDC` with the pixel format of `share_context`.
+    pub device_context: *mut ::core::ffi::c_void,
+    /// Your `HGLRC`.
+    pub share_context: *mut ::core::ffi::c_void,
+    /// Your `wglGetProcAddress`, or null to use the system's.
+    pub get_proc_address: *mut ::core::ffi::c_void,
+}
+/** Your EGL context, which each session's context shares objects with.
+
+ Each session makes its context on `display` with `config` and the client API
+ and version of `share_context`.*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_egl_context_descriptor {
+    /// An `EGLDisplay`, which you initialized.
+    pub display: *mut ::core::ffi::c_void,
+    /// The `EGLConfig` of `share_context`.
+    pub config: *mut ::core::ffi::c_void,
+    /// Your `EGLContext`.
+    pub share_context: *mut ::core::ffi::c_void,
+    /// Your `eglGetProcAddress`, or null to use the system's.
+    pub get_proc_address: *mut ::core::ffi::c_void,
+}
+/// The WebGL2 context that an OpenGL device wraps.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gl_context_descriptor {
+    /// Your `WebGL2RenderingContext`.
+    pub context: mln_web_object,
+}
+/// The WebGPU device that a render session uses.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_web_gpu_context_descriptor {
+    /// Your `GPUDevice`. Sessions submit to its `queue`.
+    pub device: mln_web_object,
+}
+/// Your Vulkan device and graphics queue.
+pub const MLN_GPU_DEVICE_KIND_VULKAN: mln_gpu_device_kind = 1;
+/// Your Metal device and optional command queue.
+pub const MLN_GPU_DEVICE_KIND_METAL: mln_gpu_device_kind = 2;
+/// Your D3D12 device and direct command queue.
+pub const MLN_GPU_DEVICE_KIND_D3D12: mln_gpu_device_kind = 3;
+/// Your WGL context, which each session's context shares objects with.
+pub const MLN_GPU_DEVICE_KIND_WGL: mln_gpu_device_kind = 4;
+/// Your EGL context, which each session's context shares objects with.
+pub const MLN_GPU_DEVICE_KIND_EGL: mln_gpu_device_kind = 5;
+/// Your WebGL2 context.
+pub const MLN_GPU_DEVICE_KIND_WEB_GL: mln_gpu_device_kind = 6;
+/// Your WebGPU device.
+pub const MLN_GPU_DEVICE_KIND_WEB_GPU: mln_gpu_device_kind = 7;
+/// The kind of a wrapped GPU device, which says what its descriptor holds.
+pub type mln_gpu_device_kind = u32;
+/// The descriptor of each kind of wrapped GPU device.
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union mln_gpu_device_descriptor_data {
+    pub vulkan: mln_vulkan_device_descriptor,
+    pub metal: mln_metal_device_descriptor,
+    pub d3d12: mln_d3d12_device_descriptor,
+    pub wgl: mln_wgl_context_descriptor,
+    pub egl: mln_egl_context_descriptor,
+    pub web_gl: mln_web_gl_context_descriptor,
+    pub web_gpu: mln_web_gpu_context_descriptor,
+}
+/** Your GPU device or graphics context, for mln_gpu_device_wrap(): one kind of
+ device, and its descriptor.*/
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct mln_gpu_device_descriptor {
+    pub size: u32,
+    pub kind: mln_gpu_device_kind,
+    pub data: mln_gpu_device_descriptor_data,
 }
 /** The D3D12 objects of a device, as mln_gpu_device_get_d3d12_context()
  reports them.*/

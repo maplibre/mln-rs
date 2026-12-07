@@ -1,45 +1,47 @@
 // OpenGL rings, surfaces, and devices: what attach, set_target, and
-// mln_gpu_device_wrap_open_gl() reject before they reach a context, and which
-// context providers a build carries. Every build validates an OpenGL target
-// before it reports that it renders to none, so these tables run on every
-// preset. The contexts name the preset's provider, or EGL on a build without
-// OpenGL.
+// mln_gpu_device_wrap() reject before they reach a context, and which context
+// providers a build carries. Every build validates an OpenGL target before it
+// reports that it renders to none, so these tables run on every preset. The
+// contexts name the preset's provider, or EGL on a build without OpenGL.
 
 #include "support/attach_table.h"
 #include "support/host_graphics.h"
 #include "support/test_support.h"
 
 #if defined(MLN_FFI_TEST_OPENGL_WGL)
-#define PRESET_PLATFORM MLN_OPEN_GL_CONTEXT_PLATFORM_WGL
+#define PRESET_KIND MLN_GPU_DEVICE_KIND_WGL
 #define PRESET_PROVIDERS MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL
 #elif defined(MLN_FFI_TEST_BACKEND_OPENGL)
-#define PRESET_PLATFORM MLN_OPEN_GL_CONTEXT_PLATFORM_EGL
+#define PRESET_KIND MLN_GPU_DEVICE_KIND_EGL
 #define PRESET_PROVIDERS MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL
 #else
-#define PRESET_PLATFORM MLN_OPEN_GL_CONTEXT_PLATFORM_EGL
+#define PRESET_KIND MLN_GPU_DEVICE_KIND_EGL
 #define PRESET_PROVIDERS 0U
 #endif
 
-// A context of `platform` whose handles only validation reads.
-static mln_open_gl_context_descriptor fake_context(uint32_t platform) {
-  mln_open_gl_context_descriptor context = {.platform = platform};
-  if (platform == MLN_OPEN_GL_CONTEXT_PLATFORM_WGL) {
-    context.data.wgl = (mln_wgl_context_descriptor){
+// A context of `kind` whose handles only validation reads.
+static mln_gpu_device_descriptor fake_context(uint32_t kind) {
+  mln_gpu_device_descriptor descriptor = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = kind,
+  };
+  if (kind == MLN_GPU_DEVICE_KIND_WGL) {
+    descriptor.data.wgl = (mln_wgl_context_descriptor){
       .device_context = MLN_TEST_FAKE_HANDLE,
       .share_context = MLN_TEST_FAKE_HANDLE,
     };
-  } else if (platform == MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL) {
-    context.data.web_gl = (mln_web_gl_context_descriptor){
+  } else if (kind == MLN_GPU_DEVICE_KIND_WEB_GL) {
+    descriptor.data.web_gl = (mln_web_gl_context_descriptor){
       .context = 1,
     };
   } else {
-    context.data.egl = (mln_egl_context_descriptor){
+    descriptor.data.egl = (mln_egl_context_descriptor){
       .display = MLN_TEST_FAKE_HANDLE,
       .config = MLN_TEST_FAKE_HANDLE,
       .share_context = MLN_TEST_FAKE_HANDLE,
     };
   }
-  return context;
+  return descriptor;
 }
 
 MLN_TEST_BORROWED_EDITS(open_gl_borrowed_textures, opengl)
@@ -221,34 +223,37 @@ static void opengl_set_target_rejects_malformed_replacements(void) {
   mln_test_destroy_runtime(runtime);
 }
 
-static mln_status wrap(const mln_open_gl_context_descriptor* context) {
+static mln_status wrap(const mln_gpu_device_descriptor* descriptor) {
   mln_gpu_device device = MLN_HANDLE_NULL;
   const mln_status status =
-    mln_gpu_device_wrap_open_gl(context, &device, MLN_TEST_DIAGNOSTIC);
+    mln_gpu_device_wrap(descriptor, &device, MLN_TEST_DIAGNOSTIC);
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
   return status;
 }
 
-// mln_gpu_device_wrap_open_gl() checks the context's platform and handles
-// before it reaches the platform.
+// mln_gpu_device_wrap() checks the OpenGL context's kind and handles before it
+// reaches the platform.
 static void wrap_open_gl_rejects_malformed_contexts(void) {
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_INVALID(mln_gpu_device_wrap_open_gl(NULL, &device, NULL));
-  const mln_open_gl_context_descriptor fake = fake_context(PRESET_PLATFORM);
-  MLN_TEST_INVALID(mln_gpu_device_wrap_open_gl(&fake, NULL, NULL));
-  mln_open_gl_context_descriptor edited = fake;
-  edited.platform = 7;
+  MLN_TEST_INVALID(mln_gpu_device_wrap(NULL, &device, NULL));
+  const mln_gpu_device_descriptor fake = fake_context(PRESET_KIND);
+  MLN_TEST_INVALID(mln_gpu_device_wrap(&fake, NULL, NULL));
+  mln_gpu_device_descriptor edited = fake;
+  edited.kind = 99;
   MLN_TEST_INVALID(wrap(&edited));
-  edited.platform = MLN_OPEN_GL_CONTEXT_PLATFORM_UNSPECIFIED;
+  edited.kind = 0;
   MLN_TEST_INVALID(wrap(&edited));
-  edited = fake_context(MLN_OPEN_GL_CONTEXT_PLATFORM_EGL);
+  edited = fake_context(MLN_GPU_DEVICE_KIND_EGL);
   edited.data.egl.share_context = NULL;
   MLN_TEST_INVALID(wrap(&edited));
-  edited = fake_context(MLN_OPEN_GL_CONTEXT_PLATFORM_EGL);
+  edited = fake_context(MLN_GPU_DEVICE_KIND_EGL);
   edited.data.egl.display = NULL;
   MLN_TEST_INVALID(wrap(&edited));
-  edited = fake_context(MLN_OPEN_GL_CONTEXT_PLATFORM_WGL);
+  edited = fake_context(MLN_GPU_DEVICE_KIND_WGL);
   edited.data.wgl.share_context = NULL;
+  MLN_TEST_INVALID(wrap(&edited));
+  edited = fake_context(MLN_GPU_DEVICE_KIND_WEB_GL);
+  edited.data.web_gl.context = 0;
   MLN_TEST_INVALID(wrap(&edited));
 }
 
@@ -264,22 +269,21 @@ static void only_the_builds_providers_wrap(void) {
                                MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL)
   );
   static const struct {
-    uint32_t platform;
+    uint32_t kind;
     uint32_t provider;
   } providers[] = {
-    {MLN_OPEN_GL_CONTEXT_PLATFORM_EGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL},
-    {MLN_OPEN_GL_CONTEXT_PLATFORM_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL},
-    {MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL,
-     MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL},
+    {MLN_GPU_DEVICE_KIND_EGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_EGL},
+    {MLN_GPU_DEVICE_KIND_WGL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WGL},
+    {MLN_GPU_DEVICE_KIND_WEB_GL, MLN_OPEN_GL_CONTEXT_PROVIDER_FLAG_WEB_GL},
   };
   for (size_t index = 0; index < sizeof(providers) / sizeof(providers[0]);
        index += 1) {
     if ((supported & providers[index].provider) != 0) {
       continue;
     }
-    const mln_open_gl_context_descriptor context =
-      fake_context(providers[index].platform);
-    MLN_TEST_STATUS(MLN_STATUS_UNSUPPORTED, wrap(&context));
+    const mln_gpu_device_descriptor descriptor =
+      fake_context(providers[index].kind);
+    MLN_TEST_STATUS(MLN_STATUS_UNSUPPORTED, wrap(&descriptor));
     TEST_ASSERT_NOT_NULL_MESSAGE(
       strstr(mln_test_last_error(), "not supported"), mln_test_last_error()
     );

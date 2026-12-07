@@ -456,12 +456,13 @@ async function showBorrowedWebGl() {
   };
 
   const contextHandle = glue.mlnWebObjectInsert(gl);
-  const contextDesc = alloc(24);
-  view().setUint32(contextDesc, 3, true); // MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL
-  view().setUint32(contextDesc + 4, contextHandle, true);
+  const deviceDesc = alloc(60);
+  view().setUint32(deviceDesc, 60, true); // sizeof(mln_gpu_device_descriptor) on wasm32
+  view().setUint32(deviceDesc + 4, 6, true); // MLN_GPU_DEVICE_KIND_WEB_GL
+  view().setUint32(deviceDesc + 8, contextHandle, true);
   out = alloc(8);
   check(
-    wasm.mln_gpu_device_wrap_open_gl(contextDesc, out, prepare()),
+    wasm.mln_gpu_device_wrap(deviceDesc, out, prepare()),
     "borrowed WebGL: wrap",
   );
   const device = view().getBigUint64(out, true);

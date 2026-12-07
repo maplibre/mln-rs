@@ -13,18 +13,20 @@ use crate::error::Error;
 use crate::generated::abi::KNOWN_GPU_DEVICE_OPTION_FIELDS;
 use crate::generated::types;
 use crate::generated::types::{
+    MLN_GPU_DEVICE_KIND_D3D12, MLN_GPU_DEVICE_KIND_EGL, MLN_GPU_DEVICE_KIND_METAL, MLN_GPU_DEVICE_KIND_VULKAN,
+    MLN_GPU_DEVICE_KIND_WEB_GL, MLN_GPU_DEVICE_KIND_WEB_GPU, MLN_GPU_DEVICE_KIND_WGL,
     MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX, MLN_GPU_DEVICE_OPTION_ADAPTER_LUID, MLN_GPU_DEVICE_OPTION_ADAPTER_UUID,
     MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
     MLN_GPU_DEVICE_OPTION_OPEN_GL_SINGLE_CONTEXT, MLN_OPEN_GL_CLIENT_API_GL, MLN_OPEN_GL_CLIENT_API_GLES,
     MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_BACKEND_WEB_GPU,
     MLN_RENDER_TARGET_KIND_FLAG_METAL_LAYER, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
     MLN_RENDER_TARGET_KIND_FLAG_WAYLAND_SURFACE, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW,
-    MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW, mln_d3d12_device_descriptor, mln_diagnostic, mln_gpu_device,
-    mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result, mln_gpu_device_options,
-    mln_gpu_device_vulkan_context_result, mln_gpu_sync_kind_flags, mln_metal_device_descriptor,
-    mln_open_gl_context_descriptor, mln_queue_lock, mln_render_backend, mln_render_backend_flags,
-    mln_render_target_kind_flags, mln_status, mln_user_data_release, mln_vulkan_device_descriptor,
-    mln_web_gpu_context_descriptor,
+    MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW, mln_d3d12_device_descriptor, mln_diagnostic, mln_egl_context_descriptor,
+    mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result, mln_gpu_device_descriptor,
+    mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync_kind_flags, mln_metal_device_descriptor,
+    mln_queue_lock, mln_render_backend, mln_render_backend_flags, mln_render_target_kind_flags, mln_status,
+    mln_user_data_release, mln_vulkan_device_descriptor, mln_web_gl_context_descriptor, mln_web_gpu_context_descriptor,
+    mln_wgl_context_descriptor,
 };
 use crate::handles::{self, HandleKind, HandleTable};
 
@@ -461,109 +463,119 @@ pub(crate) unsafe extern "C" fn mln_gpu_device_get_capabilities(
     })
 }
 
-/// `mln_gpu_device_wrap_web_gpu()`: this library's WebGPU is wgpu's, which
-/// can't wrap a `GPUDevice` yet (maplibre/mln-rs#263).
+/// `mln_gpu_device_wrap()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_web_gpu(
-    context: *const mln_web_gpu_context_descriptor,
-    out_device: *mut mln_gpu_device,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let context = unsafe { context.as_ref() }
-            .ok_or_else(|| Error::invalid_argument("mln_web_gpu_context_descriptor must not be null"))?;
-        if context.device == 0 {
-            return Err(Error::invalid_argument("mln_web_gpu_context_descriptor.device must not be 0"));
-        }
-        // SAFETY: the caller's contract.
-        unsafe { handles::out_handle(out_device, "out_device") }?;
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
-        ))
-    })
-}
-
-/// `mln_gpu_device_wrap_vulkan()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_vulkan(
-    descriptor: *const mln_vulkan_device_descriptor,
+pub(crate) unsafe extern "C" fn mln_gpu_device_wrap(
+    descriptor: *const mln_gpu_device_descriptor,
     out_device: *mut mln_gpu_device,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let descriptor = unsafe { abi::read_sized(descriptor) }?;
-        let context = descriptor.context;
-        let name = "mln_vulkan_device_descriptor.context";
-        for (pointer, field) in [
-            (context.instance, "instance"),
-            (context.physical_device, "physical_device"),
-            (context.device, "device"),
-            (context.graphics_queue, "graphics_queue"),
-        ] {
-            if pointer.is_null() {
-                return Err(Error::invalid_argument(format!("{name}.{field} must not be null")));
+        // SAFETY: each arm reads the variant that `kind` names, and the caller
+        // promises `out_device` and the variant's pointers follow the header.
+        unsafe {
+            match descriptor.kind {
+                MLN_GPU_DEVICE_KIND_VULKAN => wrap_vulkan(descriptor.data.vulkan, out_device),
+                MLN_GPU_DEVICE_KIND_METAL => wrap_metal(descriptor.data.metal, out_device),
+                MLN_GPU_DEVICE_KIND_D3D12 => wrap_d3d12(descriptor.data.d3d12, out_device),
+                MLN_GPU_DEVICE_KIND_WGL => wrap_wgl(descriptor.data.wgl, out_device),
+                MLN_GPU_DEVICE_KIND_EGL => wrap_egl(descriptor.data.egl, out_device),
+                MLN_GPU_DEVICE_KIND_WEB_GL => wrap_web_gl(descriptor.data.web_gl, out_device),
+                MLN_GPU_DEVICE_KIND_WEB_GPU => wrap_web_gpu(descriptor.data.web_gpu, out_device),
+                _ => Err(Error::invalid_argument("mln_gpu_device_descriptor.kind is invalid")),
             }
-        }
-        // SAFETY: the caller's contract.
-        let enabled_extensions =
-            unsafe { vulkan_extensions(descriptor.enabled_extensions, descriptor.enabled_extension_count) }?;
-        let lock = HostQueueLock::new(&descriptor.queue_lock)?;
-        // SAFETY: the caller's contract.
-        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        #[cfg(backend_vulkan)]
-        {
-            use mln_vulkan::ash::vk::{self, Handle as _};
-            // SAFETY: function pointers that the header names, or null.
-            let (get_instance_proc_addr, get_device_proc_addr) = unsafe {
-                (
-                    core::mem::transmute::<*mut c_void, Option<vk::PFN_vkGetInstanceProcAddr>>(
-                        context.get_instance_proc_addr,
-                    ),
-                    core::mem::transmute::<*mut c_void, Option<vk::PFN_vkGetDeviceProcAddr>>(
-                        context.get_device_proc_addr,
-                    ),
-                )
-            };
-            let lock = lock.map(std::sync::Arc::new);
-            let queue_lock = lock.clone().map(|lock| -> std::sync::Arc<dyn mln_vulkan::QueueLock> { lock });
-            let host = mln_vulkan::HostDevice {
-                get_instance_proc_addr,
-                get_device_proc_addr,
-                instance: vk::Instance::from_raw(context.instance as u64),
-                physical_device: vk::PhysicalDevice::from_raw(context.physical_device as u64),
-                device: vk::Device::from_raw(context.device as u64),
-                queue_family_index: context.graphics_queue_family_index,
-                queue: vk::Queue::from_raw(context.graphics_queue as u64),
-                queue_lock,
-                enabled_extensions,
-            };
-            // SAFETY: the host's live objects, which outlive the device and
-            // its sessions (the header's contract).
-            let device = unsafe { mln_vulkan::Device::from_raw(host) }?;
-            *out_device = DEVICES.insert(Device::Vulkan(device).into())?;
-            // The user data is the caller's until the call succeeds.
-            if let Some(lock) = lock {
-                lock.accept();
-            }
-            Ok(())
-        }
-        #[cfg(not(backend_vulkan))]
-        {
-            let _ = (lock, out_device, enabled_extensions);
-            Err(Error::new(ErrorKind::Unsupported, "this build draws with no Vulkan"))
         }
     })
+}
+
+/// Wraps a WebGPU device: this library's WebGPU is wgpu's, which can't wrap a
+/// `GPUDevice` yet (maplibre/mln-rs#263).
+///
+/// # Safety
+///
+/// `out_device` is null or valid for the header's use of it.
+unsafe fn wrap_web_gpu(context: mln_web_gpu_context_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    if context.device == 0 {
+        return Err(Error::invalid_argument("mln_web_gpu_context_descriptor.device must not be 0"));
+    }
+    // SAFETY: the caller's contract.
+    unsafe { handles::out_handle(out_device, "out_device") }?;
+    Err(Error::new(
+        ErrorKind::Unsupported,
+        "this library's WebGPU can't wrap a GPUDevice yet (https://github.com/maplibre/mln-rs/issues/263)",
+    ))
+}
+
+/// Wraps a host Vulkan device and graphics queue.
+///
+/// # Safety
+///
+/// `descriptor` and `out_device` follow the header's contract.
+unsafe fn wrap_vulkan(descriptor: mln_vulkan_device_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    let context = descriptor.context;
+    let name = "mln_vulkan_device_descriptor.context";
+    for (pointer, field) in [
+        (context.instance, "instance"),
+        (context.physical_device, "physical_device"),
+        (context.device, "device"),
+        (context.graphics_queue, "graphics_queue"),
+    ] {
+        if pointer.is_null() {
+            return Err(Error::invalid_argument(format!("{name}.{field} must not be null")));
+        }
+    }
+    // SAFETY: the caller's contract.
+    let enabled_extensions =
+        unsafe { vulkan_extensions(descriptor.enabled_extensions, descriptor.enabled_extension_count) }?;
+    let lock = HostQueueLock::new(&descriptor.queue_lock)?;
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(backend_vulkan)]
+    {
+        use mln_vulkan::ash::vk::{self, Handle as _};
+        // SAFETY: function pointers that the header names, or null.
+        let (get_instance_proc_addr, get_device_proc_addr) = unsafe {
+            (
+                core::mem::transmute::<*mut c_void, Option<vk::PFN_vkGetInstanceProcAddr>>(
+                    context.get_instance_proc_addr,
+                ),
+                core::mem::transmute::<*mut c_void, Option<vk::PFN_vkGetDeviceProcAddr>>(context.get_device_proc_addr),
+            )
+        };
+        let lock = lock.map(std::sync::Arc::new);
+        let queue_lock = lock.clone().map(|lock| -> std::sync::Arc<dyn mln_vulkan::QueueLock> { lock });
+        let host = mln_vulkan::HostDevice {
+            get_instance_proc_addr,
+            get_device_proc_addr,
+            instance: vk::Instance::from_raw(context.instance as u64),
+            physical_device: vk::PhysicalDevice::from_raw(context.physical_device as u64),
+            device: vk::Device::from_raw(context.device as u64),
+            queue_family_index: context.graphics_queue_family_index,
+            queue: vk::Queue::from_raw(context.graphics_queue as u64),
+            queue_lock,
+            enabled_extensions,
+        };
+        // SAFETY: the host's live objects, which outlive the device and its
+        // sessions (the header's contract).
+        let device = unsafe { mln_vulkan::Device::from_raw(host) }?;
+        *out_device = DEVICES.insert(Device::Vulkan(device).into())?;
+        // The user data is the caller's until the call succeeds.
+        if let Some(lock) = lock {
+            lock.accept();
+        }
+        Ok(())
+    }
+    #[cfg(not(backend_vulkan))]
+    {
+        let _ = (lock, out_device, enabled_extensions);
+        Err(Error::new(ErrorKind::Unsupported, "this build draws with no Vulkan"))
+    }
 }
 
 /// The names of the device extensions that a host lists: `count` views at
@@ -597,199 +609,162 @@ unsafe fn vulkan_extensions(
         .collect()
 }
 
-/// `mln_gpu_device_wrap_metal()`.
+/// Wraps a host Metal device and optional command queue.
 ///
 /// # Safety
 ///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_metal(
-    descriptor: *const mln_metal_device_descriptor,
-    out_device: *mut mln_gpu_device,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let descriptor = unsafe { abi::read_sized(descriptor) }?;
-        if descriptor.device.is_null() {
-            return Err(Error::invalid_argument("mln_metal_device_descriptor.device must not be null"));
-        }
-        // SAFETY: the caller's contract.
-        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        #[cfg(backend_metal)]
-        {
-            // SAFETY: the host's device and queue, which the device retains.
-            let device = unsafe { mln_mtl::Device::from_raw(descriptor.device, descriptor.command_queue) }?;
-            *out_device = DEVICES.insert(Device::Metal(device).into())?;
-            Ok(())
-        }
-        #[cfg(not(backend_metal))]
-        {
-            let _ = out_device;
-            Err(Error::new(ErrorKind::Unsupported, "Metal devices are not supported by this build"))
-        }
-    })
-}
-
-/// `mln_gpu_device_wrap_d3d12()`.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_d3d12(
-    descriptor: *const mln_d3d12_device_descriptor,
-    out_device: *mut mln_gpu_device,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let descriptor = unsafe { abi::read_sized(descriptor) }?;
-        for (pointer, field) in [(descriptor.device, "device"), (descriptor.command_queue, "command_queue")] {
-            if pointer.is_null() {
-                return Err(Error::invalid_argument(format!("mln_d3d12_device_descriptor.{field} must not be null")));
-            }
-        }
-        // SAFETY: the caller's contract.
-        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        #[cfg(backend_d3d12)]
-        {
-            use mln_d3d12::windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device};
-            use mln_d3d12::windows::core::{IUnknown, Interface};
-            // SAFETY: the host's live COM objects, as the header promises;
-            // the casts add the device's references.
-            let (device, queue) = unsafe {
-                let device = IUnknown::from_raw_borrowed(&descriptor.device).map(Interface::cast::<ID3D12Device>);
-                let queue =
-                    IUnknown::from_raw_borrowed(&descriptor.command_queue).map(Interface::cast::<ID3D12CommandQueue>);
-                (device, queue)
-            };
-            let (Some(Ok(device)), Some(Ok(queue))) = (device, queue) else {
-                return Err(Error::invalid_argument(
-                    "mln_d3d12_device_descriptor names no ID3D12Device and ID3D12CommandQueue",
-                ));
-            };
-            let device = mln_d3d12::Device::wrap(device, queue)?;
-            *out_device = DEVICES.insert(Device::D3d12(device).into())?;
-            Ok(())
-        }
-        #[cfg(not(backend_d3d12))]
-        {
-            let _ = out_device;
-            Err(Error::new(ErrorKind::Unsupported, "D3D12 devices are not supported by this build"))
-        }
-    })
-}
-
-/// `mln_gpu_device_wrap_open_gl()`: the share group of the host's EGL
-/// context, of OpenGL ES 3, or of desktop OpenGL on Linux and FreeBSD.
-///
-/// # Safety
-///
-/// Each pointer is null or valid for the header's use of it.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_gpu_device_wrap_open_gl(
-    context: *const mln_open_gl_context_descriptor,
-    out_device: *mut mln_gpu_device,
-    out_diagnostic: *mut mln_diagnostic,
-) -> mln_status {
-    export!(out_diagnostic, {
-        // SAFETY: the caller's contract.
-        let context = unsafe { context.as_ref() }
-            .ok_or_else(|| Error::invalid_argument("mln_open_gl_context_descriptor must not be null"))?;
-        let platform = open_gl_platform(context)?;
-        // SAFETY: the caller's contract.
-        let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
-        #[cfg(all(backend_gl, unix))]
-        if context.platform == types::MLN_OPEN_GL_CONTEXT_PLATFORM_EGL {
-            // SAFETY: the variant that `platform` names, checked above.
-            let egl = unsafe { context.data.egl };
-            let pointer =
-                |pointer: *mut c_void| core::ptr::NonNull::new(pointer).ok_or_else(|| Error::invalid_argument("null"));
-            // SAFETY: the host's live display, config, context, and optional
-            // `eglGetProcAddress` (the header's contract).
-            let device = unsafe {
-                mln_gl::Device::from_raw_with_proc_address(
-                    pointer(egl.display)?,
-                    pointer(egl.config)?,
-                    pointer(egl.share_context)?,
-                    egl.get_proc_address,
-                )
-            }?;
-            *out_device = DEVICES.insert(Device::Gl(device).into())?;
-            return Ok(());
-        }
-        #[cfg(all(target_family = "wasm", feature = "gl"))]
-        if context.platform == types::MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL {
-            // SAFETY: the variant that `platform` names, checked above.
-            let handle = unsafe { context.data.web_gl.context };
-            let context = crate::web::required(handle, "mln_open_gl_context_descriptor.data.web_gl.context")?;
-            *out_device = DEVICES.insert(Device::web_gl(&context)?.into())?;
-            return Ok(());
-        }
-        #[cfg(all(backend_gl, windows))]
-        if context.platform == types::MLN_OPEN_GL_CONTEXT_PLATFORM_WGL {
-            // SAFETY: the variant that `platform` names, checked above.
-            let wgl = unsafe { context.data.wgl };
-            let pointer =
-                |pointer: *mut c_void| core::ptr::NonNull::new(pointer).ok_or_else(|| Error::invalid_argument("null"));
-            // SAFETY: the host's live device context and context, and its
-            // `wglGetProcAddress` or null (the header's contract).
-            let device = unsafe {
-                mln_gl::Device::from_wgl(
-                    pointer(wgl.device_context)?,
-                    pointer(wgl.share_context)?,
-                    wgl.get_proc_address,
-                )
-            }?;
-            *out_device = DEVICES.insert(Device::Gl(device).into())?;
-            return Ok(());
-        }
+/// `descriptor` and `out_device` follow the header's contract.
+unsafe fn wrap_metal(descriptor: mln_metal_device_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    if descriptor.device.is_null() {
+        return Err(Error::invalid_argument("mln_metal_device_descriptor.device must not be null"));
+    }
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(backend_metal)]
+    {
+        // SAFETY: the host's device and queue, which the device retains.
+        let device = unsafe { mln_mtl::Device::from_raw(descriptor.device, descriptor.command_queue) }?;
+        *out_device = DEVICES.insert(Device::Metal(device).into())?;
+        Ok(())
+    }
+    #[cfg(not(backend_metal))]
+    {
         let _ = out_device;
-        Err(Error::new(ErrorKind::Unsupported, format!("{platform} contexts are not supported by this build")))
-    })
+        Err(Error::new(ErrorKind::Unsupported, "Metal devices are not supported by this build"))
+    }
 }
 
-/// Checks a caller's OpenGL context: a platform the header names, with the
-/// handles it needs. Returns the platform's name.
-fn open_gl_platform(context: &mln_open_gl_context_descriptor) -> Result<&'static str, Error> {
-    let null = |field: &str| {
-        Err(Error::invalid_argument(format!("mln_open_gl_context_descriptor.data.{field} must not be null")))
-    };
-    // SAFETY: each arm reads the variant that `platform` names.
-    unsafe {
-        match context.platform {
-            types::MLN_OPEN_GL_CONTEXT_PLATFORM_EGL => {
-                let egl = context.data.egl;
-                if egl.display.is_null() {
-                    return null("egl.display");
-                }
-                if egl.config.is_null() {
-                    return null("egl.config");
-                }
-                if egl.share_context.is_null() {
-                    return null("egl.share_context");
-                }
-                Ok("EGL")
-            }
-            types::MLN_OPEN_GL_CONTEXT_PLATFORM_WGL => {
-                let wgl = context.data.wgl;
-                if wgl.device_context.is_null() {
-                    return null("wgl.device_context");
-                }
-                if wgl.share_context.is_null() {
-                    return null("wgl.share_context");
-                }
-                Ok("WGL")
-            }
-            types::MLN_OPEN_GL_CONTEXT_PLATFORM_WEB_GL => {
-                if context.data.web_gl.context == 0 {
-                    return null("web_gl.context");
-                }
-                Ok("WebGL")
-            }
-            _ => Err(Error::invalid_argument("mln_open_gl_context_descriptor.platform is invalid")),
+/// Wraps a host D3D12 device and direct command queue.
+///
+/// # Safety
+///
+/// `descriptor` and `out_device` follow the header's contract.
+unsafe fn wrap_d3d12(descriptor: mln_d3d12_device_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    for (pointer, field) in [(descriptor.device, "device"), (descriptor.command_queue, "command_queue")] {
+        if pointer.is_null() {
+            return Err(Error::invalid_argument(format!("mln_d3d12_device_descriptor.{field} must not be null")));
         }
+    }
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(backend_d3d12)]
+    {
+        use mln_d3d12::windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device};
+        use mln_d3d12::windows::core::{IUnknown, Interface};
+        // SAFETY: the host's live COM objects, as the header promises;
+        // the casts add the device's references.
+        let (device, queue) = unsafe {
+            let device = IUnknown::from_raw_borrowed(&descriptor.device).map(Interface::cast::<ID3D12Device>);
+            let queue =
+                IUnknown::from_raw_borrowed(&descriptor.command_queue).map(Interface::cast::<ID3D12CommandQueue>);
+            (device, queue)
+        };
+        let (Some(Ok(device)), Some(Ok(queue))) = (device, queue) else {
+            return Err(Error::invalid_argument(
+                "mln_d3d12_device_descriptor names no ID3D12Device and ID3D12CommandQueue",
+            ));
+        };
+        let device = mln_d3d12::Device::wrap(device, queue)?;
+        *out_device = DEVICES.insert(Device::D3d12(device).into())?;
+        Ok(())
+    }
+    #[cfg(not(backend_d3d12))]
+    {
+        let _ = out_device;
+        Err(Error::new(ErrorKind::Unsupported, "D3D12 devices are not supported by this build"))
+    }
+}
+
+/// Wraps a host EGL context's share group.
+///
+/// # Safety
+///
+/// `egl` and `out_device` follow the header's contract.
+unsafe fn wrap_egl(egl: mln_egl_context_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    for (pointer, field) in [(egl.display, "display"), (egl.config, "config"), (egl.share_context, "share_context")] {
+        if pointer.is_null() {
+            return Err(Error::invalid_argument(format!("mln_egl_context_descriptor.{field} must not be null")));
+        }
+    }
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(all(backend_gl, unix))]
+    {
+        let pointer =
+            |pointer: *mut c_void| core::ptr::NonNull::new(pointer).ok_or_else(|| Error::invalid_argument("null"));
+        // SAFETY: the host's live display, config, context, and optional
+        // `eglGetProcAddress` (the header's contract).
+        let device = unsafe {
+            mln_gl::Device::from_raw_with_proc_address(
+                pointer(egl.display)?,
+                pointer(egl.config)?,
+                pointer(egl.share_context)?,
+                egl.get_proc_address,
+            )
+        }?;
+        *out_device = DEVICES.insert(Device::Gl(device).into())?;
+        Ok(())
+    }
+    #[cfg(not(all(backend_gl, unix)))]
+    {
+        let _ = out_device;
+        Err(Error::new(ErrorKind::Unsupported, "EGL contexts are not supported by this build"))
+    }
+}
+
+/// Wraps a host WGL context's share group.
+///
+/// # Safety
+///
+/// `wgl` and `out_device` follow the header's contract.
+unsafe fn wrap_wgl(wgl: mln_wgl_context_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    for (pointer, field) in [(wgl.device_context, "device_context"), (wgl.share_context, "share_context")] {
+        if pointer.is_null() {
+            return Err(Error::invalid_argument(format!("mln_wgl_context_descriptor.{field} must not be null")));
+        }
+    }
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(all(backend_gl, windows))]
+    {
+        let pointer =
+            |pointer: *mut c_void| core::ptr::NonNull::new(pointer).ok_or_else(|| Error::invalid_argument("null"));
+        // SAFETY: the host's live device context and context, and its
+        // `wglGetProcAddress` or null (the header's contract).
+        let device = unsafe {
+            mln_gl::Device::from_wgl(pointer(wgl.device_context)?, pointer(wgl.share_context)?, wgl.get_proc_address)
+        }?;
+        *out_device = DEVICES.insert(Device::Gl(device).into())?;
+        Ok(())
+    }
+    #[cfg(not(all(backend_gl, windows)))]
+    {
+        let _ = out_device;
+        Err(Error::new(ErrorKind::Unsupported, "WGL contexts are not supported by this build"))
+    }
+}
+
+/// Wraps a host WebGL2 context.
+///
+/// # Safety
+///
+/// `out_device` is null or valid for the header's use of it.
+unsafe fn wrap_web_gl(web_gl: mln_web_gl_context_descriptor, out_device: *mut mln_gpu_device) -> Result<(), Error> {
+    if web_gl.context == 0 {
+        return Err(Error::invalid_argument("mln_web_gl_context_descriptor.context must not be 0"));
+    }
+    // SAFETY: the caller's contract.
+    let out_device = unsafe { handles::out_handle(out_device, "out_device") }?;
+    #[cfg(all(target_family = "wasm", feature = "gl"))]
+    {
+        let context = crate::web::required(web_gl.context, "mln_web_gl_context_descriptor.context")?;
+        *out_device = DEVICES.insert(Device::web_gl(&context)?.into())?;
+        Ok(())
+    }
+    #[cfg(not(all(target_family = "wasm", feature = "gl")))]
+    {
+        let _ = out_device;
+        Err(Error::new(ErrorKind::Unsupported, "WebGL contexts are not supported by this build"))
     }
 }
 
@@ -952,5 +927,68 @@ mod tests {
         assert_eq!(mask.count_ones() as usize, BACKENDS.len());
         let metal = types::MLN_RENDER_BACKEND_FLAG_METAL;
         assert_eq!(mask & metal != 0, cfg!(backend_metal));
+    }
+
+    #[test]
+    fn wrap_rejects_malformed_descriptors() {
+        let descriptor = |kind: u32, data: types::mln_gpu_device_descriptor_data| mln_gpu_device_descriptor {
+            size: size_of::<mln_gpu_device_descriptor>() as u32,
+            kind,
+            data,
+        };
+        let wrap = |desc: *const mln_gpu_device_descriptor| {
+            let mut out = handles::NULL;
+            // SAFETY: local or null descriptor and valid output handle.
+            let status = unsafe { mln_gpu_device_wrap(desc, &raw mut out, core::ptr::null_mut()) };
+            assert_eq!(out, handles::NULL);
+            status
+        };
+        let fake = core::ptr::without_provenance_mut::<c_void>(1);
+        // SAFETY: zeroed union is valid for initializing inactive fields.
+        let zero: types::mln_gpu_device_descriptor_data = unsafe { core::mem::zeroed() };
+        let cases: &[(&str, mln_gpu_device_descriptor, mln_status)] = &[
+            (
+                "undersized",
+                mln_gpu_device_descriptor {
+                    size: (size_of::<mln_gpu_device_descriptor>() - 1) as u32,
+                    kind: MLN_GPU_DEVICE_KIND_WEB_GPU,
+                    data: types::mln_gpu_device_descriptor_data {
+                        web_gpu: mln_web_gpu_context_descriptor { device: 1 },
+                    },
+                },
+                MLN_STATUS_INVALID_ARGUMENT,
+            ),
+            ("zero kind", descriptor(0, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("unknown kind", descriptor(u32::MAX, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("vulkan null handles", descriptor(MLN_GPU_DEVICE_KIND_VULKAN, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("metal null device", descriptor(MLN_GPU_DEVICE_KIND_METAL, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("d3d12 null handles", descriptor(MLN_GPU_DEVICE_KIND_D3D12, zero), MLN_STATUS_INVALID_ARGUMENT),
+            (
+                "d3d12 null queue",
+                descriptor(
+                    MLN_GPU_DEVICE_KIND_D3D12,
+                    types::mln_gpu_device_descriptor_data {
+                        d3d12: mln_d3d12_device_descriptor { device: fake, command_queue: core::ptr::null_mut() },
+                    },
+                ),
+                MLN_STATUS_INVALID_ARGUMENT,
+            ),
+            ("wgl null handles", descriptor(MLN_GPU_DEVICE_KIND_WGL, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("egl null handles", descriptor(MLN_GPU_DEVICE_KIND_EGL, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("web_gl zero handle", descriptor(MLN_GPU_DEVICE_KIND_WEB_GL, zero), MLN_STATUS_INVALID_ARGUMENT),
+            ("web_gpu zero handle", descriptor(MLN_GPU_DEVICE_KIND_WEB_GPU, zero), MLN_STATUS_INVALID_ARGUMENT),
+            (
+                "web_gpu unsupported",
+                descriptor(
+                    MLN_GPU_DEVICE_KIND_WEB_GPU,
+                    types::mln_gpu_device_descriptor_data { web_gpu: mln_web_gpu_context_descriptor { device: 1 } },
+                ),
+                MLN_STATUS_UNSUPPORTED,
+            ),
+        ];
+        assert_eq!(wrap(core::ptr::null()), MLN_STATUS_INVALID_ARGUMENT);
+        for (name, desc, expected) in cases {
+            assert_eq!(wrap(core::ptr::from_ref(desc)), *expected, "{name}");
+        }
     }
 }

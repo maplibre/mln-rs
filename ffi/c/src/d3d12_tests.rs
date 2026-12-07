@@ -39,25 +39,27 @@ use crate::acquired_frame::{
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
     MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH24_STENCIL8, MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8,
-    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE,
-    MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE,
-    MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER, MLN_PLUGIN_MODULE_KIND_ENTRY_POINT,
-    MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD,
-    MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES,
-    MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
-    MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION,
-    MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN,
-    MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
-    mln_buffer_view, mln_d3d12_borrowed_texture, mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target,
-    mln_d3d12_device_descriptor, mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame,
-    mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result,
-    mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync, mln_logical_size, mln_map,
-    mln_plugin_entry_point_module, mln_plugin_host, mln_plugin_module, mln_plugin_module_data, mln_render_target,
-    mln_render_target_data, mln_runtime_options, mln_status, mln_vulkan_texture_frame,
+    MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_KIND_D3D12, MLN_GPU_DEVICE_OPTION_BACKEND,
+    MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_SYNC_CPU_COMPLETE, MLN_GPU_SYNC_D3D12_FENCE,
+    MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER, MLN_GPU_SYNC_QUEUE_ORDER,
+    MLN_PLUGIN_MODULE_KIND_ENTRY_POINT, MLN_RENDER_BACKEND_D3D12, MLN_RENDER_BACKEND_FLAG_D3D12,
+    MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD, MLN_RENDER_RESULT_RENDERED,
+    MLN_RENDER_TARGET_KIND_D3D12_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_D3D12_COMPOSITION,
+    MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_D3D12_BORROWED_TEXTURES,
+    MLN_RENDER_TARGET_KIND_FLAG_D3D12_COMPOSITION, MLN_RENDER_TARGET_KIND_FLAG_EXPORTED_RING,
+    MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN, MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW, MLN_STATUS_INVALID_ARGUMENT,
+    MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_buffer_view, mln_d3d12_borrowed_texture,
+    mln_d3d12_borrowed_textures_target, mln_d3d12_composition_target, mln_d3d12_device_descriptor,
+    mln_d3d12_texture_frame, mln_diagnostic, mln_dxgi_shared_texture_frame, mln_exported_ring_target, mln_gpu_device,
+    mln_gpu_device_capabilities, mln_gpu_device_d3d12_context_result, mln_gpu_device_descriptor,
+    mln_gpu_device_descriptor_data, mln_gpu_device_options, mln_gpu_device_vulkan_context_result, mln_gpu_sync,
+    mln_logical_size, mln_map, mln_plugin_entry_point_module, mln_plugin_host, mln_plugin_module,
+    mln_plugin_module_data, mln_render_target, mln_render_target_data, mln_runtime_options, mln_status,
+    mln_vulkan_texture_frame,
 };
 use crate::gpu_device::{
     mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_get_d3d12_context,
-    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap_d3d12,
+    mln_gpu_device_get_vulkan_context, mln_gpu_device_release, mln_gpu_device_wrap,
 };
 use crate::map::mln_map_set_style_json;
 use crate::map::tests::{create_map, options, release_map, view};
@@ -310,10 +312,14 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     let (d3d, queue) = context(library);
     mln_gpu_device_release(library);
     let wrap = |device: *mut c_void, command_queue: *mut c_void| {
-        let descriptor = mln_d3d12_device_descriptor { device, command_queue, ..sized() };
+        let descriptor = mln_gpu_device_descriptor {
+            kind: MLN_GPU_DEVICE_KIND_D3D12,
+            data: mln_gpu_device_descriptor_data { d3d12: mln_d3d12_device_descriptor { device, command_queue } },
+            ..sized()
+        };
         let mut wrapped = 0;
         // SAFETY: local arguments naming live objects or null.
-        let status = unsafe { mln_gpu_device_wrap_d3d12(&raw const descriptor, &raw mut wrapped, NO_DIAGNOSTIC) };
+        let status = unsafe { mln_gpu_device_wrap(&raw const descriptor, &raw mut wrapped, NO_DIAGNOSTIC) };
         (status, wrapped)
     };
     assert_eq!(MLN_STATUS_INVALID_ARGUMENT, wrap(d3d.as_raw(), core::ptr::null_mut()).0);

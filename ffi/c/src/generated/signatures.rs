@@ -164,30 +164,10 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::gpu_device::mln_gpu_device_get_vulkan_context;
 const _: unsafe extern "C" fn(mln_gpu_device) = crate::gpu_device::mln_gpu_device_release;
 const _: unsafe extern "C" fn(
-    *const mln_d3d12_device_descriptor,
+    *const mln_gpu_device_descriptor,
     *mut mln_gpu_device,
     *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_wrap_d3d12;
-const _: unsafe extern "C" fn(
-    *const mln_metal_device_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_wrap_metal;
-const _: unsafe extern "C" fn(
-    *const mln_open_gl_context_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_wrap_open_gl;
-const _: unsafe extern "C" fn(
-    *const mln_vulkan_device_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_wrap_vulkan;
-const _: unsafe extern "C" fn(
-    *const mln_web_gpu_context_descriptor,
-    *mut mln_gpu_device,
-    *mut mln_diagnostic,
-) -> mln_status = crate::gpu_device::mln_gpu_device_wrap_web_gpu;
+) -> mln_status = crate::gpu_device::mln_gpu_device_wrap;
 const _: unsafe extern "C" fn(
     *mut mln_http_header_transform_response,
     mln_buffer_view,

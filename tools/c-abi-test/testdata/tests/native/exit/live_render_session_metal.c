@@ -11,12 +11,13 @@ static mln_status attach(
   const mln_render_session_attach_options* options,
   mln_render_session* out_session, const mln_completion* completion
 ) {
-  const mln_metal_device_descriptor host = {
-    .size = sizeof(mln_metal_device_descriptor),
-    .device = context->metal_device,
+  const mln_gpu_device_descriptor host = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_METAL,
+    .data.metal = {.device = context->metal_device},
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
-  const mln_status wrapped = mln_gpu_device_wrap_metal(&host, &device, NULL);
+  const mln_status wrapped = mln_gpu_device_wrap(&host, &device, NULL);
   if (wrapped != MLN_STATUS_OK) return wrapped;
   const mln_metal_borrowed_texture entry = {.texture = texture->metal_texture};
   const mln_render_target target = {

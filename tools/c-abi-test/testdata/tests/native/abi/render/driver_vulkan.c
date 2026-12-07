@@ -29,27 +29,30 @@ static void a_wrap_checks_the_queue_family_against_the_physical_device(void) {
   TEST_ASSERT_NOT_NULL_MESSAGE(graphics, mln_test_graphics_last_error());
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(graphics, &context));
-  mln_vulkan_device_descriptor descriptor = {
-    .size = sizeof(mln_vulkan_device_descriptor),
-    .context = {
-      .instance = context.vulkan_instance,
-      .physical_device = context.vulkan_physical_device,
-      .device = context.vulkan_device,
-      .graphics_queue = context.vulkan_queue,
-      .graphics_queue_family_index = UINT32_MAX,
-      .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
-      .get_device_proc_addr = context.vulkan_get_device_proc_addr,
+  mln_gpu_device_descriptor descriptor = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_VULKAN,
+    .data.vulkan = {
+      .context = {
+        .instance = context.vulkan_instance,
+        .physical_device = context.vulkan_physical_device,
+        .device = context.vulkan_device,
+        .graphics_queue = context.vulkan_queue,
+        .graphics_queue_family_index = UINT32_MAX,
+        .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
+        .get_device_proc_addr = context.vulkan_get_device_proc_addr,
+      },
     },
   };
   mln_gpu_device device = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_gpu_device_wrap_vulkan(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
+    mln_gpu_device_wrap(&descriptor, &device, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, device);
-  descriptor.context.graphics_queue_family_index =
+  descriptor.data.vulkan.context.graphics_queue_family_index =
     context.vulkan_queue_family_index;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_BACKEND_VULKAN, capabilities.backend);
@@ -77,30 +80,34 @@ static void a_wrap_offers_what_the_hosts_extensions_allow(void) {
   mln_test_graphics_context context = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_get_context(graphics, &context));
   mln_buffer_view extensions[8];
-  mln_vulkan_device_descriptor descriptor = {
-    .size = sizeof(mln_vulkan_device_descriptor),
-    .context =
-      {
-        .instance = context.vulkan_instance,
-        .physical_device = context.vulkan_physical_device,
-        .device = context.vulkan_device,
-        .graphics_queue = context.vulkan_queue,
-        .graphics_queue_family_index = context.vulkan_queue_family_index,
-        .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
-        .get_device_proc_addr = context.vulkan_get_device_proc_addr,
-      },
-    .enabled_extensions = extensions,
-    .enabled_extension_count = vulkan_extension_views(&context, extensions),
+  mln_gpu_device_descriptor descriptor = {
+    .size = sizeof(mln_gpu_device_descriptor),
+    .kind = MLN_GPU_DEVICE_KIND_VULKAN,
+    .data.vulkan = {
+      .context =
+        {
+          .instance = context.vulkan_instance,
+          .physical_device = context.vulkan_physical_device,
+          .device = context.vulkan_device,
+          .graphics_queue = context.vulkan_queue,
+          .graphics_queue_family_index = context.vulkan_queue_family_index,
+          .get_instance_proc_addr = context.vulkan_get_instance_proc_addr,
+          .get_device_proc_addr = context.vulkan_get_device_proc_addr,
+        },
+      .enabled_extensions = extensions,
+      .enabled_extension_count = vulkan_extension_views(&context, extensions),
+    },
   };
   bool listed = false;
-  for (size_t index = 0; index < descriptor.enabled_extension_count; ++index) {
+  for (size_t index = 0; index < descriptor.data.vulkan.enabled_extension_count;
+       ++index) {
     listed |=
       strcmp(
         context.vulkan_device_extensions[index], "VK_KHR_external_semaphore_fd"
       ) == 0;
   }
   mln_gpu_device device = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_gpu_device_wrap_vulkan(&descriptor, &device, NULL));
+  MLN_TEST_OK(mln_gpu_device_wrap(&descriptor, &device, NULL));
   mln_gpu_device_capabilities capabilities = {.size = sizeof(capabilities)};
   MLN_TEST_OK(mln_gpu_device_get_capabilities(device, &capabilities, NULL));
   if (!listed) {
