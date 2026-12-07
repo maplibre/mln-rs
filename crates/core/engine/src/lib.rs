@@ -10,6 +10,7 @@
 #[doc(hidden)]
 pub mod bench;
 pub mod camera;
+mod context;
 pub mod draw;
 pub mod exec;
 pub mod frame_pacer;
@@ -41,6 +42,8 @@ pub mod tile_store;
 pub mod web;
 pub mod worker;
 
+pub use context::{Context, ContextOptions, Offline, network_mode, network_status, set_network_mode};
+pub use map::{FeatureState, FeatureStateSelector, Map, MapOptions, MapTarget};
 pub use map_mode::MapMode;
 pub use registry::{Registry, RegistryBuilder, register_builtin_projections};
 pub use render::events::{

@@ -799,7 +799,7 @@ impl Map {
                         let error = Error::invalid_state("a still image can't render while a command group is open");
                         return outbox.resolve(resolver, Err(error));
                     }
-                    let refused = entry.core.render_still().err().map(|error| Err(still_image_error(error)));
+                    let refused = entry.core.request_still_image().err().map(|error| Err(still_image_error(error)));
                     entry.pending_still = Some(PendingStill { resolver, refused });
                 },
                 |_, (), _, _| {},
@@ -1087,10 +1087,10 @@ impl Map {
         selector: &FeatureStateSelector,
         state: FeatureState,
     ) -> Result<Completion<Applied>, Error> {
-        let key = selector.key(true)?;
+        let _ = selector.key(true)?;
+        let selector = selector.clone();
         self.command(move |map| {
-            let feature_id = key.feature_id.as_deref().unwrap_or_default();
-            map.set_feature_state(&key.source_id, Some(&key.source_layer_id), feature_id, state);
+            let _ = map.set_feature_state(&selector, state)?;
             Ok(())
         })
     }
@@ -1099,11 +1099,9 @@ impl Map {
     /// none. Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind)
     /// for a selector without a feature.
     pub fn feature_state(&self, selector: &FeatureStateSelector) -> Result<Completion<FeatureState>, Error> {
-        let key = selector.key(true)?;
-        self.query(move |map| {
-            let feature_id = key.feature_id.as_deref().unwrap_or_default();
-            Ok(map.feature_state(&key.source_id, Some(&key.source_layer_id), feature_id))
-        })
+        let _ = selector.key(true)?;
+        let selector = selector.clone();
+        self.query(move |map| map.feature_state(&selector))
     }
 
     /// Removes the state that `selector` selects: one key of a feature, all
@@ -1114,14 +1112,10 @@ impl Map {
     /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a state key
     /// without a feature.
     pub fn remove_feature_state(&self, selector: &FeatureStateSelector) -> Result<Completion<Applied>, Error> {
-        let key = selector.key(false)?;
+        let _ = selector.key(false)?;
+        let selector = selector.clone();
         self.command(move |map| {
-            map.remove_feature_state(
-                &key.source_id,
-                Some(&key.source_layer_id),
-                key.feature_id.as_deref(),
-                key.state_key.as_deref(),
-            );
+            let _ = map.remove_feature_state(&selector)?;
             Ok(())
         })
     }
@@ -1670,11 +1664,15 @@ pub(crate) fn create(
     outbox: &mut Outbox,
 ) {
     let registry = Arc::clone(&core.registry);
-    let mut map =
-        match mln_engine::map::Map::with_file_source(Arc::clone(core.loader()), options.map, registry, &core.pool) {
-            Ok(map) => map,
-            Err(error) => return outbox.resolve(resolver, Err(error)),
-        };
+    let mut map = match mln_engine::map::Map::with_file_source(
+        Arc::clone(core.loader()),
+        options.map.clone(),
+        registry,
+        &core.pool,
+    ) {
+        Ok(map) => map,
+        Err(error) => return outbox.resolve(resolver, Err(error)),
+    };
     if let Some(json) = &options.fallback_font_faces {
         if let Err(error) = map.set_fallback_font_faces(json) {
             return outbox.resolve(resolver, Err(error));

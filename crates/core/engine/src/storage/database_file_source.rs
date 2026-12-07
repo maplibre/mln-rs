@@ -211,6 +211,12 @@ impl<E: 'static> DatabaseFileSource<E> {
         self.invoke(move |t| t.maintain(|db| db.set_maximum_ambient_cache_size(size), callback));
     }
 
+    /// Whether the current thread is this database's worker thread.
+    #[must_use]
+    pub fn is_on_database_thread(&self) -> bool {
+        self.thread.lock().as_ref().is_some_and(|thread| thread.thread().id() == std::thread::current().id())
+    }
+
     /// Runs `f` on the database thread, after the requests and operations
     /// sent before it.
     pub fn invoke(&self, f: impl FnOnce(&mut DatabaseWorker<E>) + Send + 'static) {

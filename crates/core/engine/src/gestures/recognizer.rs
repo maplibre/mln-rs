@@ -510,6 +510,23 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         &self.options
     }
 
+    /// The camera that the recognizer drives.
+    #[must_use]
+    pub fn camera(&self) -> &C {
+        &self.camera
+    }
+
+    /// Mutable access to the camera that the recognizer drives.
+    pub fn camera_mut(&mut self) -> &mut C {
+        &mut self.camera
+    }
+
+    /// Consumes the recognizer and returns the camera it drove.
+    #[must_use]
+    pub fn into_camera(self) -> C {
+        self.camera
+    }
+
     /// Takes effect with the next input (and for gesture recognition, the next
     /// gesture), if the options are in range.
     pub fn set_options(&mut self, options: GestureOptions) -> Result<(), InvalidGestureOptions> {

@@ -546,6 +546,14 @@ impl Surface {
             SurfaceKind::WebCanvas { .. } => true,
         }
     }
+
+    /// In the browser, whether a target without a device presents to this
+    /// surface with WebGPU.
+    #[cfg(has_wasm_webgpu)]
+    #[must_use]
+    pub(crate) fn presents_with_web_gpu(&self) -> bool {
+        matches!(self.kind, SurfaceKind::WebCanvas { .. })
+    }
 }
 
 impl std::fmt::Debug for Surface {

@@ -288,7 +288,7 @@ fn each_ground_gets_an_update_that_carries_it() {
     for mode in [MapMode::Continuous, MapMode::Static] {
         let mut map = map(mode, &run_loop);
         if mode == MapMode::Static {
-            map.render_still().unwrap();
+            map.request_still_image().unwrap();
         }
         let first = flat(Some(500.0), 300.0);
         report(&mut map, ground_event(&first));
@@ -365,7 +365,7 @@ fn a_still_map_between_images_stands_on_the_ground() {
     let ground_ = flat(Some(500.0), 300.0);
     report(&mut map, ground_event(&ground_));
     assert_eq!((500.0, Some(300.0)), ground(&map));
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     assert!(carries(&map, Some(&ground_)));
     report(&mut map, RendererEvent::TerrainElevation(None));
     assert_eq!((0.0, None), ground(&map));
@@ -378,7 +378,7 @@ fn a_still_map_between_images_stands_on_the_ground() {
 fn a_partial_frame_ends_no_still_and_no_idle() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapMode::Static, &run_loop);
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     report_frame(&mut map, RenderMode::Partial, 1);
     assert_eq!(None, map.take_still_image());
     report_frame(&mut map, RenderMode::Full, 1);
@@ -428,7 +428,7 @@ fn a_continuous_map_goes_idle_only_on_a_frame_of_its_last_update() {
 fn a_still_image_stops_following_ground_that_never_settles() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapMode::Static, &run_loop);
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     let mut altitudes = Vec::new();
     for n in 0..20 {
         let updates = map.update_generation();
@@ -445,7 +445,7 @@ fn a_still_image_stops_following_ground_that_never_settles() {
     assert_eq!(Some(Ok(())), map.take_still_image());
 
     // The next still image follows the ground again.
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     report(&mut map, ground_event(&restless(0)));
     assert_eq!(100.0, ground(&map).0);
 }
@@ -457,7 +457,7 @@ fn a_still_image_stops_following_ground_that_never_settles() {
 fn a_style_without_terrain_lets_go_of_the_ground() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapMode::Static, &run_loop);
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     let ground_ = flat(Some(500.0), 300.0);
     report(&mut map, ground_event(&ground_));
     assert_eq!((500.0, Some(300.0)), ground(&map));
@@ -478,7 +478,7 @@ fn a_style_without_terrain_lets_go_of_the_ground() {
 fn the_camera_returns_to_sea_level_after_a_still_image_used_its_moves() {
     let run_loop = Queue::<()>::new();
     let mut map = map(MapMode::Static, &run_loop);
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     for n in 0..10 {
         report(&mut map, ground_event(&restless(n)));
     }
@@ -617,7 +617,7 @@ fn ground_that_loads_over_a_resting_eye_raises_it() {
         let mut map = pitchable(STYLE, &run_loop);
         if mode == MapMode::Static {
             map = self::map(mode, &run_loop);
-            map.render_still().unwrap();
+            map.request_still_image().unwrap();
         }
         let center = LatLng::new(20.0, 10.0).unwrap();
         map.jump_to(&CameraOptions {
@@ -677,7 +677,7 @@ fn a_raised_resting_eye_lowers_again_once_the_ground_clears_it() {
         let new_map = || {
             let mut map = if mode == MapMode::Static { map(mode, &run_loop) } else { pitchable(STYLE, &run_loop) };
             if mode == MapMode::Static {
-                map.render_still().unwrap();
+                map.request_still_image().unwrap();
             }
             map.jump_to(&camera);
             map

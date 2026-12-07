@@ -412,7 +412,7 @@ fn a_still_image_completes_with_a_full_frame() {
     let mut map = map(MapOptions { map_mode: MapMode::Static, ..Default::default() }, &run_loop);
     map.load_style_json(STYLE);
     map.process_events();
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
 
     let stats = Arc::default();
     let frame = |mode, still_image_request_id| RendererEvent::RenderFrameFinished {
@@ -436,8 +436,8 @@ fn a_still_image_completes_with_a_full_frame() {
 
     // A full frame of the first image's update, drawn late, doesn't complete
     // the next image, nor does a request while one is on its way.
-    map.render_still().unwrap();
-    assert!(map.render_still().is_err());
+    map.request_still_image().unwrap();
+    assert!(map.request_still_image().is_err());
     report(&map, frame(crate::RenderMode::Full, 1));
     map.process_events();
     assert_eq!(map.take_still_image(), None);
@@ -505,7 +505,7 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
     let mut map = map(MapOptions { map_mode: MapMode::Static, ..Default::default() }, &run_loop);
     map.load_style_json(STYLE);
     map.process_events();
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     report(&map, failed_frame(&map, 1, Some("the GPU failed")));
     map.process_events();
     let ended = map.take_still_image().expect("the image ended").expect_err("the image succeeded");
@@ -514,11 +514,11 @@ fn a_failed_frame_fails_only_the_still_image_it_was_drawn_for() {
 
     // The first image ends, by a resource that failed, before its frame
     // does; that frame, failed, doesn't fail the next image.
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     report(&map, RendererEvent::ResourceError(Error::failed("a tile failed")));
     map.process_events();
     assert!(map.take_still_image().expect("the image ended").is_err());
-    map.render_still().unwrap();
+    map.request_still_image().unwrap();
     report(&map, failed_frame(&map, 2, Some("late")));
     report(&map, failed_frame(&map, 0, Some("the host's frame")));
     map.process_events();

@@ -18,7 +18,7 @@ pub enum UnusedStyleImagePolicy {
 }
 
 /// How a map renders and lays itself out.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MapOptions {
     /// Continuous by default, so the map renders as data arrives from the
     /// network and reacts immediately to state changes.
@@ -53,6 +53,21 @@ pub struct MapOptions {
     pub center_clamped_to_ground: bool,
     /// How the map draws its terrain, for the map's lifetime.
     pub terrain: TerrainOptions,
+    /// JSON text of fallback font faces for scripts/glyphs the style's fonts do
+    /// not cover. When set, suppresses automatic system font shaping fallback.
+    pub fallback_font_faces: Option<String>,
+    /// Whether the map falls back to the platform's system fonts for scripts
+    /// and glyphs the style's fonts do not cover. On by default.
+    pub system_fonts: bool,
+    /// Whether CJK ideographs, kana, and hangul are rasterized locally before
+    /// fetching glyph PBFs. On by default.
+    pub local_ideographs: bool,
+    /// Whether attached renderers keep tiles in memory after they leave the
+    /// view. On by default.
+    pub tile_cache_enabled: bool,
+    /// The language of the map's text, a BCP 47 tag such as `"sr"` or
+    /// `"zh-Hant"`: `None`, the default, draws each font's default forms.
+    pub text_language: Option<String>,
 }
 
 impl Default for MapOptions {
@@ -68,6 +83,11 @@ impl Default for MapOptions {
             unused_style_image_policy: UnusedStyleImagePolicy::Remove,
             center_clamped_to_ground: true,
             terrain: TerrainOptions::default(),
+            fallback_font_faces: None,
+            system_fonts: true,
+            local_ideographs: true,
+            tile_cache_enabled: true,
+            text_language: None,
         }
     }
 }

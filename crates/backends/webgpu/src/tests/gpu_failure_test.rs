@@ -340,7 +340,7 @@ impl FailingMap {
     fn still(&mut self) -> Option<Result<Vec<u8>, Error>> {
         self.pool.run_all();
         self.map.process_events();
-        self.map.render_still().unwrap();
+        self.map.request_still_image().unwrap();
         for _ in 0..2_000 {
             self.pool.run_all();
             self.map.process_events();

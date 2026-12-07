@@ -1,11 +1,17 @@
 //! GPU devices, surfaces, rings, frame demands, and thread-local render targets.
 
+mod attachment;
 #[cfg(has_any_backend)]
 mod backends;
 mod device;
 mod frame;
 mod local;
 
+pub use attachment::{MapTarget, physical_size};
+#[doc(hidden)]
+pub use attachment::{
+    RenderStep, RenderedFrame, RendererFactory, RingPlan, StillOutcome, TargetAttachment, TargetPlan, disown_still,
+};
 #[doc(hidden)]
 pub use device::DeviceLease;
 #[cfg(target_family = "wasm")]

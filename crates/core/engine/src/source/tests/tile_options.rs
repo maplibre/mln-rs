@@ -40,7 +40,7 @@ fn map_update(
     map.set_tile_settings(&settings);
     map.jump_to(camera);
     if mode != MapMode::Continuous {
-        map.render_still().expect("a still image");
+        map.request_still_image().expect("a still image");
     }
     map.update_reader().latest().expect("an update").parameters
 }

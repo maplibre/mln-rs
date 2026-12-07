@@ -4,6 +4,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use geo_types::Geometry;
@@ -12,31 +13,39 @@ use mln_style::crs::MERCATOR;
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::geometry::for_each_point;
+use mln_style::hash::HashMap;
+use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_style::source::convert_source;
 use mln_style::subdivision_granularity::SubdivisionGranularitySetting;
 use mln_style::time::Instant;
 use mln_style::types::{ProjectionDefinition, ProjectionType};
-use mln_style::{Edit, Source, Style};
+use mln_style::{Edit, Layer, Source, Style, StyleLoadError};
+use parking_lot::Mutex;
 
 use crate::camera::transform::{CameraCommandId, CommandEnd, FrameClock, TerrainGround, Transform, TransformEvent};
 use crate::camera::{
-    BoundOptions, CameraDelta, CameraError, CameraFitOptions, CameraLimits, CameraOptions, CameraUpdate, Elevation,
-    ProjectionMode, TransformState, ViewProjection, Viewport, fit,
+    BoundOptions, Camera, CameraDelta, CameraError, CameraFitArea, CameraFitOptions, CameraFitUpdate, CameraLimits,
+    CameraOptions, CameraUpdate, Elevation, LogicalExtent, MapProjection, ProjectionMode, TileOptions, TransformState,
+    ViewProjection, Viewport, ViewportOptions, fit,
 };
+use crate::context::Context;
 use crate::exec::event_queue::{EventQueue, Waker};
 use crate::exec::pool::Pool;
 use crate::geo::{EdgeInsets, ScreenCoordinate};
+use crate::gestures::PendingEnd;
 use crate::map::events::{MapEvent, RenderFrameStatus};
 use crate::map::feature_state::FeatureStateStore;
 use crate::map::options::{MapOptions, UnusedStyleImagePolicy};
 use crate::map::snapshot::{CameraBounds, FreeCamera, MapSnapshot, TileSettings};
 use crate::map::style_loader::{LoadEvent, StyleLoader};
-use crate::map::{MapMode, TerrainOptions};
+use crate::map::target::AttachedTarget;
+use crate::map::{FeatureState, FeatureStateSelector, MapMode, TerrainOptions};
 use crate::render::update_parameters::HostExpressionEpochs;
 use crate::storage::FileSource;
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::{Loader, ResourceOptions};
+use crate::target::SurfaceOverlay;
 use crate::text::glyph::{FontFace, FontFaces};
 use crate::tile_store::TileLodMode;
 use crate::{
@@ -46,7 +55,7 @@ use crate::{
 /// How many times the terrain may move the camera while a still image
 /// waits, before the map stops following it for that image: a camera whose
 /// ground changes with each move would otherwise never settle.
-const MAX_GROUND_MOVES_PER_STILL: u32 = 8;
+pub(crate) const MAX_GROUND_MOVES_PER_STILL: u32 = 8;
 
 /// The camera options of `style`'s default camera, which the map jumps to
 /// once the style loads, unless a camera command came first.
@@ -78,23 +87,21 @@ enum StillImage {
     Ended(Result<(), Error>),
 }
 
-/// A map: its style, its camera, and the updates it publishes for its
-/// renderer.
+/// A single-owner map: its style, camera, feature state, updates, and an
+/// optional attached GPU render target on one thread.
 ///
-/// The map publishes its state for a renderer in an update slot, which a
-/// renderer reads through [`update_reader`](Self::update_reader) and
-/// reports back to through [`renderer_events`](Self::renderer_events).
-/// The style is an `Arc<Style>` version: [`edit_style`](Self::edit_style)
-/// makes the next one and publishes it at once. The style's loader and the
-/// renderer report to the map through queues, which the map handles only
-/// in [`process_events`](Self::process_events) (which
-/// [`drain_events`](Self::drain_events) calls): an owner calls it once per
-/// phase, before the commands that should see what was reported, such as a
-/// camera command that should land after the style's default camera. What
-/// the map reports to its owner waits in another queue, for `drain_events`.
-/// An owner sets a waker ([`set_waker`](Self::set_waker)) that schedules
-/// those calls on its thread.
+/// Created from a shared [`Context`] via [`Context::create_map`] (or
+/// standalone via [`Map::new`] / [`Map::with_file_source`] for headless style
+/// and camera work). Call [`set_target`](Self::set_target) to attach a GPU
+/// target and draw frames directly with [`render`](Self::render) or
+/// [`render_still`](Self::render_still); renderer events drain synchronously
+/// into the map without an actor thread.
 pub struct Map {
+    // Drop order: tear down GPU target/renderer first, then style/requests,
+    // then shared context.
+    pub(super) attached: Option<AttachedTarget>,
+    pub(super) overlay: Option<SurfaceOverlay>,
+
     updates: UpdateSlot,
     transform: Transform,
 
@@ -138,7 +145,7 @@ pub struct Map {
     repaint_at: Option<Instant>,
     /// Whether the last frame of a continuous map failed on the GPU.
     render_failing: bool,
-    /// A still image that [`Map::render_still`] asked for, until it ends.
+    /// A still image that [`Map::request_still_image`] asked for, until it ends.
     still_image: StillImage,
     /// Counts the still image requests, so the renderer can tell a new one.
     still_image_request_id: u64,
@@ -154,15 +161,77 @@ pub struct Map {
     /// The ends of the camera commands, for its owner.
     command_ends: Vec<CommandEnd>,
 
+    pub(super) tiles_dirty: Arc<AtomicBool>,
+    pub(super) waker_slot: Arc<Mutex<Option<Waker>>>,
+    pub(super) pending_gesture_ends: HashMap<CameraCommandId, PendingEnd>,
+    pub(super) target_generation: u64,
+    pub(super) system_fonts: bool,
+    pub(super) local_ideographs: bool,
+    pub(super) text_language: Option<Arc<str>>,
+    pub(super) tile_cache_enabled: bool,
+
     /// Declared after `style`, so the style and its requests go first.
     file_source: Option<Arc<dyn FileSource>>,
     /// What the style parses against and its sources load through.
     registry: Arc<Registry>,
     /// Where the map's background work runs.
     pool: Pool,
+    /// Shared [`Context`] when created via [`Context::create_map`].
+    pub(super) context: Option<Context>,
+}
+
+impl std::fmt::Debug for Map {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Map")
+            .field("has_target", &self.attached.is_some())
+            .field("mode", &self.mode)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for Map {
+    fn drop(&mut self) {
+        self.set_waker(None);
+        self.close_camera();
+        self.resolve_gesture_ends();
+        if let Some(attached) = self.attached.take() {
+            if attached.attachment.local().device().lost().is_some() {
+                let keep = attached.attachment.local().device().abandon_keeps_graphics();
+                attached.attachment.abandon(keep);
+            } else {
+                drop(attached.attachment.tear_down());
+            }
+        }
+    }
 }
 
 impl Map {
+    pub(crate) fn with_context(context: Context, options: &MapOptions) -> Result<Map, Error> {
+        let size = options.size;
+        let pixel_ratio = options.pixel_ratio;
+        if size.is_empty() {
+            return Err(Error::invalid_argument("the map's size must not be empty"));
+        }
+        if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
+            return Err(Error::invalid_argument("the map's pixel ratio must be finite and positive"));
+        }
+        #[cfg(feature = "system-fonts")]
+        if options.system_fonts {
+            crate::text::system_fonts::prefetch();
+        }
+        let file_source = context.file_source();
+        let registry = Arc::clone(context.registry());
+        let pool = context.pool().clone();
+        let mut map = Self::build(file_source, options, registry, &pool, Some(context))?;
+        if let Some(json) = &options.fallback_font_faces {
+            map.set_fallback_font_faces(json)?;
+        } else if options.system_fonts {
+            #[cfg(feature = "system-fonts")]
+            map.set_fallback_font_face_list(crate::text::system_fonts::font_face().into_iter().collect());
+        }
+        Ok(map)
+    }
+
     /// A map with a [`Loader`] of its own for the default
     /// `ResourceOptions`, whose style parses against and whose sources load
     /// through `registry`, and whose background work runs on `pool`.
@@ -192,11 +261,22 @@ impl Map {
     /// The renderer that draws the map must be given a registry filled by
     /// the same calls as `registry`: it finds a layer's type by name, and
     /// draws no layer whose type it lacks.
+    #[expect(clippy::needless_pass_by_value, reason = "matches MapOptions ownership convention for map constructors")]
     pub fn with_file_source(
         file_source: Arc<dyn FileSource>,
         map_options: MapOptions,
         registry: Arc<Registry>,
         pool: &Pool,
+    ) -> Result<Map, Error> {
+        Self::build(file_source, &map_options, registry, pool, None)
+    }
+
+    fn build(
+        file_source: Arc<dyn FileSource>,
+        map_options: &MapOptions,
+        registry: Arc<Registry>,
+        pool: &Pool,
+        context: Option<Context>,
     ) -> Result<Map, Error> {
         let events = EventQueue::new();
         let renderer_events = RendererEvents::new();
@@ -207,6 +287,8 @@ impl Map {
         transform.set_north_orientation(map_options.north_orientation);
         transform.set_center_clamped_to_ground(map_options.center_clamped_to_ground);
         let mut map = Map {
+            attached: None,
+            overlay: None,
             updates: UpdateSlot::new(),
             transform,
             mode: map_options.map_mode,
@@ -243,13 +325,28 @@ impl Map {
             renderer_events,
             events,
             command_ends: Vec::new(),
+            tiles_dirty: Arc::new(AtomicBool::new(false)),
+            waker_slot: Arc::new(Mutex::new(None)),
+            pending_gesture_ends: HashMap::default(),
+            target_generation: 0,
+            system_fonts: map_options.system_fonts,
+            local_ideographs: map_options.local_ideographs,
+            text_language: map_options.text_language.as_deref().map(Arc::from),
+            tile_cache_enabled: map_options.tile_cache_enabled,
             file_source: Some(file_source),
             registry,
             pool: pool.clone(),
+            context,
         };
         map.share_projection_with_transform();
         map.transform.resize(map_options.size)?;
         Ok(map)
+    }
+
+    /// The shared [`Context`] this map was created from, if any.
+    #[must_use]
+    pub fn context(&self) -> Option<&Context> {
+        self.context.as_ref()
     }
 
     /// Where the map's background work runs.
@@ -336,41 +433,72 @@ impl Map {
 
     // MARK: - Events
 
-    /// Sets the waker that runs, on any thread, when the map has events to
-    /// handle or to drain. It must not call the map: it schedules a call of
-    /// [`drain_events`](Self::drain_events) or
-    /// [`process_events`](Self::process_events) on the map's thread, as by
-    /// posting to the owner's `Queue`.
+    /// Sets the waker notified (from any thread) whenever background style
+    /// loading, tile layout, glyph loading, or an attached renderer produces
+    /// work for [`process_events`](Self::process_events),
+    /// [`drain_events`](Self::drain_events), or [`render`](Self::render).
+    ///
+    /// Events emitted synchronously by the map's own methods do not fire this
+    /// waker.
     pub fn set_waker(&mut self, waker: Option<Waker>) {
-        self.loader.set_waker(waker.clone());
-        self.renderer_events.set_waker(waker.clone());
-        self.events.set_waker(waker);
-    }
-
-    /// Whether the style or the renderer reported something that
-    /// [`process_events`](Self::process_events) hasn't handled. A report
-    /// counts once it is queued, though its waker may not have run yet.
-    #[must_use]
-    pub fn has_reports(&self) -> bool {
-        self.loader.has_replies() || !self.renderer_events.is_empty()
-    }
-
-    /// Sets a waker as [`set_waker`](Self::set_waker) does, that runs only
-    /// when the style or the renderer reports something for the map to
-    /// handle, which can come from any thread. The events that the map's own
-    /// calls report don't run it, for an owner that drains them after each
-    /// call.
-    pub fn set_reports_waker(&mut self, waker: Option<Waker>) {
+        *self.waker_slot.lock() = waker.clone();
         self.loader.set_waker(waker.clone());
         self.renderer_events.set_waker(waker);
         self.events.set_waker(None);
     }
 
-    /// Handles what the style and the renderer reported since the last
-    /// call: loads, frames, errors and missing images. The map's reactions,
-    /// such as an update for the renderer or a still image's callback, run
-    /// here, and its events wait for [`drain_events`](Self::drain_events).
+    /// Whether background style loading, tile/glyph work, or renderer events
+    /// are waiting for [`process_events`](Self::process_events).
+    #[must_use]
+    pub fn has_reports(&self) -> bool {
+        self.tiles_dirty.load(Ordering::Acquire) || self.loader.has_replies() || !self.renderer_events.is_empty()
+    }
+
+    /// Alias of [`set_waker`](Self::set_waker) for owners that drain map
+    /// events after each local call and only want background reports to wake.
+    pub fn set_reports_waker(&mut self, waker: Option<Waker>) {
+        self.set_waker(waker);
+    }
+
+    /// Whether the map has background work, a running animation, a due
+    /// scheduled repaint, or an unrendered update or target change.
+    #[must_use]
+    pub fn has_pending_update(&self) -> bool {
+        if self.has_reports() {
+            return true;
+        }
+        if self.mode == MapMode::Continuous {
+            if self.is_animating() {
+                return true;
+            }
+            if let Some(at) = self.repaint_at {
+                let now = self.frame_clock().held().unwrap_or_else(Instant::now);
+                if now >= at {
+                    return true;
+                }
+            }
+        }
+        match &self.attached {
+            Some(attached) => {
+                let latest = self.update_generation();
+                (latest > 0 && latest != attached.attachment.rendered_update())
+                    || attached.target_generation != attached.rendered_generation
+            }
+            None => self.update_generation() > 0,
+        }
+    }
+
+    /// Receives any finished tile/glyph replies into the attached renderer,
+    /// drains renderer events synchronously into the map, and handles style
+    /// loader replies. The map's reactions run here, and its [`MapEvent`]s
+    /// wait for [`drain_events`](Self::drain_events).
     pub fn process_events(&mut self) {
+        self.receive_tiles_and_drain();
+        self.process_reports();
+        self.resolve_gesture_ends();
+    }
+
+    pub(super) fn process_reports(&mut self) {
         loop {
             let replies = self.loader.take_replies();
             let renderer_events = self.renderer_events.take();
@@ -393,7 +521,24 @@ impl Map {
     pub fn drain_events(&mut self) -> Vec<MapEvent> {
         self.process_events();
         self.forward_camera_events();
+        self.resolve_gesture_ends();
         self.events.take()
+    }
+
+    pub(super) fn resolve_gesture_ends(&mut self) {
+        if self.pending_gesture_ends.is_empty() {
+            return;
+        }
+        let generation = self.generation;
+        self.forward_camera_events();
+        self.command_ends.retain(|end| {
+            if let Some(pending) = self.pending_gesture_ends.remove(&end.command) {
+                pending.set(crate::camera::TransitionEnd { generation, ..end.end });
+                false
+            } else {
+                true
+            }
+        });
     }
 
     fn emit(&mut self, event: MapEvent) {
@@ -511,7 +656,7 @@ impl Map {
         }
     }
 
-    fn handle_renderer_event(&mut self, event: RendererEvent) {
+    pub(crate) fn handle_renderer_event(&mut self, event: RendererEvent) {
         let continuous = self.mode == MapMode::Continuous;
         match event {
             RendererEvent::Invalidate => self.on_update(),
@@ -807,13 +952,18 @@ impl Map {
 
     // MARK: - Still images
 
-    /// Asks for a still image: the map's renderer draws frames until one
-    /// has everything loaded, and [`take_still_image`](Self::take_still_image)
-    /// then reports it. Fails with
-    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) for a continuous map
-    /// and while another still image is on its way, and with the style's
-    /// error when it failed to load.
-    pub fn render_still(&mut self) -> Result<(), Error> {
+    /// Starts a still image request on a [`MapMode::Static`] or
+    /// [`MapMode::Tile`] map: the map's renderer draws frames until one has
+    /// everything loaded, and [`take_still_image`](Self::take_still_image)
+    /// then reports it.
+    ///
+    /// Fails with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) for
+    /// a continuous map, while a command group is open, or while another still
+    /// image is on its way, and with the style's error when it failed to load.
+    pub fn request_still_image(&mut self) -> Result<(), Error> {
+        if self.command_group_depth() > 0 {
+            return Err(Error::invalid_state("a still image can't render while a command group is open"));
+        }
         if self.mode != MapMode::Static && self.mode != MapMode::Tile {
             return Err(Error::invalid_state("Map is not in static or tile image render modes"));
         }
@@ -830,9 +980,9 @@ impl Map {
         Ok(())
     }
 
-    /// How the still image that [`render_still`](Self::render_still) asked
-    /// for ended, once it has: `Ok` once a complete frame rendered, or why
-    /// the image failed. The map handles its renderer's reports in
+    /// How the still image that [`request_still_image`](Self::request_still_image)
+    /// asked for ended, once it has: `Ok` once a complete frame rendered, or
+    /// why the image failed. The map handles its renderer's reports in
     /// [`process_events`](Self::process_events), so call that first.
     pub fn take_still_image(&mut self) -> Option<Result<(), Error>> {
         match std::mem::replace(&mut self.still_image, StillImage::None) {
@@ -842,6 +992,42 @@ impl Map {
                 None
             }
         }
+    }
+
+    /// The latest published update for the renderer, if any.
+    #[must_use]
+    pub(crate) fn latest_update(&self) -> Option<crate::Update> {
+        self.updates.latest()
+    }
+
+    /// The map's mode (`Continuous`, `Static`, or `Tile`).
+    #[must_use]
+    pub(crate) fn mode(&self) -> MapMode {
+        self.mode
+    }
+
+    /// The map's pixel ratio.
+    #[must_use]
+    pub(crate) fn pixel_ratio(&self) -> f32 {
+        self.pixel_ratio
+    }
+
+    /// The map's scale factor (device pixels per logical pixel).
+    #[must_use]
+    pub fn scale_factor(&self) -> f64 {
+        f64::from(self.pixel_ratio)
+    }
+
+    /// Whether a camera transition is currently running.
+    #[must_use]
+    pub(crate) fn is_animating(&self) -> bool {
+        self.transform.in_transition()
+    }
+
+    /// Whether a still image request is currently waiting for a complete frame.
+    #[must_use]
+    pub(crate) fn still_image_pending(&self) -> bool {
+        self.still_image == StillImage::Pending
     }
 
     /// The still image request that waits for a frame, as the
@@ -857,6 +1043,16 @@ impl Map {
         self.on_update();
     }
 
+    /// Triggers a repaint on a [`MapMode::Continuous`] map even when nothing
+    /// changed.
+    pub fn request_repaint(&mut self) -> Result<(), Error> {
+        if self.mode != MapMode::Continuous {
+            return Err(Error::invalid_state("map is not in continuous mode"));
+        }
+        self.trigger_repaint();
+        Ok(())
+    }
+
     /// When the map changes next on its own, though its last frame asked for
     /// no other: the owner calls [`trigger_repaint`](Self::trigger_repaint)
     /// then, by the frame clock. `None` once an update went out since.
@@ -867,58 +1063,45 @@ impl Map {
 
     // MARK: - Feature state
 
-    /// Merges `state` into the state of the feature `feature_id` of the
-    /// source `source_id`, in its source layer `source_layer_id`: its keys
-    /// replace the same keys of the feature's state, and the other keys
-    /// stay. `None`, like the empty string, names no source layer.
+    /// Merges `state` into the feature selected by `selector`: its keys
+    /// replace the same keys of the feature's state, and the other keys stay.
     ///
     /// The map keeps the state until it is removed or a style loads, which
     /// removes the state of every source, and sends it to the renderer with
     /// its updates. Publishes an update when the state changes. Returns
     /// whether it changed.
-    pub fn set_feature_state(
-        &mut self,
-        source_id: &str,
-        source_layer_id: Option<&str>,
-        feature_id: &str,
-        state: mln_style::feature::FeatureState,
-    ) -> bool {
-        let changed = self.feature_state.set(source_id, source_layer_id.unwrap_or(""), feature_id, state);
+    pub fn set_feature_state(&mut self, selector: &FeatureStateSelector, state: FeatureState) -> Result<bool, Error> {
+        let key = selector.key(true)?;
+        let feature_id = key.feature_id.as_deref().unwrap_or_default();
+        let changed = self.feature_state.set(&key.source_id, &key.source_layer_id, feature_id, state);
         if changed {
             self.on_update();
         }
-        changed
+        Ok(changed)
     }
 
-    /// The state of the feature `feature_id` of the source `source_id`, in
-    /// its source layer `source_layer_id`, empty when it has none.
-    #[must_use]
-    pub fn feature_state(
-        &self,
-        source_id: &str,
-        source_layer_id: Option<&str>,
-        feature_id: &str,
-    ) -> mln_style::feature::FeatureState {
-        self.feature_state.get(source_id, source_layer_id.unwrap_or(""), feature_id)
+    /// Reads the feature state of the feature selected by `selector`, empty
+    /// when it has none.
+    pub fn feature_state(&self, selector: &FeatureStateSelector) -> Result<FeatureState, Error> {
+        let key = selector.key(true)?;
+        let feature_id = key.feature_id.as_deref().unwrap_or_default();
+        Ok(self.feature_state.get(&key.source_id, &key.source_layer_id, feature_id))
     }
 
-    /// Removes the state of the feature `feature_id` of the source
-    /// `source_id`, in its source layer `source_layer_id`: only its key
-    /// `state_key` when there is one, and that of every feature in the
-    /// source layer without `feature_id`. Publishes an update when the state
-    /// changes. Returns whether it changed.
-    pub fn remove_feature_state(
-        &mut self,
-        source_id: &str,
-        source_layer_id: Option<&str>,
-        feature_id: Option<&str>,
-        state_key: Option<&str>,
-    ) -> bool {
-        let changed = self.feature_state.remove(source_id, source_layer_id.unwrap_or(""), feature_id, state_key);
+    /// Removes feature state matching `selector`. Publishes an update when
+    /// the state changes. Returns whether it changed.
+    pub fn remove_feature_state(&mut self, selector: &FeatureStateSelector) -> Result<bool, Error> {
+        let key = selector.key(false)?;
+        let changed = self.feature_state.remove(
+            &key.source_id,
+            &key.source_layer_id,
+            key.feature_id.as_deref(),
+            key.state_key.as_deref(),
+        );
         if changed {
             self.on_update();
         }
-        changed
+        Ok(changed)
     }
 
     /// Removes the state of every feature of the source `source_id`, as when
@@ -1077,12 +1260,33 @@ impl Map {
         self.style.sources().iter()
     }
 
+    /// Parses and loads the style document `json` synchronously, replacing the
+    /// style and cancelling any URL load. Returns the parse error if the
+    /// document failed to parse (leaving the previous style in place and
+    /// reporting [`MapEvent::LoadingFailed`]).
+    pub fn set_style_json(&mut self, json: &str) -> Result<(), StyleLoadError> {
+        let events = self.loader.load_json(self.style.registry(), json);
+        let failure = events.iter().find_map(|event| match event {
+            LoadEvent::Failed(error) => Some(error.clone()),
+            _ => None,
+        });
+        self.handle_load_events(events);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// Loads the style document `json`, which replaces the style, and
     /// cancels a URL load. A document that doesn't parse leaves the style
     /// as it was and reports [`MapEvent::LoadingFailed`].
     pub fn load_style_json(&mut self, json: &str) {
-        let events = self.loader.load_json(self.style.registry(), json);
-        self.handle_load_events(events);
+        let _ = self.set_style_json(json);
+    }
+
+    /// Fetches and loads the map's style from `url`.
+    pub fn set_style_url(&mut self, url: &str) {
+        self.load_style_url(url);
     }
 
     /// Fetches the style document at `url`, which replaces the style when it
@@ -1090,6 +1294,78 @@ impl Map {
     pub fn load_style_url(&mut self, url: &str) {
         let events = self.loader.load_url(url);
         self.handle_load_events(events);
+    }
+
+    /// Adds a style layer from JSON below `before_layer_id` or on top.
+    pub fn add_style_layer_json(&mut self, json: &str, before_layer_id: Option<&str>) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.add_layer_json(json, before_layer_id))
+    }
+
+    /// Adds a typed style [`Layer`] below `before_layer_id` or on top.
+    pub fn add_style_layer(&mut self, layer: Layer, before_layer_id: Option<&str>) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.add_layer(layer, before_layer_id))
+    }
+
+    /// Removes a layer from the loaded style.
+    pub fn remove_style_layer(&mut self, layer_id: &str) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.apply(Edit::RemoveLayer(layer_id.to_owned())))
+    }
+
+    /// Sets a paint or layout property of a layer from JSON.
+    pub fn set_style_layer_property(&mut self, layer_id: &str, name: &str, json: &str) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.set_layer_property_json(layer_id, name, json))
+    }
+
+    /// Adds a style source from JSON.
+    pub fn add_style_source_json(&mut self, source_id: &str, json: &str) -> Result<(), Error> {
+        self.add_source_json(source_id, json)
+    }
+
+    /// Removes a source from the loaded style and clears all feature state for
+    /// that source.
+    pub fn remove_style_source(&mut self, source_id: &str) -> Result<(), Error> {
+        if !self.style_document_loaded() {
+            return Err(Error::invalid_state("style is not loaded"));
+        }
+        if self.source(source_id).is_none() {
+            return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
+        }
+        if let Some(layer) = self.style.layers().find(|layer| layer.source_id() == source_id) {
+            return Err(Error::invalid_state(format!("source \"{source_id}\" is used by layer \"{}\"", layer.id())));
+        }
+        self.remove_source(source_id);
+        self.remove_source_feature_state(source_id);
+        Ok(())
+    }
+
+    /// Adds or replaces an image in the loaded style.
+    pub fn set_style_image(&mut self, image: StyleImage) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.apply(Edit::AddImage(Arc::new(image))))
+    }
+
+    /// Removes an image from the loaded style.
+    pub fn remove_style_image(&mut self, image_id: &str) -> Result<(), Error> {
+        self.edit_loaded_style(|style| {
+            if style.image(image_id).is_none() {
+                return Err(Error::not_found(format!("style image \"{image_id}\" does not exist")));
+            }
+            style.apply(Edit::RemoveImage(image_id.to_owned()))
+        })
+    }
+
+    /// Sets a root property of the loaded style from JSON.
+    pub fn set_style_root_property(&mut self, name: &str, json: &str) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.set_root_property_json(name, json))
+    }
+
+    /// Reads a root property of the style as JSON, or `None` when unset.
+    pub fn style_root_property(&self, name: &str) -> Result<Option<String>, Error> {
+        self.style.root_property_json(name)
+    }
+
+    /// Sets a `global-state` property on the loaded style from JSON.
+    pub fn set_global_state_property(&mut self, name: &str, json: &str) -> Result<(), Error> {
+        self.edit_loaded_style(|style| style.set_global_state_property_json(name, json))
     }
 
     /// The URL of the style document, or `None` for a style loaded from
@@ -1145,9 +1421,43 @@ impl Map {
 
     // MARK: - Transitions
 
+    /// The map's current camera state.
+    #[must_use]
+    pub fn camera(&self) -> Camera {
+        self.snapshot().view.camera
+    }
+
+    /// Computes camera options that fit `area` in the map's view.
+    pub fn camera_for(&self, area: &CameraFitArea, options: &CameraFitOptions) -> Result<CameraOptions, Error> {
+        crate::camera::camera_for(self, area, options)
+    }
+
+    /// Moves the camera to fit `area` in the map's view.
+    pub fn fit_camera(&mut self, area: &CameraFitArea, update: &CameraFitUpdate) -> Result<CameraCommandId, Error> {
+        crate::camera::fit_camera_on(self, area, update)
+    }
+
+    /// Updates how the map orients and constrains its viewport.
+    pub fn set_viewport_options(&mut self, options: &ViewportOptions) {
+        crate::camera::set_viewport(self, options);
+    }
+
+    /// Updates how the map selects tiles to load.
+    pub fn set_tile_options(&mut self, options: &TileOptions) {
+        crate::camera::set_tile_options(self, options);
+    }
+
+    /// A standalone [`MapProjection`] for the map's current camera and terrain
+    /// ground.
+    #[must_use]
+    pub fn projection(&self) -> MapProjection {
+        MapProjection::new(self)
+    }
+
     pub fn cancel_transitions(&mut self) {
         self.transform.cancel_transitions();
         self.on_update();
+        self.resolve_gesture_ends();
     }
 
     /// Cancels the commands whose
@@ -1159,6 +1469,7 @@ impl Map {
         if ended {
             self.on_update();
         }
+        self.resolve_gesture_ends();
     }
 
     /// Moves the camera relative to where it is, as a gesture does
@@ -1461,6 +1772,11 @@ impl Map {
 
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an empty size.
     pub fn set_size(&mut self, size: Size) -> Result<(), Error> {
+        let scale_factor = self.scale_factor();
+        self.resize(LogicalExtent::new(size, scale_factor))
+    }
+
+    pub(super) fn set_size_logical(&mut self, size: Size) -> Result<(), Error> {
         self.transform.resize(size)?;
         self.on_update();
         Ok(())
@@ -1469,11 +1785,18 @@ impl Map {
     /// Sets the map's pixel ratio: device pixels per logical pixel. The
     /// renderer draws the next frame at the new ratio and lays the loaded
     /// tiles out again without loading them, and the style loads its sprites
-    /// again where the ratio picks their other resolution.
+    /// again where the ratio picks their other resolution. When a render
+    /// target is attached, updates the renderer and target framebuffer size
+    /// in lockstep.
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
     /// ratio that isn't finite and positive.
     pub fn set_pixel_ratio(&mut self, pixel_ratio: f32) -> Result<(), Error> {
+        let size = self.snapshot().view.extent.size;
+        self.resize(LogicalExtent::new(size, f64::from(pixel_ratio)))
+    }
+
+    pub(super) fn set_pixel_ratio_logical(&mut self, pixel_ratio: f32) -> Result<(), Error> {
         if !pixel_ratio.is_finite() || pixel_ratio <= 0.0 {
             return Err(Error::invalid_argument(format!("pixel ratio {pixel_ratio} isn't finite and positive")));
         }
@@ -1727,6 +2050,9 @@ impl Map {
             );
         }
         tracing::info!(target: log_target::GENERAL, "{rule}");
+        if let Some(attached) = self.attached.as_ref() {
+            attached.attachment.dump_debug_logs();
+        }
     }
 }
 

@@ -81,6 +81,9 @@ pub struct Renderer {
     encoder: Encoder,
     /// Where the renderer reports its events, once the host gives it one.
     events: Option<RendererEvents>,
+    /// Buffered events collected when event buffering is enabled without a
+    /// [`RendererEvents`] queue, drained via [`take_events`](Self::take_events).
+    pending_events: Option<Vec<RendererEvent>>,
 }
 
 /// A frame that [`Renderer::update`] brought the renderer's state to, for
@@ -228,6 +231,7 @@ impl Renderer {
                 timings: RenderTimings::default(),
             },
             events: None,
+            pending_events: None,
         }
     }
 
@@ -272,13 +276,32 @@ impl Renderer {
     /// doesn't wait for the next frame to start.
     pub fn receive_tiles(&mut self) {
         self.orchestrator.receive_tiles();
-        report(&mut self.orchestrator, self.events.as_ref());
+        report(&mut self.orchestrator, self.events.as_ref(), &mut self.pending_events);
     }
 
     /// Sets the queue the renderer pushes its events to: the map's, which
     /// the map's frontend passes on.
     pub fn set_event_queue(&mut self, events: Option<RendererEvents>) {
+        if let Some(queue) = &events
+            && let Some(pending) = &mut self.pending_events
+        {
+            for event in pending.drain(..) {
+                queue.push(event);
+            }
+        }
         self.events = events;
+    }
+
+    /// Enables or disables internal event buffering when no [`RendererEvents`]
+    /// queue is attached. Off by default so standalone renderers that never
+    /// drain events do not retain reports.
+    pub(crate) fn set_event_buffering(&mut self, enabled: bool) {
+        self.pending_events = enabled.then(Vec::new);
+    }
+
+    /// Drains the events buffered while no [`RendererEvents`] queue is attached.
+    pub(crate) fn take_events(&mut self) -> Vec<RendererEvent> {
+        self.pending_events.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     /// Brings the renderer's state to `update_parameters`: its style,
@@ -292,7 +315,7 @@ impl Renderer {
         // Whether terrain draws depends on whether the backend has its shader.
         orchestrator.terrain().make_shader(gpu, &mut self.encoder.context, update_parameters);
         let frame = orchestrator.update(update_parameters);
-        report(orchestrator, self.events.as_ref());
+        report(orchestrator, self.events.as_ref(), &mut self.pending_events);
         let encoder = &mut self.encoder;
         encoder.context.after_gpu().finish(gpu);
         if std::mem::take(&mut encoder.shaders_replaced) {
@@ -308,7 +331,7 @@ impl Renderer {
     /// ends on its target, whether or not it failed ([`DrawnFrame::error`]),
     /// and then [finishes](Self::finish_frame).
     pub fn render(&mut self, gpu: &mut dyn Gpu, image: &FrameImage, frame: UpdatedFrame) -> DrawnFrame {
-        self.encoder.encode(gpu, &mut self.orchestrator, self.events.as_ref(), image, frame)
+        self.encoder.encode(gpu, &mut self.orchestrator, self.events.as_ref(), &mut self.pending_events, image, frame)
     }
 
     /// Ends `frame`, which [`render`](Self::render) drew, once the host's
@@ -320,7 +343,7 @@ impl Renderer {
         if frame.still_image_request_id != 0 {
             self.orchestrator.wait_for_drops();
         }
-        self.encoder.finish(gpu, self.events.as_ref(), frame, handoff);
+        self.encoder.finish(gpu, self.events.as_ref(), &mut self.pending_events, frame, handoff);
     }
 
     /// The terrain of the frames it draws.
@@ -356,7 +379,7 @@ impl Renderer {
         options: &crate::query::RenderedQueryOptions,
     ) -> Result<Vec<crate::tile::feature::Feature>, Error> {
         let features = self.orchestrator.query_rendered_features(geometry, options);
-        report(&mut self.orchestrator, self.events.as_ref());
+        report(&mut self.orchestrator, self.events.as_ref(), &mut self.pending_events);
         features
     }
 
@@ -387,7 +410,7 @@ impl Renderer {
         options: &crate::query::SourceQueryOptions,
     ) -> Result<Vec<crate::tile::feature::Feature>, Error> {
         let features = self.orchestrator.query_source_features(source_id, options);
-        report(&mut self.orchestrator, self.events.as_ref());
+        report(&mut self.orchestrator, self.events.as_ref(), &mut self.pending_events);
         features
     }
 
@@ -506,7 +529,7 @@ impl Renderer {
         if let Err(error) = gpu.flush(true) {
             tracing::error!(target: log_target::RENDER, error = %error, "Waiting for the GPU failed");
         }
-        report(&mut self.orchestrator, self.events.as_ref());
+        report(&mut self.orchestrator, self.events.as_ref(), &mut self.pending_events);
     }
 
     /// The rendering stats, which count the renderer's resources until it
@@ -524,7 +547,7 @@ impl Renderer {
     pub fn clear_data(&mut self, gpu: &mut dyn Gpu) {
         self.orchestrator.clear_data();
         self.encoder.context.after_gpu().finish(gpu);
-        report(&mut self.orchestrator, self.events.as_ref());
+        report(&mut self.orchestrator, self.events.as_ref(), &mut self.pending_events);
     }
 
     /// Destroys the renderer's GPU objects on `gpu`, and runs the work after
@@ -561,6 +584,7 @@ impl Encoder {
         gpu: &mut dyn Gpu,
         orchestrator: &mut RenderOrchestrator,
         events: Option<&RendererEvents>,
+        pending: &mut Option<Vec<RendererEvent>>,
         image: &FrameImage,
         frame: UpdatedFrame,
     ) -> DrawnFrame {
@@ -574,9 +598,9 @@ impl Encoder {
         }
 
         if self.render_state == RenderState::Never {
-            emit(events, RendererEvent::RenderMapStarted);
+            emit(events, pending, RendererEvent::RenderMapStarted);
         }
-        emit(events, RendererEvent::RenderFrameStarted);
+        emit(events, pending, RendererEvent::RenderFrameStarted);
 
         let state = &frame.transform.view;
         let renderable_size = image.size;
@@ -726,6 +750,7 @@ impl Encoder {
         &mut self,
         gpu: &mut dyn Gpu,
         events: Option<&RendererEvents>,
+        pending: &mut Option<Vec<RendererEvent>>,
         frame: DrawnFrame,
         handoff: Result<Handoff, mln_gfx::Error>,
     ) {
@@ -768,6 +793,7 @@ impl Encoder {
 
         emit(
             events,
+            pending,
             RendererEvent::RenderFrameFinished {
                 mode,
                 needs_repaint,
@@ -784,7 +810,7 @@ impl Encoder {
             self.render_state = RenderState::Partial;
         } else if self.render_state != RenderState::Fully {
             self.render_state = RenderState::Fully;
-            emit(events, RendererEvent::RenderMapFinished);
+            emit(events, pending, RendererEvent::RenderMapFinished);
         }
     }
 }
@@ -888,16 +914,23 @@ fn draw(
 }
 
 /// Pushes what `orchestrator` reported since the last call to `events`, the
-/// renderer's event queue, or drops it when there is no queue.
-fn report(orchestrator: &mut RenderOrchestrator, events: Option<&RendererEvents>) {
+/// renderer's event queue, or buffers it in `pending` when enabled.
+fn report(
+    orchestrator: &mut RenderOrchestrator,
+    events: Option<&RendererEvents>,
+    pending: &mut Option<Vec<RendererEvent>>,
+) {
     for event in orchestrator.take_events() {
-        emit(events, event);
+        emit(events, pending, event);
     }
 }
 
-/// Pushes `event` to `events`, the renderer's event queue, if it has one.
-fn emit(events: Option<&RendererEvents>, event: RendererEvent) {
+/// Pushes `event` to `events`, the renderer's event queue, or appends it to
+/// `pending` when buffering is enabled without a queue.
+fn emit(events: Option<&RendererEvents>, pending: &mut Option<Vec<RendererEvent>>, event: RendererEvent) {
     if let Some(events) = events {
         events.push(event);
+    } else if let Some(pending) = pending {
+        pending.push(event);
     }
 }

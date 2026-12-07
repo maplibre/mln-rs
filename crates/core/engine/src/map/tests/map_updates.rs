@@ -143,30 +143,46 @@ fn feature_state_changes_publish_updates_that_carry_the_state() {
     let reader = map.update_reader();
     let before = map.update_generation();
 
-    assert!(map.set_feature_state("points", None, "1", hover(true)));
+    let sel = |source: &str, id: &str| {
+        crate::map::FeatureStateSelector::feature(source, mln_style::feature::Identifier::String(id.to_owned()))
+    };
+    let sel_empty_layer = |source: &str, id: &str| crate::map::FeatureStateSelector {
+        source_id: source.to_owned(),
+        source_layer_id: Some(String::new()),
+        feature_id: Some(mln_style::feature::Identifier::String(id.to_owned())),
+        state_key: None,
+    };
+    let sel_key = |source: &str, id: &str, key: &str| crate::map::FeatureStateSelector {
+        source_id: source.to_owned(),
+        source_layer_id: None,
+        feature_id: Some(mln_style::feature::Identifier::String(id.to_owned())),
+        state_key: Some(key.to_owned()),
+    };
+
+    assert!(map.set_feature_state(&sel("points", "1"), hover(true)).unwrap());
     assert_eq!(map.update_generation(), before + 1);
     assert_eq!(carried_hover(&reader), Some(Value::Bool(true)));
-    assert_eq!(map.feature_state("points", Some(""), "1"), hover(true));
+    assert_eq!(map.feature_state(&sel_empty_layer("points", "1")).unwrap(), hover(true));
 
     // What changes nothing publishes nothing.
-    assert!(!map.set_feature_state("points", None, "1", hover(true)));
-    assert!(!map.set_feature_state("points", None, "1", FeatureState::new()));
-    assert!(!map.remove_feature_state("points", None, Some("2"), None));
-    assert!(!map.remove_feature_state("points", None, Some("1"), Some("count")));
+    assert!(!map.set_feature_state(&sel("points", "1"), hover(true)).unwrap());
+    assert!(!map.set_feature_state(&sel("points", "1"), FeatureState::new()).unwrap());
+    assert!(!map.remove_feature_state(&sel("points", "2")).unwrap());
+    assert!(!map.remove_feature_state(&sel_key("points", "1", "count")).unwrap());
     assert!(!map.remove_source_feature_state("other"));
     assert_eq!(map.update_generation(), before + 1);
 
     // A command group holds the update, and the state with it.
     map.begin_command_group();
-    assert!(map.set_feature_state("points", None, "1", hover(false)));
+    assert!(map.set_feature_state(&sel("points", "1"), hover(false)).unwrap());
     assert_eq!(carried_hover(&reader), Some(Value::Bool(true)));
     map.end_command_group().expect("the group ends");
     assert_eq!(carried_hover(&reader), Some(Value::Bool(false)));
 
-    assert!(map.remove_feature_state("points", None, Some("1"), Some("hover")));
+    assert!(map.remove_feature_state(&sel_key("points", "1", "hover")).unwrap());
     assert!(reader.latest().expect("an update").parameters.feature_states.is_empty());
 
-    map.set_feature_state("points", None, "1", hover(true));
+    map.set_feature_state(&sel("points", "1"), hover(true)).unwrap();
     assert!(map.remove_source_feature_state("points"));
     assert_eq!(carried_hover(&reader), None);
 }
@@ -177,21 +193,25 @@ fn a_style_load_clears_the_feature_state_that_it_publishes() {
     let mut map = map(&run_loop);
     map.jump_to(&CameraOptions::default());
     let reader = map.update_reader();
-    map.set_feature_state("points", None, "1", hover(true));
-    map.set_feature_state("other", None, "1", hover(true));
+    let points_1 =
+        crate::map::FeatureStateSelector::feature("points", mln_style::feature::Identifier::String("1".into()));
+    let other_1 =
+        crate::map::FeatureStateSelector::feature("other", mln_style::feature::Identifier::String("1".into()));
+    map.set_feature_state(&points_1, hover(true)).unwrap();
+    map.set_feature_state(&other_1, hover(true)).unwrap();
 
     map.load_style_json(
         r#"{"version":8,"sources":{"points":{"type":"geojson","data":{"type":"FeatureCollection","features":[]}}},"layers":[]}"#,
     );
     map.process_events();
-    assert!(map.feature_state("points", None, "1").is_empty());
-    assert!(map.feature_state("other", None, "1").is_empty());
+    assert!(map.feature_state(&points_1).unwrap().is_empty());
+    assert!(map.feature_state(&other_1).unwrap().is_empty());
     let update = reader.latest().expect("an update");
     assert!(update.parameters.feature_states.is_empty());
     assert_eq!(1, update.parameters.style.sources().len());
 
     // State set once the style has loaded stays.
-    map.set_feature_state("points", None, "1", hover(true));
+    map.set_feature_state(&points_1, hover(true)).unwrap();
     assert_eq!(carried_hover(&reader), Some(Value::Bool(true)));
 }
 
@@ -211,7 +231,9 @@ fn a_url_style_never_publishes_its_sources_with_the_old_feature_state() {
     let options = MapOptions { size: Size::new(256, 256), ..Default::default() };
     let mut map = super::test_map(file_source, options);
     map.jump_to(&CameraOptions::default());
-    map.set_feature_state("points", None, "1", hover(true));
+    let points_1 =
+        crate::map::FeatureStateSelector::feature("points", mln_style::feature::Identifier::String("1".into()));
+    map.set_feature_state(&points_1, hover(true)).unwrap();
 
     // For each update that carries the style's source, whether it carried
     // any feature state.
