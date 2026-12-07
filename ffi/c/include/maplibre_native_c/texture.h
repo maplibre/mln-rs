@@ -343,9 +343,13 @@ MLN_API mln_status mln_acquired_frame_get_metal_texture(
  *
  * It gets a borrowed ring's image, or an exported ring's on a Vulkan device:
  * the image whose memory the ring shares, and the frame's depth image with
- * mln_render_session_attach_options.keep_depth. An exported ring's frame
- * releases them to VK_QUEUE_FAMILY_EXTERNAL, so acquire them from there. Wait
- * for mln_acquired_frame_get_producer_sync() before you use them.
+ * mln_render_session_attach_options.keep_depth. A borrowed ring's frame
+ * leaves them with the queue family that its mln_vulkan_image_owner names. An
+ * exported ring's frame releases them to VK_QUEUE_FAMILY_FOREIGN_EXT for
+ * Android hardware buffers, and for dmabufs on a device with
+ * VK_EXT_queue_family_foreign, and to VK_QUEUE_FAMILY_EXTERNAL otherwise.
+ * Acquire them from that queue family. Wait for
+ * mln_acquired_frame_get_producer_sync() before you use them.
  *
  * Returns:
  * - MLN_STATUS_TARGET_LOST when the session failed, or you detached, abandoned,
