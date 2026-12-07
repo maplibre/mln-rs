@@ -104,6 +104,22 @@ pub(crate) fn evaluate_size_for_feature(size: &ZoomEvaluatedSize, symbol: &Place
     }
 }
 
+/// The size, in the label plane, that a line label's glyphs of `font_size`
+/// draw at, its anchor `camera_to_anchor` from the camera: scaled by the
+/// perspective ratio the shaders scale them by, before the scale of a plane
+/// pitched with the map.
+#[must_use]
+pub(crate) fn drawn_font_size(
+    font_size: f32,
+    pitch_with_map: bool,
+    camera_to_anchor: f32,
+    camera_to_center: f32,
+) -> f32 {
+    let distance_ratio =
+        if pitch_with_map { camera_to_anchor / camera_to_center } else { camera_to_center / camera_to_anchor };
+    font_size * (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0)
+}
+
 /// Appends the four vertices of a glyph at `anchor`, turned by `angle`,
 /// raised to `height` where it is of a label along a line pitched with the
 /// map.
@@ -881,16 +897,12 @@ pub(crate) fn reproject_line_labels(
             continue;
         }
 
-        // The shaders scale the glyphs by the anchor's perspective ratio, so
-        // they are spaced along the line by it too.
-        let camera_to_anchor = anchor.signed_distance_from_camera as f32;
-        let distance_ratio = if alignment.pitch_with_map {
-            camera_to_anchor / camera_to_center
-        } else {
-            camera_to_center / camera_to_anchor
-        };
-        let perspective_ratio = (0.5 + 0.5 * distance_ratio).clamp(0.0, 4.0);
-        let font_size = evaluate_size_for_feature(&sizes, symbol) * perspective_ratio;
+        let font_size = drawn_font_size(
+            evaluate_size_for_feature(&sizes, symbol),
+            alignment.pitch_with_map,
+            anchor.signed_distance_from_camera as f32,
+            camera_to_center,
+        );
         let font_size = if alignment.pitch_with_map {
             font_size * tile_projector.map_aligned_scale_at(&tile_anchor) as f32
         } else {

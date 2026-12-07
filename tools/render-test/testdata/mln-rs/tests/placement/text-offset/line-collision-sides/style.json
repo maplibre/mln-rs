@@ -1,0 +1,102 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "description": "Two layers label one line, offset to either side of it, apart from each other: both show"
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 2,
+  "pitch": 0,
+  "glyphs": "local://glyphs/{fontstack}/{range}.pbf",
+  "sources": {
+    "a": {
+      "type": "geojson",
+      "data": {
+        "type": "Feature",
+        "properties": {},
+        "geometry": {
+          "type": "LineString",
+          "coordinates": [
+            [
+              -60,
+              0
+            ],
+            [
+              60,
+              0
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-a",
+      "type": "line",
+      "source": "a",
+      "paint": {
+        "line-color": "#f88"
+      }
+    },
+    {
+      "id": "text-above",
+      "type": "symbol",
+      "source": "a",
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 60,
+        "text-field": "OVERLAP",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-pitch-alignment": "viewport",
+        "text-offset": [
+          0,
+          -1.2
+        ]
+      },
+      "paint": {
+        "text-color": "red"
+      }
+    },
+    {
+      "id": "text-below",
+      "type": "symbol",
+      "source": "a",
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 60,
+        "text-field": "OVERLAP",
+        "text-font": [
+          "Open Sans Semibold",
+          "Arial Unicode MS Bold"
+        ],
+        "text-size": 14,
+        "text-pitch-alignment": "viewport",
+        "text-offset": [
+          0,
+          1.2
+        ]
+      },
+      "paint": {
+        "text-color": "blue"
+      }
+    }
+  ]
+}

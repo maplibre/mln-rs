@@ -4,6 +4,7 @@
 use glam::{DMat4, DVec4, Vec2};
 use mln_engine::camera::{ProjectedTilePoint, TileProjector};
 use mln_engine::placement::{Aabb, CollisionGroup, CollisionIndex, Item, Overlap, Shape};
+use mln_engine::text::constants::ONE_EM;
 use mln_style::constants::EXTENT;
 use mln_style::geometry::Point;
 use mln_style::layers::symbol_layer_properties::SymbolLayoutProperties;
@@ -15,7 +16,7 @@ use super::context::PlacementContext;
 use crate::layers::symbol::bucket::{PlacedSymbol, PlacedSymbolPools};
 use crate::layers::symbol::projection::{
     LabelPlaneProjector, LineLabel, LinePlacer, LinePlacerScratch, PlacedGlyph, SymbolHeights, TileDistance,
-    tile_skew_vectors,
+    drawn_font_size, tile_skew_vectors,
 };
 
 /// A box's edges: [x1, y1, x2, y2].
@@ -320,6 +321,12 @@ fn place_line_feature(
         return PlacedFeatureResult::default();
     }
     let stands_at = Some((Point::new(f64::from(drawn.x), f64::from(drawn.y)), f64::from(elevation)));
+    if symbol.line_offset[1] != 0.0
+        && let Some(circle) = boxes.first()
+    {
+        let label = OffsetLabel { run, anchor: &anchor, circle, stands_at };
+        return place_offset_line_label(index, part, &label, projected_boxes, line_placer);
+    }
 
     let font_size = if part.pitch_with_map {
         run.font_size
@@ -402,6 +409,105 @@ fn place_line_feature(
         let collision_bounds = bounds(collision_boundaries);
         let circle = Shape::Circle { center, radius };
         projected_boxes[i] = Some(circle);
+        entirely_offscreen &= index.is_offscreen(&collision_bounds);
+        in_grid |= index.is_inside_grid(&collision_bounds);
+
+        if !collided
+            && (part.avoid_edges.is_some_and(|edges| !is_inside_tile(&collision_boundaries, edges))
+                || index.collides(&circle, part.overlap_mode, part.collision_group))
+        {
+            if !part.every_circle {
+                return PlacedFeatureResult::default();
+            }
+            collided = true;
+        }
+    }
+
+    if collided {
+        return PlacedFeatureResult::default();
+    }
+    PlacedFeatureResult { placed: in_grid, offscreen: entirely_offscreen, occluded: false, stands_at }
+}
+
+/// A line label that a y offset moves off its line.
+struct OffsetLabel<'a> {
+    run: &'a LabelRun<'a>,
+    anchor: &'a ProjectedAnchor,
+    /// One of the circles laid out along its line, which sizes its circles.
+    circle: &'a CollisionBox,
+    stands_at: Option<(Point<f64>, f64)>,
+}
+
+/// Places a line label that a y offset moves off its line, whose circles,
+/// laid out along the line, don't follow it: circles of the same size along
+/// the path its glyphs draw on, from its first glyph to its last, a radius
+/// apart and thinned where they lie close on screen.
+fn place_offset_line_label(
+    index: &CollisionIndex,
+    part: &PartCollision<'_>,
+    label: &OffsetLabel<'_>,
+    projected_boxes: &mut Vec<Option<Shape>>,
+    line_placer: &mut LinePlacerScratch,
+) -> PlacedFeatureResult {
+    let OffsetLabel { run, anchor, circle, stands_at } = *label;
+    let symbol = run.symbol;
+    let camera_to_center = index.view().camera_to_center_distance() as f32;
+    let font_size =
+        drawn_font_size(run.font_size, part.pitch_with_map, anchor.signed_distance_from_camera, camera_to_center);
+    let font_size = if part.pitch_with_map {
+        let anchor_point = Point::new(f64::from(symbol.anchor_point.x), f64::from(symbol.anchor_point.y));
+        font_size * part.tile_projector.map_aligned_scale_at(&anchor_point) as f32
+    } else {
+        font_size
+    };
+    let mut placer = LinePlacer::new(part.label_plane, line_placer);
+    let mut path = placer.begin(LineLabel::new(symbol, run.pools), font_size);
+    let offsets = run.pools.glyph_offsets(symbol);
+    let (Some(&first), Some(&last)) = (offsets.first(), offsets.last()) else {
+        return PlacedFeatureResult::default();
+    };
+    // A label that flips to read upright lays its glyphs out the other way
+    // over the same span of its path, about its anchor, so its circles are
+    // those of the unflipped label.
+    if path.first_and_last_glyph(false).is_none() {
+        // The label doesn't fit on its line.
+        return PlacedFeatureResult { placed: false, offscreen: true, occluded: false, stands_at };
+    }
+
+    // The perspective ratio scales the glyphs and the circles alike, so a
+    // radius in glyph units is the same without it.
+    let radius_pixels = (circle.x2 - circle.x1) / 2.0 * part.pixel_ratio;
+    let radius = radius_pixels * anchor.perspective_ratio;
+    let spacing = radius_pixels * ONE_EM / run.font_size;
+    let steps = if spacing > 0.0 { ((last - first) / spacing).ceil().max(0.0) as usize } else { 0 };
+
+    let mut in_grid = false;
+    let mut entirely_offscreen = true;
+    let mut collided = false;
+    let mut previous_center: Option<Vec2> = None;
+    for step in 0..=steps {
+        let glyph_offset = if step == steps { last } else { first + step as f32 * spacing };
+        let Some(glyph) = path.glyph_at(glyph_offset, false) else {
+            previous_center = None;
+            continue;
+        };
+        let clip = part.label_plane.to_clip_space(glyph.point, glyph.height);
+        let center = index.to_grid(f64::from(clip.x), f64::from(clip.y));
+        // Circles closer than √2 radii to the last one placed are skipped,
+        // which thins them as much as can be with small gaps, unless it is
+        // the last.
+        if let Some(previous) = previous_center
+            && radius * radius * 2.0 > previous.distance_squared(center)
+            && step < steps
+        {
+            previous_center = None;
+            continue;
+        }
+        previous_center = Some(center);
+        let collision_boundaries = [center.x - radius, center.y - radius, center.x + radius, center.y + radius];
+        let collision_bounds = bounds(collision_boundaries);
+        let circle = Shape::Circle { center, radius };
+        projected_boxes.push(Some(circle));
         entirely_offscreen &= index.is_offscreen(&collision_bounds);
         in_grid |= index.is_inside_grid(&collision_bounds);
 
