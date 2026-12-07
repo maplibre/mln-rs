@@ -89,10 +89,13 @@ pub(crate) mod choreographer {
     /// `AChoreographer_postFrameCallback()` passes the frame time as a
     /// `long`, which is 32 bits in a 32-bit process.
     fn post_frame_callback64() -> Option<PostFrameCallback64> {
-        // SAFETY: a lookup of a NUL-terminated name.
-        let function = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"AChoreographer_postFrameCallback64".as_ptr()) };
-        // SAFETY: the NDK's function of that name has this signature.
-        (!function.is_null()).then(|| unsafe { core::mem::transmute::<*mut c_void, PostFrameCallback64>(function) })
+        static FUNCTION: OnceLock<Option<PostFrameCallback64>> = OnceLock::new();
+        *FUNCTION.get_or_init(|| {
+            // SAFETY: a lookup of a NUL-terminated name.
+            let function = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"AChoreographer_postFrameCallback64".as_ptr()) };
+            // SAFETY: the NDK's function of that name has this signature.
+            (!function.is_null()).then(|| unsafe { core::mem::transmute::<*mut c_void, PostFrameCallback64>(function) })
+        })
     }
 
     /// The clock of a frame callback's frame time.
