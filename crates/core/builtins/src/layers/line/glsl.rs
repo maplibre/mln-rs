@@ -90,7 +90,7 @@ const LINE_GRADIENT_SDF_DECLARATIONS: GlslEsDeclarations = GlslEsDeclarations {
     ..GlslEsDeclarations::DEFAULT
 };
 
-/// The line programs' `LINE_NORMAL_SCALE` and `MAX_LINE_DISTANCE`.
+/// The line programs' `LINE_NORMAL_SCALE`.
 macro_rules! line_constants {
     () => {
         r#"
@@ -98,9 +98,6 @@ macro_rules! line_constants {
 // in a byte (-128..127). We scale regular normals up to length 63, but there are also
 // "special" normals that have a bigger length (of up to 126 in this case).
 #define LINE_NORMAL_SCALE (1.0 / 63.0)
-
-// The attribute conveying progress along a line is scaled to [0, 2^15).
-#define MAX_LINE_DISTANCE 32767.0
 "#
     };
 }
@@ -282,7 +279,7 @@ pub(crate) const LINE_GRADIENT: GlslSource = GlslSource {
 MLN_LOC(0) out vec2 v_normal;
 MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
-MLN_LOC(3) out highp float v_lineprogress;
+MLN_LOC(3) out highp vec2 v_uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(4) out lowp float v_blur;
@@ -331,7 +328,8 @@ void main() {
     vec2 a_extrude = data.xy - 128.0;
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);
-    v_lineprogress = (floor(data.z / 4.0) + data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
 
     // x is 1 if it's a round cap, 0 otherwise
     // y is 1 if the normal points up, and -1 if it points down
@@ -380,7 +378,7 @@ void main() {
 MLN_LOC(0) in vec2 v_normal;
 MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
-MLN_LOC(3) in highp float v_lineprogress;
+MLN_LOC(3) in highp vec2 v_uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(4) in lowp float v_blur;
@@ -422,9 +420,7 @@ void main() {
     float blur2 = (blur + 1.0 / DEVICE_PIXEL_RATIO) * v_gamma_scale;
     float alpha = clamp(min(dist - (v_width2.t - blur2), v_width2.s - dist) / blur2, 0.0, 1.0);
 
-    // For gradient lines, lineprogress is the ratio along the entire line,
-    // scaled to [0, 2^15), and the gradient ramp is stored in a texture.
-    vec4 color = texture(u_image, vec2(v_lineprogress, 0.5));
+    vec4 color = texture(u_image, v_uv);
 
     fragColor = color * (alpha * opacity);
 }
@@ -925,7 +921,7 @@ MLN_LOC(1) out vec2 v_width2;
 MLN_LOC(2) out float v_gamma_scale;
 MLN_LOC(3) out highp vec2 v_tex_a;
 MLN_LOC(4) out highp vec2 v_tex_b;
-MLN_LOC(5) out highp float v_lineprogress;
+MLN_LOC(5) out highp vec2 v_uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(6) out lowp float v_blur;
@@ -989,7 +985,8 @@ void main() {
     vec4 data = vec4(a_data);
     vec2 a_extrude = data.xy - 128.0;
     float linesofar = (floor(data.z / 4.0) + data.w * 64.0) * LINE_DISTANCE_SCALE;
-    v_lineprogress = (floor(data.z / 4.0) + data.w * 64.0) * 2.0 / MAX_LINE_DISTANCE;
+    // Along the row of the tile's color ramp that covers the clipped line.
+    v_uv = vec2(a_progress.x, (a_progress.y + 0.5) / MLN_ELEM(drawableVector).ramp_height);
     vec2 pos_normal = vec2(a_pos_normal);
     vec2 pos = floor(pos_normal * 0.5);
 
@@ -1059,7 +1056,7 @@ MLN_LOC(1) in vec2 v_width2;
 MLN_LOC(2) in float v_gamma_scale;
 MLN_LOC(3) in highp vec2 v_tex_a;
 MLN_LOC(4) in highp vec2 v_tex_b;
-MLN_LOC(5) in highp float v_lineprogress;
+MLN_LOC(5) in highp vec2 v_uv;
 
 #if !defined(HAS_UNIFORM_u_blur)
 MLN_LOC(6) in lowp float v_blur;
@@ -1124,8 +1121,7 @@ void main() {
     float alpha = clamp(min(dist - (v_width2.y - blur2), v_width2.x - dist) / blur2, 0.0, 1.0) *
                   smoothstep(0.5 - sdfgamma / floorwidth, 0.5 + sdfgamma / floorwidth, sdfdist);
 
-    // The gradient ramp is stored in a texture indexed by the ratio along the entire line.
-    vec4 color = texture(u_image, vec2(v_lineprogress, 0.5));
+    vec4 color = texture(u_image, v_uv);
 
     fragColor = color * (alpha * opacity);
 }

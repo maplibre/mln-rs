@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Once;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
@@ -19,6 +20,7 @@ use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
 use mln_style::color::Color;
+use mln_style::constants::{EXTENT, TILE_SIZE_D};
 use mln_style::expression::EvaluationContext;
 use mln_style::layer::ErasedLayerStyle as _;
 use mln_style::layers::Line;
@@ -28,10 +30,10 @@ use mln_style::property::stage::PossiblyEvaluated;
 use mln_style::types::{LineCapType, TranslateAnchorType};
 
 use crate::layers::atlas_binding::AtlasBinding;
-use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_image};
+use crate::layers::color_ramp::{BLENDED_RAMP_WIDTH, ColorRampState, color_ramp_rows};
 use crate::layers::line::bucket::{LineBinders, LineBucket};
 use crate::layers::line::dashes::{LineAtlas, LinePatternCap};
-use crate::layers::line::mesh::LineLayoutVertex;
+use crate::layers::line::mesh::{LineLayoutVertex, LineProgressVertex};
 use crate::layers::line::programs;
 use crate::layers::line::ubo::{
     LineDrawableUBO, LineEvaluatedPropsUBO, LineGradientDrawableUBO, LinePatternDrawableUBO, LinePatternTilePropsUBO,
@@ -39,6 +41,7 @@ use crate::layers::line::ubo::{
 };
 use crate::layers::pattern_layout::{LineLayoutSpec, PatternLayout};
 use crate::layers::segments::SegmentBase;
+use crate::log_target;
 
 /// The slots of the programs' textures that the draws bind.
 const DASH_SLOT: TextureSlot = programs::LINE_GRADIENT_SDF.texture_slot("image_dash");
@@ -70,9 +73,9 @@ pub(crate) struct LineTile {
     /// The ends of the dashes of the bucket, which pick its pattern in the
     /// layer's dash textures.
     dash_cap: LinePatternCap,
-    /// The texture of the layer's color ramp that the mesh of a gradient
-    /// binds.
-    color_ramp: Option<Texture>,
+    /// The version of the layer's color ramp that the tile's ramp, which
+    /// the mesh of a gradient binds, was made of.
+    color_ramp_version: Option<u64>,
 }
 
 /// The blocks of a draw, of the program of its line type.
@@ -129,10 +132,33 @@ fn render_passes(values: &LayerValues<Line>) -> Passes {
     values.evaluated.render_passes.without(Pass::Opaque)
 }
 
-/// The most texels of a `step` ramp: as many as the line progress that a
-/// line's vertices carry has values, so that each step lands where the
-/// vertices place it.
-const STEP_RAMP_WIDTH: u32 = 1 << 14;
+/// The texels of each row of a `step` ramp for the clipped lines of a
+/// bucket, the longest of which is `max_clip_length` tile units long, in a
+/// tile magnified `overscaling` times past its data's zoom: two texels per
+/// pixel of the longest at the tile's own zoom, one just before the next
+/// zoom's tiles replace it, so that each step lands within a pixel of where
+/// it should. Rounded up to a power of two, which puts the pixels at each
+/// step where the render tests expect them, and from a blended ramp's width
+/// up to the device's `max_texture_size`.
+fn step_ramp_width(max_clip_length: f64, overscaling: u32, max_texture_size: u32) -> u32 {
+    let pixels = max_clip_length / f64::from(EXTENT) * TILE_SIZE_D * f64::from(overscaling);
+    let texels = (2.0 * pixels).ceil().clamp(1.0, f64::from(max_texture_size)) as u32;
+    texels.next_power_of_two().max(BLENDED_RAMP_WIDTH).min(max_texture_size)
+}
+
+/// Warns, once, of a tile with more clipped lines than a texture has rows,
+/// whose gradient lines don't draw.
+fn warn_too_many_clips(rows: usize, max_texture_size: u32) {
+    static WARNED_TOO_MANY_CLIPS: Once = Once::new();
+    WARNED_TOO_MANY_CLIPS.call_once(|| {
+        tracing::warn!(
+            target: log_target::GENERAL,
+            rows,
+            max_texture_size,
+            "Too many clipped lines in a tile for a line-gradient, which doesn't draw them"
+        );
+    });
+}
 
 /// Whether `color_value` is a `step` expression, whose colors change at its
 /// stops without blending.
@@ -165,9 +191,10 @@ fn dash_atlas_texture(res: &mut Resources<'_>, binders: &LineBinders) -> Option<
 
 pub(crate) struct RenderLineLayer {
     color_ramp_state: ColorRampState,
-    /// The color ramp's texture, from the first draw that reads it until
-    /// the ramp changes. A draw that reads another is built again.
-    color_ramp_texture: Option<Texture>,
+    /// The version of the color ramp, which goes up when the ramp changes. A
+    /// tile's ramp is made of a version, and the tile's draw is built again
+    /// for another.
+    color_ramp_version: u64,
     /// The textures of the dash patterns of the layer's tiles' dash arrays
     /// that don't differ by feature, and of its own.
     dashes: LineAtlas,
@@ -255,17 +282,17 @@ impl Layer for RenderLineLayer {
     fn new(_values: &LayerValues<Line>) -> Self {
         RenderLineLayer {
             color_ramp_state: ColorRampState::default(),
-            color_ramp_texture: None,
+            color_ramp_version: 0,
             dashes: LineAtlas::default(),
         }
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
         // Check the ramp here rather than in transition(), which has no global
-        // state. The next draw of a gradient builds it, where the device's
+        // state. Each tile's draw builds its own ramp, where the device's
         // texture size is known.
         if self.color_ramp_state.update(cx.values.transitioning.line_gradient.value(), cx.parameters) {
-            self.color_ramp_texture = None;
+            self.color_ramp_version += 1;
         }
         let evaluated = &cx.evaluated.paint;
         let drapes_by_bearing = *evaluated.line_translate_anchor.uniform() == TranslateAnchorType::Viewport
@@ -283,11 +310,10 @@ impl Layer for RenderLineLayer {
     }
 
     /// A tile's draw stays while it draws in the layer's passes and, of a
-    /// gradient, reads the layer's color ramp.
+    /// gradient, its ramp is of the layer's color ramp.
     fn keeps(&self, values: &LayerValues<Line>, tile: &LineTile) -> bool {
         tile.passes == render_passes(values)
-            && !(matches!(tile.line_type, LineType::Gradient | LineType::GradientSdf)
-                && tile.color_ramp != self.color_ramp_texture)
+            && tile.color_ramp_version.is_none_or(|version| version == self.color_ramp_version)
     }
 
     /// The draw of a tile's lines, if its bucket has any and the layer has
@@ -492,7 +518,7 @@ impl RenderLineLayer {
         let mut textures = Textures::default();
         let mut atlases = None;
         let (line_type, program) = if has_dasharray && has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values)?);
+            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?);
             textures[DASH_SLOT] = dash_texture;
             (LineType::GradientSdf, &programs::LINE_GRADIENT_SDF)
         } else if has_dasharray {
@@ -503,7 +529,7 @@ impl RenderLineLayer {
             atlases = Some(AtlasBinding::pattern(icons, IMAGE_SLOT, true));
             (LineType::Pattern, &programs::LINE_PATTERN)
         } else if has_gradient {
-            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values)?);
+            textures[IMAGE_SLOT] = Some(self.color_ramp_texture(res, cx.values, bucket)?);
             (LineType::Gradient, &programs::LINE_GRADIENT)
         } else {
             (LineType::Simple, &programs::LINE)
@@ -521,14 +547,19 @@ impl RenderLineLayer {
             textures = atlases.textures(&shader);
         }
 
+        let gradient = matches!(line_type, LineType::Gradient | LineType::GradientSdf);
+        // A gradient has a ramp only where the bucket has clipped lines,
+        // whose progress it moved.
+        let progress = if gradient { Some(bucket_vertices(geometry, &bucket.progress)?) } else { None };
         let vertices = bucket_vertices(geometry, &bucket.vertices)?;
-        let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect();
+        let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)]
+            .into_iter()
+            .chain(progress.as_ref().map(VertexBinding::of::<LineProgressVertex>))
+            .chain(paint.vertices)
+            .collect();
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
         let color_mode =
             if passes == Passes::only(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
-        let color_ramp = matches!(line_type, LineType::Gradient | LineType::GradientSdf)
-            .then(|| textures[IMAGE_SLOT].clone())
-            .flatten();
         let mesh = res.mesh(MeshDesc {
             shader,
             color_mode,
@@ -541,33 +572,51 @@ impl RenderLineLayer {
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures,
         });
-        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp })
+        let color_ramp_version = gradient.then_some(self.color_ramp_version);
+        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp_version })
     }
 
-    /// The texture of the color ramp of `values`, which every gradient of
-    /// the layer shares, if the ramp is defined. A `step` ramp's texels
-    /// don't blend, and it has as many as the device allows, up to
-    /// [`STEP_RAMP_WIDTH`], so that each step lands where it should.
-    fn color_ramp_texture(&mut self, res: &mut Resources<'_>, values: &LayerValues<Line>) -> Option<Texture> {
-        if self.color_ramp_texture.is_none() {
-            let color_value = values.transitioning.line_gradient.value();
-            let steps = color_ramp_steps(color_value);
-            let width = if steps { STEP_RAMP_WIDTH.min(res.caps().max_texture_size) } else { BLENDED_RAMP_WIDTH };
-            let image = color_ramp_image(
-                color_value,
-                width,
-                self.color_ramp_state.global_state(),
-                self.color_ramp_state.camera(),
-            )?;
-            let sampler = SamplerState {
-                filter: if steps { TextureFilterType::Nearest } else { TextureFilterType::Linear },
-                wrap_u: TextureWrapType::Clamp,
-                wrap_v: TextureWrapType::Clamp,
-                ..Default::default()
-            };
-            self.color_ramp_texture = Some(res.image_texture(Rc::new(image), sampler));
+    /// The texture of the color ramp of `values` for the clipped lines of
+    /// `bucket`: a row for each part of a whole line that its clipped lines
+    /// are, which covers only that part, so that a long line keeps the
+    /// ramp's detail. `None` where the ramp is undefined, the bucket has no
+    /// clipped lines, or has more than a texture has rows. A `step` ramp's
+    /// texels don't blend, and it has [`step_ramp_width`] of them a row.
+    fn color_ramp_texture(
+        &self,
+        res: &mut Resources<'_>,
+        values: &LayerValues<Line>,
+        bucket: &LineBucket,
+    ) -> Option<Texture> {
+        if bucket.clips.is_empty() {
+            return None;
         }
-        self.color_ramp_texture.clone()
+        let max_texture_size = res.caps().max_texture_size;
+        if bucket.clips.len() > max_texture_size as usize {
+            warn_too_many_clips(bucket.clips.len(), max_texture_size);
+            return None;
+        }
+        let color_value = values.transitioning.line_gradient.value();
+        let steps = color_ramp_steps(color_value);
+        let width = if steps {
+            step_ramp_width(bucket.max_clip_length, bucket.overscaling, max_texture_size)
+        } else {
+            BLENDED_RAMP_WIDTH
+        };
+        let image = color_ramp_rows(
+            color_value,
+            width,
+            &bucket.clips,
+            self.color_ramp_state.global_state(),
+            self.color_ramp_state.camera(),
+        )?;
+        let sampler = SamplerState {
+            filter: if steps { TextureFilterType::Nearest } else { TextureFilterType::Linear },
+            wrap_u: TextureWrapType::Clamp,
+            wrap_v: TextureWrapType::Clamp,
+            ..Default::default()
+        };
+        Some(res.image_texture(Rc::new(image), sampler))
     }
 
     /// The blocks and the projection of `cached`, the draw of `tile`, with the
@@ -604,6 +653,7 @@ impl RenderLineLayer {
         let matrix = projection.fallback_matrix.as_mat4().to_cols_array();
         let projection = projection.ubo();
         let ratio = pixel_scale / tile_id.pixels_to_tile_units(1.0, zoom);
+        let ramp_height = tile_bucket.bucket.clips.len() as f32;
 
         let blocks = match cached.line_type {
             LineType::Simple => LineBlocks::Simple(LineDrawableUBO {
@@ -625,8 +675,8 @@ impl RenderLineLayer {
                 gapwidth_t: binders.line_gap_width.interpolation_factor(zoom),
                 offset_t: binders.line_offset.interpolation_factor(zoom),
                 width_t: binders.line_width.interpolation_factor(zoom),
+                ramp_height,
                 pad1: 0.0,
-                pad2: 0.0,
             }),
             LineType::Pattern => {
                 let texture_size =
@@ -717,7 +767,7 @@ impl RenderLineLayer {
                     width_t: binders.line_width.interpolation_factor(zoom),
                     floorwidth_t: binders.line_floor_width.interpolation_factor(zoom),
                     atlas_height: sdf.atlas_height,
-                    pad2: 0.0,
+                    ramp_height,
                 };
                 let tile_props = LineSDFTilePropsUBO { sdfgamma: sdf.sdfgamma, mix: crossfade.t, pad1: 0.0, pad2: 0.0 };
                 LineBlocks::Sdf(drawable, tile_props)
@@ -739,6 +789,29 @@ impl RenderLineLayer {
             floorwidth: evaluated.line_floor_width.constant_or(&LinePaintProperties::default_line_floor_width()),
             pad0: 0.0,
             pad1: 0.0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_ramp_is_as_wide_as_a_device_allows() {
+        // The longest clipped line's length, the overscaling and the most
+        // texels a device's texture has, then the ramp's width.
+        let cases = [
+            (0.0, 1, 16384, BLENDED_RAMP_WIDTH),
+            (f64::from(EXTENT), 1, 16384, 1024),
+            (f64::from(EXTENT), 4, 16384, 4096),
+            (f64::from(EXTENT), 1 << 20, 16384, 16384),
+            (f64::INFINITY, 1, 4096, 4096),
+            (f64::NAN, 1, 4096, BLENDED_RAMP_WIDTH),
+            (f64::from(EXTENT), 1, 100, 100),
+        ];
+        for (length, overscaling, max_texture_size, width) in cases {
+            assert_eq!(step_ramp_width(length, overscaling, max_texture_size), width, "{length} {overscaling}");
         }
     }
 }
