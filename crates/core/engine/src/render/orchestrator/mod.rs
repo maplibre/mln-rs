@@ -104,6 +104,10 @@ pub(crate) struct RenderOrchestrator {
     layers_by_source: Vec<Vec<usize>>,
 
     thread_pool: TaskGroup,
+    /// Deferred drops (`drop_on_workers`), kept in a lane of their own so
+    /// still images can drain them without waiting on unrelated tile or glyph
+    /// work.
+    drops: TaskGroup,
 
     global_state: Option<Arc<GlobalStateMap>>,
     last_camera: Option<mln_style::expression::CameraContext>,
@@ -124,9 +128,10 @@ pub(crate) struct RenderOrchestrator {
     /// next frame's transform takes.
     tile_projections: TileProjections,
 
-    /// Last, so that it drops after the fields above: the render sources'
+    /// Last, so that they drop after the fields above: the render sources'
     /// tiles free their data on the thread pool (`drop_on_workers`).
     _wait_for_thread_pool: WaitOnDrop,
+    _wait_for_drops: WaitOnDrop,
 }
 
 impl RenderOrchestrator {
@@ -149,6 +154,7 @@ impl RenderOrchestrator {
         pool: &Pool,
     ) -> Self {
         let thread_pool = TaskGroup::new(pool);
+        let drops = TaskGroup::new(pool);
         let glyph_store =
             GlyphStore::new(local_glyphs, glyph_cache, thread_pool.clone(), font_face_engine, Arc::clone(&waker));
         let jobs = match pool.threads() {
@@ -161,7 +167,7 @@ impl RenderOrchestrator {
             glyph_store,
             ImageStore::default(),
             Arc::clone(&registry),
-            thread_pool.clone(),
+            drops.clone(),
             waker,
         );
         let placements = Placements::new(&registry);
@@ -190,7 +196,9 @@ impl RenderOrchestrator {
             layers_by_source: Vec::new(),
             tile_projections: TileProjections::default(),
             _wait_for_thread_pool: WaitOnDrop(thread_pool.clone()),
+            _wait_for_drops: WaitOnDrop(drops.clone()),
             thread_pool,
+            drops,
             global_state: None,
             last_camera: None,
             host_expression_epochs: Arc::default(),
@@ -256,7 +264,7 @@ impl RenderOrchestrator {
         let sources_changed = previous_sources.is_none_or(|previous| !Arc::ptr_eq(previous, style.sources()));
         let _previous_sources = previous_sources
             .filter(|_| sources_changed)
-            .map(|previous| DropOnWorkers::new(Arc::clone(previous), self.thread_pool.clone()));
+            .map(|previous| DropOnWorkers::new(Arc::clone(previous), self.drops.clone()));
         let StyleDiff { layers: layer_changes, sources: source_diff, images: image_diff } =
             StyleDiff::between(self.style.as_deref(), style);
         if sources_changed {
@@ -592,7 +600,13 @@ impl RenderOrchestrator {
     /// Drops `value` on the renderer's workers instead of this thread. The
     /// orchestrator's drop waits for it.
     pub(crate) fn drop_on_workers<T: Send + 'static>(&self, value: T) {
-        drop_on_workers(&self.thread_pool, value);
+        drop_on_workers(&self.drops, value);
+    }
+
+    /// Waits for every deferred drop queued on the renderer's workers to
+    /// finish.
+    pub(crate) fn wait_for_drops(&self) {
+        self.drops.wait();
     }
 }
 
@@ -689,5 +703,6 @@ impl Drop for RenderOrchestrator {
         self.render_sources.clear();
         self.tile_store.clear();
         self.thread_pool.wait();
+        self.drops.wait();
     }
 }

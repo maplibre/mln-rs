@@ -2,7 +2,7 @@
 //! tiles, buckets, tile-worker geometry building, and decoded resources.
 
 use core::cell::UnsafeCell;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use glam::Vec2;
@@ -18,7 +18,9 @@ use mln_engine::layer::dynamic::{
     DynamicBucket, DynamicBuildCx, DynamicCollisionItem, DynamicEvaluatedLayer, DynamicFrameTile, DynamicPrepareCx,
     DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
-use mln_engine::layer::layer_resource::{DecodedResource, DrawResourceRef, PaintResources, ResourceDecodeBuilder};
+use mln_engine::layer::layer_resource::{
+    DecodedResource, DrawResourceRef, LayerResource, PaintResources, ResourceDecodeBuilder,
+};
 use mln_engine::layer::{GeometryVec, bucket_indexes, bucket_vertices, paint_vertices};
 use mln_engine::placement::Shape;
 use mln_engine::tile::{OverscaledTileID, TileLayer};
@@ -239,13 +241,23 @@ impl<'a> HostBuildCx<'a> {
 
 pub(crate) struct HostLoadedResource {
     pub(crate) inner: Arc<DecodedResource>,
+    pub(crate) resource: Weak<LayerResource>,
 }
 
-fn reply_loaded_resource(owner: HandleOwner, id: u64, inner: Arc<DecodedResource>) -> Result<HostReply, Error> {
+fn reply_loaded_resource(
+    owner: HandleOwner,
+    id: u64,
+    inner: Arc<DecodedResource>,
+    resource: &Arc<LayerResource>,
+) -> Result<HostReply, Error> {
     let buffer_count = inner.buffers.len() as u32;
     let image_count = inner.images.len() as u32;
     let handle = next_handle();
-    GLOBAL_HANDLES.lock().loaded_resources.insert(owner, handle, Arc::new(HostLoadedResource { inner }));
+    GLOBAL_HANDLES.lock().loaded_resources.insert(
+        owner,
+        handle,
+        Arc::new(HostLoadedResource { inner, resource: Arc::downgrade(resource) }),
+    );
     HostReply::wire(&Some(LoadedResourceMeta { handle, id, buffer_count, image_count }))
 }
 
@@ -808,10 +820,13 @@ pub(crate) fn tile_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Resu
     let DynamicTileData::Geometry { bucket, .. } = tile.inner.data() else {
         return HostReply::wire(&Option::<LoadedResourceMeta>::None);
     };
-    let Some((id, inner)) = bucket.held.get(index as usize).and_then(|r| r.loaded()) else {
+    let Some(resource) = bucket.held.get(index as usize) else {
         return HostReply::wire(&Option::<LoadedResourceMeta>::None);
     };
-    reply_loaded_resource(owner, id, inner)
+    let Some((id, inner)) = resource.loaded() else {
+        return HostReply::wire(&Option::<LoadedResourceMeta>::None);
+    };
+    reply_loaded_resource(owner, id, inner, resource)
 }
 
 pub(crate) fn tile_placement_states(handle: u64) -> Result<HostReply, Error> {
@@ -1010,10 +1025,13 @@ pub(crate) fn paint_resource(owner: HandleOwner, handle: u64, req: &[u8]) -> Res
         Some(BorrowedEntry::PrepareCx(ptr)) => unsafe { (*ptr.cast::<HostPrepareCx<'_, '_, '_>>()).paint_resources },
         _ => return Err(Error::invalid_argument(format!("invalid tile_cx/prepare_cx handle {handle}"))),
     };
-    let Some((id, inner)) = paint_resources.get(paint_slot).and_then(|r| r.loaded()) else {
+    let Some(resource) = paint_resources.get(paint_slot) else {
         return HostReply::wire(&Option::<LoadedResourceMeta>::None);
     };
-    reply_loaded_resource(owner, id, inner)
+    let Some((id, inner)) = resource.loaded() else {
+        return HostReply::wire(&Option::<LoadedResourceMeta>::None);
+    };
+    reply_loaded_resource(owner, id, inner, resource)
 }
 
 // ---------------------------------------------------------------------------
@@ -1465,7 +1483,7 @@ pub(crate) fn loaded_resource_downgrade(owner: HandleOwner, handle: u64) -> Resu
         .cloned()
         .ok_or_else(|| Error::invalid_argument(format!("unknown loaded_resource handle {handle}")))?;
     let weak_handle = next_handle();
-    GLOBAL_HANDLES.lock().weak_resources.insert(owner, weak_handle, Arc::downgrade(&res.inner));
+    GLOBAL_HANDLES.lock().weak_resources.insert(owner, weak_handle, Weak::clone(&res.resource));
     Ok(HostReply::reply(pod::encode_u64(weak_handle).to_vec()))
 }
 

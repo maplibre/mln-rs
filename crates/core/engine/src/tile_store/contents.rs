@@ -120,6 +120,19 @@ impl LayoutBuckets {
         }
     }
 
+    /// Takes every dynamic bucket's held draw resources so strong ownership
+    /// drops synchronously on the render thread before the buckets are freed
+    /// on workers.
+    pub(crate) fn take_held_resources(&mut self) -> Vec<Arc<LayerResource>> {
+        let mut held = Vec::new();
+        for bucket in &mut self.buckets {
+            if let Some(bucket) = dynamic_bucket_mut(&mut **bucket) {
+                held.append(&mut bucket.held.0);
+            }
+        }
+        held
+    }
+
     /// Whether every file that the dynamic buckets draw with has loaded or
     /// failed.
     pub(crate) fn resources_settled(&self) -> bool {
@@ -713,13 +726,19 @@ impl Contents {
 
 /// Lets go of a tile's contents. A layout's buckets and feature index are
 /// freed on `pool`, the renderer's workers, since a view that drops many
-/// tiles would otherwise spend frames freeing them; the atlas leases drop
-/// here, on the render thread.
+/// tiles would otherwise spend frames freeing them; the atlas leases and
+/// strong [`LayerResource`] ownership drop here, on the render thread, while
+/// any orphaned [`LayerResource`] payloads are freed on `pool`.
 pub(crate) fn release(contents: Contents, pool: &TaskGroup) {
     if let Contents::Geometry(geometry) = contents {
-        let GeometryContents { result: LayoutResult { layer_render_data, feature_index }, answer, .. } = *geometry;
-        drop_on_workers(pool, (layer_render_data, feature_index));
+        let GeometryContents { result: LayoutResult { mut layer_render_data, feature_index }, mut answer, .. } =
+            *geometry;
+        let mut held = layer_render_data.take_held_resources();
+        held.extend(std::mem::take(&mut answer.held_layer_resources).into_iter().map(|(_, resource)| resource));
         drop(answer);
+        let orphaned: Vec<LayerResource> =
+            held.into_iter().filter_map(|resource| Arc::try_unwrap(resource).ok()).collect();
+        drop_on_workers(pool, (layer_render_data, feature_index, orphaned));
     }
 }
 

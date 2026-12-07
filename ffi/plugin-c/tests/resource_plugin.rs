@@ -143,14 +143,10 @@ fn a_still_image_draws_with_the_file_a_feature_names_through_the_c_abi() {
     let weak = record.weak.lock().clone().expect("weak handle recorded");
     assert!(weak.is_alive(), "tiles still hold the model");
 
-    // Without the source, no tile holds the model anymore, so `weak.is_alive()` turns false. The
-    // renderer's workers free the tiles' contents, which can land after the still image completes,
-    // so this waits for the release; nextest's timeout fails a release that never comes.
+    // Without the source, no tile holds the model anymore, so `weak.is_alive()` turns false.
     host.set_style_json(r#"{ "version": 8, "sources": {}, "layers": [] }"#);
     host.render_still();
-    while weak.is_alive() {
-        std::thread::yield_now();
-    }
+    assert!(!weak.is_alive(), "model released once no tile holds it");
 }
 
 #[derive(Default)]

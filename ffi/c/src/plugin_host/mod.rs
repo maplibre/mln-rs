@@ -32,7 +32,7 @@ use mln_engine::draw::ground::GroundHeights;
 use mln_engine::draw::{AfterGpu, IndexBuffer, Mesh, RenderPass, SendAfterGpu, Target, Texture, VertexBuffer};
 use mln_engine::layer::binders::PaintAttributes;
 use mln_engine::layer::dynamic::{DynamicBucket, DynamicEvaluatedLayer};
-use mln_engine::layer::layer_resource::{DecodedResource, ResourceDecodeBuilder};
+use mln_engine::layer::layer_resource::{LayerResource, ResourceDecodeBuilder};
 use mln_engine::layer::{Router, Routes};
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::projection_variant::ProjectionVariant;
@@ -975,7 +975,7 @@ pub(crate) fn drain_owner_handles(owner: HandleOwner) {
 pub(crate) struct GlobalHandleTables {
     pub(crate) programs: OwnedHandleMap<&'static Program>,
     pub(crate) loaded_resources: OwnedHandleMap<Arc<HostLoadedResource>>,
-    pub(crate) weak_resources: OwnedHandleMap<Weak<DecodedResource>>,
+    pub(crate) weak_resources: OwnedHandleMap<Weak<LayerResource>>,
     pub(crate) compiled_exprs: OwnedHandleMap<Arc<HostCompiledExpr>>,
     pub(crate) after_gpus: OwnedHandleMap<SendAfterGpu>,
 }

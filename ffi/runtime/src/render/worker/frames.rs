@@ -488,13 +488,18 @@ impl Worker {
         }
         let projection = gfx.target.renderer().and_then(Renderer::frame_projection);
         // The previous render's sources may hold the last references to
-        // replaced data, which the renderer's workers free instead.
+        // replaced data, which the renderer's workers free instead for
+        // interactive frames. Still images drop them before completing.
         let sources = update.parameters.style.sources();
         if let Some(previous) = self.sources.replace(Arc::clone(sources))
             && !Arc::ptr_eq(&previous, sources)
             && let Some(renderer) = gfx.target.renderer()
         {
-            renderer.drop_on_workers(previous);
+            if token.is_none() {
+                drop(previous);
+            } else {
+                renderer.drop_on_workers(previous);
+            }
         }
         self.rendered_update = update.generation;
         self.rendered_generation = self.generation();

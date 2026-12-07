@@ -93,7 +93,7 @@ use crate::layer::dynamic::{
     DynamicLayerValues, DynamicPrepareCx, DynamicTileCx, DynamicTileData, DynamicUpdateCx,
 };
 use crate::layer::layer_drawing::TileMap;
-use crate::layer::layer_resource::{DecodedResource, PaintResources, ResourceDecodeBuilder};
+use crate::layer::layer_resource::{DecodedResource, LayerResource, PaintResources, ResourceDecodeBuilder};
 use crate::layer::render_layer::{DynamicPlacementParams, Evaluation, OnTerrain};
 use crate::map::MapMode;
 use crate::placement::{Overlap, Shape, TestedShape};
@@ -615,7 +615,7 @@ impl GroundHeightsHandle for EngineGroundHeights {
 
 #[derive(Debug)]
 struct EngineWeakResource {
-    weak: Weak<DecodedResource>,
+    weak: Weak<LayerResource>,
 }
 
 impl WeakResourceHandle for EngineWeakResource {
@@ -628,6 +628,7 @@ impl WeakResourceHandle for EngineWeakResource {
 struct EngineLoadedResource {
     id: ResourceId,
     inner: Arc<DecodedResource>,
+    resource: Weak<LayerResource>,
 }
 
 impl LoadedResourceHandle for EngineLoadedResource {
@@ -658,7 +659,7 @@ impl LoadedResourceHandle for EngineLoadedResource {
     }
 
     fn downgrade(&self) -> WeakResource {
-        WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Arc::downgrade(&self.inner) }))
+        WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Weak::clone(&self.resource) }))
     }
 }
 
@@ -1387,8 +1388,13 @@ impl TileBackend for EngineTile<'_> {
         let DynamicTileData::Geometry { bucket, .. } = self.inner.data() else {
             return None;
         };
-        let (id, inner) = bucket.held.get(index)?.loaded()?;
-        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+        let resource = bucket.held.get(index)?;
+        let (id, inner) = resource.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource {
+            id: ResourceId(id),
+            inner,
+            resource: Arc::downgrade(resource),
+        })))
     }
 
     fn placement_version(&self) -> u64 {
@@ -1732,8 +1738,13 @@ struct EnginePaintResources<'a>(&'a PaintResources);
 
 impl PaintResourcesBackend for EnginePaintResources<'_> {
     fn paint_resource(&self, paint_slot: u32) -> Option<LoadedResource> {
-        let (id, inner) = self.0.get(paint_slot)?.loaded()?;
-        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource { id: ResourceId(id), inner })))
+        let resource = self.0.get(paint_slot)?;
+        let (id, inner) = resource.loaded()?;
+        Some(LoadedResource::from_handle(Box::new(EngineLoadedResource {
+            id: ResourceId(id),
+            inner,
+            resource: Arc::downgrade(resource),
+        })))
     }
 }
 

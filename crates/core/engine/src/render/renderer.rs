@@ -314,8 +314,12 @@ impl Renderer {
     /// Ends `frame`, which [`render`](Self::render) drew, once the host's
     /// target handed it off as `handoff`: destroys what the frame replaced
     /// and reports the frame with its rendering stats, and with its error
-    /// if drawing or handing off failed.
+    /// if drawing or handing off failed. For a still image, waits for deferred
+    /// drops queued on the renderer's workers before reporting completion.
     pub fn finish_frame(&mut self, gpu: &mut dyn Gpu, frame: DrawnFrame, handoff: Result<Handoff, mln_gfx::Error>) {
+        if frame.still_image_request_id != 0 {
+            self.orchestrator.wait_for_drops();
+        }
         self.encoder.finish(gpu, self.events.as_ref(), frame, handoff);
     }
 

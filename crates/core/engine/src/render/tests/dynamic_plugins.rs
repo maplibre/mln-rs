@@ -637,11 +637,20 @@ fn a_draw_resource_loads_after_its_tile_draws_and_remakes_the_tiles_resources() 
     }
     assert_eq!(mode, RenderMode::Full);
 
-    // Clearing the style drops the tile and releases the resource.
+    // Clearing the style drops the tile and releases the resource synchronously
+    // on the render thread, before deferred worker drops run.
     let empty_style =
         Arc::new(Style::from_json(registry.style(), r#"{ "version": 8, "sources": {}, "layers": [] }"#).unwrap());
-    render_until_settled(&mut renderer, &pool, &empty_style, &transform, &file_source);
-    assert!(!probe.lock().weak_handles.last().unwrap().is_alive(), "resource drops when no tile holds it");
+    let params = UpdateParameters {
+        fade_duration: Some(Duration::ZERO),
+        file_source: Some(Arc::clone(&file_source)),
+        ..update_parameters(empty_style, transform.view().clone(), MapMode::Continuous)
+    };
+    renderer.frame(&Arc::new(params));
+    assert!(
+        !probe.lock().weak_handles.last().unwrap().is_alive(),
+        "resource drops synchronously on the same frame before workers drain deferred drops"
+    );
 }
 
 #[test]
