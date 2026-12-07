@@ -126,7 +126,7 @@ glam.workspace = true
 image_diff.workspace = true
 # Serves the styles of the resource tests.
 httpmock.workspace = true
-# Its own `testing` items, such as whether the display sleeps. Without a
+# Its own `testing` items, such as the display's refreshes. Without a
 # version, so `cargo package` leaves it out of the published manifest.
 mln_runtime = { package = "mln-rs-runtime", path = ".", features = ["testing"] }
 pollster.workspace = true

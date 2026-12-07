@@ -267,23 +267,57 @@ mod display {
     use super::*;
 
     /// The display paces a session, and a call that fails leaves its pacing.
+    /// On Apple's platforms the test refreshes the display link in place of
+    /// the display, which may sleep.
     #[test]
     fn the_display_paces_a_session() {
-        if ::mln_runtime::testing::display_asleep() {
-            eprintln!("skipped: the display is asleep, so it paces no frames");
-            return;
-        }
         for options in
             [None, Some(pacing(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, 30, core::ptr::null_mut()))]
         {
             let (runtime, map, session) = settled_session();
             let options = options.unwrap_or_else(|| pacing(0, 0, core::ptr::null_mut()));
             assert_eq!(set_pacing(session, Some(&options)), MLN_STATUS_OK);
-            wait_for_paced_frame(session, paint(map, "red"));
+            // The session had nothing new to draw, so the refreshes answer
+            // the paints' schedules.
+            barrier(session);
+            let mut refreshes = Refreshes::new();
+            refreshes.refresh_after(map, "red", Duration::from_secs(1), session);
             let invalid = pacing(MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND, 0, core::ptr::null_mut());
             assert_eq!(set_pacing(session, Some(&invalid)), MLN_STATUS_INVALID_ARGUMENT);
-            wait_for_paced_frame(session, paint(map, "blue"));
+            refreshes.refresh_after(map, "blue", Duration::from_secs(2), session);
             end(runtime, map, session);
+        }
+    }
+
+    /// The display's refreshes: on Apple's platforms the test's, in place
+    /// of the display, which may sleep; elsewhere the display's own.
+    struct Refreshes {
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        display: ::mln_runtime::testing::DisplayRefreshes,
+    }
+
+    impl Refreshes {
+        fn new() -> Self {
+            Refreshes {
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+                display: ::mln_runtime::testing::DisplayRefreshes::new(),
+            }
+        }
+
+        /// Paints the map `color`, and waits for the paced frame that shows
+        /// it, refreshing the display at `time` once the session schedules
+        /// a refresh.
+        #[cfg_attr(
+            not(any(target_os = "macos", target_os = "ios", target_os = "tvos")),
+            expect(clippy::unused_self, reason = "only Apple's platforms refresh the display through the test")
+        )]
+        fn refresh_after(&mut self, map: mln_map, color: &str, time: Duration, session: mln_render_session) {
+            let generation = paint(map, color);
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+            self.display.refresh_when_scheduled(time).unwrap();
+            #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
+            let _ = time;
+            wait_for_paced_frame(session, generation);
         }
     }
 }
