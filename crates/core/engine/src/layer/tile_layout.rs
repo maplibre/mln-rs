@@ -105,8 +105,8 @@ impl Dependencies {
         });
         let shapes = self.glyphs.shapes.iter().all(|(font_stack, types)| {
             let shaped = resolved.shaping.get(font_stack);
-            types.iter().all(|(font, texts)| {
-                let shaped = shaped.and_then(|shaped| shaped.get(font));
+            types.iter().all(|(key, texts)| {
+                let shaped = shaped.and_then(|shaped| shaped.get(key));
                 texts.iter().all(|text| shaped.is_some_and(|shaped| shaped.contains_key(text)))
             })
         });

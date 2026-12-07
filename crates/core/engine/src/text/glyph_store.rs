@@ -69,7 +69,7 @@ use crate::text::font_stack::FontStack;
 pub(crate) use crate::text::glyph::ShapeResults;
 use crate::text::glyph::{
     FontData, FontFace, FontFaces, Glyph, GlyphDependencies, GlyphFont, GlyphID, GlyphMap, GlyphRange, ShapeRequests,
-    glyph_range,
+    TextOrientation, glyph_range,
 };
 use crate::text::glyph_cache::{GlyphCache, GlyphCacheRange};
 use crate::text::glyph_pbf::parse_glyph_pbf;
@@ -77,7 +77,7 @@ use crate::text::local_fonts::LocalGlyphs;
 use crate::text::tagged_string::font_stack_hash;
 use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf, transform_raster_to_sdf_with};
 use crate::text::weight::REGULAR_WEIGHT;
-use crate::text::{BiDiRun, ShapedText, visual_runs};
+use crate::text::{BiDiRun, ShapeDirection, ShapedText, visual_runs};
 use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
 
 /// Adapts a thread-safe `Arc<dyn FontFaceShaper + Send + Sync>` returned from
@@ -85,8 +85,8 @@ use crate::tile_store::inbox::{InboxSender, TileEvent, Waker};
 struct SharedShaper(Arc<dyn FontFaceShaper + Send + Sync>);
 
 impl FontFaceShaper for SharedShaper {
-    fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
-        self.0.shape(text, rtl, shaped);
+    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
+        self.0.shape(text, direction, shaped);
     }
 
     fn glyph_of(&self, c: char) -> Option<GlyphID> {
@@ -97,7 +97,7 @@ impl FontFaceShaper for SharedShaper {
         self.0.rasterize(glyph)
     }
 
-    fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)]) -> Vec<ShapedText> {
         self.0.shape_batch(runs)
     }
 
@@ -192,14 +192,15 @@ const SHAPE_CACHE_TEXTS: usize = 8192;
 type ShapedTexts = HashMap<Vec<char>, Arc<ShapedText>>;
 
 /// The texts shaped since `shaping_revision` was `revision`. Non-system font
-/// faces are keyed by [`GlyphFont`] so identical labels across different font
-/// stacks share one shaping; `GlyphFont::SYSTEM` is keyed by [`FontStack`]
-/// because device font choices are per stack.
+/// faces are keyed by [`GlyphFont`] and orientation so identical labels across
+/// different font stacks share one shaping; `GlyphFont::SYSTEM` is keyed by
+/// [`FontStack`] because device font choices are per stack, and shapes only
+/// horizontally.
 #[derive(Default)]
 struct ShapeCache {
     revision: u64,
     texts: usize,
-    faces: HashMap<GlyphFont, ShapedTexts>,
+    faces: HashMap<(GlyphFont, TextOrientation), ShapedTexts>,
     system: HashMap<FontStack, ShapedTexts>,
 }
 
@@ -212,27 +213,38 @@ impl ShapeCache {
         self.system.clear();
     }
 
-    fn get(&self, font_stack: &FontStack, font: GlyphFont, text: &[char]) -> Option<&Arc<ShapedText>> {
-        if font == GlyphFont::SYSTEM {
+    fn get(
+        &self,
+        font_stack: &FontStack,
+        key: (GlyphFont, TextOrientation),
+        text: &[char],
+    ) -> Option<&Arc<ShapedText>> {
+        if key.0 == GlyphFont::SYSTEM {
             self.system.get(font_stack)?.get(text)
         } else {
-            self.faces.get(&font)?.get(text)
+            self.faces.get(&key)?.get(text)
         }
     }
 
     /// Keeps `shaped`, the shaping of `text`, emptying the cache first if it
     /// is full.
-    fn insert(&mut self, font_stack: &FontStack, font: GlyphFont, text: &[char], shaped: Arc<ShapedText>) {
+    fn insert(
+        &mut self,
+        font_stack: &FontStack,
+        key: (GlyphFont, TextOrientation),
+        text: &[char],
+        shaped: Arc<ShapedText>,
+    ) {
         if self.texts >= SHAPE_CACHE_TEXTS {
             self.clear(self.revision);
         }
-        let table = if font == GlyphFont::SYSTEM {
+        let table = if key.0 == GlyphFont::SYSTEM {
             match self.system.get_mut(font_stack) {
                 Some(table) => table,
                 None => self.system.entry(font_stack.clone()).or_default(),
             }
         } else {
-            self.faces.entry(font).or_default()
+            self.faces.entry(key).or_default()
         };
         if table.insert(text.to_vec(), shaped).is_none() {
             self.texts += 1;
@@ -493,7 +505,8 @@ impl GlyphStore {
             }
             for (font_stack, types) in &dependencies.shapes {
                 // The clusters that `shape_with_system_fonts` shapes.
-                for run in types.get(&GlyphFont::SYSTEM).into_iter().flatten().flat_map(|text| visual_runs(text)) {
+                let system = types.get(&(GlyphFont::SYSTEM, TextOrientation::Horizontal));
+                for run in system.into_iter().flatten().flat_map(|text| visual_runs(text)) {
                     for cluster in clusters(&run.text) {
                         match self.device_font(font_stack, cluster) {
                             DeviceFont::Asked => waits = true,
@@ -831,11 +844,13 @@ impl GlyphStore {
 
         for (font_stack, font_types) in requests {
             let font_stack_hash = font_stack_hash(font_stack);
-            for (&font, strs) in font_types {
+            for (&key, strs) in font_types {
+                let (font, orientation) = key;
                 let mut resolved_texts: Vec<(&Vec<char>, Arc<ShapedText>)> = Vec::with_capacity(strs.len());
                 if font == GlyphFont::SYSTEM {
+                    // The device's fonts shape horizontally.
                     for str_ in strs {
-                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, key, str_) {
                             Arc::clone(shaped)
                         } else {
                             let mut shaped = ShapedText::default();
@@ -843,7 +858,7 @@ impl GlyphStore {
                                 self.shape_with_system_fonts(font_stack, &run, &mut shaped);
                             }
                             let shaped = Arc::new(shaped);
-                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&shaped));
+                            self.shape_cache.insert(font_stack, key, str_, Arc::clone(&shaped));
                             shaped
                         };
                         resolved_texts.push((str_, shaped));
@@ -853,21 +868,33 @@ impl GlyphStore {
                     // mid-batch cache clear at `SHAPE_CACHE_TEXTS` never drops
                     // results from this batch.
                     let mut missed_texts: Vec<&Vec<char>> = Vec::new();
-                    let mut all_runs: Vec<BiDiRun> = Vec::new();
+                    let mut all_runs: Vec<(Vec<char>, ShapeDirection)> = Vec::new();
                     let mut run_counts: Vec<usize> = Vec::new();
                     for str_ in strs {
-                        if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                        if let Some(shaped) = self.shape_cache.get(font_stack, key, str_) {
                             resolved_texts.push((str_, Arc::clone(shaped)));
                         } else {
-                            let runs = visual_runs(str_);
-                            run_counts.push(runs.len());
-                            all_runs.extend(runs);
+                            match orientation {
+                                TextOrientation::Horizontal => {
+                                    let runs = visual_runs(str_);
+                                    run_counts.push(runs.len());
+                                    all_runs.extend(
+                                        runs.into_iter()
+                                            .map(|BiDiRun { text, rtl }| (text, ShapeDirection::horizontal(rtl))),
+                                    );
+                                }
+                                // Upright text runs down the line as written.
+                                TextOrientation::Upright => {
+                                    run_counts.push(1);
+                                    all_runs.push((str_.clone(), ShapeDirection::TopToBottom));
+                                }
+                            }
                             missed_texts.push(str_);
                         }
                     }
                     if !missed_texts.is_empty() {
-                        let run_slices: Vec<(&[char], bool)> =
-                            all_runs.iter().map(|run| (run.text.as_slice(), run.rtl)).collect();
+                        let run_slices: Vec<(&[char], ShapeDirection)> =
+                            all_runs.iter().map(|(text, direction)| (text.as_slice(), *direction)).collect();
                         let mut batch_out = shaper.shape_batch(&run_slices).into_iter();
                         for (str_, count) in missed_texts.into_iter().zip(run_counts) {
                             let mut combined = ShapedText::default();
@@ -878,17 +905,17 @@ impl GlyphStore {
                                 }
                             }
                             let shaped = Arc::new(combined);
-                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&shaped));
+                            self.shape_cache.insert(font_stack, key, str_, Arc::clone(&shaped));
                             resolved_texts.push((str_, shaped));
                         }
                     }
                 } else {
                     let empty = Arc::new(ShapedText::default());
                     for str_ in strs {
-                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, font, str_) {
+                        let shaped = if let Some(shaped) = self.shape_cache.get(font_stack, key, str_) {
                             Arc::clone(shaped)
                         } else {
-                            self.shape_cache.insert(font_stack, font, str_, Arc::clone(&empty));
+                            self.shape_cache.insert(font_stack, key, str_, Arc::clone(&empty));
                             Arc::clone(&empty)
                         };
                         resolved_texts.push((str_, shaped));
@@ -909,12 +936,7 @@ impl GlyphStore {
                     }
                     shaped_refs.push((font_stack_hash, Arc::clone(&shaped)));
 
-                    results
-                        .entry(font_stack.clone())
-                        .or_default()
-                        .entry(font)
-                        .or_default()
-                        .insert(str_.clone(), shaped);
+                    results.entry(font_stack.clone()).or_default().entry(key).or_default().insert(str_.clone(), shaped);
                 }
             }
         }
@@ -963,7 +985,7 @@ impl GlyphStore {
         }
         for (font, piece) in pieces {
             if let Some(shaper) = self.shaper(font) {
-                shaper.shape(&piece, run.rtl, shaped);
+                shaper.shape(&piece, ShapeDirection::horizontal(run.rtl), shaped);
             }
         }
     }

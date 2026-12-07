@@ -379,28 +379,39 @@ fn run_is_upright(run: &[char]) -> bool {
     is_number || is_short_code
 }
 
-/// Which characters of `line` stand upright in a vertical line: those that
-/// stay upright in vertical writing, the digits and uppercase letters of
-/// runs that [`run_is_upright`], and punctuation between upright characters,
-/// which takes its vertical form. Keeps words and combining marks together;
-/// images and sections drawn from font files delimit runs.
-fn upright_characters(line: Line<'_>) -> Vec<bool> {
-    let text = line.text;
-    let is_text = |i: usize| {
-        let section = line.section(i);
-        section.font == GlyphFont::FontPBF && section.image_id.is_none()
-    };
+/// Which characters of a label stand upright when it's laid out vertically.
+/// With `allow_vertical_placement` (`text-writing-mode`), every character
+/// but whitespace and complex scripts does. Otherwise, as along a vertical
+/// line, those that stay upright in vertical writing do, with numbers, short
+/// uppercase codes such as "JR" or "A1", and punctuation between upright
+/// characters. `is_text` tells a character of text from an inline
+/// image's, which delimits runs and doesn't stand upright.
+#[must_use]
+pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text: impl Fn(usize) -> bool) -> Vec<bool> {
+    if allow_vertical_placement {
+        return (0..text.len())
+            .map(|i| is_text(i) && !i18n::is_whitespace(text[i]) && !i18n::is_char_in_complex_shaping_script(text[i]))
+            .collect();
+    }
+    upright_runs(text, &is_text, |_| false)
+}
+
+/// The characters of `text` that stand upright along a vertical line, as
+/// [`upright_characters`] decides without `allow_vertical_placement`:
+/// characters that `is_text` decides on, and those that already stand
+/// (`fixed`), which delimit runs. Keeps words and combining marks together.
+fn upright_runs(text: &[char], is_text: &impl Fn(usize) -> bool, fixed: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut upright: Vec<bool> =
-        (0..line.len()).map(|i| is_text(i) && i18n::has_upright_vertical_orientation(text[i])).collect();
+        (0..text.len()).map(|i| fixed(i) || (is_text(i) && i18n::has_upright_vertical_orientation(text[i]))).collect();
 
     let in_run = |upright: &[bool], i: usize| is_text(i) && !upright[i] && !i18n::is_whitespace(text[i]);
     let mut start = 0;
-    while start < line.len() {
+    while start < text.len() {
         if !in_run(&upright, start) {
             start += 1;
             continue;
         }
-        let end = (start + 1..line.len()).find(|&i| !in_run(&upright, i)).unwrap_or(line.len());
+        let end = (start + 1..text.len()).find(|&i| !in_run(&upright, i)).unwrap_or(text.len());
         if run_is_upright(&text[start..end]) {
             for i in start..end {
                 let c = text[i];
@@ -411,7 +422,7 @@ fn upright_characters(line: Line<'_>) -> Vec<bool> {
         start = end;
     }
 
-    for i in 0..line.len() {
+    for i in 0..text.len() {
         if !upright[i]
             && is_text(i)
             && i18n::verticalize_punctuation(text[i]).is_some()
@@ -422,6 +433,18 @@ fn upright_characters(line: Line<'_>) -> Vec<bool> {
         }
     }
     upright
+}
+
+/// Which characters of `line` stand upright along a vertical line: glyphs
+/// that a font shaped top to bottom, and the characters drawn from glyph
+/// PBFs that [`upright_characters`] picks. Images and the other sections
+/// drawn from font files delimit runs.
+fn upright_line_characters(line: Line<'_>) -> Vec<bool> {
+    let is_text = |i: usize| {
+        let section = line.section(i);
+        section.font == GlyphFont::FontPBF && section.image_id.is_none()
+    };
+    upright_runs(line.text, &is_text, |i| line.section(i).upright)
 }
 
 /// Moves a line's glyphs left by `justify` of its width.
@@ -460,7 +483,7 @@ impl LineShaper<'_> {
         let spacing = options.spacing;
         let content = LineContentSize::new(line, self.images, options.text_size_at_bucket_zoom, max_scale);
         let vertical_text = options.writing_mode == TextWritingModeType::Vertical;
-        let upright = (vertical_text && !options.allow_vertical_placement).then(|| upright_characters(line));
+        let upright = (vertical_text && !options.allow_vertical_placement).then(|| upright_line_characters(line));
 
         let mut glyphs = Vec::with_capacity(line.len());
         let mut x = 0.0;
@@ -470,14 +493,14 @@ impl LineShaper<'_> {
             let section = c.section;
             let vertical = match &upright {
                 Some(upright) => upright[i],
+                // Horizontal text, or vertical text where the layer allows
+                // vertical placement.
                 None => {
                     vertical_text
-                        && glyph.font == GlyphFont::FontPBF
-                        && if options.allow_vertical_placement {
-                            !i18n::is_whitespace(c.c) && !i18n::is_char_in_complex_shaping_script(c.c)
-                        } else {
-                            i18n::has_upright_vertical_orientation(c.c)
-                        }
+                        && (section.upright
+                            || glyph.font == GlyphFont::FontPBF
+                                && !i18n::is_whitespace(c.c)
+                                && !i18n::is_char_in_complex_shaping_script(c.c))
                 }
             };
             // Punctuation that stands upright among upright characters takes
@@ -516,7 +539,8 @@ impl LineShaper<'_> {
                     }
                     offset = glyph_offset;
                     baseline_offset = content.baseline_offset(scale * ONE_EM, vertical, section.vertical_align);
-                    vertical_advance = ONE_EM;
+                    // A glyph shaped top to bottom advances by its shaping.
+                    vertical_advance = if section.upright { advance } else { ONE_EM };
                 }
                 Some(image_id) => {
                     let Some(image) = self.images.get(image_id) else {
@@ -559,7 +583,9 @@ impl LineShaper<'_> {
                 section_index: c.section_index,
             });
             if vertical {
-                x += vertical_advance * scale + spacing;
+                if vertical_advance > 0.01 {
+                    x += vertical_advance * scale + spacing;
+                }
             } else if advance > 0.01 {
                 x += advance * scale + spacing;
             }

@@ -10,15 +10,15 @@
 
 use std::sync::Arc;
 
-use crate::text::ShapedText;
 use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 use crate::text::tiny_sdf::{SdfScratch, transform_raster_to_sdf_with};
+use crate::text::{ShapeDirection, ShapedText};
 
 /// A font file loaded for shaping: what `Shaper` does for `GlyphStore`.
 pub trait FontFaceShaper {
     /// Appends the glyphs of `text`, one run of one direction in logical
     /// order, in visual order, and their positions.
-    fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText);
+    fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText);
 
     /// The glyph the font maps `c` to, unshaped: `None` unless it has one
     /// that `rasterize` draws.
@@ -27,13 +27,13 @@ pub trait FontFaceShaper {
     /// Rasterizes the glyph: its coverage at 24 px, before the SDF transform.
     fn rasterize(&self, glyph: GlyphID) -> Glyph;
 
-    /// Shapes a batch of `(text, rtl)` runs in one call, returning one
-    /// [`ShapedText`] per run in the same order.
-    fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
+    /// Shapes a batch of `(text, direction)` runs in one call, returning
+    /// one [`ShapedText`] per run in the same order.
+    fn shape_batch(&self, runs: &[(&[char], ShapeDirection)]) -> Vec<ShapedText> {
         runs.iter()
-            .map(|&(text, rtl)| {
+            .map(|&(text, direction)| {
                 let mut shaped = ShapedText::default();
-                self.shape(text, rtl, &mut shaped);
+                self.shape(text, direction, &mut shaped);
                 shaped
             })
             .collect()
@@ -121,7 +121,7 @@ pub(crate) fn default_engine() -> Arc<dyn FontFaceEngine> {
 mod in_process {
     use super::{FontFaceEngine, FontFaceShaper};
     use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
-    use crate::text::{ShapedText, Shaper};
+    use crate::text::{ShapeDirection, ShapedText, Shaper};
 
     /// `Shaper` in this thread.
     pub(super) struct ShaperEngine;
@@ -152,8 +152,8 @@ mod in_process {
     }
 
     impl FontFaceShaper for Shaper {
-        fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
-            Shaper::shape(self, text, rtl, shaped);
+        fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
+            Shaper::shape(self, text, direction, shaped);
         }
 
         fn glyph_of(&self, c: char) -> Option<GlyphID> {

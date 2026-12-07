@@ -27,7 +27,9 @@ use crate::text::face::{Face, SDF_FONT_SIZE};
 use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 
 /// Where a shaped glyph goes, in pixels at 24 px: its offset from the pen,
-/// and how far it moves the pen.
+/// and how far it moves the pen. A glyph shaped top to bottom has no offset,
+/// and its advance is down the line: the layout stands it upright in its em
+/// box.
 #[derive(Clone, Copy, PartialEq, Debug, Default, mln_wire::Wire)]
 pub struct GlyphAdjust {
     pub x_offset: f32,
@@ -39,6 +41,46 @@ impl GlyphAdjust {
     #[must_use]
     pub fn new(x_offset: f32, y_offset: f32, advance: f32) -> Self {
         GlyphAdjust { x_offset, y_offset, advance }
+    }
+}
+
+/// The direction a run of text shapes in.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ShapeDirection {
+    LeftToRight,
+    RightToLeft,
+    /// Upright down a vertical line, with the font's vertical forms.
+    TopToBottom,
+}
+
+impl ShapeDirection {
+    /// The horizontal direction: right to left if `rtl`.
+    #[must_use]
+    pub fn horizontal(rtl: bool) -> Self {
+        if rtl { ShapeDirection::RightToLeft } else { ShapeDirection::LeftToRight }
+    }
+
+    /// The direction as a number, for a boundary that passes numbers, such
+    /// as the browser build's shaper module's: [`ShapeDirection::from_code`]
+    /// reads it back.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            ShapeDirection::LeftToRight => 0,
+            ShapeDirection::RightToLeft => 1,
+            ShapeDirection::TopToBottom => 2,
+        }
+    }
+
+    /// The direction [`ShapeDirection::code`] numbered `code`, if any.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(ShapeDirection::LeftToRight),
+            1 => Some(ShapeDirection::RightToLeft),
+            2 => Some(ShapeDirection::TopToBottom),
+            _ => None,
+        }
     }
 }
 
@@ -71,8 +113,8 @@ pub(crate) fn unicode_script(c: char) -> [u8; 4] {
     harfrust::unicode::script(u32::from(c)).tag().to_be_bytes()
 }
 
-/// Shape plans by script tag and right-to-left direction.
-type ShapePlans = HashMap<([u8; 4], bool), Arc<ShapePlan>>;
+/// Shape plans by script tag and direction.
+type ShapePlans = HashMap<([u8; 4], ShapeDirection), Arc<ShapePlan>>;
 
 /// A font file that shapes text with HarfRust and draws its glyphs.
 pub struct Shaper {
@@ -137,20 +179,20 @@ impl Shaper {
         &self,
         font: &harfrust::Font,
         script: [u8; 4],
-        rtl: bool,
+        direction: ShapeDirection,
         language: &Language,
         features: &[Feature],
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
-        Arc::clone(plans.entry((script, rtl)).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, direction(rtl), Some(to_script(script)), Some(language), features))
+        Arc::clone(plans.entry((script, direction)).or_insert_with(|| {
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), Some(language), features))
         }))
     }
 
     /// Appends the glyphs of `text`, one run of one direction in logical
     /// order, and where each goes. Glyphs come back in visual order, so a
     /// right-to-left run's glyphs come back reversed.
-    pub fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
+    pub fn shape(&self, text: &[char], direction: ShapeDirection, shaped: &mut ShapedText) {
         struct TextPart {
             range: Range<usize>,
             script: [u8; 4],
@@ -168,6 +210,7 @@ impl Shaper {
         };
 
         let is_neutral = |script: &[u8; 4]| matches!(script, b"Zyyy" | b"Zinh" | b"Zzzz");
+        let rtl = direction == ShapeDirection::RightToLeft;
 
         let mut text_parts: SmallVec<[TextPart; 4]> = SmallVec::new();
         if rtl {
@@ -217,7 +260,7 @@ impl Shaper {
             let mut buffer = cell.take();
             for text_part in &text_parts {
                 buffer.clear();
-                buffer.set_direction(direction(rtl));
+                buffer.set_direction(to_direction(direction));
                 buffer.set_script(Some(to_script(text_part.script)));
                 buffer.set_language(Some(language.clone()));
                 // Each character is a cluster of its own, with no pre- or
@@ -226,7 +269,7 @@ impl Shaper {
                     buffer.push(u32::from(c), cluster);
                 }
 
-                let plan = self.plan(font, text_part.script, rtl, language, &features);
+                let plan = self.plan(font, text_part.script, direction, language, &features);
                 let options = ShapeOptions::new().plan(Some(&plan)).features(&features);
                 // hb_shape cannot fail on a valid buffer; HarfRust only fails on
                 // plan/buffer mismatches, which cannot happen here.
@@ -240,10 +283,21 @@ impl Shaper {
                 shaped.adjusts.reserve(glyph_info.len());
                 for (info, pos) in glyph_info.iter().zip(glyph_pos) {
                     shaped.glyphs.push(GlyphID::with_type(info.glyph_id as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust {
-                        x_offset: pos.x_offset as f32 / 64.0,
-                        y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
-                        advance: pos.x_advance as f32 / 64.0,
+                    shaped.adjusts.push(if direction == ShapeDirection::TopToBottom {
+                        // HarfRust's offsets lead from the glyph's vertical
+                        // origin, which the layout doesn't use, and its
+                        // vertical advances point up.
+                        GlyphAdjust {
+                            x_offset: 0.0,
+                            y_offset: 0.0,
+                            advance: pos.y_advance.wrapping_neg() as f32 / 64.0,
+                        }
+                    } else {
+                        GlyphAdjust {
+                            x_offset: pos.x_offset as f32 / 64.0,
+                            y_offset: pos.y_offset.wrapping_neg() as f32 / 64.0,
+                            advance: pos.x_advance as f32 / 64.0,
+                        }
                     });
                 }
             }
@@ -252,9 +306,13 @@ impl Shaper {
     }
 }
 
-/// The direction of a run.
-fn direction(rtl: bool) -> Direction {
-    if rtl { Direction::RightToLeft } else { Direction::LeftToRight }
+/// A direction as HarfRust's.
+fn to_direction(direction: ShapeDirection) -> Direction {
+    match direction {
+        ShapeDirection::LeftToRight => Direction::LeftToRight,
+        ShapeDirection::RightToLeft => Direction::RightToLeft,
+        ShapeDirection::TopToBottom => Direction::TopToBottom,
+    }
 }
 
 /// A script tag as a HarfRust script.

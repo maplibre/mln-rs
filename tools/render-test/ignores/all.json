@@ -30,8 +30,6 @@
   "placement/debug/tile-overscaled": "debug's tile borders, which mln-rs's tile boundaries overlay draws in its own colors and labels",
   "placement/filter/modulo": "The tile decoder rejects the zero padding at the end of contours.mvt, which GL JS's decoder skips",
   "placement/font-faces/complex-scripts": "The @fontsource fonts that GL JS's test server serves from its node_modules, which the assets lack",
-  "placement/font-faces/vertical-alternates": "text-writing-mode vertical doesn't apply to text shaped from font-faces (#1168)",
-  "placement/font-faces/vertical-forms": "text-writing-mode vertical doesn't apply to text shaped from font-faces (#1168)",
   "placement/geometry-type/all-geometries": "Its glyphs are demotiles.maplibre.org's, which the assets don't have a copy of",
   "placement/icon-padding/databind": "collisionDebug's collision boxes and circles, which mln-rs's collision boxes overlay draws in its own colors and line widths",
   "placement/icon-padding/default": "collisionDebug's collision boxes and circles, which mln-rs's collision boxes overlay draws in its own colors and line widths",

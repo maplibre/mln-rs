@@ -56,6 +56,9 @@ pub struct SectionOptions {
     /// Its glyphs are in visual order, so bidi reorders the section as one
     /// block.
     pub(crate) rtl: bool,
+    /// Whether a section of text that a font shaped top to bottom stands
+    /// upright in a vertical line.
+    pub(crate) upright: bool,
     pub image_id: Option<String>,
     pub text_color: Option<Color>,
     /// Where the section sits in a horizontal line that's taller than it.
@@ -75,6 +78,7 @@ impl SectionOptions {
             shaped: None,
             key_section: true,
             rtl: false,
+            upright: false,
             image_id: None,
             text_color,
             vertical_align: VerticalAlign::Bottom,
@@ -173,6 +177,15 @@ impl TaggedString {
         self.push_section(SectionOptions { shaped: Some(Arc::clone(shaped)), rtl, ..options });
     }
 
+    /// Appends a section of glyphs that a font face shaped top to bottom,
+    /// which stand upright in a vertical line.
+    pub fn add_upright_section(&mut self, shaped: &Arc<ShapedText>, options: SectionOptions) {
+        debug_assert!(options.image_id.is_none());
+        let len = self.styled_text.text.len() + shaped.glyphs.len();
+        self.styled_text.text.resize(len, SHAPED_GLYPH);
+        self.push_section(SectionOptions { shaped: Some(Arc::clone(shaped)), upright: true, ..options });
+    }
+
     /// Appends an inline image. A label holds at most 6400; it logs a
     /// warning and drops any more.
     pub fn add_image_section(&mut self, image_id: &str, vertical_align: VerticalAlign) {
@@ -203,13 +216,11 @@ impl TaggedString {
         }
     }
 
-    /// Whether a character drawn from glyph PBFs stays upright in vertical
-    /// writing mode.
+    /// Whether a character of the text stays upright in vertical writing
+    /// mode. An inline image's character never does.
     #[must_use]
     pub fn allows_vertical_writing_mode(&self) -> bool {
-        self.styled_text.text.iter().zip(&self.styled_text.styles).any(|(&c, &style)| {
-            self.sections[usize::from(style)].font == GlyphFont::FontPBF && i18n::has_upright_vertical_orientation(c)
-        })
+        self.logical_text().iter().copied().any(i18n::has_upright_vertical_orientation)
     }
 
     /// Whether font faces shaped the text: [`Self::set_unshaped_text`].

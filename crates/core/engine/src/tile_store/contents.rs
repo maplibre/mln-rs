@@ -344,13 +344,13 @@ impl Answer {
             let Some(shaped) = resolved.shaping.get(font_stack) else {
                 continue;
             };
-            for (font, texts) in types {
-                let Some(shaped) = shaped.get(font) else {
+            for (key, texts) in types {
+                let Some(shaped) = shaped.get(key) else {
                     continue;
                 };
                 for text in texts {
                     if let Some(result) = shaped.get(text) {
-                        let kept = shaping.entry(font_stack.clone()).or_default().entry(*font).or_default();
+                        let kept = shaping.entry(font_stack.clone()).or_default().entry(*key).or_default();
                         kept.insert(text.clone(), Arc::clone(result));
                     }
                 }

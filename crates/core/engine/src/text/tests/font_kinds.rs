@@ -7,7 +7,7 @@
 use std::num::NonZeroU16;
 
 use crate::text::glyph::GlyphFont;
-use crate::text::{ShapedText, Shaper};
+use crate::text::{ShapeDirection, ShapedText, Shaper};
 
 const MAC_ROMAN: &[u8] = include_bytes!("../../../tests/fixtures/mac-roman.ttf");
 const BARE_CFF: &[u8] = include_bytes!("../../../tests/fixtures/bare.cff");
@@ -21,7 +21,7 @@ fn inked_glyphs(font: &[u8], text: &str) -> Option<usize> {
     }
     let text: Vec<char> = text.chars().collect();
     let mut shaped = ShapedText::default();
-    shaper.shape(&text, false, &mut shaped);
+    shaper.shape(&text, ShapeDirection::LeftToRight, &mut shaped);
     let ids = shaped.glyphs;
     Some(
         ids.iter().filter(|id| id.code != 0 && shaper.rasterize_glyph(**id).bitmap.data.iter().any(|&a| a > 0)).count(),

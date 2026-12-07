@@ -450,12 +450,24 @@ pub(crate) fn style_font_faces(
     Some(Arc::new(style.chain(fallback.into_iter().flatten().cloned()).collect()))
 }
 
-/// The texts that each font face of each font stack shapes.
-pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<GlyphFont, BTreeSet<Vec<char>>>>;
+/// How a font face shapes a text: along a horizontal line, in the
+/// direction its characters run, or upright down a vertical line, with the
+/// font's vertical forms.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, mln_wire::Wire)]
+pub enum TextOrientation {
+    #[default]
+    Horizontal,
+    Upright,
+}
 
-/// Each font-face text of each font stack, shaped by its face: what
-/// `ShapeRequests` resolve to.
-pub type ShapeResults = VecMap<FontStack, VecMap<GlyphFont, BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
+/// The texts that each font face of each font stack shapes, in each
+/// orientation.
+pub(crate) type ShapeRequests = VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeSet<Vec<char>>>>;
+
+/// Each font-face text of each font stack, shaped by its face in its
+/// orientation: what `ShapeRequests` resolve to.
+pub type ShapeResults =
+    VecMap<FontStack, VecMap<(GlyphFont, TextOrientation), BTreeMap<Vec<char>, Arc<crate::text::ShapedText>>>>;
 
 /// The glyphs and the shapings of text that a layout asks for: the
 /// glyphs of each font stack, by id, and the texts each font face of each

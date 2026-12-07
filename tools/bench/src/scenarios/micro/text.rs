@@ -17,7 +17,7 @@ use mln_engine::text::glyph::{GlyphFont, GlyphID, GlyphPosition, GlyphPositions,
 use mln_engine::text::glyph_pbf::parse_glyph_pbf;
 use mln_engine::text::tagged_string::font_stack_hash;
 use mln_engine::text::tiny_sdf::transform_raster_to_sdf;
-use mln_engine::text::{SectionOptions, ShapedText, Shaper, ShapingOptions, TaggedString, shape_text};
+use mln_engine::text::{SectionOptions, ShapeDirection, ShapedText, Shaper, ShapingOptions, TaggedString, shape_text};
 use mln_style::feature::{GeometryTileFeature, Value};
 use mln_style::types::{SymbolAnchorType, TextJustifyType, TextWritingModeType};
 
@@ -205,7 +205,7 @@ fn glyph_sdf(bench: &mut Bench, tile: LabelTile, repeats: u64) {
     let mut glyphs = BTreeSet::new();
     for japanese in labels(&fixtures, tile).iter().filter_map(|label| label.japanese.as_ref()) {
         let mut shaped = ShapedText::default();
-        shaper.shape(japanese, false, &mut shaped);
+        shaper.shape(japanese, ShapeDirection::LeftToRight, &mut shaped);
         glyphs.extend(shaped.glyphs);
     }
     for _ in 0..repeats {
@@ -242,7 +242,7 @@ fn font_shape(bench: &mut Bench, tile: LabelTile, repeats: u64) {
             let mut total = 0usize;
             for text in &texts {
                 let mut shaped = ShapedText::default();
-                shaper.shape(text, false, &mut shaped);
+                shaper.shape(text, ShapeDirection::LeftToRight, &mut shaped);
                 total += shaped.glyphs.len();
             }
             black_box(total)
