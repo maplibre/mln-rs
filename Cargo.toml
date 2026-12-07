@@ -357,6 +357,11 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
   "std",
   "CFCGTypes",
 ] }
+# Apple platforms: the outlines of the system fonts that CoreText draws.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CGPath",
+] }
 # Apple platforms: the IOSurfaces of the Metal backend's exported rings.
 objc2-core-text = { version = "0.3.2", default-features = false, features = [
   "std",

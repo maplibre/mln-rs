@@ -51,6 +51,7 @@ system-fonts = [
   "dep:libloading",
   "dep:memmap2",
   "dep:objc2-core-foundation",
+  "dep:objc2-core-graphics",
   "dep:objc2-core-text",
   "dep:sys-locale",
   "dep:windows",
@@ -118,8 +119,10 @@ objc2-foundation.workspace = true
 objc2-core-foundation = { workspace = true, optional = true, features = [
   "CFArray",
   "CFData",
+  "CFNumber",
   "CFString",
 ] }
+objc2-core-graphics = { workspace = true, optional = true }
 objc2-core-text = { workspace = true, optional = true, features = [
   "CTFontTraits",
 ] }

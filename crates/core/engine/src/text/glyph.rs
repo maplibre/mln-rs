@@ -273,12 +273,35 @@ pub(crate) use mln_style::font_face::FontFaceRange;
 pub struct FontData {
     bytes: Arc<dyn AsRef<[u8]> + Send + Sync>,
     face_index: u32,
+    /// The CoreText font that draws the glyph outlines, for a system font
+    /// whose outlines are in a format the map doesn't read.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    core_text_outlines: Option<crate::text::system_fonts::apple::Font>,
 }
 
 impl FontData {
     /// The file's first face.
     pub(crate) fn new(bytes: Arc<dyn AsRef<[u8]> + Send + Sync>) -> Self {
-        FontData { bytes, face_index: 0 }
+        FontData {
+            bytes,
+            face_index: 0,
+            #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+            core_text_outlines: None,
+        }
+    }
+
+    /// The font, with its glyph outlines drawn by CoreText's `font` rather
+    /// than read from its bytes.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    #[must_use]
+    pub(crate) fn with_core_text_outlines(self, font: crate::text::system_fonts::apple::Font) -> Self {
+        FontData { core_text_outlines: Some(font), ..self }
+    }
+
+    /// The CoreText font that draws the glyph outlines, if not the bytes.
+    #[cfg(all(target_vendor = "apple", feature = "system-fonts"))]
+    pub(crate) fn core_text_outlines(&self) -> Option<&crate::text::system_fonts::apple::Font> {
+        self.core_text_outlines.as_ref()
     }
 
     /// Face `index` of a collection, rather than its first.

@@ -23,7 +23,8 @@
 //! The matcher loads once per process, on a thread of its own
 //! ([`prefetch`]), and each font the first time a map needs it, off the
 //! render thread. A font's file is memory-mapped when it is first chosen,
-//! and a CoreText font's tables are copied into a file then.
+//! and a CoreText font's tables are copied into a file then, but for
+//! outlines in Apple's `hvgl` format, which CoreText draws.
 
 use std::sync::OnceLock;
 
@@ -43,7 +44,7 @@ mod source;
 #[cfg(target_os = "android")]
 pub mod android;
 #[cfg(target_vendor = "apple")]
-mod apple;
+pub(crate) mod apple;
 #[cfg(windows)]
 mod directwrite;
 #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
