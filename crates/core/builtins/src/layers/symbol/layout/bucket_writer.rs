@@ -153,7 +153,10 @@ impl BucketWriter<'_> {
             };
             let mut section: Option<&SectionOptions> = None;
             let mut populate_section = |section: Option<&SectionOptions>, length: usize| {
-                let section = section.map_or_else(|| Value::Object(Default::default()), section_options_to_value);
+                let section = section.map_or_else(
+                    || Value::Object(mln_style::expression::value::ObjectType::new()),
+                    section_options_to_value,
+                );
                 for binders in paint_properties.values_mut() {
                     binders.text_binders.populate(
                         feature,
