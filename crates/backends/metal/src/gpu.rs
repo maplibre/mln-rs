@@ -1641,7 +1641,7 @@ impl Gpu for MetalGpu {
             match binding.resource {
                 Resource::GlobalIndex => bindings.global_index.push(slot),
                 Resource::Buffer(id) => {
-                    let BufferRange { buffer, offset, .. } =
+                    let BufferRange { buffer, offset, size: _ } =
                         desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
                     let buffer = self.buffers.require(buffer)?;
                     let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);

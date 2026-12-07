@@ -1239,7 +1239,8 @@ impl Gpu for D3d12Gpu {
             |what: String| GpuError::Invalid(format!("{} reads {what}, which no entry binds", shader.program.name));
         let mut buffers = Vec::new();
         for &(id, parameter, view) in &shader.buffers {
-            let BufferRange { buffer, offset, .. } = desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
+            let BufferRange { buffer, offset, size: _ } =
+                desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
             let buffer = self.buffers.require(buffer)?;
             let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
             buffers.push(BoundBuffer { parameter, view, address: buffer.memory.address() + offset, stride });
