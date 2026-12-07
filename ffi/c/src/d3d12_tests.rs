@@ -617,8 +617,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
             Err(error) if error.code() == E_ACCESSDENIED => return,
             Err(error) => panic!("DCompositionCreateDevice2 failed: {error}"),
         };
-        let target =
-            composition.CreateTargetForHwnd(windows::Win32::Foundation::HWND(window.0), true).unwrap();
+        let target = composition.CreateTargetForHwnd(windows::Win32::Foundation::HWND(window.0), true).unwrap();
         let visual: IDCompositionVisual = composition.CreateVisual().unwrap().cast().unwrap();
         target.SetRoot(&visual).unwrap();
         (composition, target, visual)
