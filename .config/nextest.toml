@@ -86,12 +86,10 @@ threads-required = 1
 priority = 100
 
 # AWS Device Farm's phones (tools/device-farm), with a JUnit report among the
-# run's artifacts. A phone's run is noisier than a runner's: a test that fails
-# gets one more try, and passes as flaky.
+# run's artifacts. A test that fails gets no other try, as on CI's runners.
 [profile.device-farm]
 inherits = "target"
 fail-fast = false
-retries = 1
 
 [profile.device-farm.junit]
 path = "junit.xml"
