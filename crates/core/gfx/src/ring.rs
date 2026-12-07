@@ -764,9 +764,16 @@ impl<E: Exporter> ExportedTarget<E> {
     }
 
     /// Lets go of the images that frames draw into, which the host holds no
-    /// frame of. Frames draw into none until [`renew`](Self::renew).
+    /// frame of, and frees them before it returns. Frames draw into none
+    /// until [`renew`](Self::renew).
     pub fn release_images(&mut self, gpu: &mut <E::Ring as RingBackend>::Gpu) {
         self.generations.take_current(|mut generation| generation.tear_down(gpu));
+        // A backend that frees images once a later submit finishes would
+        // keep them until the next frame, which a released target doesn't
+        // draw: a waited flush frees them now.
+        if let Err(error) = gpu.flush(true) {
+            tracing::error!(target: log_target::RENDER, error = %error, "Freeing an exported ring's images failed");
+        }
     }
 
     /// The size of the images that frames draw into, or `None` once the
