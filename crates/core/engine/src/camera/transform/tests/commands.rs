@@ -689,3 +689,92 @@ fn overshooting_mercator_ease_interpolates_center_and_zoom_past_target() {
     assert_ulps_eq!(destination.longitude(), transform.view().center(WrapMode::Wrapped).longitude());
     assert_ulps_eq!(target_zoom, transform.view().zoom());
 }
+
+#[test]
+fn immediate_jumps_match_timed_ease_endpoints() {
+    let cases = [
+        (
+            "all fields on mercator",
+            false,
+            CameraOptions {
+                center: Some(ll(37.7749, -122.4194)),
+                zoom: Some(12.5),
+                bearing: Some(215.0),
+                pitch: Some(45.0),
+                roll: Some(12.0),
+                fov: Some(42.0),
+                center_altitude: Some(300.0),
+                padding: Some(insets(20.0, 10.0, 30.0, 15.0)),
+                anchor: None,
+            },
+        ),
+        (
+            "anchored zoom and bearing on mercator",
+            false,
+            CameraOptions {
+                zoom: Some(11.0),
+                bearing: Some(-35.0),
+                anchor: Some(sc(250.0, 320.0)),
+                ..Default::default()
+            },
+        ),
+        (
+            "center and zoom on globe",
+            true,
+            CameraOptions {
+                center: Some(ll(52.52, 13.405)),
+                zoom: Some(4.5),
+                bearing: Some(30.0),
+                pitch: Some(25.0),
+                ..Default::default()
+            },
+        ),
+    ];
+
+    for (name, globe, target) in cases {
+        let setup = || {
+            let mut transform = sized(1000, 1000);
+            if globe {
+                transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
+            }
+            transform.jump_to(&CameraOptions {
+                center: Some(ll(10.0, 20.0)),
+                zoom: Some(if globe { 3.0 } else { 8.0 }),
+                bearing: Some(15.0),
+                pitch: Some(10.0),
+                ..Default::default()
+            });
+            transform
+        };
+
+        let mut jumped = setup();
+        jumped.jump_to(&target);
+        assert!(!jumped.in_transition(), "{name}");
+
+        let mut eased = setup();
+        let start = start_clock(&mut eased);
+        let animation = AnimationOptions { easing: Some(LINEAR), ..AnimationOptions::new(Duration::from_secs(1)) };
+        eased.ease_to(&target, &animation);
+        run_to(&mut eased, start, 1.0);
+        assert!(!eased.in_transition(), "{name}");
+
+        let (jv, ev) = (jumped.view(), eased.view());
+        assert_abs_diff_eq!(
+            jv.center(WrapMode::Wrapped).latitude(),
+            ev.center(WrapMode::Wrapped).latitude(),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(
+            jv.center(WrapMode::Wrapped).longitude(),
+            ev.center(WrapMode::Wrapped).longitude(),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(jv.zoom(), ev.zoom(), epsilon = 1e-6);
+        assert_abs_diff_eq!(jv.angle(), ev.angle(), epsilon = 1e-6);
+        assert_abs_diff_eq!(jv.pitch(), ev.pitch(), epsilon = 1e-6);
+        assert_abs_diff_eq!(jv.roll(), ev.roll(), epsilon = 1e-6);
+        assert_abs_diff_eq!(jv.fov(), ev.fov(), epsilon = 1e-6);
+        assert_abs_diff_eq!(jv.center_altitude(), ev.center_altitude(), epsilon = 1e-6);
+        assert_eq!(jv.padding(), ev.padding(), "{name}");
+    }
+}

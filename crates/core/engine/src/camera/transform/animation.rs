@@ -6,7 +6,7 @@ use std::time::Duration;
 use mln_style::geo::{LatLngBounds, WrapMode};
 use mln_style::interpolate::interpolate;
 
-use super::transition::{AlongFn, FrameFn};
+use super::transition::{AlongFn, FrameFn, ImmediateTarget};
 use super::{
     CameraCommandId, Transform, frame_edge_insets, frame_unproject, lat_lng, nanos_from_secs, normalize_angle,
 };
@@ -110,6 +110,68 @@ impl Transform {
             return;
         }
 
+        // Constrain camera options.
+        // The target is drawn in the projection the style gives at its zoom,
+        // which the animation may cross into.
+        let target_globe = match &self.projection_for_zoom {
+            Some(projection_for_zoom) => projection_for_zoom(zoom).transition_state() > 0.0,
+            None => globe,
+        };
+        zoom = mln_style::math::clamp_f64(
+            zoom,
+            self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
+            self.state.limits().max_zoom,
+        );
+        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, self.state.limits().max_pitch);
+        fov = mln_style::math::clamp_f64(fov, crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
+
+        let moves_around_anchor = camera.anchor.is_some() && camera.center.is_none();
+        // On the globe the zoom keeps the planet's size as the center's
+        // latitude changes, and a zoom moves the center when it bounds it
+        // closer to the equator, so an ease that moves the center sets both
+        // (an anchored one gets its center from the anchor).
+        let moves_center = input_camera.center.is_some() || lat_lng_end.wrapped() != start_lat_lng.wrapped();
+        let fields = if globe && moves_around_anchor {
+            CameraOptions { zoom: Some(zoom), ..*input_camera }
+        } else if globe && moves_center {
+            CameraOptions { center: Some(lat_lng_end), zoom: Some(zoom), ..*input_camera }
+        } else {
+            *input_camera
+        };
+
+        // Zero-duration jumps skip path interpolation, boxed FrameFn, and
+        // Transition allocation unless other transitions are also running over
+        // terrain (which shares multi-transition altitude pacing and gesture
+        // altitude-hold rules).
+        if duration == Duration::ZERO && (self.transitions.is_empty() || self.terrain.is_none()) {
+            let (target_center, target_zoom) = if globe && moves_around_anchor {
+                let normalized_zoom =
+                    zoom + VerticalPerspectiveProjection::zoom_adjustment(lat_lng_end.latitude(), 0.0);
+                let adjusted =
+                    normalized_zoom + VerticalPerspectiveProjection::zoom_adjustment(0.0, start_lat_lng.latitude());
+                (start_lat_lng, adjusted)
+            } else {
+                (lat_lng_end, zoom)
+            };
+            let target_padding = if input_camera.padding.is_some() {
+                interpolate_edge_insets(&self.state.view().padding(), &padding, 1.0)
+            } else {
+                Some(padding)
+            };
+            let target = ImmediateTarget {
+                center: target_center,
+                zoom: target_zoom,
+                angle: mln_style::math::wrap(bearing, -PI, PI),
+                pitch,
+                roll,
+                fov,
+                center_altitude: center_alt,
+                padding: target_padding,
+            };
+            self.apply_immediate(&fields, animation, &target);
+            return;
+        }
+
         if self.state.limits().bounds == LatLngBounds::default() && self.view().world().wraps() {
             if self.is_gesture_in_progress() {
                 // If gesture in progress, we transfer the wrap rounds from the
@@ -129,21 +191,6 @@ impl Transform {
         let world = self.state.view().world().clone();
         let start_point = world.project(&start_lat_lng, start_scale);
         let end_point = world.project(&lat_lng_end, start_scale);
-
-        // Constrain camera options.
-        // The target is drawn in the projection the style gives at its zoom,
-        // which the animation may cross into.
-        let target_globe = match &self.projection_for_zoom {
-            Some(projection_for_zoom) => projection_for_zoom(zoom).transition_state() > 0.0,
-            None => globe,
-        };
-        zoom = mln_style::math::clamp_f64(
-            zoom,
-            self.state.min_zoom_at_latitude_with(lat_lng_end.latitude(), target_globe),
-            self.state.limits().max_zoom,
-        );
-        pitch = mln_style::math::clamp_f64(pitch, self.state.limits().min_pitch, self.state.limits().max_pitch);
-        fov = mln_style::math::clamp_f64(fov, crate::camera::MIN_FIELD_OF_VIEW, crate::camera::MAX_FIELD_OF_VIEW);
 
         // Minimize rotation by taking the shorter path around the circle.
         bearing = normalize_angle(bearing, self.state.view().angle());
@@ -191,7 +238,6 @@ impl Transform {
         } else {
             0.0
         };
-        let moves_around_anchor = camera.anchor.is_some() && camera.center.is_none();
 
         let frame: FrameFn = Box::new(move |state: &TransformState, t: f64| {
             let (frame_lat_lng, frame_zoom) = if globe {
@@ -245,18 +291,6 @@ impl Transform {
             }
         });
 
-        // On the globe the zoom keeps the planet's size as the center's
-        // latitude changes, and a zoom moves the center when it bounds it
-        // closer to the equator, so an ease that moves the center sets both
-        // (an anchored one gets its center from the anchor).
-        let moves_center = input_camera.center.is_some() || lat_lng_end.wrapped() != start_lat_lng.wrapped();
-        let fields = if globe && moves_around_anchor {
-            CameraOptions { zoom: Some(zoom), ..*input_camera }
-        } else if globe && moves_center {
-            CameraOptions { center: Some(lat_lng_end), zoom: Some(zoom), ..*input_camera }
-        } else {
-            *input_camera
-        };
         self.start_transition(&fields, animation, frame, None, duration, false);
     }
 

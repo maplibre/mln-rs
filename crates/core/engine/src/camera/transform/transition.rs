@@ -10,13 +10,14 @@ use mln_style::time::Instant;
 
 use super::anchor::sees_plane;
 use super::momentum::MomentumState;
+use super::terrain::TerrainGround;
 use super::{
     ALTITUDE, BEARING, CENTER, CameraCommandId, CommandEnd, FOV, PADDING, PITCH, ROLL, Transform, TransformEvent, ZOOM,
     camera_fields,
 };
 use crate::camera::{
-    AnimationOptions, CameraOptions, CameraVelocity, Elevation, TransformState, TransitionEnd, TransitionOutcome,
-    VerticalPerspectiveProjection,
+    AnimationOptions, CameraOptions, CameraPlacement, CameraVelocity, ConstrainMode, Elevation, TransformState,
+    TransitionEnd, TransitionOutcome, VerticalPerspectiveProjection,
 };
 use crate::geo::{EdgeInsets, ScreenCoordinate};
 use crate::log_target;
@@ -233,6 +234,36 @@ fn compose(camera: &mut CameraOptions, value: &CameraOptions, fields: u16) {
     }
 }
 
+/// Target camera values for an immediate (zero-duration) command, already
+/// clamped and in radians where applicable so the transition machinery and
+/// degree round-trips are skipped.
+pub(super) struct ImmediateTarget {
+    pub(super) center: LatLng,
+    pub(super) zoom: f64,
+    pub(super) angle: f64,
+    pub(super) pitch: f64,
+    pub(super) roll: f64,
+    pub(super) fov: f64,
+    pub(super) center_altitude: f64,
+    pub(super) padding: Option<EdgeInsets>,
+}
+
+impl ImmediateTarget {
+    fn to_camera_options(&self) -> CameraOptions {
+        CameraOptions {
+            center: Some(self.center),
+            zoom: Some(self.zoom),
+            center_altitude: Some(self.center_altitude),
+            bearing: Some(-mln_style::math::rad2deg(self.angle)),
+            padding: self.padding,
+            pitch: Some(mln_style::math::rad2deg(self.pitch)),
+            roll: Some(mln_style::math::rad2deg(self.roll)),
+            fov: Some(mln_style::math::rad2deg(self.fov)),
+            ..Default::default()
+        }
+    }
+}
+
 /// Puts `camera`, composed over `current`, the camera of `state`, on
 /// `state` within its limits. In particular, center and zoom jointly
 /// determine the geographic bounds, which constrain `camera`.
@@ -241,26 +272,28 @@ fn compose(camera: &mut CameraOptions, value: &CameraOptions, fields: u16) {
 /// them to degrees and back doesn't move them.
 fn place(state: &mut TransformState, current: &CameraOptions, camera: &mut CameraOptions) {
     let padding = camera.padding.unwrap_or_default();
-    state.set_padding(&padding);
-    if let Some(fov) = camera.fov.filter(|_| camera.fov != current.fov) {
-        state.set_fov(mln_style::math::deg2rad(fov));
-    }
-    if let Some(bearing) = camera.bearing.filter(|_| camera.bearing != current.bearing) {
-        state.set_angle(mln_style::math::deg2rad(-bearing));
-    }
-    if let Some(roll) = camera.roll.filter(|_| camera.roll != current.roll) {
-        state.set_roll(mln_style::math::deg2rad(roll));
-    }
+    let fov = camera.fov.filter(|_| camera.fov != current.fov).map(mln_style::math::deg2rad);
+    let angle =
+        camera.bearing.filter(|_| camera.bearing != current.bearing).map(|bearing| mln_style::math::deg2rad(-bearing));
+    let roll = camera.roll.filter(|_| camera.roll != current.roll).map(mln_style::math::deg2rad);
     let pitch = match camera.pitch.filter(|_| camera.pitch != current.pitch) {
         Some(pitch) => mln_style::math::deg2rad(pitch),
         None => state.view().pitch(),
     };
-    state.set_pitch(f64::min(state.limits().max_pitch, pitch));
-    // Before the center, so that an anchor holds at the new altitude.
-    state.set_center_altitude(camera.center_altitude.unwrap_or_default());
+    let pitch = f64::min(state.limits().max_pitch, pitch);
+    let center_altitude = camera.center_altitude.unwrap_or_default();
     let mut zoom = camera.zoom.unwrap_or_default();
     state.constrain_camera_and_zoom_to_bounds(camera, &mut zoom);
-    state.set_lat_lng_zoom(&camera.center.unwrap_or_default(), zoom);
+    let center = camera.center.unwrap_or_default();
+    state.place_camera(CameraPlacement {
+        padding: Some(padding),
+        fov,
+        angle,
+        roll,
+        pitch: Some(pitch),
+        center_altitude: Some(center_altitude),
+        lat_lng_zoom: Some((center, zoom)),
+    });
 }
 
 /// Where an anchored command leaves the center over `ground`, in `camera`,
@@ -311,6 +344,193 @@ pub(super) struct JointEnd {
 }
 
 impl Transform {
+    /// Resolves `camera`'s anchor into a y-up screen point, its world location,
+    /// and the plane/sphere height it holds on, ignoring anchors overridden by
+    /// an explicit center or with no valid location.
+    fn resolve_anchor(&self, camera: &CameraOptions) -> Option<(ScreenCoordinate, LatLng, f64)> {
+        let mut anchor = if camera.center.is_some() { None } else { camera.anchor }?;
+        let anchor_height = self.anchor_height(&anchor, &anchor);
+        anchor.y = f64::from(self.state.view().size().height) - anchor.y;
+        // An anchor past a registered projection's edge holds nothing, and
+        // the command turns around the center instead.
+        if !self.state.view().has_lat_lng_at(&anchor, anchor_height) {
+            return None;
+        }
+        // An anchor that has no LatLng (NaN or infinite) is logged and
+        // ignored.
+        match self.state.view().screen_coordinate_to_lat_lng_at(&anchor, anchor_height, WrapMode::Unwrapped) {
+            Ok(lat_lng) => Some((anchor, lat_lng, anchor_height)),
+            Err(e) => {
+                tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
+                None
+            }
+        }
+    }
+
+    /// Reads the globe anchor location and zoom before placing a frame so a
+    /// zoom change can rotate around that point.
+    fn globe_anchor_zoom_start(
+        &self,
+        anchor: ScreenCoordinate,
+        anchor_lat_lng: LatLng,
+        height: f64,
+    ) -> Option<(LatLng, f64)> {
+        if !self.globe_on_screen() {
+            return None;
+        }
+        let location =
+            self.state.view().screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped).unwrap_or_else(
+                |e| {
+                    tracing::error!(
+                        target: log_target::GENERAL,
+                        error = %e.message,
+                        "Zooming around the anchor's location at the start, as it has none now"
+                    );
+                    anchor_lat_lng
+                },
+            );
+        Some((location, self.state.view().zoom()))
+    }
+
+    /// Applies an active anchor after placing the camera, zooming around it on
+    /// the globe or holding `anchor_lat_lng` under `anchor`.
+    fn apply_anchor(
+        &mut self,
+        anchored: (ScreenCoordinate, LatLng, f64, Option<usize>),
+        globe_zoom_around: Option<(LatLng, f64)>,
+        before_center: LatLng,
+    ) {
+        let (anchor, anchor_lat_lng, height, index) = anchored;
+        match globe_zoom_around {
+            Some((location, zoom_before)) if self.state.view().zoom() != zoom_before => {
+                let zoom_delta = self.state.view().zoom() - zoom_before;
+                let free_bearing = self.state.view().globe_free_bearing();
+                VerticalPerspectiveProjection::zoom_around_point(
+                    &mut self.state,
+                    &anchor,
+                    &location,
+                    height,
+                    zoom_delta,
+                    free_bearing,
+                );
+            }
+            _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index),
+        }
+    }
+
+    /// Applies an immediate (zero-duration) camera command without allocating
+    /// a `Transition` or boxed `FrameFn`.
+    pub(super) fn apply_immediate(
+        &mut self,
+        camera: &CameraOptions,
+        animation: &AnimationOptions,
+        target: &ImmediateTarget,
+    ) {
+        let mut fields = camera_fields(camera);
+        if self.clamped() {
+            fields &= !ALTITUDE;
+        }
+        let own_anchor = self.resolve_anchor(camera);
+        if own_anchor.is_some() {
+            fields |= CENTER;
+        }
+
+        if !self.transitions.is_empty() {
+            let finished = self.release_fields(fields);
+            self.update_movement_flags();
+            self.finish_transitions(finished);
+        }
+
+        let change = CameraChange { mode: CameraChangeMode::Immediate, source: self.source, parts: self.parts };
+        self.emit(TransformEvent::CameraWillChange(change));
+
+        let anchored = own_anchor.map(|(anchor, lat_lng, height)| (anchor, lat_lng, height, None)).or_else(|| {
+            self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
+                let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
+                Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
+            })
+        });
+        let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
+
+        let before_center = self.state.view().center(WrapMode::Unwrapped);
+        let mut center = if fields & CENTER != 0 { target.center } else { before_center };
+        let mut zoom = if fields & ZOOM != 0 { target.zoom } else { self.state.view().zoom() };
+        let padding = (fields & PADDING != 0).then_some(target.padding).flatten();
+        let fov = (fields & FOV != 0).then_some(target.fov);
+        let angle = (fields & BEARING != 0).then_some(target.angle);
+        let roll = (fields & ROLL != 0).then_some(target.roll);
+        let pitch = f64::min(
+            self.state.limits().max_pitch,
+            if fields & PITCH != 0 { target.pitch } else { self.state.view().pitch() },
+        );
+        let mut center_altitude = (fields & ALTITUDE != 0).then_some(target.center_altitude);
+
+        let mut lands = false;
+        if self.terrain.is_some() {
+            self.last_frame = Some(self.now());
+            if let Some(TerrainGround { elevation: Some(ground), clamped: true }) = &self.terrain
+                && !self.gesture_holds_altitude()
+                && self.source == CameraChangeSource::Command
+            {
+                let end = match own_anchor {
+                    Some((anchor, location, height)) => {
+                        let mut end_cam = self.state.camera_options(None);
+                        let target_opts = target.to_camera_options();
+                        compose(&mut end_cam, &target_opts, fields);
+                        anchored_end(&self.state, &end_cam, &anchor, &location, height, &**ground)
+                    }
+                    None => {
+                        if fields & CENTER != 0 {
+                            center.wrapped()
+                        } else {
+                            self.view().center(WrapMode::Wrapped)
+                        }
+                    }
+                };
+                if let Some(altitude) = ground.ground_at(end) {
+                    center_altitude = Some(altitude);
+                    lands = true;
+                }
+            }
+        }
+
+        if self.state.constrain_mode() == ConstrainMode::Screen
+            && self.state.limits().bounds != mln_style::geo::LatLngBounds::default()
+        {
+            let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
+            self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
+            if let Some(bounded_center) = bounded.center {
+                center = bounded_center;
+            }
+        }
+
+        self.state.place_camera(CameraPlacement {
+            padding,
+            fov,
+            angle,
+            roll,
+            pitch: Some(pitch),
+            center_altitude,
+            lat_lng_zoom: Some((center, zoom)),
+        });
+
+        if let Some(anchored) = anchored {
+            self.apply_anchor(anchored, globe_zoom_around, before_center);
+        }
+        if lands {
+            self.stand_on_ground();
+        }
+        self.keep_clear_of_ground();
+        self.come_to_rest();
+
+        self.report_end(
+            self.reporting(),
+            animation.transition_id,
+            TransitionEnd { outcome: TransitionOutcome::Completed, velocity: CameraVelocity::default(), generation: 0 },
+        );
+        self.emit(TransformEvent::CameraDidChange(change));
+    }
+
     /// Starts one camera command. `camera` is the command as given: the
     /// fields it sets are the fields it takes over from the running
     /// commands. A flight couples center and zoom; an anchored command
@@ -336,33 +556,14 @@ impl Transform {
         let mut coupled_fields = if flight { CENTER | ZOOM } else { 0 };
         fields |= coupled_fields;
 
-        // An anchor controls center together with the properties it
-        // transforms. An explicit center takes precedence over an anchor.
-        let mut anchor = if camera.center.is_some() { None } else { camera.anchor };
-        let mut anchor_lat_lng = LatLng::default();
-        let mut anchor_height = 0.0;
-        if let Some(a) = anchor.as_mut() {
-            anchor_height = self.anchor_height(a, a);
-            a.y = f64::from(self.state.view().size().height) - a.y;
-        }
-        // An anchor past a registered projection's edge holds nothing, and
-        // the command turns around the center instead.
-        anchor = anchor.filter(|a| self.state.view().has_lat_lng_at(a, anchor_height));
-        if let Some(a) = anchor.as_mut() {
-            // An anchor that has no LatLng (NaN or infinite) is logged and
-            // ignored.
-            match self.state.view().screen_coordinate_to_lat_lng_at(a, anchor_height, WrapMode::Unwrapped) {
-                Ok(lat_lng) => {
-                    anchor_lat_lng = lat_lng;
-                    fields |= CENTER;
-                    coupled_fields = fields;
-                }
-                Err(e) => {
-                    tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
-                    anchor = None;
-                }
+        let (anchor, anchor_lat_lng, anchor_height) = match self.resolve_anchor(camera) {
+            Some((anchor, lat_lng, height)) => {
+                fields |= CENTER;
+                coupled_fields = fields;
+                (Some(anchor), lat_lng, height)
             }
-        }
+            None => (None, LatLng::default(), 0.0),
+        };
 
         let target = frame(&self.state, 1.0);
         let panning = flight || anchor.is_some() || camera.center != Some(self.view().center(WrapMode::Unwrapped));
@@ -425,52 +626,16 @@ impl Transform {
         // properties.
         let anchored = self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
             let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
-            Some((anchor, transition.anchor_lat_lng, transition.anchor_height, index))
+            Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
         });
 
-        // On the globe the anchor is re-read every frame, on the sphere at
-        // its height, and the zoom around it is a blend of the exact
-        // solution and a damped heuristic; the exact solution alone jumps
-        // near the horizon. An anchor with no LatLng in a frame is logged,
-        // and the anchor's location at the start stands in.
-        let globe_zoom_around = match anchored {
-            Some((anchor, anchor_lat_lng, height, _)) if self.globe_on_screen() => {
-                let location = self
-                    .state
-                    .view()
-                    .screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
-                    .unwrap_or_else(|e| {
-                        tracing::error!(
-                            target: log_target::GENERAL,
-                            error = %e.message,
-                            "Zooming around the anchor's location at the start, as it has none now"
-                        );
-                        anchor_lat_lng
-                    });
-                Some((location, self.state.view().zoom()))
-            }
-            _ => None,
-        };
+        let globe_zoom_around = anchored.and_then(|(a, ll, h, _)| self.globe_anchor_zoom_start(a, ll, h));
 
         // The altitude is set before the anchor holds its location, so that it
         // holds at the frame's altitude (see `place`).
         place(&mut self.state, &current, &mut camera);
-        if let Some((anchor, anchor_lat_lng, height, index)) = anchored {
-            match globe_zoom_around {
-                Some((location, zoom_before)) if self.state.view().zoom() != zoom_before => {
-                    let zoom_delta = self.state.view().zoom() - zoom_before;
-                    let free_bearing = self.state.view().globe_free_bearing();
-                    VerticalPerspectiveProjection::zoom_around_point(
-                        &mut self.state,
-                        &anchor,
-                        &location,
-                        height,
-                        zoom_delta,
-                        free_bearing,
-                    );
-                }
-                _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, &current, index),
-            }
+        if let Some(anchored) = anchored {
+            self.apply_anchor(anchored, globe_zoom_around, current.center.unwrap_or_default());
         }
         if lands {
             self.stand_on_ground();
@@ -480,29 +645,31 @@ impl Transform {
     }
 
     /// Moves the center so that `location`, `height` meters up, is at
-    /// `anchor` (y up) again, for the command at `index`. The anchor had a
-    /// `LatLng` at the start; a frame that has none logs it, as
-    /// `frame_edge_insets` does.
+    /// `anchor` (y up) again, for the command at `index` (or an immediate
+    /// command when `None`). The anchor had a `LatLng` at the start; a frame
+    /// that has none logs it, as `frame_edge_insets` does.
     ///
     /// On a Mercator view, a frame whose camera can't hold it there
     /// ([`sees_plane`]), such as one whose pitch carries the anchor above the
     /// horizon, moves around the view's center instead: the center stays
-    /// where it was, in `before`, and the command gives up its anchor and
-    /// the center.
+    /// where it was, in `before_center`, and the command gives up its anchor
+    /// and the center.
     fn hold_anchor(
         &mut self,
         location: &LatLng,
         anchor: &ScreenCoordinate,
         height: f64,
-        before: &CameraOptions,
-        index: usize,
+        before_center: LatLng,
+        index: Option<usize>,
     ) {
         if !self.view().is_globe() && !sees_plane(self.view(), anchor, height) {
             let zoom = self.view().zoom();
-            self.state.set_lat_lng_zoom(&before.center.unwrap_or_default(), zoom);
-            let transition = &mut self.transitions[index];
-            transition.anchor = None;
-            transition.fields &= !CENTER;
+            self.state.set_lat_lng_zoom(&before_center, zoom);
+            if let Some(index) = index {
+                let transition = &mut self.transitions[index];
+                transition.anchor = None;
+                transition.fields &= !CENTER;
+            }
             return;
         }
         if let Err(e) = self.state.move_lat_lng_at(location, anchor, height) {

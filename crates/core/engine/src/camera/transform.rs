@@ -371,10 +371,10 @@ impl Transform {
                     self.view().center(WrapMode::Wrapped).latitude(),
                     center.latitude(),
                 );
-            self.ease_to(&CameraOptions { zoom: Some(zoom), ..*camera }, &AnimationOptions::default());
+            self.ease(&CameraOptions { zoom: Some(zoom), ..*camera }, &AnimationOptions::default());
             return;
         }
-        self.ease_to(camera, &AnimationOptions::default());
+        self.ease(camera, &AnimationOptions::default());
     }
 
     // MARK: - Position

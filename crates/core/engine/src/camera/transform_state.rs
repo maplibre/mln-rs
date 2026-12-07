@@ -33,6 +33,19 @@ fn center_world_box(world: &WorldMapping, bounds: &LatLngBounds) -> WorldBox {
     if [min.x, min.y, max.x, max.y].iter().all(|edge| edge.is_finite()) { world_box } else { valid }
 }
 
+/// Camera properties applied together in one [`TransformState::place_camera`]
+/// rebuild.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CameraPlacement {
+    pub(crate) padding: Option<EdgeInsets>,
+    pub(crate) fov: Option<f64>,
+    pub(crate) angle: Option<f64>,
+    pub(crate) roll: Option<f64>,
+    pub(crate) pitch: Option<f64>,
+    pub(crate) center_altitude: Option<f64>,
+    pub(crate) lat_lng_zoom: Option<(LatLng, f64)>,
+}
+
 /// A map's camera with the limits that constrain it: the [`View`] it shows
 /// now, and the bounds, zoom, pitch and field of view it may move within.
 ///
@@ -247,6 +260,7 @@ impl TransformState {
         self.update(|p| p.globe_free_bearing = free_bearing);
     }
 
+    #[cfg(test)]
     pub(crate) fn set_padding(&mut self, padding: &EdgeInsets) {
         self.update(|p| p.padding = *padding);
     }
@@ -363,6 +377,7 @@ impl TransformState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_fov(&mut self, fov: f64) {
         if fov.is_finite() {
             self.update(|p| p.fov = fov);
@@ -776,9 +791,9 @@ impl TransformState {
         )
     }
 
-    pub fn set_lat_lng_zoom(&mut self, lat_lng: &LatLng, zoom: f64) {
+    fn lat_lng_zoom_params(&self, lat_lng: &LatLng, zoom: f64) -> Option<(f64, f64, f64)> {
         if !zoom.is_finite() {
-            return;
+            return None;
         }
         let globe = self.view.is_globe();
         if !self.view.world().is_mercator() {
@@ -791,16 +806,8 @@ impl TransformState {
             } else {
                 *lat_lng
             };
-            let Some((x, y)) = center_offset(self.view.world(), &target, scale) else {
-                return;
-            };
-            let (scale, x, y) = self.constrain(scale, x, y);
-            self.update(|p| {
-                p.scale = scale;
-                p.x = x;
-                p.y = y;
-            });
-            return;
+            let (x, y) = center_offset(self.view.world(), &target, scale)?;
+            return Some(self.constrain(scale, x, y));
         }
         let mut constrained = self.limits.bounds.constrain(lat_lng);
         // The globe's tile cover picks each tile's wrap from the center, so a
@@ -825,14 +832,48 @@ impl TransformState {
         };
         let new_scale = mln_style::math::clamp_f64(zoom_scale(zoom), min_scale, self.max_scale());
         // A far unwrapped longitude can overflow the point.
-        let Some((x, y)) = center_offset(self.view.world(), &constrained, new_scale) else {
-            return;
-        };
-        let (scale, x, y) = self.constrain(new_scale, x, y);
+        let (x, y) = center_offset(self.view.world(), &constrained, new_scale)?;
+        Some(self.constrain(new_scale, x, y))
+    }
+
+    pub fn set_lat_lng_zoom(&mut self, lat_lng: &LatLng, zoom: f64) {
+        if let Some((scale, x, y)) = self.lat_lng_zoom_params(lat_lng, zoom) {
+            self.update(|p| {
+                p.scale = scale;
+                p.x = x;
+                p.y = y;
+            });
+        }
+    }
+
+    /// Applies `placement` in one view rebuild instead of recomputing view
+    /// matrices after each property.
+    pub(crate) fn place_camera(&mut self, placement: CameraPlacement) {
+        let position = placement.lat_lng_zoom.and_then(|(lat_lng, zoom)| self.lat_lng_zoom_params(&lat_lng, zoom));
         self.update(|p| {
-            p.scale = scale;
-            p.x = x;
-            p.y = y;
+            if let Some(padding) = placement.padding {
+                p.padding = padding;
+            }
+            if let Some(fov) = placement.fov.filter(|value| value.is_finite()) {
+                p.fov = fov;
+            }
+            if let Some(angle) = placement.angle.filter(|value| value.is_finite()) {
+                p.angle = angle;
+            }
+            if let Some(roll) = placement.roll.filter(|value| value.is_finite()) {
+                p.roll = roll;
+            }
+            if let Some(pitch) = placement.pitch.filter(|value| value.is_finite()) {
+                p.pitch = pitch;
+            }
+            if let Some(alt_m) = placement.center_altitude.filter(|value| value.is_finite()) {
+                p.center_altitude = alt_m;
+            }
+            if let Some((scale, x, y)) = position {
+                p.scale = scale;
+                p.x = x;
+                p.y = y;
+            }
         });
     }
 

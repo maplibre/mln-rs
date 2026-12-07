@@ -257,7 +257,7 @@ impl Transform {
 
     /// Whether a gesture holds the altitude: from its first step to the end
     /// of its momentum, except while its fingers are up and a command runs.
-    fn gesture_holds_altitude(&self) -> bool {
+    pub(super) fn gesture_holds_altitude(&self) -> bool {
         self.gesture_in_progress && (self.gesture.active || !self.transitions.iter().any(Transition::is_command))
     }
 
