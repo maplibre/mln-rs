@@ -78,7 +78,7 @@ labels:
 # path filter globs.
 ci:
   workflow: .github/workflows/ci.yml
-  threshold: 0.6
+  threshold: 0.7
   context: >-
     `lint` and `commits` always run without waiting on the plan; `lint` covers
     formatting, linters, Linux x64, `wasm32`, and `i686` clippy, docs, MSRV, C
@@ -86,12 +86,12 @@ ci:
     formatting, or those checks need no units.
 
     `linux-x64` is the default check for shared Rust code and the C library.
-    Other platform units matter when a change reaches code, targets, packaging,
-    or CI setup that `linux-x64` does not exercise, or when it can change
-    rendered pixel output on a backend whose GPU driver or software rasterizer
-    differs from `linux-x64`. Shaders are split by backend: Metal uses `msl.rs`,
-    WebGPU uses `wgsl.rs`, and OpenGL/WebGL2, Vulkan, and Direct3D 12 compile
-    `glsl.rs`.
+    Other platform units matter only when a change reaches code, targets,
+    packaging, or CI setup that `linux-x64` does not exercise, or when it
+    changes GPU rendering or shaders on a backend whose driver or software
+    rasterizer differs from `linux-x64`. Shaders are split by backend: Metal
+    uses `msl.rs`, WebGPU uses `wgsl.rs`, and OpenGL/WebGL2, Vulkan, and
+    Direct3D 12 compile `glsl.rs`.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -101,6 +101,7 @@ ci:
     put at risk.
   units:
     linux-x64:
+      threshold: 0.55
       covers: >-
         Linux x64 workspace and render tests on WebGPU (lavapipe), backend-only
         tests on Vulkan (with validation) and OpenGL ES (EGL/llvmpipe), the
@@ -146,29 +147,40 @@ ci:
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that Metal render tests
-                produce?
+                Does this diff change how the renderer draws map frames?
+              threshold: 0.75
+          unless:
+            ask:
+              question: >-
+                Are the rendering changes limited to a single GPU backend?
+              threshold: 0.6
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Does this diff change shaders, textures, or GPU draw passes for
+                Metal?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that WebGPU render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                WebGPU?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that Vulkan render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                Vulkan?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that OpenGL render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                OpenGL?
               threshold: 0.7
           then: apply
     android:
@@ -201,15 +213,26 @@ ci:
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that Vulkan render tests
-                produce?
+                Does this diff change how the renderer draws map frames?
+              threshold: 0.75
+          unless:
+            ask:
+              question: >-
+                Are the rendering changes limited to a single GPU backend?
+              threshold: 0.6
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Does this diff change shaders, textures, or GPU draw passes for
+                Vulkan?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that OpenGL render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                OpenGL?
               threshold: 0.7
           then: apply
     android-device-farm:
@@ -290,22 +313,33 @@ ci:
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that Direct3D 12 render tests
-                produce?
+                Does this diff change how the renderer draws map frames?
+              threshold: 0.75
+          unless:
+            ask:
+              question: >-
+                Are the rendering changes limited to a single GPU backend?
+              threshold: 0.6
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Does this diff change shaders, textures, or GPU draw passes for
+                Direct3D 12?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that WebGPU render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                WebGPU?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that OpenGL render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                OpenGL?
               threshold: 0.7
           then: apply
     freebsd:
@@ -352,17 +386,27 @@ ci:
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that OpenGL render tests
-                produce?
+                Does this diff change how the renderer draws map frames?
+              threshold: 0.75
+          unless:
+            ask:
+              question: >-
+                Are the rendering changes limited to a single GPU backend?
+              threshold: 0.6
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Does this diff change shaders, textures, or GPU draw passes for
+                OpenGL?
               threshold: 0.7
           then: apply
     web:
       covers: >-
         Browser WASM builds (WebGPU and WebGL2) checked in headless Chromium
         against native renders, the C library's browser packages, TypeScript
-        typechecking, and web unit tests. Catches wasm32, browser rendering,
-        JS/TS integration, and shared map or renderer changes visible in the
-        browser.
+        typechecking, and web unit tests. Catches wasm32, browser WebGPU and
+        WebGL2 rendering, and JS/TS integration issues.
       rules:
         - if:
             files:
@@ -375,15 +419,26 @@ ci:
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that WebGPU render tests
-                produce?
+                Does this diff change how the renderer draws map frames?
+              threshold: 0.75
+          unless:
+            ask:
+              question: >-
+                Are the rendering changes limited to a single GPU backend?
+              threshold: 0.6
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Does this diff change shaders, textures, or GPU draw passes for
+                WebGPU?
               threshold: 0.7
           then: apply
         - if:
             ask:
               question: >-
-                Could this diff change the pixels that WebGL2 render tests
-                produce?
+                Does this diff change shaders, textures, or GPU draw passes for
+                OpenGL?
               threshold: 0.7
           then: apply
     package:
