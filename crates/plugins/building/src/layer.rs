@@ -8,9 +8,9 @@ use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, Composite, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode,
     DrawMode, DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights,
     Hit, HitCx, Host, LatLng, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor, LightInfo,
-    Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPasses,
-    Resources, Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileId,
-    TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding, View, ViewInfo,
+    Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPass,
+    RenderPasses, Resources, Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx, TileGeometry,
+    TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding, View, ViewInfo,
 };
 
 use crate::program::{BuildingDrawableUbo, BuildingPropsUbo, create_program};
@@ -504,7 +504,7 @@ impl LayerInstance for BuildingInstance {
         _previous: Option<&mut Self::TileResources>,
     ) -> Result<Option<Self::TileResources>> {
         let tile = cx.tile();
-        if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+        if !tile.has_data_for_pass(RenderPass::Translucent) {
             return Ok(None);
         }
         let Some(geometry) = tile.geometry() else {
@@ -557,7 +557,7 @@ impl LayerInstance for BuildingInstance {
             let Some(tile) = cx.tile(idx) else {
                 continue;
             };
-            if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+            if !tile.has_data_for_pass(RenderPass::Translucent) {
                 continue;
             }
             let Some(geometry) = tile.geometry() else {
