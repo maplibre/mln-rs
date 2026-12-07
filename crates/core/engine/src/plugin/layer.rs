@@ -1630,7 +1630,12 @@ impl ResourcesBackend for EngineResources<'_, '_> {
 
         let mut textures = Textures::default();
         for &(slot, texture) in desc.textures {
-            textures[to_texture_slot(slot)?] = Some(downcast_texture(texture)?.clone());
+            if textures[to_texture_slot(slot)?].replace(downcast_texture(texture)?.clone()).is_some() {
+                return Err(PluginError::invalid_argument(format!(
+                    "mesh_desc.textures binds slot {} twice",
+                    slot.get()
+                )));
+            }
         }
 
         let mesh = self.inner.mesh(MeshDesc {

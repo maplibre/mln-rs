@@ -24,6 +24,8 @@ use mln_plugin::{
 };
 use mln_style::hash::{HashMap, HashSet};
 
+const _: () = assert!(mln_plugin::MAX_TEXTURES == MAX_TEXTURES);
+
 #[derive(Debug)]
 pub(crate) struct EngineProgram {
     program: &'static Program,

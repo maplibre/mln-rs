@@ -16,10 +16,11 @@ use mln_plugin::backend::{
 use mln_plugin::{
     Alignment, CollisionItem, CollisionShape, Color, CompiledExpr, Composite, DrawGroup, DrawOptions, DrawRange, Error,
     EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, LatLng, LayoutResource, LendAt, LightInfo,
-    LoadedFeatureInfo, LoadedResource, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState, PointI16, Program,
-    ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources, Result,
-    SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat, TextureSlot,
-    Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View, ViewInfo,
+    LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState,
+    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources,
+    Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat,
+    TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View,
+    ViewInfo,
 };
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
@@ -1413,14 +1414,10 @@ impl ResourcesBackend for AbiResources {
         let indexes_handle = downcast_index_buffer(desc.indexes)?;
         let vertex_count =
             u32::try_from(desc.vertex_count).map_err(|_| Error::invalid_argument("vertex_count exceeds u32::MAX"))?;
-        let mut texture_handles = Vec::new();
+        let mut texture_handles = vec![None; MAX_TEXTURES];
         for &(slot, texture) in desc.textures {
-            let slot = slot.get() as usize;
-            if texture_handles.len() <= slot {
-                texture_handles.resize(slot + 1, None);
-            }
-            if let Some(handle) = texture_handles.get_mut(slot) {
-                *handle = Some(downcast_texture(texture)?);
+            if texture_handles[slot.get() as usize].replace(downcast_texture(texture)?).is_some() {
+                return Err(Error::invalid_argument(format!("mesh_desc.textures binds slot {} twice", slot.get())));
             }
         }
         let wire_desc = WireMeshDesc {
