@@ -14,6 +14,7 @@ use mln_gfx::gpu::{
     ReadbackId, ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StencilClearMethod, StoreOp, TextureDesc,
     TextureFormat, TextureId, TextureRegion, TextureUsage,
 };
+use mln_gfx::shaders::bindings::BufferBinding;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{Rgba, Size};
@@ -1136,7 +1137,7 @@ fn shader_bindings(shader: &ShaderProgram) -> Result<Vec<ShaderBinding>, GpuErro
         for info in shader.binding_infos(group) {
             let binding = match info.kind {
                 BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
-                    let id = declaration::buffer_id(info.binding).ok_or_else(|| unknown(info))?;
+                    let id = BufferBinding::new(info.binding as usize).ok_or_else(|| unknown(info))?;
                     ShaderBinding::Buffer { id, min_size: info.min_size }
                 }
                 BindingType::Sampler
@@ -1536,7 +1537,7 @@ impl Gpu for WebGpu {
                 };
                 let resource = match info.kind {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
-                        let id = declaration::buffer_id(info.binding).ok_or_else(missing)?;
+                        let id = BufferBinding::new(info.binding as usize).ok_or_else(missing)?;
                         let (buffer, offset, size) = desc.buffer(id).ok_or_else(missing)?;
                         bound.push(BindGroupEntry::Buffer { id, buffer, offset, size });
                         let buffer = self.buffers.require(buffer)?;

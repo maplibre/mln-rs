@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{GpuError, ShaderKey};
-use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
+use mln_gfx::shaders::bindings::{GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, ProgramBuffer, ProgramTexture, Stages, VertexWord};
@@ -19,22 +19,6 @@ const BUFFER_GROUP: u32 = 0;
 /// The group of the textures: of the texture at slot `s`, its sampler at
 /// binding `2s` and the texture at `2s + 1`.
 const TEXTURE_GROUP: u32 = 1;
-
-/// The binding in the buffer group of the buffer `id`.
-fn buffer_binding(id: BufferBinding) -> u32 {
-    id.index() as u32
-}
-
-/// The buffer that binds at `binding` of the buffer group.
-pub(crate) fn buffer_id(binding: u32) -> Option<BufferBinding> {
-    BufferBinding::new(binding as usize)
-}
-
-/// The binding in the texture group of the sampler of the texture at `slot`;
-/// the texture's own is the next.
-fn sampler_binding(slot: TextureSlot) -> u32 {
-    2 * slot.index() as u32
-}
 
 /// The slot of the texture whose texture, or whose sampler, binds at
 /// `binding` of the texture group.
@@ -106,7 +90,7 @@ impl Declaration {
                     (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), 4)
                 }
             };
-            let binding = buffer_binding(buffer.id);
+            let binding = buffer.id.index() as u32;
             _ = writeln!(
                 declarations,
                 "@group({BUFFER_GROUP}) @binding({binding}) var<{space}> {}: {ty};",
@@ -122,7 +106,7 @@ impl Declaration {
         }
         for &(slot, texture) in &textures {
             let visibility = visibility(texture.stages);
-            let binding = sampler_binding(slot);
+            let binding = 2 * slot.index() as u32;
             if texture.sampled() {
                 _ = writeln!(
                     declarations,
