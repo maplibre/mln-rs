@@ -1540,39 +1540,48 @@ mod gl {
             eprintln!("skipped: no EGL context of OpenGL ES 3 with pbuffers");
             return;
         };
-        let textures = [host.texture(), host.texture()];
-        let ring = BorrowedRing::gl(mln_gl::BorrowedTextures {
-            textures: textures.iter().map(|texture| texture.0.get()).collect(),
-            size: TEXTURE_SIZE,
-            depth_textures: Vec::new(),
-        });
-        let runtime = runtime();
-        let map = map_of(&runtime, "#ff0000");
-        let target = RenderTarget::Borrowed { size: SIZE, ring, device: host.device() };
-        let session = attach(&map, target, SyncKinds::of(&[SyncKind::OpenGlFence]));
-        assert_eq!(FrameDisposition::Rendered, render(&session));
-        let frame = session.acquire_frame().unwrap().expect("a frame");
-        let sync = frame.producer_sync();
-        assert_eq!(SyncKind::OpenGlFence, sync.kind);
-        let is_fence = || {
-            host.current();
-            // SAFETY: the host's context is current; a name that is no
-            // longer a fence's is no error.
-            let fence = unsafe {
-                host.gl.is_sync(glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)))
+        for explicit_release in [true, false] {
+            let textures = [host.texture(), host.texture()];
+            let ring = BorrowedRing::gl(mln_gl::BorrowedTextures {
+                textures: textures.iter().map(|texture| texture.0.get()).collect(),
+                size: TEXTURE_SIZE,
+                depth_textures: Vec::new(),
+            });
+            let runtime = runtime();
+            let map = map_of(&runtime, "#ff0000");
+            let target = RenderTarget::Borrowed { size: SIZE, ring, device: host.device() };
+            let session = attach(&map, target, SyncKinds::of(&[SyncKind::OpenGlFence]));
+            assert_eq!(FrameDisposition::Rendered, render(&session));
+            let frame = session.acquire_frame().unwrap().expect("a frame");
+            let sync = frame.producer_sync();
+            assert_eq!(SyncKind::OpenGlFence, sync.kind);
+            let is_fence = || {
+                host.current();
+                // SAFETY: the host's context is current; a name that is no
+                // longer a fence's is no error.
+                let fence = unsafe {
+                    host.gl.is_sync(glow::NativeFence(std::ptr::with_exposed_provenance_mut(sync.handle as usize)))
+                };
+                host.done();
+                fence
             };
-            host.done();
-            fence
-        };
-        let view = frame.view().unwrap();
-        session.dispose().unwrap();
-        drop(session);
-        // The session ends once its thread let go of what it could.
-        eventually(|| !frame.session_live());
-        assert!(is_fence(), "the dispose deleted the fence of a frame that a view holds");
-        drop(view);
-        eventually(|| !is_fence());
-        drop(frame);
+            let view = frame.view().unwrap();
+            session.dispose().unwrap();
+            drop(session);
+            // The session ends once its thread let go of what it could.
+            eventually(|| !frame.session_live());
+            assert!(is_fence(), "the dispose deleted the fence of a frame that a view holds");
+            map.release().unwrap().wait().unwrap();
+            drop(map);
+            if explicit_release {
+                runtime.release().unwrap().wait().unwrap();
+            }
+            drop(runtime);
+            assert!(is_fence(), "runtime shutdown deleted the fence of a frame that a view holds");
+            drop(view);
+            eventually(|| !is_fence());
+            drop(frame);
+        }
     }
 
     #[test]

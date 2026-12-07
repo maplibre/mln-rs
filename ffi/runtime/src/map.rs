@@ -4,33 +4,29 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use mln_engine::camera::{
-    BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitOptions, CameraOptions, CameraUpdate, Elevation,
-    FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView, ProjectionMode, TransitionEnd,
-    TransitionOutcome, ViewProjection,
+    BoundOptions, Camera, CameraCommandId, CameraDelta, CameraFitArea, CameraFitOptions, CameraFitUpdate,
+    CameraOptions, CameraUpdate, Elevation, FrameClock, FreeCameraOptions, LogicalExtent, MapProjection, MapView,
+    ProjectionMode, TileOptions, TransitionEnd, TransitionOutcome, ViewProjection, ViewportOptions,
 };
 use mln_engine::exec::event_queue::Waker;
-use mln_engine::exec::pool::Pool;
 use mln_engine::exec::queue::TimedTask;
-use mln_engine::map::{MapEvent, MapMode, MapSnapshot};
-use mln_engine::text::GlyphCache;
-use mln_engine::text::font_face_engine::FontFaceEngine;
-use mln_engine::text::local_fonts::LocalGlyphs;
-use mln_engine::{Registry, UpdateReader};
+use mln_engine::map::{FeatureState, FeatureStateSelector, MapEvent, MapMode, MapSnapshot};
+use mln_engine::target::RendererFactory;
+use mln_engine::{Registry, RendererEvent, UpdateReader};
+use mln_style::StyleLoadError;
 use mln_style::error::{Error, ErrorKind};
 use mln_style::geo::LatLngBounds;
 use mln_style::hash::HashMap;
 use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
-use mln_style::{Edit, StyleLoadError};
 use parking_lot::Mutex;
 
-use crate::camera::{self, CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
 use crate::completion::{Completion, Resolver};
 use crate::event::{EventMask, EventSource, RuntimeEvent, RuntimeEventKind};
-use crate::feature_state::{FeatureState, FeatureStateSelector};
 use crate::render::{
-    Abandoner, AttachOptions, RenderSession, RenderTarget, SessionId, SessionQueue, SessionShared, Worker, worker_post,
+    Abandoner, AttachOptions, CoreFinishGuard, CoreWorkGuard, RenderSession, RenderSessionState, RenderTarget,
+    SessionId, SessionQueue, SessionShared, Turn, WorkId, Worker, build_core, post_caller, run_core, run_core_in_task,
 };
 use crate::runtime::{CoreQueue, Outbox, Runtime, RuntimeCore, RuntimeShared, post, post_at};
 use crate::style::GeoJsonUpdates;
@@ -102,28 +98,6 @@ pub struct Applied {
     /// The map's update generation after the command: a frame that renders
     /// this update or a later one shows the command.
     pub render_update_generation: u64,
-}
-
-/// Moves `map`'s camera to the one that fits `area`.
-fn fit(
-    map: &mut mln_engine::map::Map,
-    area: &CameraFitArea,
-    update: &CameraFitUpdate,
-) -> Result<CameraCommandId, Error> {
-    let CameraFitUpdate { mode, fit, animation } = *update;
-    let mut camera = camera::camera_for(map, area, &fit)?;
-    // A fit leaves running changes of the fields it keeps alone, but carries
-    // on a change of the padding that its center stops.
-    if fit.padding.is_none() && !map.center_stops_padding() {
-        camera.padding = None;
-    }
-    if fit.bearing.is_none() {
-        camera.bearing = None;
-    }
-    if fit.pitch.is_none() {
-        camera.pitch = None;
-    }
-    Ok(map.update_camera(&CameraUpdate { mode, camera, animation, ..CameraUpdate::default() }))
 }
 
 /// The camera, and the generation of the map that it belongs to.
@@ -376,7 +350,7 @@ pub(crate) fn missing_map() -> Error {
 }
 
 /// What a render session runs with the outcome of a command it waits for.
-type Reply<T> = Box<dyn FnOnce(&mut Worker, Result<T, Error>, &mut Outbox) + Send>;
+type Reply<T> = Box<dyn FnOnce(&mut Worker, Result<T, Error>, &mut Turn<'_>) + Send>;
 
 /// What a render session waits for from a command on the runtime's thread:
 /// `reply` runs on the session's thread with the command's outcome, or with
@@ -390,14 +364,14 @@ struct SessionReply<T: Send + 'static> {
 impl<T: Send + 'static> SessionReply<T> {
     fn new(
         queue: SessionQueue,
-        reply: impl FnOnce(&mut Worker, Result<T, Error>, &mut Outbox) + Send + 'static,
+        reply: impl FnOnce(&mut Worker, Result<T, Error>, &mut Turn<'_>) + Send + 'static,
     ) -> Self {
         SessionReply { queue, reply: Some(Box::new(reply)) }
     }
 
     fn send(mut self, result: Result<T, Error>) {
         if let Some(reply) = self.reply.take() {
-            worker_post(&self.queue, move |worker, outbox| reply(worker, result, outbox));
+            post_caller(&self.queue, move |worker, turn| reply(worker, result, turn));
         }
     }
 }
@@ -406,7 +380,7 @@ impl<T: Send + 'static> Drop for SessionReply<T> {
     fn drop(&mut self) {
         if let Some(reply) = self.reply.take() {
             let error = Error::cancelled("the runtime stopped before the command ran");
-            worker_post(&self.queue, move |worker, outbox| reply(worker, Err(error), outbox));
+            post_caller(&self.queue, move |worker, turn| reply(worker, Err(error), turn));
         }
     }
 }
@@ -529,17 +503,17 @@ impl Map {
     /// A command that changes the map.
     pub(crate) fn command(
         &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<(), Error> + Send + 'static,
+        apply: impl FnOnce(&mut mln_engine::Map) -> Result<(), Error> + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
-        self.send(move |entry, _| apply(&mut entry.core), |(), entry| entry.applied())
+        self.send(move |entry, _| apply(&mut entry.map), |(), entry| entry.applied())
     }
 
     /// A command that reads the map.
     pub(crate) fn query<T: Send + 'static>(
         &self,
-        read: impl FnOnce(&mut mln_engine::map::Map) -> Result<T, Error> + Send + 'static,
+        read: impl FnOnce(&mut mln_engine::Map) -> Result<T, Error> + Send + 'static,
     ) -> Result<Completion<T>, Error> {
-        self.send(move |entry, _| read(&mut entry.core), |value, _| value)
+        self.send(move |entry, _| read(&mut entry.map), |value, _| value)
     }
 
     /// Runs `f` on the map itself, on the runtime's thread, in its place
@@ -651,10 +625,7 @@ impl Map {
         if self.shared.mode != MapMode::Continuous {
             return Err(Error::invalid_state("map is not in continuous mode"));
         }
-        self.command(|map| {
-            map.trigger_repaint();
-            Ok(())
-        })
+        self.command(mln_engine::Map::request_repaint)
     }
 
     /// Holds the map's changes back from rendering until the matching
@@ -672,7 +643,7 @@ impl Map {
     /// began. Completes with [`ErrorKind::InvalidState`](mln_style::error::ErrorKind)
     /// when no group is open.
     pub fn end_command_group(&self) -> Result<Completion<Applied>, Error> {
-        self.command(mln_engine::map::Map::end_command_group)
+        self.command(mln_engine::Map::end_command_group)
     }
 
     /// Begins a command group that ends when the guard drops, or with
@@ -689,7 +660,7 @@ impl Map {
                 if entry.mask != mask {
                     entry.mask = mask;
                     entry.published.event_mask.store(mask.bits(), Ordering::SeqCst);
-                    entry.core.record_change();
+                    entry.map.record_change();
                 }
                 Ok(())
             },
@@ -795,11 +766,11 @@ impl Map {
                         return outbox.resolve(resolver, Err(error));
                     }
                     // The group holds back the update that the image needs.
-                    if entry.core.command_group_depth() > 0 {
+                    if entry.map.command_group_depth() > 0 {
                         let error = Error::invalid_state("a still image can't render while a command group is open");
                         return outbox.resolve(resolver, Err(error));
                     }
-                    let refused = entry.core.request_still_image().err().map(|error| Err(still_image_error(error)));
+                    let refused = entry.map.request_still_image().err().map(|error| Err(still_image_error(error)));
                     entry.pending_still = Some(PendingStill { resolver, refused });
                 },
                 |_, (), _, _| {},
@@ -812,13 +783,12 @@ impl Map {
         self.shared.released.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn runtime_thread(&self) -> std::thread::ThreadId {
-        self.shared.runtime.thread()
+    pub(crate) fn core_queue(&self) -> CoreQueue {
+        self.shared.runtime.queue()
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn detached_sessions(&self) -> crate::runtime::DetachedSessions {
-        self.shared.runtime.detached_sessions()
+    pub(crate) fn runtime_thread(&self) -> std::thread::ThreadId {
+        self.shared.runtime.thread()
     }
 
     /// The map's scale factor: device pixels per logical pixel. It is the
@@ -834,58 +804,16 @@ impl Map {
         self.shared.tile_cache_enabled
     }
 
-    pub(crate) fn text_language(&self) -> Option<Arc<str>> {
-        self.shared.text_language.clone()
-    }
-
-    /// Holds the map's frame clock at `time` (see [`FrameClock::hold`]).
-    #[cfg(any(feature = "bench", feature = "testing"))]
-    pub(crate) fn hold_frame_clock(&self, time: Instant) {
-        if let Some(clock) = self.shared.published.frame_clock.get() {
-            clock.hold(Some(time));
-        }
-    }
-
-    /// How many worker instances behind the worker codec the tile workers
-    /// of a session's renderer run in, or 0 for the runtime's pool.
-    pub(crate) fn tile_worker_instances(&self) -> usize {
-        self.shared.runtime.tile_worker_instances.load(Ordering::SeqCst)
-    }
-
-    /// How the map's renderers draw glyphs from local fonts: with system
-    /// fonts, from the fonts the system chooses, or in the browser, which
-    /// has no font files, from the browser's canvas, falling back to its
-    /// sans-serif font.
-    pub(crate) fn local_glyphs(&self) -> LocalGlyphs {
-        let mut local = LocalGlyphs { ideographs: self.shared.local_ideographs, ..LocalGlyphs::default() };
-        if self.shared.system_fonts {
-            #[cfg(not(target_family = "wasm"))]
-            {
-                local.chooser = Some(Arc::new(mln_engine::text::system_fonts::SystemFonts));
-            }
-            #[cfg(target_family = "wasm")]
-            {
-                let font_family = "sans-serif".to_owned();
-                local.rasterizer = Some(Arc::new(
-                    mln_engine::text::browser_glyph_rasterizer::BrowserGlyphRasterizer::new(font_family),
-                ));
-            }
-        }
-        local
-    }
-
-    pub(crate) fn glyph_cache(&self) -> Arc<GlyphCache> {
-        Arc::clone(&self.shared.runtime.glyph_cache)
-    }
-
-    /// Where the runtime's background work runs.
-    pub(crate) fn pool(&self) -> Pool {
-        self.shared.runtime.pool.clone()
-    }
-
-    /// What the renderers of the runtime's maps load font faces with.
-    pub(crate) fn font_face_engine(&self) -> Arc<dyn FontFaceEngine> {
-        Arc::clone(&self.shared.runtime.font_face_engine)
+    /// The renderer factory for targets attached to this map, carrying its
+    /// runtime's shared caches, registry, pool, and this map's local-glyph and
+    /// text-language configuration.
+    pub(crate) fn renderer_factory(&self) -> RendererFactory {
+        let local_glyphs = mln_engine::Map::local_glyphs_for(self.shared.system_fonts, self.shared.local_ideographs);
+        self.shared
+            .runtime
+            .renderer_factory
+            .with_local_glyphs(local_glyphs)
+            .with_text_language(self.shared.text_language.clone())
     }
 
     /// What the map parses its style against, its renderer draws and its
@@ -894,14 +822,7 @@ impl Map {
     /// against its functions.
     #[must_use]
     pub fn registry(&self) -> &Arc<Registry> {
-        &self.shared.runtime.registry
-    }
-
-    /// The standalone WebAssembly plugins forwarded to the map's tile worker
-    /// Web Workers.
-    #[cfg(target_family = "wasm")]
-    pub(crate) fn web_plugins(&self) -> crate::web::tile_workers::WebPluginsHandle {
-        self.shared.runtime.web_plugins.clone()
+        self.shared.runtime.renderer_factory.registry()
     }
 
     /// Reserves the map for the session `id`.
@@ -929,27 +850,62 @@ impl Map {
         }
     }
 
-    /// Sends the command that binds the session `id`, whose thread runs
-    /// `queue`, to the map: it sizes the map to `size`, and hands the
+    /// Builds and binds a core-worker render session directly on the runtime's
+    /// queue in one FIFO step: sizes the map to `size`, builds the session's
+    /// worker into `RuntimeCore::core_sessions`, and binds it directly to the
+    /// map entry.
+    pub(crate) fn bind_core_session(&self, shared: Arc<SessionShared>, size: Size) -> Result<(), Error> {
+        let mut guard = CoreFinishGuard::new(&shared);
+        let sent = self.shared.send(Some(drop), move |core, outbox, map_id, sequence, resolver: Resolver<()>| {
+            drop(resolver);
+            guard.disarm();
+            let id = shared.id;
+            build_core(core, &shared, outbox);
+            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+        });
+        sent.map(drop)
+    }
+
+    /// On `wasm32`, binds a core-worker session whose async WebGPU device is
+    /// still being requested: inserts a `CoreSession::Preparing` slot on
+    /// `CoreQueue` so earlier/later commands queue in FIFO order until the
+    /// device finishes preparing.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn bind_core_session_preparing(&self, shared: Arc<SessionShared>, size: Size) -> Result<(), Error> {
+        let mut guard = CoreFinishGuard::new(&shared);
+        let sent = self.shared.send(Some(drop), move |core, outbox, map_id, sequence, resolver: Resolver<()>| {
+            drop(resolver);
+            guard.disarm();
+            let id = shared.id;
+            core.core_sessions.insert(id, crate::render::CoreSession::Preparing(std::collections::VecDeque::new()));
+            bind_core_on_queue(core, map_id, sequence, id, size, outbox);
+        });
+        sent.map(drop)
+    }
+
+    /// Sends the command that binds a caller-driven session `id`, whose thread
+    /// runs `queue`, to the map: it sizes the map to `size`, and hands the
     /// session the map's updates. The map tells the session of the commands
     /// it runs from `awaited` on.
-    pub(crate) fn bind_session(
+    pub(crate) fn bind_caller_session(
         &self,
         id: SessionId,
         queue: SessionQueue,
         awaited: Arc<AtomicU64>,
         size: Size,
     ) -> Result<(), Error> {
-        let reply = SessionReply::new(queue.clone(), |worker, bound, outbox| match bound {
-            Ok((sequence, reader, events, published)) => worker.bound(sequence, reader, events, published, outbox),
-            Err(error) => worker.bind_failed(error, outbox),
+        let reply = SessionReply::new(queue.clone(), |worker, bound, turn| match bound {
+            Ok((sequence, reader, events, published)) => {
+                worker.bound_caller(sequence, reader, events, published, turn);
+            }
+            Err(error) => worker.bind_failed(error, turn),
         });
         let sent = self.shared.send(Some(drop), move |core, outbox, map_id, sequence, resolver: Resolver<()>| {
             drop(resolver);
             if !core.maps.contains_key(&map_id) {
                 return reply.send(Err(missing_map()));
             }
-            let link = SessionLink { id, queue, awaited };
+            let link = SessionLink::Caller { id, queue, awaited };
             apply_command(
                 core,
                 map_id,
@@ -957,8 +913,8 @@ impl Map {
                 outbox,
                 move |entry, _| {
                     entry.session = Some(link);
-                    let resized = entry.core.set_size(size);
-                    (resized, entry.core.update_reader(), entry.core.renderer_events(), Arc::clone(&entry.published))
+                    let resized = entry.map.set_size(size);
+                    (resized, entry.map.update_reader(), entry.map.renderer_events(), Arc::clone(&entry.published))
                 },
                 move |_, (resized, reader, events, published), _, _| {
                     reply.send(resized.map(|()| (sequence, reader, events, published)));
@@ -976,16 +932,16 @@ impl Map {
         self.shared.runtime.post_or((), move |core, _, ()| unbind(core, map_id, id), |()| {});
     }
 
-    /// Unbinds the session `id` as [`unbind_session`](Self::unbind_session)
+    /// Unbinds a caller-driven session `id` as [`unbind_session`](Self::unbind_session)
     /// does, then runs `then` on the session's thread.
-    pub(crate) fn unbind_session_then(
+    pub(crate) fn unbind_caller_session_then(
         &self,
         id: SessionId,
         queue: SessionQueue,
-        then: impl FnOnce(&mut Worker, &mut Outbox) + Send + 'static,
+        then: impl FnOnce(&mut Worker, &mut Turn<'_>) + Send + 'static,
     ) {
         let map_id = self.shared.id;
-        let reply = SessionReply::new(queue, move |worker, _: Result<(), Error>, outbox| then(worker, outbox));
+        let reply = SessionReply::new(queue, move |worker, _: Result<(), Error>, turn| then(worker, turn));
         // A runtime that shut down or stopped has no map to unbind from, and
         // the reply's drop runs `then`.
         self.shared.runtime.post_or(
@@ -1021,15 +977,85 @@ impl Map {
         sample
     }
 
+    /// Resizes the map to `size` at `scale_factor` and runs `change` on the
+    /// core-worker session in a single FIFO step on the runtime's queue (no
+    /// cross-thread round-trip or `ResizeLanding` needed).
+    pub(crate) fn resize_for_core_session<T: Send + 'static>(
+        &self,
+        size: Size,
+        scale_factor: f64,
+        shared: Arc<SessionShared>,
+        work: WorkId,
+        change: impl FnOnce(&mut Worker, Size, f64, Applied, &mut Turn<'_>) -> Result<T, Error> + Send + 'static,
+    ) -> Result<(), Error> {
+        self.shared.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);
+        let mut guard = CoreWorkGuard::new(&shared, work);
+        let sent = self.shared.send(Some(drop), move |core, outbox, map_id, sequence, resolver: Resolver<()>| {
+            drop(resolver);
+            let id = shared.id;
+            if shared.state.lock().lifecycle == RenderSessionState::Abandoned {
+                guard.disarm();
+                run_core_in_task(core, id, |_, _| {}, outbox);
+                return;
+            }
+            if !core.maps.contains_key(&map_id) {
+                guard.disarm();
+                if let Some(resolver) = shared.take_work::<T>(work) {
+                    let shared = Arc::clone(&shared);
+                    outbox.push(move || {
+                        let _call = shared.enter_call();
+                        shared.wait_for_senders();
+                        resolver.resolve(Err(missing_map()));
+                    });
+                }
+                return;
+            }
+            let mut outcome = None;
+            apply_command(
+                core,
+                map_id,
+                sequence,
+                outbox,
+                move |entry, _| {
+                    let pixel_ratio = scale_factor as f32;
+                    let extent = entry.map.snapshot().view.extent;
+                    if extent.size == size && extent.scale_factor == f64::from(pixel_ratio) {
+                        return Ok(());
+                    }
+                    entry.map.set_size(size)?;
+                    entry.map.set_pixel_ratio(pixel_ratio)
+                },
+                |_, resized, applied, _| {
+                    outcome = Some(resized.map(|()| applied));
+                },
+            );
+            let result = outcome.unwrap_or_else(|| Err(missing_map()));
+            run_core_in_task(
+                core,
+                id,
+                move |worker, turn| {
+                    guard.disarm();
+                    if let Some(resolver) = worker.take_work::<T>(work) {
+                        let result = result.and_then(|applied| change(worker, size, scale_factor, applied, turn));
+                        turn.resolve(resolver, result);
+                    }
+                },
+                outbox,
+            );
+        });
+        sent.map(drop)
+    }
+
     /// Sends a command that resizes the map to `size` at `scale_factor`,
-    /// then runs `resize` with its outcome on the thread of the session that
-    /// `queue` runs, before the session learns of any later command.
-    pub(crate) fn resize_for_session(
+    /// then runs `resize` with its outcome on the thread of the caller-driven
+    /// session that `queue` runs, before the session learns of any later
+    /// command.
+    pub(crate) fn resize_for_caller_session(
         &self,
         size: Size,
         scale_factor: f64,
         queue: SessionQueue,
-        resize: impl FnOnce(&mut Worker, Result<Applied, Error>, &mut Outbox) + Send + 'static,
+        resize: impl FnOnce(&mut Worker, Result<Applied, Error>, &mut Turn<'_>) + Send + 'static,
     ) -> Result<(), Error> {
         // The scale factor that a session attached later renders at.
         self.shared.scale_factor.store(scale_factor.to_bits(), Ordering::SeqCst);
@@ -1049,12 +1075,12 @@ impl Map {
                     // on every frame. That changes nothing, so it publishes
                     // no update, which a demand sent before would draw.
                     let pixel_ratio = scale_factor as f32;
-                    let extent = entry.core.snapshot().view.extent;
+                    let extent = entry.map.snapshot().view.extent;
                     if extent.size == size && extent.scale_factor == f64::from(pixel_ratio) {
                         return Ok(());
                     }
-                    entry.core.set_size(size)?;
-                    entry.core.set_pixel_ratio(pixel_ratio)
+                    entry.map.set_size(size)?;
+                    entry.map.set_pixel_ratio(pixel_ratio)
                 },
                 move |_, resized, applied, _| reply.send(resized.map(|()| applied)),
             );
@@ -1177,7 +1203,7 @@ impl Map {
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
         let (source_id, json) = (source_id.into(), json.into());
-        self.command(move |map| map.add_source_json(&source_id, &json))
+        self.command(move |map| map.add_style_source_json(&source_id, &json))
     }
 
     /// Removes a source from the style. Completes with
@@ -1187,25 +1213,7 @@ impl Map {
     /// lose their state.
     pub fn remove_style_source(&self, source_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let source_id = source_id.into();
-        self.send(
-            move |entry, _| {
-                let map = &mut entry.core;
-                if !map.style_document_loaded() {
-                    return Err(style_not_loaded());
-                }
-                if map.source(&source_id).is_none() {
-                    return Err(Error::not_found(format!("source \"{source_id}\" does not exist")));
-                }
-                if let Some(layer) = map.style().layers().find(|layer| layer.source_id() == source_id) {
-                    let message = format!("source \"{source_id}\" is used by layer \"{}\"", layer.id());
-                    return Err(Error::invalid_state(message));
-                }
-                map.remove_source(&source_id);
-                entry.core.remove_source_feature_state(&source_id);
-                Ok(())
-            },
-            |(), entry| entry.applied(),
-        )
+        self.command(move |map| map.remove_style_source(&source_id))
     }
 
     /// Adds a layer to the style from its JSON, below `before_layer_id` or
@@ -1216,7 +1224,7 @@ impl Map {
         before_layer_id: Option<String>,
     ) -> Result<Completion<Applied>, Error> {
         let json = json.into();
-        self.command(move |map| map.edit_loaded_style(|style| style.add_layer_json(&json, before_layer_id.as_deref())))
+        self.command(move |map| map.add_style_layer_json(&json, before_layer_id.as_deref()))
     }
 
     /// Adds `layer` to the style, below `before_layer_id` or above every
@@ -1227,7 +1235,7 @@ impl Map {
         layer: mln_style::layer::Layer,
         before_layer_id: Option<String>,
     ) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.edit_loaded_style(|style| style.add_layer(layer, before_layer_id.as_deref())))
+        self.command(move |map| map.add_style_layer(layer, before_layer_id.as_deref()))
     }
 
     /// Removes a layer from the style. Completes with
@@ -1236,7 +1244,7 @@ impl Map {
     /// while the style isn't loaded.
     pub fn remove_style_layer(&self, layer_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let layer_id = layer_id.into();
-        self.command(move |map| map.edit_loaded_style(|style| style.apply(Edit::RemoveLayer(layer_id))))
+        self.command(move |map| map.remove_style_layer(&layer_id))
     }
 
     /// A layer of the style as JSON, or `None` when the style has no such
@@ -1255,7 +1263,7 @@ impl Map {
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
         let (layer_id, name, json) = (layer_id.into(), name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_layer_property_json(&layer_id, &name, &json)))
+        self.command(move |map| map.set_style_layer_property(&layer_id, &name, &json))
     }
 
     /// A property of a layer as JSON, or `None` when the layer doesn't set
@@ -1278,14 +1286,14 @@ impl Map {
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
         let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_root_property_json(&name, &json)))
+        self.command(move |map| map.set_style_root_property(&name, &json))
     }
 
     /// A root property of the style as JSON, or `None` when neither the
     /// style nor the map sets it. See `Style::root_property_json`.
     pub fn style_root_property(&self, name: impl Into<String>) -> Result<Completion<Option<String>>, Error> {
         let name = name.into();
-        self.query(move |map| map.style().root_property_json(&name))
+        self.query(move |map| map.style_root_property(&name))
     }
 
     // MARK: - Camera
@@ -1294,7 +1302,7 @@ impl Map {
     /// whose end nobody waits for.
     fn camera_command(
         &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
+        apply: impl FnOnce(&mut mln_engine::Map) -> Result<CameraCommandId, Error> + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
         self.send_camera(apply, None)
     }
@@ -1305,7 +1313,7 @@ impl Map {
     /// [`ErrorKind::Cancelled`](mln_style::error::ErrorKind) when the send fails.
     fn camera_command_then(
         &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
+        apply: impl FnOnce(&mut mln_engine::Map) -> Result<CameraCommandId, Error> + Send + 'static,
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
         let (ended, end) = self.shared.runtime.completion();
@@ -1317,11 +1325,11 @@ impl Map {
     /// failure ends it as cancelled.
     fn send_camera(
         &self,
-        apply: impl FnOnce(&mut mln_engine::map::Map) -> Result<CameraCommandId, Error> + Send + 'static,
+        apply: impl FnOnce(&mut mln_engine::Map) -> Result<CameraCommandId, Error> + Send + 'static,
         end: Option<Resolver<TransitionEnd>>,
     ) -> Result<Completion<Applied>, Error> {
         self.send(
-            move |entry, outbox| match (apply(&mut entry.core), end) {
+            move |entry, outbox| match (apply(&mut entry.map), end) {
                 (Ok(command), Some(end)) => {
                     entry.camera_commands.insert(command, end);
                     Ok(())
@@ -1329,7 +1337,7 @@ impl Map {
                 (Ok(_), None) => Ok(()),
                 (Err(error), end) => {
                     if let Some(end) = end {
-                        let generation = entry.core.generation();
+                        let generation = entry.map.generation();
                         let cancelled =
                             TransitionEnd { outcome: TransitionOutcome::Cancelled, generation, ..Default::default() };
                         outbox.resolve(end, Ok(cancelled));
@@ -1397,7 +1405,7 @@ impl Map {
         area: CameraFitArea,
         options: CameraFitOptions,
     ) -> Result<Completion<CameraOptions>, Error> {
-        self.query(move |map| camera::camera_for(map, &area, &options))
+        self.query(move |map| map.camera_for(&area, &options))
     }
 
     /// Moves the camera to the one that [`camera_for`](Self::camera_for)
@@ -1408,7 +1416,7 @@ impl Map {
     /// is and ends the animation as cancelled.
     pub fn fit_camera(&self, area: CameraFitArea, update: &CameraFitUpdate) -> Result<Completion<Applied>, Error> {
         let update = *update;
-        self.camera_command(move |map| fit(map, &area, &update))
+        self.camera_command(move |map| map.fit_camera(&area, &update))
     }
 
     /// Fits the camera as [`fit_camera`](Self::fit_camera) does, and calls
@@ -1421,7 +1429,7 @@ impl Map {
         on_end: impl FnOnce(Result<TransitionEnd, Error>) + Send + 'static,
     ) -> Result<Completion<Applied>, Error> {
         let update = *update;
-        self.camera_command_then(move |map| fit(map, &area, &update), on_end)
+        self.camera_command_then(move |map| map.fit_camera(&area, &update), on_end)
     }
 
     /// Stops every camera animation.
@@ -1444,7 +1452,7 @@ impl Map {
     pub fn camera(&self) -> Result<Completion<CameraQuery>, Error> {
         self.send(
             |_, _| Ok(()),
-            |(), entry| CameraQuery { generation: entry.core.generation(), camera: entry.core.snapshot().view.camera },
+            |(), entry| CameraQuery { generation: entry.map.generation(), camera: entry.map.camera() },
         )
     }
 
@@ -1472,7 +1480,7 @@ impl Map {
     /// Sets how the map orients and constrains its view.
     pub fn set_viewport_options(&self, options: ViewportOptions) -> Result<Completion<Applied>, Error> {
         self.command(move |map| {
-            camera::set_viewport(map, &options);
+            map.set_viewport_options(&options);
             Ok(())
         })
     }
@@ -1480,7 +1488,7 @@ impl Map {
     /// Sets how the map picks the tiles to load.
     pub fn set_tile_options(&self, options: TileOptions) -> Result<Completion<Applied>, Error> {
         self.command(move |map| {
-            camera::set_tile_options(map, &options);
+            map.set_tile_options(&options);
             Ok(())
         })
     }
@@ -1546,22 +1554,71 @@ struct SessionClaim {
     removal: Option<Resolver<()>>,
 }
 
+/// Binds a core-worker session `id` to `map_id` directly on `CoreQueue`.
+fn bind_core_on_queue(
+    core: &mut RuntimeCore,
+    map_id: MapId,
+    sequence: u64,
+    id: SessionId,
+    size: Size,
+    outbox: &mut Outbox,
+) {
+    if !core.maps.contains_key(&map_id) {
+        run_core_in_task(core, id, |worker, turn| worker.bind_failed(missing_map(), turn), outbox);
+        return;
+    }
+    let mut resized = None;
+    apply_command(
+        core,
+        map_id,
+        sequence,
+        outbox,
+        move |entry, _| entry.map.set_size(size),
+        |_, result, _, _| {
+            resized = Some(result);
+        },
+    );
+    if let Some(resized) = resized {
+        if resized.is_ok()
+            && let Some(entry) = core.maps.get_mut(&map_id)
+        {
+            entry.session = Some(SessionLink::Core { id, notify_queued: false });
+            entry.core_notified_update = entry.map.update_generation();
+        }
+        run_core_in_task(
+            core,
+            id,
+            move |worker, turn| match resized {
+                Ok(()) => worker.bound_core(map_id, turn),
+                Err(error) => worker.bind_failed(error, turn),
+            },
+            outbox,
+        );
+    }
+}
+
 /// Forgets the session `id` on the runtime's thread, unless the map has
 /// bound another since.
-fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
+pub(crate) fn unbind(core: &mut RuntimeCore, map_id: MapId, id: SessionId) {
     if let Some(entry) = core.maps.get_mut(&map_id)
-        && entry.session.as_ref().is_some_and(|link| link.id == id)
+        && entry.session.as_ref().is_some_and(|link| link.id() == id)
     {
         entry.session = None;
     }
 }
 
 /// The render session bound to a map, as the runtime's thread knows it.
-pub(crate) struct SessionLink {
-    id: SessionId,
-    queue: SessionQueue,
-    /// The session's `awaited_command`.
-    awaited: Arc<AtomicU64>,
+pub(crate) enum SessionLink {
+    Core { id: SessionId, notify_queued: bool },
+    Caller { id: SessionId, queue: SessionQueue, awaited: Arc<AtomicU64> },
+}
+
+impl SessionLink {
+    fn id(&self) -> SessionId {
+        match self {
+            SessionLink::Core { id, .. } | SessionLink::Caller { id, .. } => *id,
+        }
+    }
 }
 
 /// A still image on its way, whose outcome the next flush that finds it
@@ -1584,7 +1641,7 @@ fn still_image_error(error: Error) -> Error {
 
 /// A map on the runtime's thread.
 pub(crate) struct MapEntry {
-    pub(crate) core: mln_engine::map::Map,
+    pub(crate) map: mln_engine::Map,
     published: Arc<Published>,
     mask: EventMask,
     /// The sequence number of the last command that ran.
@@ -1593,6 +1650,8 @@ pub(crate) struct MapEntry {
     /// map's updates back, which the session learns of once they show.
     held_applied: Option<u64>,
     held_sampled: Option<u64>,
+    /// The last `update_generation` notified to a bound `CoreWorker` session.
+    core_notified_update: u64,
     /// The style load in progress.
     pending_style: Option<PendingStyle>,
     pending_still: Option<PendingStill>,
@@ -1613,8 +1672,28 @@ impl MapEntry {
     pub(crate) fn applied(&self) -> Applied {
         Applied {
             sequence: self.applied,
-            generation: self.core.generation(),
-            render_update_generation: self.core.pending_update_generation(),
+            generation: self.map.generation(),
+            render_update_generation: self.map.pending_update_generation(),
+        }
+    }
+
+    pub(crate) fn published(&self) -> &Arc<Published> {
+        &self.published
+    }
+
+    pub(crate) fn clear_core_notify(&mut self) {
+        if let Some(SessionLink::Core { notify_queued, .. }) = &mut self.session {
+            *notify_queued = false;
+        }
+    }
+
+    fn notify_core(&mut self, queue: &CoreQueue) {
+        if let Some(SessionLink::Core { id, notify_queued }) = &mut self.session
+            && !*notify_queued
+        {
+            *notify_queued = true;
+            let id = *id;
+            queue.post(move |core| run_core(core, id, Worker::on_core_map_update));
         }
     }
 }
@@ -1663,37 +1742,30 @@ pub(crate) fn create(
     resolver: Resolver<Applied>,
     outbox: &mut Outbox,
 ) {
-    let registry = Arc::clone(&core.registry);
-    let mut map = match mln_engine::map::Map::with_file_source(
-        Arc::clone(core.loader()),
-        options.map.clone(),
-        registry,
-        &core.pool,
-    ) {
+    let mut engine_options = options.map.clone();
+    engine_options.fallback_font_faces = options.fallback_font_faces.clone();
+    engine_options.system_fonts = options.system_fonts;
+    engine_options.local_ideographs = options.local_ideographs;
+    engine_options.tile_cache_enabled = options.tile_cache_enabled;
+    let mut map = match core.context.create_map(engine_options) {
         Ok(map) => map,
         Err(error) => return outbox.resolve(resolver, Err(error)),
     };
-    if let Some(json) = &options.fallback_font_faces {
-        if let Err(error) = map.set_fallback_font_faces(json) {
-            return outbox.resolve(resolver, Err(error));
-        }
-    } else if options.system_fonts {
-        map.set_fallback_font_face_list(mln_engine::text::system_fonts::font_face().into_iter().collect());
-    }
     let _ = published.updates.set(map.update_reader());
     let _ = published.frame_clock.set(map.frame_clock());
     let flush_pending = FlushFlag::default();
-    map.set_reports_waker(Some(flush_pending.waker(&core.queue, id)));
+    map.set_waker(Some(flush_pending.waker(&core.queue, id)));
     published.applied.store(1, Ordering::SeqCst);
     core.maps.insert(
         id,
         MapEntry {
-            core: map,
+            map,
             published,
             mask: options.event_mask,
             applied: 1,
             held_applied: None,
             held_sampled: None,
+            core_notified_update: 0,
             pending_style: None,
             pending_still: None,
             session: None,
@@ -1727,7 +1799,7 @@ pub(crate) fn apply_command<T>(
     // What the runtime's calls change, a flush in the same task takes. What
     // came since then, the map reported: the report posted a flush, or is
     // queued with its waker still on its way.
-    if core.maps.get(&id).is_some_and(|entry| entry.flush_pending.is_set() || entry.core.has_reports()) {
+    if core.maps.get(&id).is_some_and(|entry| entry.flush_pending.is_set() || entry.map.has_reports()) {
         flush(core, id, outbox);
     }
     let Some(entry) = core.maps.get_mut(&id) else { return };
@@ -1748,30 +1820,39 @@ pub(crate) fn apply_command<T>(
 /// show it.
 fn report_applied(entry: &MapEntry, sequence: u64) {
     entry.published.applied.store(sequence, Ordering::SeqCst);
-    if let Some(link) = &entry.session
-        && sequence >= link.awaited.load(Ordering::SeqCst)
+    if let Some(SessionLink::Caller { queue, awaited, .. }) = &entry.session
+        && sequence >= awaited.load(Ordering::SeqCst)
     {
-        worker_post(&link.queue, move |worker, outbox| worker.map_applied(sequence, outbox));
+        post_caller(queue, move |worker, turn| worker.map_applied(sequence, turn));
     }
 }
 
 /// Tells the map's session that the map took the frame sample `sample`, once
 /// a frame can show it.
-fn report_sampled(entry: &MapEntry, sample: u64) {
+fn report_sampled(entry: &mut MapEntry, sample: u64, queue: &CoreQueue) {
     entry.published.sampled.fetch_max(sample, Ordering::SeqCst);
-    if let Some(link) = &entry.session {
-        worker_post(&link.queue, move |worker, outbox| worker.map_sampled(sample, outbox));
+    match &entry.session {
+        Some(SessionLink::Caller { queue, .. }) => {
+            post_caller(queue, move |worker, turn| worker.map_sampled(sample, turn));
+        }
+        Some(SessionLink::Core { .. }) => entry.notify_core(queue),
+        None => {}
     }
 }
 
 /// Tells the map's session what ran while a burst held the map's updates
 /// back, now that they show.
-pub(crate) fn report_held(entry: &mut MapEntry) {
-    if let Some(sequence) = entry.held_applied.take() {
+pub(crate) fn report_held(entry: &mut MapEntry, queue: &CoreQueue) {
+    let applied = entry.held_applied.take();
+    let sampled = entry.held_sampled.take();
+    if let Some(sequence) = applied {
         report_applied(entry, sequence);
     }
-    if let Some(sample) = entry.held_sampled.take() {
-        report_sampled(entry, sample);
+    if let Some(sample) = sampled {
+        report_sampled(entry, sample, queue);
+    }
+    if applied.is_some() {
+        entry.notify_core(queue);
     }
 }
 
@@ -1782,18 +1863,19 @@ fn sample_frame(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // A demand from now on asks for another sample.
     entry.published.sample_queued.store(false, Ordering::SeqCst);
     let sample = entry.published.samples_requested.load(Ordering::SeqCst);
-    if entry.flush_pending.is_set() || entry.core.has_reports() {
+    if entry.flush_pending.is_set() || entry.map.has_reports() {
         flush(core, id, outbox);
     }
     let Some(entry) = core.maps.get_mut(&id) else { return };
-    entry.core.sample_frame();
+    entry.map.sample_frame();
     flush(core, id, outbox);
     let holding = core.holding_updates();
+    let queue = core.queue.clone();
     let Some(entry) = core.maps.get_mut(&id) else { return };
     if holding {
         entry.held_sampled = Some(sample);
     } else {
-        report_sampled(entry, sample);
+        report_sampled(entry, sample, &queue);
     }
 }
 
@@ -1842,8 +1924,10 @@ fn load_style(
                 outbox.resolve(previous.resolver, Err(Error::cancelled("another style load started")));
             }
             match load {
-                StyleLoad::Url(url) => entry.core.load_style_url(&url),
-                StyleLoad::Json(json) => entry.core.load_style_json(&json),
+                StyleLoad::Url(url) => entry.map.set_style_url(&url),
+                StyleLoad::Json(json) => {
+                    let _ = entry.map.set_style_json(&json);
+                }
             }
         },
         |_, (), _, _| {},
@@ -1855,14 +1939,36 @@ fn load_style(
 /// change to publish costs little, so callers flush whenever they may need
 /// to.
 pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
+    flush_inner(core, id, outbox, true);
+}
+
+/// Feeds renderer `events` directly into map `id` from a `CoreWorker` turn and
+/// flushes in the same turn. When `notify_core` is `false`, the caller handles
+/// any resulting update/still change inline.
+pub(crate) fn flush_core_events(
+    core: &mut RuntimeCore,
+    id: MapId,
+    events: Vec<RendererEvent>,
+    outbox: &mut Outbox,
+    notify_core: bool,
+) {
+    let Some(entry) = core.maps.get_mut(&id) else { return };
+    for event in events {
+        entry.map.handle_renderer_event(event);
+    }
+    flush_inner(core, id, outbox, notify_core);
+}
+
+fn flush_inner(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox, notify_core: bool) {
+    let holding = core.holding_updates();
     let Some(entry) = core.maps.get_mut(&id) else { return };
     // The flush takes what the map reported so far, and what it reports from
     // now on posts another.
     entry.flush_pending.clear();
-    let events = entry.core.drain_events();
+    let events = entry.map.drain_events();
     // A held clock moves only when its holder moves it, so the system's
     // clock doesn't repaint the map.
-    let repaint_at = entry.core.repaint_at().filter(|_| entry.core.frame_clock().held().is_none());
+    let repaint_at = entry.map.repaint_at().filter(|_| entry.map.frame_clock().held().is_none());
     if entry.repaint.as_ref().map(|(at, _)| *at) != repaint_at {
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
@@ -1874,10 +1980,10 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     // command or a style load, is cancelled before anything reports the
     // change.
     crate::style::reconcile(entry, outbox);
-    let generation = entry.core.generation();
+    let generation = entry.map.generation();
     // The camera commands that ended report the snapshot that shows them.
     let ends: Vec<_> = entry
-        .core
+        .map
         .drain_command_ends()
         .filter_map(|end| Some((entry.camera_commands.remove(&end.command)?, TransitionEnd { generation, ..end.end })))
         .collect();
@@ -1886,11 +1992,11 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let mut published = entry.published.state.lock();
     let snapshot = match &*published {
         Some(state) if state.snapshot.generation == generation => state.snapshot.clone(),
-        _ => entry.core.snapshot(),
+        _ => entry.map.snapshot(),
     };
     // The renderer's ground changes the map's conversions, though not
     // always its state.
-    *published = Some(PublishedState { snapshot, ground: entry.core.ground() });
+    *published = Some(PublishedState { snapshot, ground: entry.map.ground() });
     drop(published);
 
     let mut style_outcome = None;
@@ -1910,17 +2016,31 @@ pub(crate) fn flush(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
         Some(pending) => pending
             .refused
             .take()
-            .or_else(|| entry.core.take_still_image().map(|result| result.map_err(still_image_error))),
+            .or_else(|| entry.map.take_still_image().map(|result| result.map_err(still_image_error))),
         None => None,
     };
     let still = still_outcome.and_then(|outcome| Some((outcome, entry.pending_still.take()?.resolver)));
     // The session demands a frame for the image while it waits, and lets
     // the demand go once it doesn't.
-    let still_image = entry.pending_still.as_ref().and(entry.core.pending_still_image()).unwrap_or(0);
-    if entry.published.still_image.swap(still_image, Ordering::SeqCst) != still_image
-        && let Some(link) = &entry.session
-    {
-        worker_post(&link.queue, Worker::still_image_changed);
+    let still_image = entry.pending_still.as_ref().and(entry.map.pending_still_image()).unwrap_or(0);
+    let still_changed = entry.published.still_image.swap(still_image, Ordering::SeqCst) != still_image;
+    let update_gen = entry.map.update_generation();
+    let update_changed = !holding && update_gen != entry.core_notified_update;
+    if update_changed {
+        entry.core_notified_update = update_gen;
+    }
+    match &mut entry.session {
+        Some(SessionLink::Core { id, notify_queued }) => {
+            if notify_core && (update_changed || still_changed) && !*notify_queued {
+                *notify_queued = true;
+                let id = *id;
+                core.queue.post(move |core| run_core(core, id, Worker::on_core_map_update));
+            }
+        }
+        Some(SessionLink::Caller { queue, .. }) if still_changed => {
+            post_caller(queue, Worker::still_image_changed);
+        }
+        _ => {}
     }
 
     let mask = entry.mask;
@@ -1948,8 +2068,8 @@ fn repaint(core: &mut RuntimeCore, id: MapId, outbox: &mut Outbox) {
     let Some(entry) = core.maps.get_mut(&id) else { return };
     entry.repaint = None;
     // A timer set before the clock was held doesn't move the held map.
-    if entry.core.repaint_at().is_some() && entry.core.frame_clock().held().is_none() {
-        entry.core.trigger_repaint();
+    if entry.map.repaint_at().is_some() && entry.map.frame_clock().held().is_none() {
+        entry.map.trigger_repaint();
     }
     flush(core, id, outbox);
 }
@@ -1961,7 +2081,7 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
         if let Some((_, task)) = entry.repaint.take() {
             core.queue.cancel(task);
         }
-        entry.core.set_waker(None);
+        entry.map.set_waker(None);
         // The handles, which may outlive the map, keep no ground or
         // registered projection alive.
         if let Some(state) = &mut *entry.published.state.lock() {
@@ -1977,8 +2097,8 @@ fn remove(core: &mut RuntimeCore, id: MapId, done: Option<Resolver<()>>, outbox:
         crate::style::release(&mut entry, outbox);
         // The map's camera changes end as closed as it drops, with no
         // snapshot to show them.
-        entry.core.close_camera();
-        for end in entry.core.drain_command_ends() {
+        entry.map.close_camera();
+        for end in entry.map.drain_command_ends() {
             if let Some(resolver) = entry.camera_commands.remove(&end.command) {
                 outbox.resolve(resolver, Ok(end.end));
             }

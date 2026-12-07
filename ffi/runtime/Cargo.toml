@@ -44,11 +44,8 @@ sqlite-cache = ["mln_engine/sqlite-cache"]
 # An in-memory ambient cache for native builds. Unused when `sqlite-cache` is
 # on too; does nothing in the browser.
 memory-cache = ["mln_engine/memory-cache"]
-# `bench`, the entry points to internal stages that the benchmarks
-# (tools/bench) measure. Not API: hidden from the documentation.
-bench = ["mln_engine/bench"]
-# `testing`, the settings of the test tools (tools/render-test) and tests
-# that no host has a use for. Not API: hidden from the documentation.
+# `testing`, the settings of tests that no host has a use for. Not API: hidden
+# from the documentation.
 testing = ["mln_engine/testing"]
 
 [dependencies]

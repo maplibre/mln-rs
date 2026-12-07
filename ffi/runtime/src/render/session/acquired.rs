@@ -3,18 +3,18 @@ use std::sync::Arc;
 use mln_engine::target::FrameResult;
 use mln_style::error::Error;
 
+use super::RenderSessionState;
 use super::shared::{Published, SessionShared, with_unlocked_wakes};
-use super::{RenderSessionState, ThreadEnd};
+#[cfg(not(target_family = "wasm"))]
+use crate::render::target::Driver;
 use crate::render::target::{ConsumerSync, FrameTexture, GpuSync, SyncKind};
-use crate::render::worker;
+use crate::render::worker::{self, SessionSink};
 
 /// A frame of a borrowed ring that the host acquired, until it gives it
 /// back. Dropping it gives it back as [`release`](Self::release) with
 /// [`SyncKind::CpuComplete`] does.
 pub struct AcquiredFrame {
     pub(super) shared: Arc<SessionShared>,
-    /// Dropped after the frame is given back.
-    pub(super) thread_end: ThreadEnd,
     pub(super) slot: usize,
     pub(super) frame: Published,
     pub(super) done: bool,
@@ -76,7 +76,7 @@ impl AcquiredFrame {
             return Err(Error::target_lost("the render session failed, or was detached, abandoned, or disposed"));
         }
         state.views += 1;
-        Ok(FrameView { shared: Arc::clone(&self.shared), _thread_end: self.thread_end.clone() })
+        Ok(FrameView { shared: Arc::clone(&self.shared) })
     }
 
     /// Whether the session can still render: the frame's objects stay valid
@@ -125,8 +125,6 @@ impl AcquiredFrame {
 /// it drops.
 pub struct FrameView {
     shared: Arc<SessionShared>,
-    /// Dropped after the view ends.
-    _thread_end: ThreadEnd,
 }
 
 impl std::fmt::Debug for FrameView {
@@ -143,7 +141,22 @@ impl Drop for FrameView {
             state.views == 0 && std::mem::take(&mut state.viewed_teardown)
         };
         if release {
-            worker::post(&self.shared.queue, |worker, _| worker.release_viewed());
+            if let SessionSink::Core { queue, id } = &self.shared.sink {
+                let id = *id;
+                #[cfg(not(target_family = "wasm"))]
+                if self.shared.driver == Driver::CoreWorker && !mln_engine::exec::thread::is_library_thread() {
+                    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+                    queue.post(move |core| {
+                        worker::release_viewed_core(core, id);
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.recv();
+                    return;
+                }
+                queue.post(move |core| worker::release_viewed_core(core, id));
+                return;
+            }
+            self.shared.sink.post(|worker, _| worker.release_viewed());
         }
     }
 }
@@ -178,14 +191,14 @@ fn give_back(shared: &Arc<SessionShared>, slot: usize, consumer: Option<Consumer
             return;
         }
         if let Some(sync) = consumer {
-            worker::post(&shared.queue, move |worker, outbox| worker.release_slot(slot, sync, outbox));
+            shared.sink.post(move |worker, turn| worker.release_slot(slot, sync, turn));
         } else {
             if let Some(entry) = state.ring.get_mut(slot) {
                 entry.acquired = false;
                 entry.quarantined = !entry.retired;
                 entry.retired = false;
             }
-            worker::post(&shared.queue, move |worker, outbox| worker.discard_slot(slot, outbox));
+            shared.sink.post(move |worker, turn| worker.discard_slot(slot, turn));
         }
     });
 }

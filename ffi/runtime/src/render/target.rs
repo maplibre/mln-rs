@@ -8,8 +8,8 @@ use mln_engine::target::WebSurface;
 pub use mln_engine::target::{
     Adapter, BackendType, BorrowedRing, CanvasFormat, ConsumerSync, DepthStencilFormat, DepthStencilFormats, Device,
     DeviceOptions, DmaBufFormat, DmaBufPlane, ExportKind, ExportKinds, ExportPlan, ExportedImage, ExportedRing,
-    FrameDepth, FrameTexture, FrameTextureKind, GlApi, GpuSync, NativeTexture, PowerPreference, Surface,
-    SurfaceOverlay, SurfaceType, SyncKind, SyncKinds, SyncPlan,
+    FrameDepth, FrameTexture, FrameTextureKind, GlApi, GpuSync, NativeTexture, PowerPreference, Surface, SurfaceType,
+    SyncKind, SyncKinds, SyncPlan,
 };
 #[cfg(target_family = "wasm")]
 use mln_gfx::Window;
@@ -23,7 +23,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// The thread that runs a render session's graphics work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Driver {
-    /// A thread of the session's own.
+    /// The runtime's thread.
     #[default]
     CoreWorker,
     /// The host's graphics thread, which runs the work through the session's
@@ -111,6 +111,25 @@ pub enum RenderTarget {
     Exported { size: Size, ring: ExportedRing, device: Option<Device> },
 }
 
+impl RenderTarget {
+    /// Validates and plans this FFI render target using `mln_engine`'s shared
+    /// [`TargetPlan`](mln_engine::target::TargetPlan).
+    pub(crate) fn plan(self, producer_sync_kinds: SyncKinds) -> Result<mln_engine::target::TargetPlan<Surface>, Error> {
+        match self {
+            RenderTarget::Offscreen { size, device } => mln_engine::MapTarget::Offscreen { size, device }.plan(),
+            RenderTarget::Surface { size, surface, device } => {
+                mln_engine::MapTarget::Surface { size, surface, device }.plan()
+            }
+            RenderTarget::Borrowed { size, ring, device } => {
+                mln_engine::target::TargetPlan::borrowed(size, ring, device, producer_sync_kinds)
+            }
+            RenderTarget::Exported { size, ring, device } => {
+                mln_engine::target::TargetPlan::exported(size, ring, device, producer_sync_kinds)
+            }
+        }
+    }
+}
+
 /// A surface on its way to the worker of a session, which takes it on the
 /// session's thread.
 ///
@@ -131,18 +150,17 @@ pub(crate) enum SentSurface {
 }
 
 impl SentSurface {
-    /// `surface`, on its way to the worker of session `session`.
-    pub(crate) fn new(surface: Surface, session: super::SessionId) -> SentSurface {
+    /// `surface`, on its way to the worker of a session.
+    pub(crate) fn new(surface: Surface) -> SentSurface {
         #[cfg(not(target_family = "wasm"))]
         {
-            let _ = session;
             SentSurface(surface)
         }
         #[cfg(target_family = "wasm")]
         match surface.into_web_surface() {
             WebSurface::Window(window) => SentSurface::Window(window),
             WebSurface::WebCanvas { canvas, format } => {
-                SentSurface::WebCanvas { canvas: crate::web::hand_canvas(session, canvas), format }
+                SentSurface::WebCanvas { canvas: crate::web::hand_canvas(canvas), format }
             }
         }
     }

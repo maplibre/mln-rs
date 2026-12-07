@@ -4,13 +4,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use geojson::{GeoJson, GeometryValue};
+use geojson::GeoJson;
+pub use mln_builtins::GeoJsonSourceOptions;
 use mln_builtins::sources::geojson::{GeoJSONData, create_geojson_data_in, set_data};
 use mln_builtins::sources::image::set_image;
+use mln_builtins::{check_clusterable, parse_geojson};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::crs::WorldMapping;
 use mln_style::error::Error;
-use mln_style::expression::Functions;
 use mln_style::geo::{LatLng, LatLngBounds};
 use mln_style::hash::HashMap;
 use mln_style::image::StyleImage;
@@ -34,141 +35,6 @@ pub struct SourceTiles {
     pub bounds: Option<LatLngBounds>,
     pub vector_encoding: Option<VectorEncoding>,
     pub raster_encoding: Option<RasterEncoding>,
-}
-
-/// The options of a GeoJSON source, which stay fixed for as long as the
-/// style holds it. The defaults are the style specification's.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GeoJsonSourceOptions {
-    /// The lowest zoom level that the source has tiles for.
-    pub min_zoom: u8,
-    /// The highest zoom level that the source has tiles for, at most 24.
-    pub max_zoom: u8,
-    /// How far geometry simplifies, in tile pixels: finite and not negative.
-    pub tolerance: f64,
-    /// How far each tile reaches past its edges, in tile pixels, at most 512.
-    pub buffer: u16,
-    /// Whether line features carry their length, for `line-progress`.
-    pub line_metrics: bool,
-    /// Whether points gather into clusters.
-    pub cluster: bool,
-    /// How far apart points cluster, in pixels, at most 4095.
-    pub cluster_radius: u16,
-    /// The highest zoom level that clusters points, at most 30.
-    pub cluster_max_zoom: u8,
-    /// How many points make a cluster.
-    pub cluster_min_points: usize,
-    /// The
-    /// [`clusterProperties`](https://maplibre.org/maplibre-style-spec/sources/#clusterproperties)
-    /// object as JSON text, which the runtime's thread parses.
-    pub cluster_properties: Option<String>,
-    pub attribution: Option<String>,
-}
-
-impl Default for GeoJsonSourceOptions {
-    fn default() -> Self {
-        GeoJsonSourceOptions::from_core(&GeoJSONOptions::default())
-    }
-}
-
-impl GeoJsonSourceOptions {
-    fn from_core(options: &GeoJSONOptions) -> Self {
-        GeoJsonSourceOptions {
-            min_zoom: options.minzoom,
-            max_zoom: options.maxzoom,
-            tolerance: options.tolerance,
-            buffer: options.buffer,
-            line_metrics: options.line_metrics,
-            cluster: options.cluster,
-            cluster_radius: options.cluster_radius,
-            cluster_max_zoom: options.cluster_max_zoom,
-            cluster_min_points: options.cluster_min_points,
-            cluster_properties: cluster_properties_json(options),
-            attribution: options.attribution.clone(),
-        }
-    }
-
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for an
-    /// option out of range.
-    fn check(&self) -> Result<(), Error> {
-        // Tiling stops at zoom 24, and a cluster ID holds its zoom level plus
-        // one in five bits.
-        if self.max_zoom > 24 {
-            return Err(Error::invalid_argument("max_zoom must be an integer within [0, 24]"));
-        }
-        if self.cluster_max_zoom > 30 {
-            return Err(Error::invalid_argument("cluster_max_zoom must be an integer within [0, 30]"));
-        }
-        if self.min_zoom > self.max_zoom {
-            return Err(Error::invalid_argument("min_zoom must be less than or equal to max_zoom"));
-        }
-        if !self.tolerance.is_finite() || self.tolerance < 0.0 {
-            return Err(Error::invalid_argument("tolerance must be finite and non-negative"));
-        }
-        if self.buffer > 512 {
-            return Err(Error::invalid_argument("buffer must be at most 512"));
-        }
-        if self.cluster_radius > 4095 {
-            return Err(Error::invalid_argument("cluster_radius must be at most 4095"));
-        }
-        Ok(())
-    }
-
-    /// Parses the cluster properties on this thread against `functions`, for
-    /// a caller that must reject them before it sends the source, which
-    /// [`Map::add_geojson_source`] otherwise parses on the runtime's thread.
-    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for
-    /// text that isn't a `clusterProperties` object.
-    pub fn check_cluster_properties(&self, functions: &Arc<Functions>) -> Result<(), Error> {
-        self.cluster_properties.as_deref().map_or(Ok(()), |json| parse_cluster_properties(json, functions).map(drop))
-    }
-
-    /// The core's options, with the cluster properties parsed against
-    /// `functions`.
-    fn into_core(self, functions: &Arc<Functions>) -> Result<GeoJSONOptions, Error> {
-        let cluster_properties = match &self.cluster_properties {
-            Some(json) => parse_cluster_properties(json, functions)?,
-            None => mln_style::sources::geojson::ClusterProperties::default(),
-        };
-        Ok(GeoJSONOptions {
-            minzoom: self.min_zoom,
-            maxzoom: self.max_zoom,
-            tolerance: self.tolerance,
-            buffer: self.buffer,
-            line_metrics: self.line_metrics,
-            cluster: self.cluster,
-            cluster_radius: self.cluster_radius,
-            cluster_max_zoom: self.cluster_max_zoom,
-            cluster_min_points: self.cluster_min_points,
-            cluster_properties,
-            attribution: self.attribution,
-            ..GeoJSONOptions::default()
-        })
-    }
-}
-
-/// Parses a `clusterProperties` object through the style's conversion of a
-/// GeoJSON source, as its one member. Fails with
-/// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for text that isn't
-/// such an object.
-fn parse_cluster_properties(
-    json: &str,
-    functions: &Arc<Functions>,
-) -> Result<mln_style::sources::geojson::ClusterProperties, Error> {
-    let value: serde_json::Value = serde_json::from_str(json)
-        .map_err(|error| Error::invalid_argument(format!("cluster_properties is not valid JSON: {error}")))?;
-    if !value.is_object() {
-        return Err(Error::invalid_argument("cluster_properties must contain a JSON object"));
-    }
-    let wrapper = serde_json::json!({ "clusterProperties": value });
-    let mut error = mln_style::conversion::Error::default();
-    let options = mln_style::conversion::convert_geojson_options(
-        &mln_style::conversion::Convertible::from(&wrapper),
-        functions,
-        &mut error,
-    )
-    .ok_or_else(|| Error::invalid_argument(format!("GeoJSON source options: {}", error.message)))?;
-    Ok(options.cluster_properties)
 }
 
 /// A source of the map's style.
@@ -227,7 +93,7 @@ pub(crate) struct GeoJsonUpdates(HashMap<String, GeoJsonUpdate>);
 
 /// Cancels the GeoJSON data that waits for sources that left the style.
 pub(crate) fn reconcile(entry: &mut MapEntry, outbox: &mut Outbox) {
-    let map = &entry.core;
+    let map = &entry.map;
     entry.geojson_updates.0.retain(|id, update| {
         if map.source(id).is_some_and(|found| found.instance() == update.instance) {
             return true;
@@ -297,22 +163,6 @@ fn require_new_source(map: &mln_engine::map::Map, id: &str) -> Result<(), Error>
     Ok(())
 }
 
-/// The `clusterProperties` of `options` as a JSON object.
-fn cluster_properties_json(options: &GeoJSONOptions) -> Option<String> {
-    if options.cluster_properties.is_empty() {
-        return None;
-    }
-    let members = options
-        .cluster_properties
-        .iter()
-        .map(|(key, (map, reduce))| {
-            let pair = mln_style::feature::Value::Array(vec![reduce.serialize(), map.serialize()]);
-            (key.clone(), mln_style::conversion::value_to_json(&pair))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    Some(serde_json::Value::Object(members).to_string())
-}
-
 /// What the API reports about `source`.
 fn source_info(registry: &mln_engine::Registry, source: &Source) -> SourceInfo {
     let summary = registry.source_summary(source);
@@ -348,41 +198,6 @@ fn layer_info(layer: &mln_style::Layer) -> LayerInfo {
     }
 }
 
-/// Parses GeoJSON text, on the runtime's thread.
-pub(crate) fn parse_geojson(json: &str) -> Result<GeoJson, Error> {
-    serde_json::from_str(json).map_err(|error| {
-        let what = if error.is_data() { "invalid" } else { "not valid JSON" };
-        Error::invalid_argument(format!("GeoJSON data is {what}: {error}"))
-    })
-}
-
-/// Clustering reads a feature collection of points, so a clustered source
-/// refuses other data up front, naming what it found. An empty collection
-/// holds nothing to cluster. The source's filter (`filtered`) may drop the
-/// features that aren't points, so the build checks those it keeps.
-fn check_clusterable(geojson: &GeoJson, filtered: bool) -> Result<(), Error> {
-    let features = match geojson {
-        GeoJson::FeatureCollection(collection) => &collection.features,
-        other => {
-            let found = if matches!(other, GeoJson::Feature(_)) { "a single feature" } else { "a bare geometry" };
-            return Err(Error::invalid_argument(format!(
-                "clustered GeoJSON data requires a feature collection; the data is {found}"
-            )));
-        }
-    };
-    if filtered {
-        return Ok(());
-    }
-    let point = |feature: &geojson::Feature| matches!(&feature.geometry, Some(g) if matches!(g.value, GeometryValue::Point { .. }));
-    match features.iter().position(|feature| !point(feature)) {
-        None => Ok(()),
-        Some(index) => Err(Error::invalid_argument(format!(
-            "clustered GeoJSON data requires point geometry on every feature; feature {index} has {} geometry",
-            features[index].geometry.as_ref().map_or("no", |g| g.value.type_name())
-        ))),
-    }
-}
-
 impl Map {
     // MARK: - Global state
 
@@ -394,7 +209,7 @@ impl Map {
         json: impl Into<String>,
     ) -> Result<Completion<Applied>, Error> {
         let (name, json) = (name.into(), json.into());
-        self.command(move |map| map.edit_loaded_style(|style| style.set_global_state_property_json(&name, &json)))
+        self.command(move |map| map.set_global_state_property(&name, &json))
     }
 
     /// The style's global state as a JSON object.
@@ -462,7 +277,7 @@ impl Map {
         let source_id = source_id.into();
         self.command(move |map| {
             let functions = Arc::clone(map.style().registry().functions());
-            let options = options.into_core(&functions)?;
+            let options = options.to_core(&functions)?;
             require_new_source(map, &source_id)?;
             map.add_source(geojson_source(&source_id, Arc::new(options)))
         })
@@ -479,9 +294,9 @@ impl Map {
         let (source_id, url) = (source_id.into(), url.into());
         self.send(
             move |entry, outbox| {
-                require_loaded(&entry.core)?;
+                require_loaded(&entry.map)?;
                 let edit = GeoJsonSourceType::set_url(source_id.clone(), url);
-                entry.core.edit_style(|style| style.apply(edit))?;
+                entry.map.edit_style(|style| style.apply(edit))?;
                 if let Some((_, resolver)) =
                     entry.geojson_updates.0.get_mut(&source_id).and_then(|update| update.waiting.take())
                 {
@@ -560,7 +375,7 @@ impl Map {
 
     /// Adds `image` to the style, or replaces the image with its ID.
     pub fn set_style_image(&self, image: StyleImage) -> Result<Completion<Applied>, Error> {
-        self.command(move |map| map.edit_loaded_style(|style| style.apply(Edit::AddImage(Arc::new(image)))))
+        self.command(move |map| map.set_style_image(image))
     }
 
     /// Removes an image from the style. Completes with
@@ -568,14 +383,7 @@ impl Map {
     /// such image.
     pub fn remove_style_image(&self, image_id: impl Into<String>) -> Result<Completion<Applied>, Error> {
         let image_id = image_id.into();
-        self.command(move |map| {
-            map.edit_loaded_style(|style| {
-                if style.image(&image_id).is_none() {
-                    return Err(Error::not_found(format!("style image {} does not exist", quote(&image_id))));
-                }
-                style.apply(Edit::RemoveImage(image_id))
-            })
-        })
+        self.command(move |map| map.remove_style_image(&image_id))
     }
 
     /// An image of the style, or `None` when the style has no such image.
@@ -711,14 +519,15 @@ fn queue_geojson(
     outbox: &mut Outbox,
 ) -> Result<Option<Resolver<Applied>>, (Error, Resolver<Applied>)> {
     let found = (|| {
-        require_loaded(&entry.core)?;
-        let data = geojson_data(&entry.core, source_id)?;
+        let core = &entry.map;
+        require_loaded(core)?;
+        let data = geojson_data(core, source_id)?;
         let geojson = parse_geojson(json)?;
         if data.options.options.cluster {
             check_clusterable(&geojson, data.options.options.filter.is_some())?;
         }
-        let instance = find_source(&entry.core, source_id)?.instance();
-        let building = BuildFor::new(&entry.core, &data.options.options);
+        let instance = find_source(core, source_id)?.instance();
+        let building = BuildFor::new(core, &data.options.options);
         Ok((instance, data.load, building, data.options.synchronous_update, geojson))
     })();
     let (instance, load, building, synchronous, geojson) = match found {
@@ -729,7 +538,7 @@ fn queue_geojson(
         return match building.build(geojson) {
             Ok(data) => {
                 let edit = set_data(source_id, Some(data));
-                match entry.core.edit_style(|style| style.apply(edit)) {
+                match entry.map.edit_style(|style| style.apply(edit)) {
                     Ok(()) => Ok(Some(resolver)),
                     Err(error) => Err((error, resolver)),
                 }
@@ -819,7 +628,7 @@ fn install_geojson(
     let Some(entry) = core.maps.get_mut(&map_id) else { return };
     let Some(update) = entry.geojson_updates.0.get_mut(source_id) else { return };
     let Some((_, resolver)) = update.building.take_if(|(building, _)| *building == build) else { return };
-    let current = current_geojson(&entry.core, source_id, update.instance);
+    let current = current_geojson(&entry.map, source_id, update.instance);
     let installed = match data {
         Err(error) => Err(error),
         Ok(_) if current.as_ref().is_none_or(|(_, current_load)| *current_load != load) => {
@@ -827,10 +636,10 @@ fn install_geojson(
         }
         Ok(data) => {
             let edit = set_data(source_id, Some(data));
-            entry.core.edit_style(|style| style.apply(edit))
+            entry.map.edit_style(|style| style.apply(edit))
         }
     };
-    match (update.waiting.take(), current_geojson(&entry.core, source_id, update.instance)) {
+    match (update.waiting.take(), current_geojson(&entry.map, source_id, update.instance)) {
         (Some((geojson, next)), Some(current)) => {
             start_geojson(update, map_id, source_id.to_owned(), current, geojson, next, background);
         }

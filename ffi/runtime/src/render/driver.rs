@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use mln_style::error::Error;
 
 use super::session::{Abandoner, RenderSessionState, SessionShared};
-use super::target::SurfaceOverlay;
 use super::worker::{self, Worker};
 use crate::runtime::Outbox;
 
@@ -29,9 +28,6 @@ pub struct DriverWork {
     shared: Arc<SessionShared>,
     /// The session's worker, once the first service built it.
     worker: Cell<Option<Worker>>,
-    /// The overlay that [`set_overlay`](Self::set_overlay) gave, until a
-    /// service hands it to the worker.
-    overlay: Cell<Option<SurfaceOverlay>>,
     servicing: Cell<bool>,
     finished: Cell<bool>,
 }
@@ -55,25 +51,7 @@ pub enum ServiceOutcome {
 
 impl DriverWork {
     pub(crate) fn new(shared: Arc<SessionShared>) -> DriverWork {
-        DriverWork {
-            shared,
-            worker: Cell::new(None),
-            overlay: Cell::new(None),
-            servicing: Cell::new(false),
-            finished: Cell::new(false),
-        }
-    }
-
-    /// Draws `overlay` over each frame presented to the next surface that
-    /// the session makes from the next service on: its first, which the
-    /// first service makes, or the one that a later
-    /// [`set_surface`](crate::RenderSession::set_surface) gives it. A
-    /// later call replaces an overlay that no surface took yet. Only the
-    /// backend whose overlay it is draws it: a surface of another backend's
-    /// fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind), as its
-    /// attach or `set_surface` reports.
-    pub fn set_overlay(&self, overlay: SurfaceOverlay) {
-        self.overlay.set(Some(overlay));
+        DriverWork { shared, worker: Cell::new(None), servicing: Cell::new(false), finished: Cell::new(false) }
     }
 
     /// Runs the session's work that is ready, and returns once none is: the
@@ -103,22 +81,19 @@ impl DriverWork {
             self.servicing.set(false);
             return Ok(ServiceOutcome::Ran);
         }
+        let Some(queue) = self.shared.caller_queue() else {
+            self.servicing.set(false);
+            return Ok(ServiceOutcome::Ended);
+        };
         {
             let _call = self.shared.enter_call();
-            let queue = &self.shared.queue;
             // The wake waits while the service runs, and the service runs
             // the work that comes meanwhile, so the wake never comes on this
             // thread during a service. It's armed again only once the queue
             // is empty; work that came just before that runs here too.
             armed.store(false, Ordering::SeqCst);
             let mut worker = self.worker.take();
-            let mut overlay = self.overlay.take();
-            worker::build(&self.shared, &mut worker, &mut overlay);
-            match worker.as_mut() {
-                Some(worker) if overlay.is_some() => worker.overlay = overlay,
-                Some(_) => {}
-                None => self.overlay.set(overlay),
-            }
+            worker::build_caller(&self.shared, &mut worker);
             loop {
                 while queue.run_once(&mut worker) {}
                 armed.store(true, Ordering::SeqCst);
@@ -154,12 +129,14 @@ impl DriverWork {
             worker.close(&mut outbox);
         }
         drop(gate);
-        self.shared.queue.set_waker(None);
+        self.shared.sink.clear_waker();
         self.shared.wait_for_senders();
         outbox.deliver();
         // The session's work that waits, and that comes from now on, drops,
         // so tasks that hold the queue can't keep it alive.
-        self.shared.queue.close();
+        if let Some(queue) = self.shared.caller_queue() {
+            queue.close();
+        }
     }
 }
 

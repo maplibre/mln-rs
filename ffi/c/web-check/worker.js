@@ -254,9 +254,10 @@ async function show(label, end) {
   view().setUint32(target + 16, handle, true);
 
   let session = 0n;
+  let detaching = false;
   let released = false;
   const demandFrame = () => {
-    if (!released)
+    if (!released && !detaching)
       check(
         wasm.mln_render_session_demand_frame(session, demand, prepare()),
         `${label}: demand`,
@@ -283,7 +284,7 @@ async function show(label, end) {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
@@ -363,6 +364,7 @@ async function show(label, end) {
   check(await styled.done, "the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log(label, "shown; ending it with", end);
 
   if (end === "detach") {
@@ -515,6 +517,7 @@ async function showBorrowedWebGl() {
   const initialTarget = makeTarget(activeRing);
 
   let session = 0n;
+  let detaching = false;
   let released = false;
   let swapping = false;
   let replaced = false;
@@ -529,7 +532,7 @@ async function showBorrowedWebGl() {
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
 
   const demandFrame = () => {
-    if (!released) {
+    if (!released && !detaching) {
       dirtyHostState();
       check(
         wasm.mln_render_session_demand_frame(session, demand, prepare()),
@@ -553,7 +556,7 @@ async function showBorrowedWebGl() {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
@@ -762,6 +765,7 @@ async function showBorrowedWebGl() {
   check(await styled.done, "the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log("borrowed WebGL shown and replaced; detaching");
 
   const detached = completion();
@@ -1126,6 +1130,7 @@ async function showPluginSourceAndLayer() {
   view().setUint32(target + 16, handle, true);
 
   let session = 0n;
+  let detaching = false;
   let released = false;
   let seen = "no plugin frame";
   const outcome = new Promise(
@@ -1138,7 +1143,7 @@ async function showPluginSourceAndLayer() {
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
 
   const demandFrame = () => {
-    if (!released)
+    if (!released && !detaching)
       check(
         wasm.mln_render_session_demand_frame(session, demand, prepare()),
         "plugin: demand",
@@ -1152,7 +1157,7 @@ async function showPluginSourceAndLayer() {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
@@ -1236,6 +1241,7 @@ async function showPluginSourceAndLayer() {
   check(await pluginStyled.done, "plugin: the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log("plugin source + wasm dynamic layer rendered", seen);
 
   const detached = completion();

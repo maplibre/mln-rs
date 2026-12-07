@@ -392,21 +392,48 @@ fn a_bursts_commands_count_as_applied_once_its_update_shows() {
 }
 
 // The frame clock reaches the map through the runtime's thread, which a
-// still map's frames don't wait for.
+// caller-driven still map's frames don't wait for.
 #[test]
 fn a_demand_on_a_still_map_does_not_wait_for_the_runtimes_thread() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let other = red_map(&runtime);
-    let session = attach(&map);
-    render_until_idle(&map, &session);
+    let options = AttachOptions { driver: Driver::CallerThread, ..AttachOptions::default() };
+    let (session, attached) = map.attach(offscreen(SIZE), options).unwrap();
+    let driver = session.take_driver_work().unwrap();
+    eventually(|| {
+        if !attached.is_complete() {
+            driver.service().unwrap();
+        }
+        attached.is_complete()
+    });
+    result_of(attached).unwrap();
+    session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    eventually(|| {
+        driver.service().unwrap();
+        !session.drain_frame_results().unwrap().is_empty()
+    });
 
     let open = hold_runtime(&other);
-    demand(&session, DemandMode::Force, 651);
-    let result = session.take_one();
+    session.demand_frame(FrameDemand::new(DemandMode::Force, 651)).unwrap();
+    let mut results = Vec::new();
+    eventually(|| {
+        driver.service().unwrap();
+        results.extend(session.drain_frame_results().unwrap());
+        !results.is_empty()
+    });
     drop(open);
-    assert_eq!(DemandOrigin::Host(651), result.origin);
-    assert_eq!(FrameDisposition::Rendered, result.disposition);
+    assert_eq!(1, results.len(), "{results:?}");
+    assert_eq!(DemandOrigin::Host(651), results[0].origin);
+    assert_eq!(FrameDisposition::Rendered, results[0].disposition);
+    let released = session.release().unwrap();
+    eventually(|| {
+        if !driver.is_finished() {
+            let _ = driver.service();
+        }
+        released.is_complete()
+    });
+    result_of(released).unwrap();
 }
 
 #[test]
@@ -490,18 +517,42 @@ fn a_waiting_demand_ends_by_supersession_barrier_or_detach() {
 fn a_detach_ends_a_demand_waiting_for_commands() {
     let runtime = runtime();
     let map = red_map(&runtime);
-    let session = attach(&map);
-    render_until_idle(&map, &session);
+    let options = AttachOptions { driver: Driver::CallerThread, ..AttachOptions::default() };
+    let (session, attached) = map.attach(offscreen(SIZE), options).unwrap();
+    let driver = session.take_driver_work().unwrap();
+    eventually(|| {
+        if !attached.is_complete() {
+            driver.service().unwrap();
+        }
+        attached.is_complete()
+    });
+    result_of(attached).unwrap();
+    session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    eventually(|| {
+        driver.service().unwrap();
+        !session.drain_frame_results().unwrap().is_empty()
+    });
 
     let open = hold_runtime(&map);
     let moved = zoom(&map, 3.0);
-    demand(&session, DemandMode::Force, 661);
-    // The detach completes while the map's thread stays held, before the
-    // command sent ahead of it runs.
-    wait(session.detach());
+    session.demand_frame(FrameDemand::new(DemandMode::Force, 661)).unwrap();
+    // The detach completes on the caller's thread while the map's thread stays
+    // held, before the command sent ahead of it runs.
+    let detached = session.detach().unwrap();
+    eventually(|| {
+        if !driver.is_finished() {
+            let _ = driver.service();
+        }
+        detached.is_complete()
+    });
+    result_of(detached).unwrap();
     assert!(!moved.is_complete());
-    let result = session.take_one();
-    assert_eq!((DemandOrigin::Host(661), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
+    let results = session.drain_frame_results().unwrap();
+    assert_eq!(1, results.len(), "{results:?}");
+    assert_eq!(
+        (DemandOrigin::Host(661), FrameDisposition::TargetNotReady),
+        (results[0].origin, results[0].disposition)
+    );
     drop(open);
     result_of(moved).unwrap();
 }
@@ -956,11 +1007,14 @@ fn work_queued_before_an_abandon_completes_as_target_lost() {
     let map = red_map(&runtime);
     let session = attach(&map);
     let open = hold_runtime(&map);
-    // The resize waits for the runtime's thread, and reaches the session
-    // after the abandon.
+    // The resize waits on the held runtime queue while another thread marks
+    // the session abandoned and waits for teardown once the queue unblocks.
     let resized = session.resize(LogicalExtent::new(Size::new(32, 32), 1.0)).unwrap();
-    session.abandon().unwrap();
+    let abandoning = session.clone();
+    let abandoned = std::thread::spawn(move || abandoning.abandon().unwrap());
+    eventually(|| session.snapshot().unwrap().state == RenderSessionState::Abandoned);
     drop(open);
+    abandoned.join().unwrap();
     assert_eq!(ErrorKind::TargetLost, result_of(resized).unwrap_err().kind);
 }
 

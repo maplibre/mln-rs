@@ -686,13 +686,17 @@ static void a_demand_behind_a_command_without_an_update_finishes(void) {
   detach(runtime, map, &fixture);
 }
 
-// A detach ends a demand that still waits for the map's commands instead of
-// rendering the map without them.
+// A caller-driven detach ends a demand that still waits for the map's commands
+// instead of rendering the map without them, even while the runtime worker is
+// busy.
 static void a_detach_ends_a_demand_waiting_for_commands(void) {
-  mln_runtime runtime;
-  mln_map map;
+  mln_runtime runtime = mln_test_create_runtime();
+  mln_map map = mln_test_create_map(runtime);
+  mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
-  attach(&runtime, &map, &fixture);
+  TEST_ASSERT_TRUE(mln_test_render_fixture_create_borrowed_ring(
+    map, &fixture, 2, MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+  ));
   mln_test_render_until_idle(runtime, map, &fixture);
 
   mln_test_gate gate;

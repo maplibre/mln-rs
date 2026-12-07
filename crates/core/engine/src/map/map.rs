@@ -656,7 +656,8 @@ impl Map {
         }
     }
 
-    pub(crate) fn handle_renderer_event(&mut self, event: RendererEvent) {
+    #[doc(hidden)]
+    pub fn handle_renderer_event(&mut self, event: RendererEvent) {
         let continuous = self.mode == MapMode::Continuous;
         match event {
             RendererEvent::Invalidate => self.on_update(),
@@ -995,8 +996,9 @@ impl Map {
     }
 
     /// The latest published update for the renderer, if any.
+    #[doc(hidden)]
     #[must_use]
-    pub(crate) fn latest_update(&self) -> Option<crate::Update> {
+    pub fn latest_update(&self) -> Option<crate::Update> {
         self.updates.latest()
     }
 

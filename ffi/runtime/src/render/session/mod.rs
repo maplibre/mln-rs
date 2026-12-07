@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use mln_engine::camera::LogicalExtent;
-use mln_engine::exec::thread::Joined;
 use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
 use mln_engine::target::{DemandOrigin, FrameDemand, FrameResult};
 use mln_engine::tile::feature::Feature;
@@ -19,17 +18,18 @@ use mln_style::size::Size;
 
 pub use self::acquired::{AcquiredFrame, FrameView};
 pub(crate) use self::attach::attach;
-pub(crate) use self::shared::{Abandoner, Published, RedrawAction, SessionId, SessionShared, WorkId};
+pub(crate) use self::shared::{
+    Abandoner, CoreFinishGuard, CoreWorkGuard, Published, RedrawAction, SessionId, SessionShared, WorkId,
+};
 use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
 use super::target::{
     BorrowedRing, Driver, ExportKind, ExportedRing, GpuSync, SentSurface, Surface, SyncKind, SyncKinds,
 };
-use super::worker::{self, Worker};
+use super::worker::{self, SessionSink, Turn, Worker};
 use crate::completion::Completion;
 use crate::frame_pacer::FramePacer;
 use crate::map::Applied;
-use crate::runtime::Outbox;
 
 /// Where a render session is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -87,14 +87,6 @@ pub struct RenderSessionCapabilities {
     pub export_kind: Option<ExportKind>,
 }
 
-/// Sizes in pixels a target of `size` logical pixels at `scale_factor`, by
-/// [`LogicalExtent::physical_size`].
-pub(crate) fn physical_size(size: Size, scale_factor: f64) -> Result<Size, Error> {
-    LogicalExtent::new(size, scale_factor)
-        .physical_size()
-        .ok_or_else(|| Error::invalid_argument(format!("{size:?} at scale factor {scale_factor} has no physical size")))
-}
-
 /// A render session: a renderer that draws a map into a target, on a thread
 /// of its own or on the host's.
 ///
@@ -130,20 +122,28 @@ pub struct RenderSession {
 /// Disposes of the session when the last handle drops.
 struct SessionHandle {
     shared: Arc<SessionShared>,
-    thread_end: ThreadEnd,
 }
 
-/// A core worker's thread, which the last of the host's handles, frames and
-/// views of the session to drop waits for. A caller-driven session has no
-/// thread, and in the browser the thread is the host's.
-type ThreadEnd = Option<Arc<Joined>>;
-
 impl Drop for SessionHandle {
-    /// Disposes of the session, which ends its thread once the frames and
-    /// views of it end too, then waits for the thread as `thread_end` drops,
-    /// unless they hold it.
+    /// Disposes of the session. Unless the session was already released or
+    /// disposed, or this runs on a library thread or in the browser, waits for
+    /// a core worker's teardown to finish on the runtime's thread before
+    /// returning so host graphics objects dropped next are no longer in use.
     fn drop(&mut self) {
-        let _ = self.shared.dispose(None);
+        #[cfg(not(target_family = "wasm"))]
+        let wait = self.shared.driver == Driver::CoreWorker
+            && !mln_engine::exec::thread::is_library_thread()
+            && !self.shared.is_released();
+        #[cfg(target_family = "wasm")]
+        let wait = false;
+        if wait {
+            let (done, resolver) = self.shared.completion();
+            if self.shared.dispose(Some(resolver)).is_ok() {
+                let _ = done.wait();
+            }
+        } else {
+            let _ = self.shared.dispose(None);
+        }
     }
 }
 
@@ -195,13 +195,13 @@ impl RenderSession {
         })
     }
 
-    /// Sends `task` to the session's thread, after the work sent before,
+    /// Sends `task` to the session's worker, after the work sent before,
     /// resizes included, and completes with its result. A session that lost
     /// its graphics objects before the task runs completes it with
     /// [`ErrorKind::TargetLost`](mln_style::error::ErrorKind).
     pub(crate) fn operation<T: Send + 'static>(
         &self,
-        task: impl FnOnce(&mut Worker, &mut Outbox) -> Result<T, Error> + Send + 'static,
+        task: impl FnOnce(&mut Worker, &mut Turn<'_>) -> Result<T, Error> + Send + 'static,
     ) -> Result<Completion<T>, Error> {
         let shared = self.shared();
         with_unlocked_wakes(|| {
@@ -209,15 +209,40 @@ impl RenderSession {
             check_usable(&state)?;
             let (completion, resolver) = shared.completion();
             let work = state.register(resolver);
-            let resizes = state.resizes_sent;
-            worker::post(&shared.queue, move |worker, outbox| {
-                let task: worker::Task = Box::new(move |worker, outbox| {
-                    let Some(resolver) = worker.take_work(work) else { return };
-                    let result = task(worker, outbox);
-                    outbox.resolve(resolver, result);
-                });
-                worker.after_earlier_work(resizes, task, outbox);
-            });
+            match &shared.sink {
+                SessionSink::Core { queue, id } => {
+                    let id = *id;
+                    let mut guard = CoreWorkGuard::new(shared, work);
+                    queue.post(move |core| {
+                        worker::run_core(core, id, move |worker, turn| {
+                            worker.after_earlier_work(
+                                0,
+                                move |worker, turn| {
+                                    guard.disarm();
+                                    let Some(resolver) = worker.take_work(work) else { return };
+                                    let result = task(worker, turn);
+                                    turn.resolve(resolver, result);
+                                },
+                                turn,
+                            );
+                        });
+                    });
+                }
+                SessionSink::Caller(queue) => {
+                    let resizes = state.resizes_sent;
+                    worker::post_caller(queue, move |worker, turn| {
+                        worker.after_earlier_work(
+                            resizes,
+                            move |worker, turn| {
+                                let Some(resolver) = worker.take_work(work) else { return };
+                                let result = task(worker, turn);
+                                turn.resolve(resolver, result);
+                            },
+                            turn,
+                        );
+                    });
+                }
+            }
             drop(state);
             Ok(completion)
         })
@@ -309,13 +334,7 @@ impl RenderSession {
         let Some(frame) = slot.frame.take() else { return Ok(None) };
         slot.acquired = true;
         state.acquired_frames += 1;
-        Ok(Some(AcquiredFrame {
-            shared: Arc::clone(shared),
-            thread_end: self.handle.thread_end.clone(),
-            slot: index,
-            frame,
-            done: false,
-        }))
+        Ok(Some(AcquiredFrame { shared: Arc::clone(shared), slot: index, frame, done: false }))
     }
 
     /// Gives a borrowed ring new textures, of `size` logical pixels: as many
@@ -357,9 +376,9 @@ impl RenderSession {
         let guard = RetargetGuard(Arc::clone(&shared));
         // The guard goes with the closure, whether the closure runs or the
         // resize drops it.
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
+        self.resize_then(size, None, move |worker, size, scale_factor, applied, turn| {
             let _guard = guard;
-            Ok((applied, worker.set_ring(size, scale_factor, &ring, outbox)?))
+            Ok((applied, worker.set_ring(size, scale_factor, &ring, turn)?))
         })
     }
 
@@ -460,8 +479,8 @@ impl RenderSession {
         if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return Err(Error::invalid_argument(format!("scale factor {scale_factor} isn't finite and positive")));
         }
-        self.resize_then(size, Some(scale_factor), |worker, size, scale_factor, applied, outbox| {
-            worker.resize(size, scale_factor, outbox).map(|()| applied)
+        self.resize_then(size, Some(scale_factor), |worker, size, scale_factor, applied, turn| {
+            worker.resize(size, scale_factor, turn).map(|()| applied)
         })
     }
 
@@ -473,7 +492,7 @@ impl RenderSession {
         &self,
         size: Size,
         scale_factor: Option<f64>,
-        change: impl FnOnce(&mut Worker, Size, f64, Applied, &mut Outbox) -> Result<T, Error> + Send + 'static,
+        change: impl FnOnce(&mut Worker, Size, f64, Applied, &mut Turn<'_>) -> Result<T, Error> + Send + 'static,
     ) -> Result<Completion<T>, Error> {
         if size.is_empty() {
             return Err(Error::invalid_argument("the target's size must not be empty"));
@@ -487,23 +506,39 @@ impl RenderSession {
             state.sent_scale_factor = scale_factor;
             let (completion, resolver) = shared.completion();
             let work = state.register(resolver);
-            // The work sent after waits for the resize to land, which it
-            // does even when the map drops it.
-            state.resizes_sent += 1;
-            let landing = worker::ResizeLanding::new(shared.queue.clone());
-            let sent =
-                map.resize_for_session(size, scale_factor, shared.queue.clone(), move |worker, result, outbox| {
-                    if let Some(resolver) = worker.take_work::<T>(work) {
-                        let result = result.and_then(|applied| change(worker, size, scale_factor, applied, outbox));
-                        outbox.resolve(resolver, result);
+            match &shared.sink {
+                SessionSink::Core { .. } => {
+                    // Drop `state` before posting: if `resize_for_core_session`
+                    // rejects the send (closed map or failed runtime), its
+                    // `CoreWorkGuard` cancels `work` by locking `shared.state`.
+                    drop(state);
+                    map.resize_for_core_session(size, scale_factor, Arc::clone(shared), work, change)?;
+                }
+                SessionSink::Caller(queue) => {
+                    // The work sent after waits for the resize to land, which
+                    // it does even when the map drops it.
+                    state.resizes_sent += 1;
+                    let landing = worker::ResizeLanding::new(queue.clone());
+                    let sent = map.resize_for_caller_session(
+                        size,
+                        scale_factor,
+                        queue.clone(),
+                        move |worker, result, turn| {
+                            if let Some(resolver) = worker.take_work::<T>(work) {
+                                let result =
+                                    result.and_then(|applied| change(worker, size, scale_factor, applied, turn));
+                                turn.resolve(resolver, result);
+                            }
+                            landing.land(worker, turn);
+                        },
+                    );
+                    if let Err(error) = sent {
+                        state.pending.remove(&work);
+                        return Err(error);
                     }
-                    landing.land(worker, outbox);
-                });
-            if let Err(error) = sent {
-                state.pending.remove(&work);
-                return Err(error);
+                    drop(state);
+                }
             }
-            drop(state);
             Ok(completion)
         })
     }
@@ -554,9 +589,9 @@ impl RenderSession {
                 RetargetGuard(Arc::clone(&shared))
             })
         };
-        self.operation(move |worker, outbox| {
+        self.operation(move |worker, turn| {
             let _guard = guard;
-            worker.release_target(outbox)
+            worker.release_target(turn)
         })
     }
 
@@ -596,9 +631,9 @@ impl RenderSession {
             state.pending_retargets += 1;
         }
         let guard = RetargetGuard(Arc::clone(&shared));
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
+        self.resize_then(size, None, move |worker, size, scale_factor, applied, turn| {
             let _guard = guard;
-            worker.restore_exported(size, scale_factor, outbox).map(|()| applied)
+            worker.restore_exported(size, scale_factor, turn).map(|()| applied)
         })
     }
 
@@ -633,9 +668,9 @@ impl RenderSession {
             return Err(Error::unsupported("an offscreen session keeps its target"));
         }
         surface.check_area()?;
-        let surface = SentSurface::new(surface, self.shared().id);
-        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
-            worker.set_surface(size, scale_factor, surface.receive()?, outbox).map(|()| applied)
+        let surface = SentSurface::new(surface);
+        self.resize_then(size, None, move |worker, size, scale_factor, applied, turn| {
+            worker.set_surface(size, scale_factor, surface.receive()?, turn).map(|()| applied)
         })
     }
 
@@ -645,15 +680,15 @@ impl RenderSession {
     /// once the work sent before it has run. A still image that still waits
     /// gets a new demand once the barrier ran.
     pub fn barrier(&self) -> Result<Completion<()>, Error> {
-        self.operation(|worker, outbox| {
-            worker.barrier(outbox);
+        self.operation(|worker, turn| {
+            worker.barrier(turn);
             Ok(())
         })
     }
 
     /// Frees memory that the renderer can rebuild, such as caches.
     pub fn reduce_memory_use(&self) -> Result<Completion<()>, Error> {
-        self.operation(|worker, _| worker.reduce_memory_use())
+        self.operation(Worker::reduce_memory_use)
     }
 
     /// Clears what the renderer holds, such as loaded tiles, so that the
@@ -697,10 +732,7 @@ impl RenderSession {
         options: RenderedQueryOptions,
     ) -> Result<Completion<Vec<Feature>>, Error> {
         geometry.points()?;
-        self.operation(move |worker, _| match geometry.within(worker.size()).map(|geometry| geometry.points()) {
-            Some(points) => worker.renderer()?.query_rendered_features(&points?, &options),
-            None => Ok(Vec::new()),
-        })
+        self.operation(move |worker, turn| worker.query_rendered_features(&geometry, &options, turn))
     }
 
     /// The features of the source `source_id` in the tiles that it loaded
@@ -715,7 +747,7 @@ impl RenderSession {
         options: SourceQueryOptions,
     ) -> Result<Completion<Vec<Feature>>, Error> {
         let source_id = source_id_of(source_id)?;
-        self.operation(move |worker, _| worker.renderer()?.query_source_features(&source_id, &options))
+        self.operation(move |worker, turn| worker.query_source_features(&source_id, &options, turn))
     }
 
     /// The clusters and points that a cluster of a clustered GeoJSON source
@@ -843,16 +875,15 @@ impl RenderSession {
     /// and so is one whose map is released before that service.
     pub fn release(&self) -> Result<Completion<()>, Error> {
         let (completion, resolver) = self.shared().completion();
-        self.shared().release(resolver, self.handle.thread_end.as_ref())?;
+        self.shared().release(resolver)?;
         Ok(completion)
     }
 
-    /// Releases the session in any state, without waiting, and nothing waits
-    /// for its thread to end. Dropping the last handle does the same, then
-    /// waits for the thread.
+    /// Releases the session in any state, without waiting. Dropping the last
+    /// handle does the same, then waits for a core worker's teardown unless
+    /// dropped on a library thread.
     pub fn dispose(&self) -> Result<(), Error> {
         self.shared().dispose(None)?;
-        self.detach_thread();
         Ok(())
     }
 
@@ -860,19 +891,9 @@ impl RenderSession {
     /// graphics call past the one in progress. A session that hasn't ended
     /// is abandoned, keeping its graphics objects until the process exits,
     /// as [`abandon_keeping_graphics`](Self::abandon_keeping_graphics) does.
-    /// Nothing waits for its thread to end.
     pub fn dispose_keeping_graphics(&self) -> Result<(), Error> {
         self.shared().dispose_keeping_graphics()?;
-        self.detach_thread();
         Ok(())
-    }
-
-    /// Leaves a core worker's thread to end alone, for a release or
-    /// disposal, which don't wait for it.
-    fn detach_thread(&self) {
-        if let Some(thread) = &self.handle.thread_end {
-            thread.detach();
-        }
     }
 }
 
