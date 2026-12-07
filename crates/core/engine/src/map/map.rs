@@ -1384,7 +1384,7 @@ impl Map {
     pub fn set_bounds(&mut self, options: &BoundOptions) -> Result<(), Error> {
         let current = *self.transform.state().limits();
         let limits = CameraLimits {
-            bounds: options.bounds.unwrap_or(current.bounds),
+            bounds: options.bounds.or(current.bounds),
             min_zoom: options.min_zoom.unwrap_or(current.min_zoom),
             max_zoom: options.max_zoom.unwrap_or(current.max_zoom),
             min_pitch: options.min_pitch.map_or(current.min_pitch, mln_style::math::deg2rad),
@@ -1679,7 +1679,6 @@ impl Map {
     pub fn snapshot(&self) -> MapSnapshot {
         let transform = &self.transform;
         let state = transform.state();
-        let bounds = state.limits().bounds;
         let free_camera = state.view().free_camera_options();
         MapSnapshot {
             generation: self.generation,
@@ -1689,7 +1688,7 @@ impl Map {
             transition_in_progress: transform.in_transition(),
             tile: self.tile,
             bounds: CameraBounds {
-                bounds: (bounds != LatLngBounds::infinite()).then_some(bounds),
+                bounds: state.limits().bounds,
                 min_zoom: state.min_zoom(),
                 max_zoom: state.limits().max_zoom,
                 min_pitch: mln_style::math::rad2deg(state.limits().min_pitch),

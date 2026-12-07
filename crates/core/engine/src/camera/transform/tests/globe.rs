@@ -257,7 +257,7 @@ fn bounds_keep_the_center_inside() {
     for mode in [ConstrainMode::HeightOnly, ConstrainMode::WidthAndHeight, ConstrainMode::Screen] {
         let mut transform = globe(ll(56.0, 11.0), 4.0, 0.0, 0.0);
         transform.set_constrain_mode(mode);
-        limit(&mut transform, |limits| limits.bounds = bounds).unwrap();
+        limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
         assert_abs_diff_eq!(56.0, transform.view().center(WrapMode::Wrapped).latitude(), epsilon = 1e-9);
         assert_abs_diff_eq!(11.0, transform.view().center(WrapMode::Wrapped).longitude(), epsilon = 1e-9);
         for outside in [ll(56.0, -65.0), ll(80.0, 11.0), ll(56.0, 50.0), ll(30.0, 11.0)] {
@@ -744,7 +744,8 @@ fn leaving_the_globe_constrains_the_camera() {
 #[test]
 fn globe_bounds_across_the_antimeridian() {
     let mut transform = globe(ll(0.0, 150.0), 3.0, 0.0, 0.0);
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(-10.0, 120.0), ll(10.0, 240.0))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(-10.0, 120.0), ll(10.0, 240.0))))
+        .unwrap();
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 175.0)), ..Default::default() });
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, -175.0)), ..Default::default() });
     assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
@@ -768,7 +769,8 @@ fn camera_round_trips_inside_bounds_across_the_antimeridian() {
             transform.set_projection(ProjectionDefinition::from_name("vertical-perspective").into());
         }
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 180.0)), zoom: Some(5.0), ..Default::default() });
-        limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))).unwrap();
+        limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))))
+            .unwrap();
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 185.0)), ..Default::default() });
         assert_abs_diff_eq!(185.0, transform.view().center(WrapMode::Unwrapped).longitude(), epsilon = 1e-9);
         let camera = transform.camera_options(None);

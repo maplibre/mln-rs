@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 use std::time::Duration;
 
 use mln_style::constants::DEFAULT_TRANSITION_EASE;
-use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geo::{LatLng, WrapMode};
 use mln_style::time::Instant;
 use mln_style::unitbezier::UnitBezier;
 
@@ -564,7 +564,7 @@ impl Transform {
         let before = self.view().center(WrapMode::Unwrapped);
         let steps = f64::min((distance / MAX_STEP).ceil(), MAX_STEPS);
         let step = ScreenCoordinate::new(offset.x / steps, offset.y / steps);
-        let bounded = self.state.limits().bounds != LatLngBounds::default();
+        let bounded = self.state.limits().bounds.is_some();
         for _ in 0..steps as u32 {
             if self.globe_on_screen() {
                 self.step_globe_pan(&step);

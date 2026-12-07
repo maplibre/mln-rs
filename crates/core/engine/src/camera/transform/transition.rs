@@ -494,9 +494,7 @@ impl Transform {
             }
         }
 
-        if self.state.constrain_mode() == ConstrainMode::Screen
-            && self.state.limits().bounds != mln_style::geo::LatLngBounds::default()
-        {
+        if self.state.constrain_mode() == ConstrainMode::Screen && self.state.limits().bounds.is_some() {
             let mut bounded = CameraOptions { center: Some(center), ..Default::default() };
             self.state.constrain_camera_and_zoom_to_bounds(&mut bounded, &mut zoom);
             if let Some(bounded_center) = bounded.center {

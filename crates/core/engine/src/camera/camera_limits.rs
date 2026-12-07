@@ -14,8 +14,10 @@ pub const MAX_FIELD_OF_VIEW: f64 = 150.0 * std::f64::consts::PI / 180.0;
 /// The limits a map's camera moves within.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraLimits {
-    /// The area the center stays within.
-    pub bounds: LatLngBounds,
+    /// The area the center stays within, or `None` when no area limits it.
+    /// [`TransformState::set_limits`](crate::camera::TransformState::set_limits)
+    /// stores infinite bounds as `None`.
+    pub bounds: Option<LatLngBounds>,
     pub min_zoom: f64,
     pub max_zoom: f64,
     /// The least pitch, in radians.
@@ -27,7 +29,7 @@ pub struct CameraLimits {
 impl Default for CameraLimits {
     fn default() -> Self {
         CameraLimits {
-            bounds: LatLngBounds::infinite(),
+            bounds: None,
             min_zoom: MIN_ZOOM,
             max_zoom: f64::from(DEFAULT_MAX_ZOOM),
             min_pitch: PITCH_MIN,
@@ -46,12 +48,12 @@ impl CameraLimits {
     /// These limits with each zoom and pitch clamped to the range that any
     /// map allows, or `Err` for limits that leave the camera nowhere to go:
     /// a number that isn't finite, a minimum above its maximum, or invalid
-    /// bounds.
+    /// bounds. Infinite bounds become `None`.
     pub(crate) fn validated(self) -> Result<Self, Error> {
         if ![self.min_zoom, self.max_zoom, self.min_pitch, self.max_pitch].iter().all(|value| value.is_finite()) {
             return Err(Error::invalid_argument("camera limits must be finite"));
         }
-        if !self.bounds.valid() {
+        if self.bounds.is_some_and(|bounds| !bounds.valid()) {
             return Err(Error::invalid_argument("camera bounds are invalid"));
         }
         if self.min_zoom > self.max_zoom {
@@ -61,7 +63,7 @@ impl CameraLimits {
             return Err(Error::invalid_argument("the minimum pitch must be at most the maximum pitch"));
         }
         Ok(CameraLimits {
-            bounds: self.bounds,
+            bounds: self.bounds.filter(|bounds| *bounds != LatLngBounds::infinite()),
             min_zoom: self.min_zoom.clamp(MIN_ZOOM, MAX_ZOOM),
             max_zoom: self.max_zoom.clamp(MIN_ZOOM, MAX_ZOOM),
             min_pitch: self.min_pitch.clamp(PITCH_MIN, PITCH_MAX),

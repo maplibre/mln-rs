@@ -6,7 +6,9 @@ use mln_engine::camera::{CameraDelta, CameraOptions, CameraUpdate};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{GestureCamera, PendingEnd};
 use mln_engine::map::MapSnapshot;
-use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
+use mln_style::geo::{LatLng, WrapMode};
+use mln_style::range::Range;
+use mln_style::size::Size;
 
 use crate::log_target;
 use crate::map::Map;
@@ -30,29 +32,28 @@ fn sent<T>(result: Result<T, mln_style::error::Error>) -> Option<T> {
 }
 
 impl GestureCamera for Map {
-    fn viewport(&self) -> ScreenCoordinate {
-        let size = self.gesture_snapshot().map(|snapshot| snapshot.view.extent.size).unwrap_or_default();
-        ScreenCoordinate::new(f64::from(size.width), f64::from(size.height))
+    fn viewport(&self) -> Size {
+        self.gesture_snapshot().map(|snapshot| snapshot.view.extent.size).unwrap_or_default()
     }
 
     fn camera(&self) -> CameraOptions {
         self.gesture_snapshot().map(|snapshot| CameraOptions::from(snapshot.view.camera)).unwrap_or_default()
     }
 
-    fn zoom_range(&self) -> (f64, f64) {
-        let Some(snapshot) = self.gesture_snapshot() else { return (0.0, 0.0) };
+    fn zoom_range(&self) -> Range<f64> {
+        let Some(snapshot) = self.gesture_snapshot() else { return Range::new(0.0, 0.0) };
         let Ok(mut state) = snapshot.view.to_state() else {
-            return (snapshot.bounds.min_zoom, snapshot.bounds.max_zoom);
+            return Range::new(snapshot.bounds.min_zoom, snapshot.bounds.max_zoom);
         };
         let bounds = snapshot.bounds;
         let limits = mln_engine::camera::CameraLimits {
-            bounds: bounds.bounds.unwrap_or_else(LatLngBounds::infinite),
+            bounds: bounds.bounds,
             min_zoom: bounds.min_zoom,
             max_zoom: bounds.max_zoom,
             ..*state.limits()
         };
         if state.set_limits(limits).is_err() {
-            return (bounds.min_zoom, bounds.max_zoom);
+            return Range::new(bounds.min_zoom, bounds.max_zoom);
         }
         mln_engine::gestures::zoom_range(&state, snapshot.view.camera.center.latitude())
     }
