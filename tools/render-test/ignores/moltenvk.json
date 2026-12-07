@@ -1,0 +1,3 @@
+{
+  "runtime/projection/globe/zoom-transition": "On CI's macOS VMs, MoltenVK on the paravirtual GPU now and then reads back a frame that lacks the raster tiles after the first few that it draws, though the frame finished whole; Vulkan's synchronization validation finds no hazard in the frame, and Metal, WebGPU and MoltenVK on a Mac's own GPU draw them all"
+}
