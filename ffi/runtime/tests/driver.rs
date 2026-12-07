@@ -11,7 +11,7 @@ use mln_engine::map::MapMode;
 use mln_runtime::{
     AttachOptions, BackendType, Completion, DemandMode, DemandOrigin, Driver, DriverWork, ErrorKind, FrameDemand,
     FrameDisposition, FrameResult, LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget,
-    Runtime, Wake,
+    Runtime, ServiceOutcome, Wake,
 };
 use mln_style::size::Size;
 
@@ -47,12 +47,12 @@ impl Driven {
         Driven { driver: session.take_driver_work().unwrap(), wakes }
     }
 
-    fn service(&self) -> Result<(), mln_runtime::Error> {
+    fn service(&self) -> Result<ServiceOutcome, mln_runtime::Error> {
         self.driver.service()
     }
 
     /// Services the session until `done` holds, and not once it does: a
-    /// service after the session's end fails.
+    /// service after the session's end finds it ended.
     fn service_until(&self, mut done: impl FnMut() -> bool) {
         until(&self.wakes, || {
             done() || {
@@ -288,7 +288,7 @@ fn a_released_session_detaches_at_its_next_service() {
     assert_eq!(ErrorKind::InvalidState, session.snapshot().unwrap_err().kind);
     driven.serviced(released).unwrap();
     assert!(driven.driver.is_finished());
-    assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driven.service().unwrap());
 
     let (other, attached) = map.attach(offscreen(), AttachOptions::default()).unwrap();
     attached.wait().unwrap();
@@ -309,7 +309,7 @@ fn a_session_released_while_attaching_lets_go_of_the_map_without_a_service() {
     // The driver work that no one took is still there to run the end of the
     // session, which fails once it ran.
     let driver = session.take_driver_work().unwrap();
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driver.service().unwrap());
     assert!(driver.is_finished());
 }
 
@@ -329,7 +329,7 @@ fn an_abandon_completes_pending_work_at_once() {
     // objects, then reports that the session ended.
     let (other, attached) = map.attach(offscreen(), AttachOptions::default()).unwrap();
     attached.wait().unwrap();
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driver.service().unwrap());
     assert!(driver.is_finished());
     let results = session.drain_frame_results().unwrap();
     assert_eq!(1, results.len(), "{results:?}");
@@ -373,7 +373,7 @@ fn a_map_release_abandons_a_released_session_that_waits_for_a_service() {
     let map_released = map.release().unwrap();
     released.wait().unwrap();
     map_released.wait().unwrap();
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driver.service().unwrap());
 }
 
 #[test]
@@ -394,7 +394,7 @@ fn an_abandon_on_the_drivers_thread_keeps_only_open_gl_objects() {
                 driven.take_one(&session);
             }
             assert_eq!(kept, session.abandon().unwrap(), "{backend:?}");
-            assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
+            assert_eq!(ServiceOutcome::Ended, driven.service().unwrap());
             wait(session.release());
         }
     }
@@ -410,7 +410,7 @@ fn a_session_released_after_its_map_is_abandoned_without_a_service() {
     let map_released = map.dispose().unwrap();
     session.release().unwrap().wait().unwrap();
     map_released.wait().unwrap();
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driver.service().unwrap());
 }
 
 #[test]
@@ -713,7 +713,7 @@ fn an_abandon_off_the_drivers_thread_keeps_the_graphics_objects() {
     let kept = std::thread::spawn(move || other.abandon()).join().unwrap().unwrap();
     assert_eq!(2, kept);
     assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
-    assert_eq!(ErrorKind::InvalidState, driven.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driven.service().unwrap());
     assert!(driven.driver.is_finished());
     wait(session.release());
 }

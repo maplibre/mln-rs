@@ -109,8 +109,8 @@ pub use render::{
     DmaBufPlane, Driver, DriverWork, ExportKind, ExportKinds, ExportPlan, ExportedImage, ExportedRing, FrameDemand,
     FrameDepth, FrameDisposition, FrameResult, FrameTexture, FrameTextureKind, FrameView, GlApi, GpuSync, LocalTarget,
     NativeTexture, PowerPreference, RenderSession, RenderSessionCapabilities, RenderSessionSnapshot,
-    RenderSessionState, RenderTarget, RenderedQueryGeometry, Surface, SurfaceOverlay, SurfaceType, SyncKind, SyncKinds,
-    SyncPlan, Wake,
+    RenderSessionState, RenderTarget, RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceOverlay, SurfaceType,
+    SyncKind, SyncKinds, SyncPlan, Wake,
 };
 pub use resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest, is_managed_http_header};
 pub use runtime::{Runtime, RuntimeOptions};

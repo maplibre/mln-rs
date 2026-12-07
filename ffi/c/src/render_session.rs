@@ -4,13 +4,14 @@
 use core::ffi::c_char;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::ThreadId;
 
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
     AttachOptions, ClipDepthRange, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition,
-    FrameProjection, FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget,
+    FrameProjection, FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget, ServiceOutcome,
 };
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
@@ -32,9 +33,9 @@ use crate::generated::types::{
     MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_SESSION_CAPABILITY_READBACK,
     MLN_RENDER_SESSION_STATE_ABANDONED, MLN_RENDER_SESSION_STATE_ATTACHED, MLN_RENDER_SESSION_STATE_ATTACHING,
     MLN_RENDER_SESSION_STATE_DETACHED, MLN_RENDER_SESSION_STATE_DETACHING, MLN_RENDER_SESSION_STATE_FAILED,
-    MLN_STATUS_INVALID_STATE, MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, mln_completion,
-    mln_diagnostic, mln_frame_demand, mln_frame_pacing_options, mln_frame_projection, mln_logical_extent, mln_map_view,
-    mln_mat4, mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view, mln_render_frame_result,
+    MLN_STATUS_NATIVE_ERROR, MLN_STATUS_OK, MLN_STATUS_TARGET_LOST, mln_completion, mln_diagnostic, mln_frame_demand,
+    mln_frame_pacing_options, mln_frame_projection, mln_logical_extent, mln_map_view, mln_mat4,
+    mln_render_abandon_result, mln_render_frame_batch, mln_render_frame_batch_view, mln_render_frame_result,
     mln_render_session, mln_render_session_attach_options, mln_render_session_capabilities,
     mln_render_session_snapshot, mln_status, mln_vec4,
 };
@@ -57,6 +58,9 @@ pub(crate) struct SessionObject {
     frame_wake: QueuedWake,
     redraw_wake: QueuedWake,
     driver_work_wake: QueuedWake,
+    /// Whether the session's driver work finished, so that a service has
+    /// none to take.
+    driver_work_ended: AtomicBool,
 }
 
 /// A caller's wake that names a delivery queue, which the call that takes the
@@ -213,6 +217,7 @@ pub(crate) fn attach(
             frame_wake,
             redraw_wake,
             driver_work_wake: queued_driver_work_wake,
+            driver_work_ended: AtomicBool::new(false),
         };
         match SESSIONS.insert(Arc::new(object)) {
             Ok(handle) => {
@@ -773,8 +778,9 @@ fn check_servicing_thread(
     }
 }
 
-/// Takes `session`'s driver work for this thread, at its first service.
-fn take_driver_work(session: mln_render_session) -> Result<Driving, Error> {
+/// Takes `session`'s driver work for this thread, at its first service, or
+/// none once the work finished.
+fn take_driver_work(session: mln_render_session) -> Result<Option<Driving>, Error> {
     check_servicing_thread(&SERVICING.lock(), session)?;
     let object = resolve(session)?;
     if object.session.capabilities()?.driver == Driver::CoreWorker {
@@ -783,11 +789,14 @@ fn take_driver_work(session: mln_render_session) -> Result<Driving, Error> {
     let mut servicing = SERVICING.lock();
     // Another thread may have taken it meanwhile.
     check_servicing_thread(&servicing, session)?;
+    if object.driver_work_ended.load(Ordering::Acquire) {
+        return Ok(None);
+    }
     let driving = Driving { work: Rc::new(object.session.take_driver_work()?), wake: object.driver_work_wake.clone() };
     servicing.insert(session, std::thread::current().id());
     drop(servicing);
     DRIVERS.with(|drivers| drivers.0.borrow_mut().insert(session, driving.clone()));
-    Ok(driving)
+    Ok(Some(driving))
 }
 
 /// `mln_render_session_service_driver_work()`: the first service on a
@@ -802,39 +811,42 @@ pub(crate) unsafe extern "C" fn mln_render_session_service_driver_work(
     session: mln_render_session,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
-    export!(out_diagnostic, { service(session).or_else(|error| ended_service(session, error)) })
+    export!(out_diagnostic, {
+        match service(session)? {
+            ServiceOutcome::Ran => Ok(()),
+            ServiceOutcome::Ended => ended_service(session),
+        }
+    })
 }
 
-fn service(session: mln_render_session) -> Result<(), Error> {
+fn service(session: mln_render_session) -> Result<ServiceOutcome, Error> {
     let Driving { work, wake } = match DRIVERS.with(|drivers| drivers.0.borrow().get(&session).cloned()) {
         Some(driving) => driving,
-        None => take_driver_work(session)?,
+        None => match take_driver_work(session)? {
+            Some(driving) => driving,
+            None => return Ok(ServiceOutcome::Ended),
+        },
     };
     // The service may run the host's callbacks, which may service sessions
     // of this thread: nothing here is borrowed meanwhile.
     let serviced = wake.answer(|| Ok(work.service()?));
     if work.is_finished() {
+        if let Ok(object) = resolve(session) {
+            object.driver_work_ended.store(true, Ordering::Release);
+        }
         DRIVERS.with(|drivers| drivers.0.borrow_mut().remove(&session));
         SERVICING.lock().remove(&session);
     }
     serviced
 }
 
-/// What a service of `session` that failed with `error` reports instead
-/// when the session's driver work ended and its handle is live: nothing to
-/// do for a detached session, and a lost target for an abandoned one.
-fn ended_service(session: mln_render_session, error: Error) -> Result<(), Error> {
-    if error.status() != MLN_STATUS_INVALID_STATE {
-        return Err(error);
-    }
-    let Ok(object) = resolve(session) else { return Err(error) };
-    if object.session.capabilities().map(|capabilities| capabilities.driver) != Ok(Driver::CallerThread) {
-        return Err(error);
-    }
-    match object.session.snapshot().map(|snapshot| snapshot.state) {
+/// What a service of `session` reports once its driver work ended: nothing
+/// to do for a detached session, and a lost target for an abandoned one.
+fn ended_service(session: mln_render_session) -> Result<(), Error> {
+    match resolve(session)?.session.snapshot().map(|snapshot| snapshot.state) {
         Ok(RenderSessionState::Detached) => Ok(()),
         Ok(RenderSessionState::Abandoned) => Err(Error::new(ErrorKind::TargetLost, "the render session was abandoned")),
-        _ => Err(error),
+        _ => Err(Error::invalid_state("the render session ended")),
     }
 }
 
@@ -977,9 +989,9 @@ pub(crate) mod tests {
     use crate::completion::tests::discard_warnings;
     use crate::diagnostic::tests::{diagnostic, message};
     use crate::generated::types::{
-        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, mln_completion_result, mln_logical_size,
-        mln_map, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data, mln_runtime,
-        mln_texture_readback_result, mln_wake,
+        MLN_RENDER_TARGET_KIND_OFFSCREEN, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, mln_completion_result,
+        mln_logical_size, mln_map, mln_map_snapshot, mln_offscreen_target, mln_render_target, mln_render_target_data,
+        mln_runtime, mln_texture_readback_result, mln_wake,
     };
     use crate::map::tests::{create_map, options, release_map, view};
     use crate::map::{mln_map_dispose, mln_map_get_snapshot, mln_map_release, mln_map_set_style_json};
@@ -1346,7 +1358,9 @@ mod driver_tests {
     use super::tests::{attach_options, demand, offscreen_target, sized, snapshot, wait_for_result};
     use super::*;
     use crate::diagnostic::tests::{diagnostic, message};
-    use crate::generated::types::{MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake};
+    use crate::generated::types::{
+        MLN_STATUS_INVALID_STATE, MLN_STATUS_UNSUPPORTED, MLN_STATUS_WRONG_THREAD, mln_map, mln_wake,
+    };
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_target::mln_map_attach;
     use crate::runtime::tests::{Waiter, create, release};

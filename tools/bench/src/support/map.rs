@@ -21,7 +21,7 @@ use mln_runtime::{
     AttachOptions, BackendRef, BackendType, Completion, DemandMode, DemandOrigin, Device, DeviceOptions, Driver,
     DriverWork, EventMask, EventType, FeatureState, FeatureStateSelector, FrameDemand, FrameDisposition,
     GeoJsonSourceOptions, GlApi, LocalTarget, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry,
-    RenderedQueryOptions, Runtime, RuntimeEventKind,
+    RenderedQueryOptions, Runtime, RuntimeEventKind, ServiceOutcome,
 };
 use mln_style::feature::Identifier;
 use mln_style::geo::LatLngBounds;
@@ -345,7 +345,8 @@ impl HeadlessMap {
         if !self.driver_woken.swap(false, Ordering::SeqCst) {
             return false;
         }
-        self.driver.service().expect("the session's driver work");
+        let serviced = self.driver.service().expect("the session's driver work");
+        assert_eq!(serviced, ServiceOutcome::Ran, "the session ended");
         self.serviced.set(self.serviced.get() + 1);
         true
     }

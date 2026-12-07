@@ -9,7 +9,7 @@ mod session;
 mod target;
 mod worker;
 
-pub use driver::DriverWork;
+pub use driver::{DriverWork, ServiceOutcome};
 pub use frame::{DemandMode, DemandOrigin, FrameDemand, FrameDisposition, FrameResult};
 pub use local::{BackendRef, LocalTarget};
 use mln_style::error::{Error, ErrorKind};

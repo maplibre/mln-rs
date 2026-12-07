@@ -5,7 +5,8 @@
 use mln_engine::map::MapMode;
 use mln_gfx::window::raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use mln_runtime::{
-    AttachOptions, Driver, ErrorKind, Map, MapOptions, RenderSessionState, RenderTarget, Runtime, Surface,
+    AttachOptions, Driver, ErrorKind, Map, MapOptions, RenderSessionState, RenderTarget, Runtime, ServiceOutcome,
+    Surface,
 };
 use mln_style::size::Size;
 
@@ -83,7 +84,7 @@ fn a_caller_driven_surface_session_fails_in_its_first_service() {
     assert_eq!(RenderSessionState::Failed, session.snapshot().unwrap().state);
     // A failed caller-driven session is abandoned when it is released.
     wait(session.release());
-    assert_eq!(ErrorKind::InvalidState, driver.service().unwrap_err().kind);
+    assert_eq!(ServiceOutcome::Ended, driver.service().unwrap());
     wait(map.release());
 }
 
