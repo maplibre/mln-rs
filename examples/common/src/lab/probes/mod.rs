@@ -8,6 +8,7 @@ mod open_now;
 mod roof_gallery;
 mod street_names;
 mod true_width;
+mod weather;
 
 use crate::lab::Probe;
 
@@ -17,6 +18,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
     vec![
         Box::new(landmarks::LandmarksProbe::default()),
         Box::new(live_location::LiveLocationProbe::default()),
+        Box::new(weather::WeatherProbe::default()),
         Box::new(image_effects::ImageEffectsProbe::default()),
         Box::new(true_width::TrueWidthProbe::default()),
         Box::new(street_names::StreetNamesProbe::default()),
@@ -39,7 +41,7 @@ mod tests {
     fn every_showcase_has_a_unique_id_plain_copy_and_serializable_controls() {
         let lab = Lab::new();
         let snapshot = lab.snapshot();
-        assert_eq!(snapshot.showcases.len(), 8);
+        assert_eq!(snapshot.showcases.len(), 9);
 
         let forbidden = ["org.", "EPSG", "expression", "shader", "fragment", "GeoJSON", "HOST"];
         let mut ids = HashSet::default();
@@ -97,6 +99,14 @@ mod tests {
         // `live-location`: verifies real `puck-*` paint properties parse cleanly.
         let puck = live_location::LiveLocationProbe::default();
         style.add_layer_json(&puck.puck_layer_json(), None).expect("location puck layer parses");
+
+        // `weather`: verifies all four presets parse against `org.maplibre.particle-overlay`.
+        let mut weather = weather::WeatherProbe::default();
+        for effect in ["rain", "snow", "embers", "leaves"] {
+            weather.effect = effect.to_owned();
+            let mut s = Style::from_json(style_reg, r#"{"version":8,"sources":{},"layers":[]}"#).expect("base style");
+            s.add_layer_json(&weather.layer_json(), None).unwrap_or_else(|e| panic!("weather '{effect}' parses: {e}"));
+        }
     }
 
     #[test]

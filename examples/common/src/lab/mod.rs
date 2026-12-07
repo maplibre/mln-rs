@@ -15,6 +15,7 @@ use mln_engine::map::CameraChange;
 use mln_runtime::Map;
 use mln_style::error::Error;
 use mln_style::geo::LatLngBounds;
+use mln_style::image::StyleImage;
 
 pub use self::overlays::apply_tool_overlays;
 pub use self::schema::{
@@ -114,6 +115,14 @@ impl ProbeCx<'_> {
 
     pub(crate) fn set_root_property(&self, property: &str, value_json: &str) {
         log_sent(self.map.set_style_root_property(property, value_json));
+    }
+
+    pub(crate) fn set_style_image(&self, image: StyleImage) {
+        log_sent(self.map.set_style_image(image));
+    }
+
+    pub(crate) fn remove_style_image(&self, id: &str) {
+        log_sent(self.map.remove_style_image(id));
     }
 }
 

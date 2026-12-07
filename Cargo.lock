@@ -2941,6 +2941,7 @@ dependencies = [
  "mln-rs-image-process",
  "mln-rs-location-puck",
  "mln-rs-opening-hours",
+ "mln-rs-particles",
  "mln-rs-plugin",
  "mln-rs-projections",
  "mln-rs-regex",
