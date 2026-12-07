@@ -149,7 +149,7 @@ fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, prod
 /// A committed resource of `desc` in a heap of `heap`, made in `state`.
 fn resource(
     device: &ID3D12Device,
-    heap: mln_d3d12::windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE,
+    heap: windows::Win32::Graphics::Direct3D12::D3D12_HEAP_TYPE,
     desc: &D3D12_RESOURCE_DESC,
     state: D3D12_RESOURCE_STATES,
 ) -> ID3D12Resource {
@@ -618,7 +618,7 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
             Err(error) => panic!("DCompositionCreateDevice2 failed: {error}"),
         };
         let target =
-            composition.CreateTargetForHwnd(mln_d3d12::windows::Win32::Foundation::HWND(window.0), true).unwrap();
+            composition.CreateTargetForHwnd(windows::Win32::Foundation::HWND(window.0), true).unwrap();
         let visual: IDCompositionVisual = composition.CreateVisual().unwrap().cast().unwrap();
         target.SetRoot(&visual).unwrap();
         (composition, target, visual)
