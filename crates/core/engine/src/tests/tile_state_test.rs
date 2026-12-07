@@ -7,18 +7,17 @@ use geo_types::Point;
 use mln_style::error::Error;
 use mln_style::feature::Feature;
 use mln_style::layer::{Layer, LayerStyle, SourceKind};
-use mln_style::layers::{Circle, Fill};
+use mln_style::layers::Circle;
 use mln_style::size::Size;
 use mln_style::tileset::RasterEncoding;
 
 use crate::exec::pool::TaskGroup;
 use crate::layer::layer_type::{ErasedEvaluatedLayer, EvaluatedLayer};
 use crate::map::MapMode;
-use crate::query::SourceQueryOptions;
 use crate::tests::OneTile;
 use crate::tests::tile_jobs_test::Manual;
 use crate::tile::dem_data::DEMData;
-use crate::tile::{MltTile, OverscaledTileID, TileData};
+use crate::tile::{OverscaledTileID, TileData};
 use crate::tile_store::contents::Contents;
 use crate::worker::tile_workers::{InlineWorkers, TileWorkers};
 
@@ -263,8 +262,14 @@ fn an_empty_load_during_a_decode_keeps_one_decode_in_flight() {
 /// A query of a vector tile's source, here of MLT data, finds the features
 /// of the source layers it names, each labeled with its layer, and nothing
 /// before the tile has data or without a source layer.
+#[cfg(feature = "mlt")]
 #[test]
 fn a_source_query_finds_the_features_of_the_source_layers_it_names() {
+    use mln_style::layers::Fill;
+
+    use crate::query::SourceQueryOptions;
+    use crate::tile::MltTile;
+
     let pools = Pools::new();
     let mut tiles = pools.pool_tile(SourceKind::Geometry);
     let query = |tiles: &OneTile, source_layers: Option<&[&str]>| {

@@ -419,6 +419,7 @@ mod tests {
         let mlt = fixture("0-0-0-fastpfor.mlt");
         let TileData::Mlt(tile) = round_trip(&TileData::Mlt(MltTile::new(Arc::clone(&mlt)))) else { panic!("not MLT") };
         assert_eq!(tile.bytes(), &mlt);
+        #[cfg(feature = "mlt")]
         assert!(tile.layer("admin").is_some());
 
         let TileData::Features(read) = round_trip(&TileData::Features(features())) else { panic!("not features") };
@@ -439,14 +440,21 @@ mod tests {
     fn features_take_their_promoted_ids() {
         let id = |data: &TileData, layer: &str| data.layer(layer).unwrap().unwrap().feature(0).unwrap().id();
         let promote_id = Some(Arc::new(PromoteId::ByLayer([("admin".to_owned(), "admin_level".to_owned())].into())));
-        let (mvt, mlt) = (fixture("0-0-0.mvt"), fixture("0-0-0-fastpfor.mlt"));
-        for (data, plain) in [
-            (
-                TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id.clone())),
-                TileData::Mvt(MvtTile::new(mvt)),
-            ),
-            (TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), promote_id)), TileData::Mlt(MltTile::new(mlt))),
-        ] {
+        let mut cases = Vec::new();
+        #[cfg(feature = "mlt")]
+        {
+            let mlt = fixture("0-0-0-fastpfor.mlt");
+            cases.push((
+                TileData::Mlt(MltTile::with_promote_id(Arc::clone(&mlt), promote_id.clone())),
+                TileData::Mlt(MltTile::new(mlt)),
+            ));
+        }
+        let mvt = fixture("0-0-0.mvt");
+        cases.push((
+            TileData::Mvt(MvtTile::with_promote_id(Arc::clone(&mvt), promote_id)),
+            TileData::Mvt(MvtTile::new(mvt)),
+        ));
+        for (data, plain) in cases {
             let admin = data.layer("admin").unwrap().unwrap();
             let level = admin.feature(0).unwrap().value("admin_level").expect("an admin level");
             assert_eq!(id(&data, "admin"), Identifier::promoted(Some(&level)));

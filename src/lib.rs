@@ -98,6 +98,11 @@
 //! cargo add mln-rs --no-default-features \
 //!     --features metal,vulkan,d3d12,gl,memory-cache
 //! ```
+//!
+//! The `mlt` feature, on by default, decodes the tiles of vector sources
+//! whose `encoding` is `"mlt"`. An app whose styles have none can turn it off
+//! to leave the MLT decoder out of its binary; MLT sources then draw nothing,
+//! and the first MLT tile logs a warning.
 
 #![warn(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(not(test), warn(clippy::unreachable, clippy::print_stdout, clippy::print_stderr))]
