@@ -1,0 +1,10 @@
+{
+  "static/terrain/hillshade-illumination-anchor/viewport-basic": {
+    "allowed": 0.00046,
+    "reason": "On OpenHarmony's emulator (Mesa 22.2.5 llvmpipe), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00037."
+  },
+  "static/terrain/hillshade-illumination-anchor/viewport-multidirectional": {
+    "allowed": 0.00046,
+    "reason": "On OpenHarmony's emulator (Mesa 22.2.5 llvmpipe), single pixels whose texels it samples a fraction of a texel apart from other GPUs: at most 0.00037."
+  }
+}

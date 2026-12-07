@@ -11,7 +11,8 @@
 // Pixel 9 that CI tests on has, and its OpenGL manifest what the emulator's
 // SwiftShader draws differently (ignores/android-swiftshader.json,
 // allowed-swiftshader.json), OpenHarmony's what the emulator's Mesa
-// llvmpipe draws differently (ignores/ohos-llvmpipe.json), and iOS's Metal
+// llvmpipe draws differently (ignores/ohos-llvmpipe.json,
+// allowed-ohos-llvmpipe.json), and iOS's Metal
 // manifest what the iOS simulator can't draw (ignores/ios.json).
 //
 // The tests run in worker processes of the package's render-test binary

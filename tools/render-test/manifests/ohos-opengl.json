@@ -2,7 +2,11 @@
   "suites": ["../testdata/mln-rs", "../testdata/style-spec"],
   "assets": ["../testdata/assets", "../testdata/style-spec/assets"],
   "expectations": "../expectations",
-  "allowed": ["../allowed.json", "../allowed-opengl.json"],
+  "allowed": [
+    "../allowed.json",
+    "../allowed-opengl.json",
+    "../allowed-ohos-llvmpipe.json"
+  ],
   "ignores": [
     "../ignores/all.json",
     "../ignores/non-apple.json",
