@@ -529,7 +529,7 @@ impl Tilesets {
         };
         let (x, y, z) = (canonical.x as i32, canonical.y as i32, canonical.z as i8);
         let addressing = TileAddressing { scheme, tile_matrix_set: self.tile_matrix_set };
-        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, addressing, format, LoadingMethod::CACHE);
+        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, addressing, format, LoadingMethod::CacheOnly);
         resource.order = cx.order();
         let mut tile = TilesetTile::new(resource);
         // A copy made at another pixel ratio is of another resource.
@@ -875,9 +875,9 @@ impl TilesetTile {
     fn resource_for(&mut self, method: Method, params: NetworkParams) -> &Resource {
         let resource = &mut self.resource;
         match method {
-            Method::Cache => resource.loading_method = LoadingMethod::CACHE,
+            Method::Cache => resource.loading_method = LoadingMethod::CacheOnly,
             Method::Network => {
-                resource.loading_method = LoadingMethod::NETWORK;
+                resource.loading_method = LoadingMethod::NetworkOnly;
                 resource.priority = if self.has_data { Priority::Low } else { Priority::Regular };
                 resource.minimum_update_interval = params.minimum_update_interval;
                 resource.storage_policy =

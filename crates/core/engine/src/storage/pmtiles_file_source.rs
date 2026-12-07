@@ -138,8 +138,8 @@ impl Directories {
 /// Answers `r` with `response`. For a cache-only request, an error at any
 /// step means that the cache lacks what the request needs, so the answer is
 /// a cache miss: no content and a `NotFound` error.
-fn answer(r: &Responder, cache_only: bool, response: Response) {
-    if cache_only && response.error.is_some() {
+fn answer(r: &Responder, method: LoadingMethod, response: Response) {
+    if method == LoadingMethod::CacheOnly && response.error.is_some() {
         let mut nothing = Response::new();
         nothing.no_content = true;
         nothing.error = Some(Box::new(error(Reason::NotFound, "PMTiles archive data not in the cache")));
@@ -149,10 +149,13 @@ fn answer(r: &Responder, cache_only: bool, response: Response) {
     }
 }
 
-/// How a request's reads load: only from the cache for a cache-only
-/// request, else from the cache and the network.
-fn loading_method(cache_only: bool) -> LoadingMethod {
-    if cache_only { LoadingMethod::CACHE } else { LoadingMethod::ALL }
+/// How the reads for a request with `requested` load: only from the cache
+/// for a cache-only request, else from the cache and the network.
+fn read_method(requested: LoadingMethod) -> LoadingMethod {
+    match requested {
+        LoadingMethod::CacheOnly => LoadingMethod::CacheOnly,
+        LoadingMethod::NetworkOnly | LoadingMethod::All => LoadingMethod::All,
+    }
 }
 
 impl State {
@@ -164,14 +167,14 @@ impl State {
         self.file_source.load(resource, responder);
     }
 
-    fn fetch_header(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_header(self: &Arc<Self>, url: &str, req: &Task, method: LoadingMethod, callback: AsyncCallback) {
         if self.header_cache.lock().contains_key(url) {
             callback(None);
             return;
         }
 
         let mut resource = Resource::new(Kind::Source, url);
-        resource.loading_method = loading_method(cache_only);
+        resource.loading_method = method;
         resource.data_range = Some((PMTILES_HEADER_OFFSET, PMTILES_HEADER_OFFSET + PMTILES_FIRST_READ - 1));
 
         let this = Arc::downgrade(self);
@@ -236,7 +239,7 @@ impl State {
         let _ = self.store_directory(url, offset, length, directory);
     }
 
-    fn fetch_metadata(self: &Arc<Self>, url: &str, req: &Task, cache_only: bool, callback: AsyncCallback) {
+    fn fetch_metadata(self: &Arc<Self>, url: &str, req: &Task, method: LoadingMethod, callback: AsyncCallback) {
         if self.metadata_cache.lock().contains_key(url) {
             callback(None);
             return;
@@ -248,7 +251,7 @@ impl State {
         self.fetch_header(
             &url.clone(),
             req,
-            cache_only,
+            method,
             Arc::new(move |error_ptr: ErrorPtr| {
                 let Some(this) = this.upgrade() else { return };
                 if error_ptr.is_some() {
@@ -308,7 +311,7 @@ impl State {
                         return;
                     };
                     let mut resource = Resource::new(Kind::Source, url.clone());
-                    resource.loading_method = loading_method(cache_only);
+                    resource.loading_method = method;
                     resource.data_range = Some(range);
 
                     let callback = Arc::clone(&callback);
@@ -384,7 +387,7 @@ impl State {
         req: &Task,
         directory_offset: u64,
         directory_length: u32,
-        cache_only: bool,
+        method: LoadingMethod,
         callback: DirectoryCallback,
     ) {
         let directory_cache_key = format!("{url}|{directory_offset}|{directory_length}");
@@ -401,7 +404,7 @@ impl State {
         self.fetch_header(
             &url.clone(),
             req,
-            cache_only,
+            method,
             Arc::new(move |error_ptr: ErrorPtr| {
                 let Some(this) = this.upgrade() else { return };
                 if let Some(e) = error_ptr {
@@ -418,7 +421,7 @@ impl State {
                     return;
                 };
                 let mut resource = Resource::new(Kind::Source, url.clone());
-                resource.loading_method = loading_method(cache_only);
+                resource.loading_method = method;
                 resource.data_range = Some(range);
 
                 let (this2, url, callback) = (Arc::downgrade(&this), url.clone(), Arc::clone(&callback));
@@ -467,7 +470,7 @@ impl State {
         req: &Task,
         tile_id: TileId,
         dir: DirectorySlice,
-        cache_only: bool,
+        method: LoadingMethod,
         callback: AsyncTileCallback,
     ) {
         if dir.depth > 3 {
@@ -490,7 +493,7 @@ impl State {
             req,
             dir.offset,
             dir.length,
-            cache_only,
+            method,
             Arc::new(move |directory: Result<Arc<Directory>, Box<ResourceError>>| {
                 let Some(this) = this.upgrade() else { return };
                 let directory = match directory {
@@ -523,7 +526,7 @@ impl State {
                         &task,
                         tile_id,
                         DirectorySlice { offset, length: entry.length(), depth: dir.depth + 1 },
-                        cache_only,
+                        method,
                         Arc::clone(&callback),
                     );
                     return;
@@ -547,26 +550,26 @@ impl State {
     /// Generate a tilejson resource from .pmtiles file
     fn request_tilejson(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CACHE;
+        let method = read_method(resource.loading_method);
 
         let (this, r, url2) = (Arc::downgrade(self), r.clone(), url.clone());
         self.fetch_metadata(
             &url,
             req,
-            cache_only,
+            method,
             Arc::new(move |error_ptr: ErrorPtr| {
                 let Some(this) = this.upgrade() else { return };
                 let mut response = Response::new();
 
                 if error_ptr.is_some() {
                     response.error = error_ptr;
-                    answer(&r, cache_only, response);
+                    answer(&r, method, response);
                     return;
                 }
 
                 let metadata = this.metadata_cache.lock()[&url2].clone();
                 response.data = Some(Arc::new(metadata.into_bytes()));
-                answer(&r, cache_only, response);
+                answer(&r, method, response);
             }),
         );
     }
@@ -574,11 +577,11 @@ impl State {
     /// Load data for specific tile
     fn request_tile(self: &Arc<Self>, req: &Task, resource: &Resource, r: &Responder) {
         let url = extract_url(&resource.url);
-        let cache_only = resource.loading_method == LoadingMethod::CACHE;
+        let method = read_method(resource.loading_method);
         let Some(tile_data) = resource.tile_data.clone() else {
             let mut response = Response::new();
             response.error = Some(Box::new(ResourceError::new(Reason::Other, "tile resource without tile data")));
-            answer(r, cache_only, response);
+            answer(r, method, response);
             return;
         };
 
@@ -593,14 +596,14 @@ impl State {
         self.fetch_header(
             &url,
             req,
-            cache_only,
+            method,
             Arc::new(move |error_ptr: ErrorPtr| {
                 let Some(this) = this.upgrade() else { return };
                 if error_ptr.is_some() {
                     let mut response = Response::new();
                     response.no_content = true;
                     response.error = error_ptr;
-                    answer(&r, cache_only, response);
+                    answer(&r, method, response);
                     return;
                 }
 
@@ -610,7 +613,7 @@ impl State {
                 if z < i32::from(header.min_zoom) || z > i32::from(header.max_zoom) {
                     let mut response = Response::new();
                     response.no_content = true;
-                    answer(&r, cache_only, response);
+                    answer(&r, method, response);
                     return;
                 }
 
@@ -620,7 +623,7 @@ impl State {
                         let mut response = Response::new();
                         response.no_content = true;
                         response.error = Some(Box::new(error(Reason::Other, format!("Invalid tile: {e}"))));
-                        answer(&r, cache_only, response);
+                        answer(&r, method, response);
                         return;
                     }
                 };
@@ -630,7 +633,7 @@ impl State {
                     response.no_content = true;
                     response.error =
                         Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: root directory too long")));
-                    answer(&r, cache_only, response);
+                    answer(&r, method, response);
                     return;
                 };
                 let (this2, r, url, tile_task, prior_etag, order) = (
@@ -646,21 +649,21 @@ impl State {
                     &task,
                     tile_id,
                     DirectorySlice { offset: header.root_offset(), length: root_length, depth: 0 },
-                    cache_only,
+                    method,
                     Arc::new(move |tile_address: (u64, u32), tile_error: ErrorPtr| {
                         let Some(this2) = this2.upgrade() else { return };
                         if tile_error.is_some() {
                             let mut response = Response::new();
                             response.no_content = true;
                             response.error = tile_error;
-                            answer(&r, cache_only, response);
+                            answer(&r, method, response);
                             return;
                         }
 
                         if tile_address.0 == 0 && tile_address.1 == 0 {
                             let mut response = Response::new();
                             response.no_content = true;
-                            answer(&r, cache_only, response);
+                            answer(&r, method, response);
                             return;
                         }
 
@@ -669,11 +672,11 @@ impl State {
                             response.no_content = true;
                             response.error =
                                 Some(Box::new(error(Reason::Other, "Error fetching PMTiles tile: range overflows")));
-                            answer(&r, cache_only, response);
+                            answer(&r, method, response);
                             return;
                         };
                         let mut tile_resource = Resource::new(Kind::Source, url.clone());
-                        tile_resource.loading_method = loading_method(cache_only);
+                        tile_resource.loading_method = method;
                         tile_resource.data_range = Some(range);
                         tile_resource.prior_caching = prior_caching;
                         tile_resource.prior_modified = prior_modified;
@@ -692,7 +695,7 @@ impl State {
                                     e.reason,
                                     format!("Error fetching PMTiles tile: {}", e.message),
                                 )));
-                                answer(&r, cache_only, response);
+                                answer(&r, method, response);
                                 return;
                             }
 
@@ -702,7 +705,7 @@ impl State {
                                 response.modified = tile_response.modified;
                                 response.caching = tile_response.caching;
                                 response.etag = tile_response.etag;
-                                answer(&r, cache_only, response);
+                                answer(&r, method, response);
                                 return;
                             }
 
@@ -711,7 +714,7 @@ impl State {
                                     Reason::Other,
                                     "Error fetching PMTiles tile: response has no data",
                                 )));
-                                answer(&r, cache_only, response);
+                                answer(&r, method, response);
                                 return;
                             };
 
@@ -738,7 +741,7 @@ impl State {
                                 }
                             }
 
-                            answer(&r, cache_only, response);
+                            answer(&r, method, response);
                         });
                     }),
                 );
@@ -873,8 +876,8 @@ mod tests {
     #[test]
     fn a_tile_reads_the_header_and_root_directory_at_once() {
         let (held, source) = source();
-        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::ALL);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::ALL)]);
+        let (_task, _request, answers) = request(&source, 0, 0, LoadingMethod::All);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::All)]);
         held.answer(None);
         let tile = held.waiting();
         assert!(matches!(tile[..], [((first, _), _)] if first > 16_383), "the tile's range, not a directory: {tile:?}");
@@ -887,18 +890,18 @@ mod tests {
     #[test]
     fn a_cache_only_request_reads_only_the_cache() {
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
-        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CACHE)]);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
+        assert_eq!(held.waiting(), [((0, 16_383), LoadingMethod::CacheOnly)]);
         held.answer(None);
         let tile = held.waiting();
-        assert!(matches!(tile[..], [((first, _), LoadingMethod::CACHE)] if first > 16_383), "{tile:?}");
+        assert!(matches!(tile[..], [((first, _), LoadingMethod::CacheOnly)] if first > 16_383), "{tile:?}");
         held.answer(Some(Reason::NotFound));
         let answers = answers.lock();
         assert!(answers[0].no_content);
         assert_eq!(answers[0].error.as_ref().map(|error| error.reason), Some(Reason::NotFound));
 
         let (held, archive) = source();
-        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CACHE);
+        let (_task, _request, answers) = request(&archive, 0, 0, LoadingMethod::CacheOnly);
         let (_, responder) = held.0.lock().pop().unwrap();
         let mut miss = Response::new();
         miss.no_content = true;
@@ -959,7 +962,8 @@ mod tests {
 
         let prior_caching = Caching { expires: Some(Timestamp::from_secs(2000)), must_revalidate: true };
         let prior_modified = Some(Timestamp::from_secs(1000));
-        let mut resource = Resource::tile(&url, 1.0, 0, 0, 1, Scheme::Xyz, TileFormat::Image, LoadingMethod::NETWORK);
+        let mut resource =
+            Resource::tile(&url, 1.0, 0, 0, 1, Scheme::Xyz, TileFormat::Image, LoadingMethod::NetworkOnly);
         resource.prior_caching = prior_caching;
         resource.prior_modified = prior_modified;
         resource.prior_etag = Some("\"v1\"".to_owned());

@@ -43,8 +43,8 @@ pub(crate) fn error_retry_timeout(
         // Immediate exponential backoff.
         (Reason::Connection, _) => Some(backoff(failed_requests.saturating_sub(1))),
         (Reason::RateLimit, None) => Some(DEFAULT_RATE_LIMIT_TIMEOUT),
-        // No error, or not an error that triggers retries.
-        (Reason::Success | Reason::NotFound | Reason::Other, _) => None,
+        // Not an error that triggers retries.
+        (Reason::NotFound | Reason::Other, _) => None,
     }
 }
 
@@ -59,7 +59,6 @@ mod tests {
         let a_second_ago = Some(Timestamp::from_secs(999_999));
         let secs = |secs| Some(Duration::from_secs(secs));
         for (reason, failed, retry_after, timeout) in [
-            (Reason::Success, 1, None, None),
             (Reason::NotFound, 1, None, None),
             (Reason::Other, 1, None, None),
             // Three retries after a second, then a backoff.

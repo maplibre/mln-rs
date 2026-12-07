@@ -25,7 +25,7 @@ fn style(url: &str) -> Resource {
 }
 
 fn tile(url: &str, x: i32, y: i32, z: i8) -> Resource {
-    Resource::tile(url, 1.0, x, y, z, Scheme::Xyz, TileFormat::Mvt, LoadingMethod::ALL)
+    Resource::tile(url, 1.0, x, y, z, Scheme::Xyz, TileFormat::Mvt, LoadingMethod::All)
 }
 
 fn bytes(s: &str) -> Data {
@@ -218,7 +218,7 @@ fn a_stored_response_is_returned_and_replaced() {
     };
     let resources = [
         style("http://example.com/"),
-        Resource::with_tile_data(Kind::Tile, "http://example.com/", Some(tile_data), LoadingMethod::ALL),
+        Resource::with_tile_data(Kind::Tile, "http://example.com/", Some(tile_data), LoadingMethod::All),
         // A tile without its address is stored by its URL.
         Resource::new(Kind::Tile, "http://example.com/0/0/0.pbf"),
     ];

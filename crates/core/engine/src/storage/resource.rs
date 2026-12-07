@@ -124,19 +124,29 @@ pub enum TileFormat {
     Image,
 }
 
-/// A bitmask of the ways a resource may be loaded.
+/// Where a resource may be loaded from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LoadingMethod(pub u8);
+pub enum LoadingMethod {
+    /// From the cache only.
+    CacheOnly,
+    /// From the network only.
+    NetworkOnly,
+    /// From the cache or the network.
+    All,
+}
 
 impl LoadingMethod {
-    #[cfg(all(test, feature = "sqlite-cache"))]
-    pub(crate) const NONE: LoadingMethod = LoadingMethod(0b00);
-    /// From the cache only.
-    pub const CACHE: LoadingMethod = LoadingMethod(0b01);
-    /// From the network only.
-    pub const NETWORK: LoadingMethod = LoadingMethod(0b10);
-    /// From the cache or the network.
-    pub const ALL: LoadingMethod = LoadingMethod(0b01 | 0b10);
+    /// Whether the resource may come from the cache.
+    #[must_use]
+    pub fn allows_cache(self) -> bool {
+        matches!(self, LoadingMethod::CacheOnly | LoadingMethod::All)
+    }
+
+    /// Whether the resource may come from the network.
+    #[must_use]
+    pub fn allows_network(self) -> bool {
+        matches!(self, LoadingMethod::NetworkOnly | LoadingMethod::All)
+    }
 }
 
 /// A request for a resource: what to load, from where, and how.
@@ -237,7 +247,7 @@ fn encode_font_stack(font_stack: &FontStack) -> String {
 
 impl Resource {
     pub(crate) fn new(kind: Kind, url: impl Into<String>) -> Self {
-        Self::with_tile_data(kind, url, None, LoadingMethod::ALL)
+        Self::with_tile_data(kind, url, None, LoadingMethod::All)
     }
 
     pub(crate) fn with_tile_data(
@@ -302,11 +312,6 @@ impl Resource {
     #[cfg(feature = "sqlite-cache")]
     pub(crate) fn set_usage(&mut self, u: Usage) {
         self.usage = u;
-    }
-
-    #[must_use]
-    pub fn has_loading_method(&self, method: LoadingMethod) -> bool {
-        (self.loading_method.0 & method.0) != 0
     }
 
     #[must_use]
@@ -484,7 +489,7 @@ mod tests {
             ("http://example.com/?bbox={bbox}", (0, 0, 1), 2.0, Scheme::Xyz, format!("http://example.com/?bbox={mercator_box}"), 0, 1),
         ];
         for (template, (x, y, z), map_ratio, scheme, url, stored_y, pixel_ratio) in cases {
-            let resource = Resource::tile(template, map_ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::ALL);
+            let resource = Resource::tile(template, map_ratio, x, y, z, scheme, TileFormat::Mvt, LoadingMethod::All);
             assert_eq!((Kind::Tile, url.as_str()), (resource.kind, resource.url.as_str()), "{template} {x}/{y}/{z}");
             let tile = resource.tile_data.as_ref().unwrap();
             let address = (tile.url_template.as_str(), tile.pixel_ratio, tile.x, tile.y, tile.z);
@@ -497,7 +502,7 @@ mod tests {
     fn identity_tile_url(url: &str, x: i32, y: i32, z: i8, scheme: Scheme) -> String {
         let tile_matrix_set = TileMatrixSet::new(mln_style::crs::CrsPoint::new(-90.0, 90.0), 180.0);
         let addressing = TileAddressing { scheme, tile_matrix_set };
-        Resource::tile(url, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::ALL).url
+        Resource::tile(url, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::All).url
     }
 
     /// `{bbox}` is the tile's box in the tile matrix set of the map's
@@ -532,7 +537,7 @@ mod tests {
         let expect_bbox = |tile_matrix_set: TileMatrixSet, (x, y, z), scheme, path: &str, box_: [f64; 4]| {
             let addressing = TileAddressing { scheme, tile_matrix_set };
             let template = "http://example.com/{z}/{x}/{y}?bbox={bbox}";
-            let url = Resource::tile(template, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::ALL).url;
+            let url = Resource::tile(template, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::All).url;
             let prefix = format!("http://example.com/{path}?bbox=");
             let numbers = url.strip_prefix(&prefix).unwrap_or_else(|| panic!("{url}"));
             let numbers: Vec<f64> = numbers.split(',').map(|number| number.parse().unwrap()).collect();
@@ -562,7 +567,7 @@ mod tests {
         let url = |tile_matrix_set, (x, y, z), scheme| {
             let addressing = TileAddressing { scheme, tile_matrix_set };
             let template = "http://example.com/{z}/{x}/{y}?bbox={bbox}";
-            Resource::tile(template, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::ALL).url
+            Resource::tile(template, 1.0, x, y, z, addressing, TileFormat::Image, LoadingMethod::All).url
         };
         assert_eq!("http://example.com/1/1/0?bbox=0,0,90,90", url(identity, (1, 0, 1), xyz));
         assert_eq!("http://example.com/1/1/1?bbox=0,0,90,90", url(identity, (1, 0, 1), tms));
