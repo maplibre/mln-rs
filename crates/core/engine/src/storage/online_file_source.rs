@@ -68,8 +68,8 @@ struct OnlineRequest {
     /// The task of the deadline that starts it again, while one runs.
     timer: Option<TimedTask>,
 
-    /// The failures in a row since the request last succeeded, which decide
-    /// when it retries; `None` while none has failed since.
+    /// amount and type of failures in a row since the request last succeeded.
+    /// This decides when it retries with `None` meaning "succeded last".
     failure: Option<Failure>,
 
     /// Whether the resource transform failed the request. A retry calls the
