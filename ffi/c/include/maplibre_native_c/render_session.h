@@ -751,7 +751,8 @@ MLN_API mln_status mln_render_session_release(
  * elsewhere. It ends the session as a release does, except that it abandons a
  * session whose frames you hold, which ends those frames. Keep servicing a
  * session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD until
- * mln_render_session_service_driver_work() no longer accepts it.
+ * mln_render_session_service_driver_work() no longer accepts it. A session
+ * that was released or disposed already is left as it is.
  */
 MLN_API mln_status mln_render_session_dispose(
   mln_render_session session, mln_diagnostic* out_diagnostic

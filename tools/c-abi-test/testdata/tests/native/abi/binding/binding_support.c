@@ -156,10 +156,13 @@ static void a_failed_finalization_logs_one_error(void) {
   memset(&probe, 0, sizeof(probe));
   atomic_init(&probe.errors, 0);
   mln_runtime runtime = mln_test_create_runtime();
-  mln_map map = create_untracked_map(runtime);
-  void* token = mln_binding_owner_token_create(map);
+  mln_map map = mln_test_create_map(runtime);
+  // A released projection's handle is stale, and releasing it again fails.
+  mln_map_projection projection = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_map_projection_create(map, NULL, &projection, NULL));
+  void* token = mln_binding_owner_token_create(projection);
   TEST_ASSERT_NOT_NULL(token);
-  mln_test_destroy_map(map);
+  mln_map_projection_release(projection);
 
   // Error records are synchronous under the default async mask.
   const mln_log_handler handler = {
@@ -176,9 +179,11 @@ static void a_failed_finalization_logs_one_error(void) {
   TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, probe.event);
   char expected[64];
   snprintf(
-    expected, sizeof(expected), "handle=%llu status=", (unsigned long long)map
+    expected, sizeof(expected), "handle=%llu status=",
+    (unsigned long long)projection
   );
   TEST_ASSERT_NOT_NULL(strstr(probe.message, expected));
+  mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
 

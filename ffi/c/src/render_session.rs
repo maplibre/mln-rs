@@ -897,9 +897,13 @@ pub(crate) fn abandon_keeping_graphics(session: mln_render_session) -> Result<u3
 }
 
 /// Releases `session` in any state without graphics calls past the one in
-/// progress, keeping its graphics objects until the process exits.
+/// progress, keeping its graphics objects until the process exits. A session
+/// that was released or disposed already leaves nothing to do.
 pub(crate) fn dispose_keeping_graphics(session: mln_render_session) -> Result<(), Error> {
-    Ok(SESSIONS.remove(session)?.session.dispose_keeping_graphics()?)
+    if let Some(object) = SESSIONS.retire(session)? {
+        object.session.dispose_keeping_graphics()?;
+    }
+    Ok(())
 }
 
 /// `mln_render_session_release()`.
@@ -942,7 +946,11 @@ pub(crate) unsafe extern "C" fn mln_render_session_dispose(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        SESSIONS.remove(session)?.session.dispose()?;
+        // A session that was released or disposed already leaves nothing to
+        // do.
+        if let Some(object) = SESSIONS.retire(session)? {
+            object.session.dispose()?;
+        }
         Ok(())
     })
 }

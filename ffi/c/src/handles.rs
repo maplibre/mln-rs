@@ -182,6 +182,33 @@ impl<T> HandleTable<T> {
         Ok(object)
     }
 
+    /// The object that `handle` names, or `None` when the object was
+    /// retired. A null handle, or one that names no object of the kind and
+    /// never did, is an error.
+    pub(crate) fn find(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        let table = self.slots.lock();
+        if let Some(object) = table.live(self.kind, handle) {
+            return Ok(Some(Arc::clone(object)));
+        }
+        if table.issued(self.kind, handle) {
+            return Ok(None);
+        }
+        Err(self.fault(&table, handle))
+    }
+
+    /// Retires `handle` as [`remove`](Self::remove) does, or returns `None`
+    /// when it was retired before. A null handle, or one that names no
+    /// object of the kind and never did, is an error.
+    pub(crate) fn retire(&self, handle: u64) -> Result<Option<Arc<T>>, Error> {
+        match self.remove(handle) {
+            Ok(object) => Ok(Some(object)),
+            // A retired handle stays retired, so the second lock sees what
+            // the removal saw.
+            Err(_) if self.slots.lock().issued(self.kind, handle) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn fault(&self, table: &Slots<T>, handle: u64) -> Error {
         if handle == NULL {
             return Error::invalid_argument(format!("{} handle must not be null", self.kind.name()));
@@ -197,10 +224,7 @@ impl<T> HandleTable<T> {
                 kind.name(),
             ));
         }
-        let generation = generation_of(handle);
-        let issued =
-            table.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation);
-        if issued {
+        if table.issued(self.kind, handle) {
             // The handle once named a live object, so the call is out of order
             // with that object's life rather than a bad argument.
             Error::new(
@@ -214,6 +238,14 @@ impl<T> HandleTable<T> {
 }
 
 impl<T> Slots<T> {
+    /// Whether `handle` once named an object of the table, which has been
+    /// retired since.
+    fn issued(&self, kind: HandleKind, handle: u64) -> bool {
+        let generation = generation_of(handle);
+        HandleKind::of(handle) == Some(kind)
+            && self.slots.get(index_of(handle)).is_some_and(|slot| generation != 0 && generation < slot.generation)
+    }
+
     fn live(&self, kind: HandleKind, handle: u64) -> Option<&Arc<T>> {
         if HandleKind::of(handle) != Some(kind) {
             return None;

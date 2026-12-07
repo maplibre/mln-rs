@@ -174,9 +174,12 @@ pub(crate) unsafe extern "C" fn mln_runtime_dispose(
     export!(out_diagnostic, { dispose(runtime) })
 }
 
-/// Releases `runtime` without waiting, as `mln_runtime_dispose()` does.
+/// Releases `runtime` without waiting, as `mln_runtime_dispose()` does. A
+/// runtime that was released or disposed already leaves nothing to do.
 pub(crate) fn dispose(runtime: mln_runtime) -> Result<(), Error> {
-    RUNTIMES.remove(runtime)?.runtime.dispose()?;
+    if let Some(object) = RUNTIMES.retire(runtime)? {
+        object.runtime.dispose()?;
+    }
     Ok(())
 }
 

@@ -114,7 +114,6 @@ static void expect_runtime_calls_reject(
   const mln_map_options map_options = mln_test_map_options();
   mln_map map = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(expected, mln_runtime_release(handle, &discard, NULL));
-  MLN_TEST_STATUS(expected, mln_runtime_dispose(handle, NULL));
   MLN_TEST_STATUS(
     expected, mln_runtime_set_event_handler(handle, NULL, &discard, NULL)
   );
@@ -126,7 +125,8 @@ static void expect_runtime_calls_reject(
 
 // The null handle and a live handle of another kind name no runtime, so every
 // runtime entry point rejects them as invalid arguments. A released runtime
-// once named one, so the same entry points report it as invalid state.
+// once named one, so the same entry points report it as invalid state, except
+// dispose, which has nothing left to do.
 static void runtime_calls_reject_a_value_that_names_no_runtime(void) {
   mln_runtime live = mln_test_create_runtime();
   mln_map map = mln_test_create_map(live);
@@ -136,6 +136,10 @@ static void runtime_calls_reject_a_value_that_names_no_runtime(void) {
   expect_runtime_calls_reject(MLN_HANDLE_NULL, MLN_STATUS_INVALID_ARGUMENT);
   expect_runtime_calls_reject(map, MLN_STATUS_INVALID_ARGUMENT);
   expect_runtime_calls_reject(released, MLN_STATUS_INVALID_STATE);
+  MLN_TEST_INVALID(mln_runtime_dispose(MLN_HANDLE_NULL, NULL));
+  MLN_TEST_INVALID(mln_runtime_dispose(map, NULL));
+  MLN_TEST_INVALID(mln_map_dispose(MLN_HANDLE_NULL, NULL));
+  MLN_TEST_INVALID(mln_map_dispose(live, NULL));
 
   MLN_TEST_OK(mln_test_map_request_repaint(map));
   mln_test_destroy_map(map);
@@ -411,6 +415,32 @@ static void disposal_waits_for_children_and_retires_callback_state(void) {
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&released));
 }
 
+// A dispose after a release or another dispose succeeds, and leaves the
+// handle retired.
+static void dispose_after_a_teardown_succeeds(void) {
+  const mln_completion discard = mln_test_discard_completion();
+  const mln_map_options map_options = mln_test_map_options();
+  mln_runtime runtime = create_untracked_runtime();
+  mln_map released_map = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &released_map));
+  MLN_TEST_OK(mln_test_map_release(released_map));
+  MLN_TEST_OK(mln_map_dispose(released_map, NULL));
+
+  mln_map disposed_map = MLN_HANDLE_NULL;
+  MLN_TEST_OK(mln_test_map_create_status(runtime, &map_options, &disposed_map));
+  MLN_TEST_OK(mln_map_dispose(disposed_map, NULL));
+  MLN_TEST_OK(mln_map_dispose(disposed_map, NULL));
+  MLN_TEST_INVALID_STATE(mln_map_release(disposed_map, &discard, NULL));
+
+  MLN_TEST_OK(mln_runtime_dispose(runtime, NULL));
+  MLN_TEST_OK(mln_runtime_dispose(runtime, NULL));
+  MLN_TEST_INVALID_STATE(mln_runtime_release(runtime, &discard, NULL));
+
+  mln_runtime released_runtime = mln_test_create_runtime();
+  mln_test_destroy_runtime(released_runtime);
+  MLN_TEST_OK(mln_runtime_dispose(released_runtime, NULL));
+}
+
 typedef struct retirement_wait {
   atomic_bool entered;
   atomic_bool other_released;
@@ -533,6 +563,7 @@ MLN_TEST_GROUP {
   RUN_TEST(map_creation_checks_its_output);
   RUN_TEST(style_functions_reject_null_inputs);
   RUN_TEST(disposal_waits_for_children_and_retires_callback_state);
+  RUN_TEST(dispose_after_a_teardown_succeeds);
   RUN_TEST(release_preflight_keeps_a_runtime_with_a_live_child);
   RUN_TEST(accepted_release_is_any_thread_and_retires_the_handle);
   RUN_TEST(runtime_and_map_outlive_the_creating_host_thread);

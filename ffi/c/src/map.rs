@@ -299,9 +299,10 @@ pub(crate) unsafe extern "C" fn mln_map_dispose(map: mln_map, out_diagnostic: *m
 }
 
 /// Releases `map` whatever its state, without waiting, as
-/// `mln_map_dispose()` does.
+/// `mln_map_dispose()` does. A map that was released or disposed already
+/// leaves nothing to do.
 pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
-    let object = resolve(map)?;
+    let Some(object) = MAPS.find(map)? else { return Ok(()) };
     let disposed = object.map.dispose()?;
     retire(map, &object, disposed, None);
     Ok(())
