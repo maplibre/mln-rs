@@ -61,8 +61,8 @@ impl AcquiredFrame {
 
     /// Opens a view of the frame, which keeps the frame's texture and sync
     /// objects in place until the view drops: an
-    /// [`abandon`](super::RenderSession::abandon) fails while one is open, and a
-    /// dispose of the session keeps them until the last view ends. Keep the
+    /// [`abandon_target`](crate::Map::abandon_target) fails while one is open, and a
+    /// dispose of the map keeps them until the last view ends. Keep the
     /// frame until its views end.
     ///
     /// Fails with [`ErrorKind::TargetLost`](mln_style::error::ErrorKind) once the
@@ -112,8 +112,8 @@ impl AcquiredFrame {
 
     /// Gives the frame up without saying when the host's reads end: the
     /// session never renders into its texture again, even when
-    /// [`set_ring`](super::RenderSession::set_ring) gives the ring the texture
-    /// again, until a [`release_target`](super::RenderSession::release_target) of
+    /// [`set_ring`](crate::Map::set_ring) gives the ring the texture
+    /// again, until a [`release_target`](crate::Map::release_target) of
     /// the ring.
     pub fn discard(mut self) {
         self.done = true;

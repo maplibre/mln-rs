@@ -6,24 +6,23 @@ use mln_style::error::Error;
 use parking_lot::Mutex;
 
 use super::shared::{RingSlot, SessionId, SessionShared, SessionState, wake_unlocked, with_unlocked_wakes};
-use super::{RenderSession, RenderSessionCapabilities, RenderSessionState, SessionHandle};
+use super::{RenderSessionCapabilities, RenderSessionState};
 use crate::completion::Completion;
 use crate::map::Map;
 use crate::render::target::{AttachOptions, Driver, RenderTarget, SentSurface, SyncKinds};
 use crate::render::worker::{Init, SessionQueue, SessionSink};
 
-/// Attaches a session to `map`, as [`Map::attach`] documents, and runs `then`
-/// with the session and the attach's completion before the session's thread
-/// may deliver that, as [`Map::attach_then`] documents.
+/// Attaches a render target to `map`, and runs `then` with the attachment ID
+/// and the attach's completion before the target's thread may deliver that.
 pub(crate) fn attach<R>(
     map: &Map,
     target: RenderTarget,
     options: AttachOptions,
-    then: impl FnOnce(&RenderSession, Completion<()>) -> R,
+    then: impl FnOnce(u64, Completion<()>) -> R,
 ) -> Result<R, Error> {
-    // The wakes that the attach runs, such as a caller-driven session's
-    // driver-work wake, wait for the release of the session's sending lock,
-    // so a host's wake that services the session can't wait for it.
+    // The wakes that the attach runs, such as a caller-driven target's
+    // driver-work wake, wait for the release of the target's sending lock,
+    // so a host's wake that services the target can't wait for it.
     with_unlocked_wakes(|| attach_unlocked(map, target, options, then))
 }
 
@@ -31,7 +30,7 @@ fn attach_unlocked<R>(
     map: &Map,
     target: RenderTarget,
     options: AttachOptions,
-    then: impl FnOnce(&RenderSession, Completion<()>) -> R,
+    then: impl FnOnce(u64, Completion<()>) -> R,
 ) -> Result<R, Error> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = SessionId(NEXT_ID.fetch_add(1, Ordering::Relaxed));
@@ -73,7 +72,7 @@ fn attach_unlocked<R>(
             size,
             scale_factor,
             sent_scale_factor: scale_factor,
-            generation: 1,
+            generation: map.shared().next_target_generation(),
             frame_generation: 0,
             failure: None,
             has_target: true,
@@ -87,7 +86,7 @@ fn attach_unlocked<R>(
             release_waiters: Vec::new(),
             pending: BTreeMap::new(),
             next_work: 0,
-            map: Some(map.clone()),
+            map: Some(Arc::clone(map.shared())),
             init: Some(Box::new(Init {
                 plan,
                 scale_factor,
@@ -129,39 +128,36 @@ fn attach_unlocked<R>(
     });
     let (completion, resolver) = shared.completion();
     shared.state.lock().attach = Some(resolver);
-    // Held until `then` returns: the session's thread delivers the attach's
+    // Held until `then` returns: the target's thread delivers the attach's
     // result after, inside its driver call.
-    let sending = Arc::clone(&shared);
-    let held = sending.hold_sending();
-    map.claim_session(id, Arc::downgrade(&shared))?;
-    let session = RenderSession { handle: Arc::new(SessionHandle { shared }) };
+    let held = shared.hold_sending();
+    map.shared().claim_target(Arc::clone(&shared))?;
     let bound = match options.driver {
-        Driver::CoreWorker => bind_core(map, session.shared(), size),
+        Driver::CoreWorker => bind_core(map, &shared, size),
         Driver::CallerThread => {
-            if let Some(queue) = session.shared().caller_queue() {
-                map.bind_caller_session(id, queue.clone(), Arc::clone(&session.shared().awaited_command), size)
+            if let Some(queue) = shared.caller_queue() {
+                map.bind_caller_session(id, queue.clone(), Arc::clone(&shared.awaited_command), size)
             } else {
                 Err(Error::invalid_state("caller session has no queue"))
             }
         }
     };
     if let Err(error) = bound {
-        // The map was released meanwhile: the session lets go of it.
+        // The map was released meanwhile: revert the claim and tear down.
         drop(held);
-        drop(session);
+        map.shared().clear_target_on_error(id);
+        let _ = shared.dispose(None);
         return Err(error);
     }
     if options.driver == Driver::CallerThread {
         #[cfg(target_family = "wasm")]
-        prepare_caller_driven(session.shared());
+        prepare_caller_driven(&shared);
         // The first service builds the renderer, which is work that is ready
         // now: this wakes the host, unless the map's first update, posted
         // from the runtime's thread, woke it already.
-        session.shared().sink.wake();
+        shared.sink.wake();
     }
-    let attached = then(&session, completion);
-    // Before the session, whose drop may wait for its detach, which waits
-    // for the sending lock.
+    let attached = then(id.0, completion);
     drop(held);
     Ok(attached)
 }

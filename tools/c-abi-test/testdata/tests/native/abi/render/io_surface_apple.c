@@ -27,18 +27,22 @@ static mln_status start_attach(
       .export_kinds = MLN_GPU_EXPORT_KIND_FLAG_IO_SURFACE,
     },
   };
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options),
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options),
     .driver = driver,
     .producer_sync_kinds = producer_sync_kinds,
   };
   options.frame_wake = mln_test_pulse_wake();
+  fixture->map = map;
   fixture->driver = driver;
-  const mln_status status = mln_map_attach(
-    map, &target, MLN_HANDLE_NULL, &options, &fixture->session,
-    &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_map_attach_target(
+    map, &target, MLN_HANDLE_NULL, &options, &completion->descriptor,
+    MLN_TEST_DIAGNOSTIC
   );
-  if (status != MLN_STATUS_OK) mln_test_completion_reject(completion);
+  if (status != MLN_STATUS_OK) {
+    fixture->map = MLN_HANDLE_NULL;
+    mln_test_completion_reject(completion);
+  }
   return status;
 }
 
@@ -147,10 +151,10 @@ static void release_frame(mln_acquired_frame* frame) {
 }
 
 static void release_session(mln_test_render_fixture* fixture) {
-  if (fixture->session != MLN_HANDLE_NULL) {
-    (void)mln_test_render_session_release(fixture->session);
+  if (fixture->map != MLN_HANDLE_NULL) {
+    (void)mln_test_map_detach_target(fixture->map);
   }
-  fixture->session = MLN_HANDLE_NULL;
+  fixture->map = MLN_HANDLE_NULL;
 }
 
 static mln_map create_red_map(mln_runtime runtime) {
@@ -171,15 +175,15 @@ static void a_frame_renders_into_a_surface_that_the_host_reads(void) {
         MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE,
       &fixture
     );
-    mln_render_session_capabilities capabilities = {
-      .size = sizeof(mln_render_session_capabilities)
+    mln_render_capabilities capabilities = {
+      .size = sizeof(mln_render_capabilities)
     };
-    MLN_TEST_OK(mln_render_session_get_capabilities(
-      fixture.session, &capabilities, MLN_TEST_DIAGNOSTIC
+    MLN_TEST_OK(mln_map_get_render_capabilities(
+      fixture.map, &capabilities, MLN_TEST_DIAGNOSTIC
     ));
     TEST_ASSERT_EQUAL_UINT32(buffer_count, capabilities.texture_ring_depth);
     TEST_ASSERT_TRUE(
-      (capabilities.flags & MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION) !=
+      (capabilities.flags & MLN_RENDER_CAPABILITY_FRAME_ACQUISITION) !=
       0
     );
     TEST_ASSERT_EQUAL_UINT32(
@@ -252,10 +256,10 @@ static void a_resize_gives_the_ring_surfaces_of_the_new_size(void) {
 
     MLN_TEST_RENDER_AWAIT(
       MLN_STATUS_OK, &fixture,
-      mln_render_session_resize(
-        fixture.session,
-        mln_test_session_extent(
-          fixture.session,
+      mln_map_resize(
+        fixture.map,
+        mln_test_render_extent(
+          fixture.map,
           (mln_logical_size){.width = ring_height, .height = ring_width}
         ),
         &completion.descriptor, MLN_TEST_DIAGNOSTIC
@@ -286,10 +290,10 @@ static void a_resize_keeps_the_surface_of_a_held_frame(void) {
 
     MLN_TEST_RENDER_AWAIT(
       MLN_STATUS_OK, &fixture,
-      mln_render_session_resize(
-        fixture.session,
-        mln_test_session_extent(
-          fixture.session,
+      mln_map_resize(
+        fixture.map,
+        mln_test_render_extent(
+          fixture.map,
           (mln_logical_size){.width = ring_height, .height = ring_width}
         ),
         &completion.descriptor, MLN_TEST_DIAGNOSTIC
@@ -326,7 +330,7 @@ static void an_io_surface_ring_rejects_the_callers_graphics_thread(void) {
       )
     );
     mln_test_completion_destroy(&completion);
-    TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.session);
+    TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
   }
   destroy_map_and_runtime(map, runtime);
 }
@@ -344,7 +348,7 @@ static void an_io_surface_ring_needs_the_metal_backend(void) {
       start_attach(map, MLN_RENDER_DRIVER_CORE_WORKER, 0, &completion, &fixture)
     );
     mln_test_completion_destroy(&completion);
-    TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.session);
+    TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
   }
   destroy_map_and_runtime(map, runtime);
 }

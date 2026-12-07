@@ -165,7 +165,9 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_OK(mln_map_end_command_group(map, NULL, NULL));
+  MLN_TEST_OK(
+    mln_map_remove_style_layer(map, MLN_BUFFER_LITERAL("missing"), NULL, NULL)
+  );
   MLN_TEST_OK(mln_test_map_fence(map));
   MLN_TEST_OK(mln_log_clear_callback(NULL));
   TEST_ASSERT_EQUAL_UINT32(1, atomic_load(&probe.warnings));
@@ -174,7 +176,7 @@ LOG_STATE_CASE(a_failed_discarded_command_logs_one_warning) {
   char status[32];
   snprintf(status, sizeof(status), "status=%d", MLN_STATUS_INVALID_STATE);
   TEST_ASSERT_NOT_NULL(strstr(probe.message, status));
-  TEST_ASSERT_NOT_NULL(strstr(probe.message, "map has no open command group"));
+  TEST_ASSERT_NOT_NULL(strstr(probe.message, "style is not loaded"));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -222,7 +224,9 @@ LOG_STATE_CASE(a_log_callback_cannot_call_back_into_the_c_api) {
   MLN_TEST_OK(mln_log_set_callback(&handler, NULL));
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  MLN_TEST_OK(mln_map_end_command_group(map, NULL, NULL));
+  MLN_TEST_OK(
+    mln_map_remove_style_layer(map, MLN_BUFFER_LITERAL("missing"), NULL, NULL)
+  );
   MLN_TEST_OK(mln_test_map_fence(map));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);

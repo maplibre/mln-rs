@@ -94,11 +94,9 @@ static void discarded_commands_publish_state_and_events_before_a_later_query(
     .fields = MLN_MAP_TILE_OPTION_PREFETCH_ZOOM_DELTA,
     .prefetch_zoom_delta = 2
   };
-  MLN_TEST_OK(mln_map_begin_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_resize(map, extent, NULL, NULL));
   MLN_TEST_OK(mln_map_set_tile_options(map, &tile, NULL, NULL));
   MLN_TEST_OK(mln_map_update_camera(map, &camera, NULL, NULL));
-  MLN_TEST_OK(mln_map_end_command_group(map, NULL, NULL));
   MLN_TEST_OK(mln_map_request_repaint(map, NULL, NULL));
   MLN_TEST_OK(mln_test_map_fence(map));
 
@@ -174,20 +172,20 @@ static void a_session_barrier_fences_a_discarded_resize(void) {
   mln_test_render_prepare_map(map);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  mln_render_session_snapshot before = {.size = sizeof(before)};
-  MLN_TEST_OK(mln_render_session_get_snapshot(fixture.session, &before, NULL));
+  mln_render_snapshot before = {.size = sizeof(before)};
+  MLN_TEST_OK(mln_map_get_render_snapshot(fixture.map, &before, NULL));
   const mln_logical_size extent = {.width = 96, .height = 80};
-  MLN_TEST_OK(mln_render_session_resize(
-    fixture.session, mln_test_session_extent(fixture.session, extent), NULL,
+  MLN_TEST_OK(mln_map_resize(
+    fixture.map, mln_test_render_extent(fixture.map, extent), NULL,
     NULL
   ));
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_barrier(fixture.session, &completion.descriptor, NULL)
+    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
   );
-  mln_render_session_snapshot snapshot = {.size = sizeof(snapshot)};
+  mln_render_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(fixture.session, &snapshot, NULL)
+    mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(96, snapshot.extent.width);
   TEST_ASSERT_EQUAL_UINT32(80, snapshot.extent.height);

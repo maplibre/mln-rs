@@ -22,9 +22,7 @@ use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::types::TextureChannelDataType;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_runtime::registry::register_builtins;
-use mln_runtime::{
-    AttachOptions, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeOptions,
-};
+use mln_runtime::{AttachOptions, Map, MapOptions, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::Style;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::conversion::{Convertible, Error};
@@ -210,10 +208,9 @@ fn assert_warned(id: &str, does: &str) {
 const SIZE: Size = Size::new(96, 64);
 
 /// A still map of `style` at `pixel_ratio`, with the built-ins and the
-/// tests' extension, and the offscreen session that draws it.
+/// tests' extension, and an attached offscreen target.
 struct Fixture {
     map: Map,
-    session: RenderSession,
     _runtime: TestRuntime,
 }
 
@@ -259,14 +256,14 @@ impl Fixture {
         result_of(created).unwrap();
         wait(map.set_style_json(style));
         let target = RenderTarget::Offscreen { size: SIZE, device: None };
-        let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+        let attached = map.attach_target(target, AttachOptions::default()).unwrap();
         result_of(attached).unwrap();
-        Fixture { map, session, _runtime: runtime }
+        Fixture { map, _runtime: runtime }
     }
 
     fn render(&mut self) -> PremultipliedImage {
         wait(self.map.request_still_image());
-        wait(self.session.read_texture())
+        wait(self.map.read_texture())
     }
 
     /// Sets the property `name` of the layer `layer` to `json`.

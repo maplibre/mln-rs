@@ -15,8 +15,8 @@ use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
     AttachOptions, DemandMode, DemandOrigin, Driver, ErrorKind, EventMask, FrameDemand, FrameDisposition, FrameResult,
-    LogicalExtent, Map, MapOptions, RenderSession, RenderSessionState, RenderTarget, RenderedQueryGeometry,
-    RenderedQueryOptions, ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
+    LogicalExtent, Map, MapOptions, RenderSessionState, RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    ResourceRequest, Runtime, RuntimeEvent, RuntimeEventKind, SourceQueryOptions,
 };
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
@@ -62,8 +62,8 @@ fn attach_with(map: &Map, options: AttachOptions) -> Session {
     session
 }
 
-fn demand(session: &RenderSession, mode: DemandMode, token: u64) {
-    session.demand_frame(FrameDemand::new(mode, token)).unwrap();
+fn demand(map: &Map, mode: DemandMode, token: u64) {
+    map.demand_frame(FrameDemand::new(mode, token)).unwrap();
 }
 
 /// Renders until a frame shows the map settled: fully loaded, wanting no
@@ -135,11 +135,11 @@ fn clock(map: &Map) -> Instant {
     wait(map.with_core(|core| core.frame_clock().get())).expect("a demand set the frame clock")
 }
 
-/// The premultiplied RGBA of the center pixel of the session's last frame,
+/// The premultiplied RGBA of the center pixel of the map's last frame,
 /// which is `size` pixels.
 #[track_caller]
-fn center_pixel(session: &RenderSession, size: Size) -> [u8; 4] {
-    let image = wait(session.read_texture());
+fn center_pixel(map: &Map, size: Size) -> [u8; 4] {
+    let image = wait(map.read_texture());
     assert_eq!(size, image.size);
     still::center_pixel(&image)
 }
@@ -151,10 +151,10 @@ fn a_forced_demand_renders_the_map() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let session = attach(&map);
-    let capabilities = session.capabilities().unwrap();
+    let capabilities = session.render_capabilities().unwrap();
     assert!(capabilities.readback);
     assert_eq!(Driver::CoreWorker, capabilities.driver);
-    assert_eq!(RenderSessionState::Attached, session.snapshot().unwrap().state);
+    assert_eq!(RenderSessionState::Attached, session.render_snapshot().unwrap().unwrap().state);
 
     demand(&session, DemandMode::Force, 7);
     let result = session.take_one();
@@ -163,7 +163,7 @@ fn a_forced_demand_renders_the_map() {
     assert_eq!(1, result.frame_generation);
     assert_eq!(SIZE, result.view.unwrap().extent.size);
     assert_eq!([255, 0, 0, 255], center_pixel(&session, SIZE));
-    assert_eq!(1, session.snapshot().unwrap().frame_generation);
+    assert_eq!(1, session.render_snapshot().unwrap().unwrap().frame_generation);
 }
 
 #[test]
@@ -175,15 +175,16 @@ fn frame_results_wake_the_host_once_until_it_drains() {
     demand(&session, DemandMode::Force, 1);
     demand(&session, DemandMode::Force, 2);
     // The barrier completes after both frames, and their wakes, ran.
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(1, wakes.get());
-    let origins: Vec<_> = session.drain_frame_results().unwrap().iter().map(|result| result.origin).collect();
+    let origins: Vec<DemandOrigin> =
+        session.drain_frame_results().unwrap().iter().map(|result| result.origin).collect();
     assert_eq!([DemandOrigin::Host(1), DemandOrigin::Host(2)], origins.as_slice());
     assert_eq!(session.drain_frame_results().unwrap(), Vec::<FrameResult>::new());
     demand(&session, DemandMode::Force, 3);
     assert_eq!(DemandOrigin::Host(3), session.take_one().origin);
     // The frame's wake reaches the host after its result does.
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(2, wakes.get());
 }
 
@@ -263,10 +264,10 @@ fn frame_reports(events: &[RuntimeEvent]) -> u64 {
         as u64
 }
 
-/// Waits until every frame that `session` drew has reached the map, whose
+/// Waits until every frame that `map` drew has reached the map, whose
 /// events `events` logs.
-fn wait_for_frame_reports(events: &EventLog, session: &RenderSession) {
-    let drawn = session.snapshot().unwrap().frame_generation;
+fn wait_for_frame_reports(events: &EventLog, map: &Map) {
+    let drawn = map.render_snapshot().unwrap().unwrap().frame_generation;
     events.wait_until(|events| frame_reports(events) == drawn);
 }
 
@@ -399,8 +400,8 @@ fn a_demand_on_a_still_map_does_not_wait_for_the_runtimes_thread() {
     let map = red_map(&runtime);
     let other = red_map(&runtime);
     let options = AttachOptions { driver: Driver::CallerThread, ..AttachOptions::default() };
-    let (session, attached) = map.attach(offscreen(SIZE), options).unwrap();
-    let driver = session.take_driver_work().unwrap();
+    let attached = map.attach_target(offscreen(SIZE), options).unwrap();
+    let driver = map.take_driver_work().unwrap();
     eventually(|| {
         if !attached.is_complete() {
             driver.service().unwrap();
@@ -408,25 +409,25 @@ fn a_demand_on_a_still_map_does_not_wait_for_the_runtimes_thread() {
         attached.is_complete()
     });
     result_of(attached).unwrap();
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
     eventually(|| {
         driver.service().unwrap();
-        !session.drain_frame_results().unwrap().is_empty()
+        !map.drain_frame_results().unwrap().is_empty()
     });
 
     let open = hold_runtime(&other);
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 651)).unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 651)).unwrap();
     let mut results = Vec::new();
     eventually(|| {
         driver.service().unwrap();
-        results.extend(session.drain_frame_results().unwrap());
+        results.extend(map.drain_frame_results().unwrap());
         !results.is_empty()
     });
     drop(open);
     assert_eq!(1, results.len(), "{results:?}");
     assert_eq!(DemandOrigin::Host(651), results[0].origin);
     assert_eq!(FrameDisposition::Rendered, results[0].disposition);
-    let released = session.release().unwrap();
+    let released = map.release().unwrap();
     eventually(|| {
         if !driver.is_finished() {
             let _ = driver.service();
@@ -464,7 +465,7 @@ fn a_waiting_demand_renders_the_next_map_update() {
     demand(&session, DemandMode::WaitForUpdate, 601);
     // Work that the session runs after the demand, and that publishes no
     // update.
-    wait(session.dump_debug_logs());
+    wait(session.dump_render_debug_logs());
     assert_eq!(session.drain_frame_results().unwrap(), Vec::<FrameResult>::new());
     result_of(zoom(&map, 2.0)).unwrap();
     let result = session.take_one();
@@ -502,13 +503,13 @@ fn a_waiting_demand_ends_by_supersession_barrier_or_detach() {
 
     demand(&session, DemandMode::WaitForUpdate, 611);
     demand(&session, DemandMode::WaitForUpdate, 612);
-    wait(session.barrier());
+    wait(session.render_barrier());
     let results = session.take_results(2);
     assert_eq!((DemandOrigin::Host(611), FrameDisposition::Superseded), (results[0].origin, results[0].disposition));
     assert_eq!((DemandOrigin::Host(612), FrameDisposition::NoUpdate), (results[1].origin, results[1].disposition));
 
     demand(&session, DemandMode::WaitForUpdate, 613);
-    wait(session.detach());
+    wait(session.detach_target());
     let result = session.take_one();
     assert_eq!((DemandOrigin::Host(613), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
 }
@@ -518,8 +519,8 @@ fn a_detach_ends_a_demand_waiting_for_commands() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let options = AttachOptions { driver: Driver::CallerThread, ..AttachOptions::default() };
-    let (session, attached) = map.attach(offscreen(SIZE), options).unwrap();
-    let driver = session.take_driver_work().unwrap();
+    let attached = map.attach_target(offscreen(SIZE), options).unwrap();
+    let driver = map.take_driver_work().unwrap();
     eventually(|| {
         if !attached.is_complete() {
             driver.service().unwrap();
@@ -527,18 +528,18 @@ fn a_detach_ends_a_demand_waiting_for_commands() {
         attached.is_complete()
     });
     result_of(attached).unwrap();
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap();
     eventually(|| {
         driver.service().unwrap();
-        !session.drain_frame_results().unwrap().is_empty()
+        !map.drain_frame_results().unwrap().is_empty()
     });
 
     let open = hold_runtime(&map);
     let moved = zoom(&map, 3.0);
-    session.demand_frame(FrameDemand::new(DemandMode::Force, 661)).unwrap();
+    map.demand_frame(FrameDemand::new(DemandMode::Force, 661)).unwrap();
     // The detach completes on the caller's thread while the map's thread stays
     // held, before the command sent ahead of it runs.
-    let detached = session.detach().unwrap();
+    let detached = map.detach_target().unwrap();
     eventually(|| {
         if !driver.is_finished() {
             let _ = driver.service();
@@ -547,7 +548,7 @@ fn a_detach_ends_a_demand_waiting_for_commands() {
     });
     result_of(detached).unwrap();
     assert!(!moved.is_complete());
-    let results = session.drain_frame_results().unwrap();
+    let results = map.drain_frame_results().unwrap();
     assert_eq!(1, results.len(), "{results:?}");
     assert_eq!(
         (DemandOrigin::Host(661), FrameDisposition::TargetNotReady),
@@ -570,10 +571,23 @@ fn a_frame_leaves_out_what_an_open_command_group_holds() {
     assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
     assert_eq!([255, 0, 0, 255], center_pixel(&session, SIZE));
 
+    wait(map.set_style_layer_property("bg", "background-color", "\"#00ff00\""));
     wait(group.end());
-    demand(&session, DemandMode::IfChanged, 2);
-    assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
-    assert_eq!([0, 0, 255, 255], center_pixel(&session, SIZE));
+    render_until_idle(&map, &session);
+    assert_eq!([0, 255, 0, 255], center_pixel(&session, SIZE));
+}
+
+#[test]
+fn a_resize_applies_while_a_command_group_holds_the_update() {
+    let runtime = runtime();
+    let map = red_map(&runtime);
+    let session = attach(&map);
+    wait(map.begin_command_group());
+    wait(session.resize(LogicalExtent::new(Size::new(96, 48), 1.0)));
+    assert_eq!(Size::new(96, 48), map.snapshot().unwrap().view.extent.size);
+    assert_eq!(Size::new(96, 48), session.render_snapshot().unwrap().unwrap().extent.size);
+    wait(session.detach_target());
+    wait(map.end_command_group());
 }
 
 #[test]
@@ -588,7 +602,7 @@ fn the_redraw_wake_runs_once_per_demand() {
     result_of(zoom(&map, 2.0)).unwrap();
     redraws.wait_for(before + 1);
     result_of(zoom(&map, 3.0)).unwrap();
-    wait(session.dump_debug_logs());
+    wait(session.dump_render_debug_logs());
     assert_eq!(before + 1, redraws.get());
     demand(&session, DemandMode::IfChanged, 1);
     assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
@@ -656,7 +670,7 @@ fn resizes_apply_in_order_and_publish_generations() {
     assert!(new.map_update_generation >= applied.render_update_generation);
     assert_eq!(size, new.view.unwrap().extent.size);
     assert_eq!([255, 0, 0, 255], center_pixel(&session, size));
-    let snapshot = session.snapshot().unwrap();
+    let snapshot = session.render_snapshot().unwrap().unwrap();
     assert_eq!(size, snapshot.extent.size);
     assert_eq!(1.0, snapshot.extent.scale_factor);
     assert_eq!(new.generation, snapshot.generation);
@@ -674,7 +688,7 @@ fn a_session_renders_at_its_maps_pixel_ratio() {
     result_of(created).unwrap();
     wait(map.set_style_json(solid_style("#ff0000")));
     let session = attach(&map);
-    assert_eq!(2.0, session.snapshot().unwrap().extent.scale_factor);
+    assert_eq!(2.0, session.render_snapshot().unwrap().unwrap().extent.scale_factor);
     render_until_idle(&map, &session);
     assert_eq!([255, 0, 0, 255], center_pixel(&session, Size::new(128, 128)));
 }
@@ -691,7 +705,7 @@ fn a_resize_changes_the_scale_factor_of_the_map_and_its_next_session() {
     assert_eq!(ErrorKind::InvalidArgument, invalid(f64::NAN));
 
     wait(session.resize(LogicalExtent::new(Size::new(32, 16), 2.5)));
-    assert_eq!(LogicalExtent::new(Size::new(32, 16), 2.5), session.snapshot().unwrap().extent);
+    assert_eq!(LogicalExtent::new(Size::new(32, 16), 2.5), session.render_snapshot().unwrap().unwrap().extent);
     assert_eq!(2.5, map.scale_factor());
     demand(&session, DemandMode::Force, 1);
     assert_eq!(2.5, session.take_one().view.unwrap().extent.scale_factor);
@@ -701,24 +715,14 @@ fn a_resize_changes_the_scale_factor_of_the_map_and_its_next_session() {
     wait(session.resize(LogicalExtent::new(Size::new(16, 16), 2.5)));
     demand(&session, DemandMode::Force, 2);
     assert_eq!(2.5, session.take_one().view.unwrap().extent.scale_factor);
-    wait(session.detach());
+    let prev_gen = session.render_snapshot().unwrap().unwrap().generation;
+    wait(session.detach_target());
     let next = attach(&map);
-    assert_eq!(2.5, next.snapshot().unwrap().extent.scale_factor);
+    let next_snapshot = next.render_snapshot().unwrap().unwrap();
+    assert_eq!(2.5, next_snapshot.extent.scale_factor);
+    assert!(next_snapshot.generation > prev_gen);
     render_until_idle(&map, &next);
     assert_eq!([255, 0, 0, 255], center_pixel(&next, Size::new(160, 160)));
-}
-
-#[test]
-fn a_resize_applies_while_a_command_group_holds_the_update() {
-    let runtime = runtime();
-    let map = red_map(&runtime);
-    let session = attach(&map);
-    wait(map.begin_command_group());
-    wait(session.resize(LogicalExtent::new(Size::new(96, 48), 1.0)));
-    assert_eq!(Size::new(96, 48), map.snapshot().unwrap().view.extent.size);
-    assert_eq!(Size::new(96, 48), session.snapshot().unwrap().extent.size);
-    wait(session.detach());
-    wait(map.end_command_group());
 }
 
 #[test]
@@ -726,22 +730,22 @@ fn work_sent_after_a_resize_waits_for_it() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let session = attach(&map);
-    let before = session.snapshot().unwrap().generation;
+    let before = session.render_snapshot().unwrap().unwrap().generation;
     // The resize runs on the map's thread first, and the barrier waits for
     // it to reach the session.
     let open = hold_runtime(&map);
     drop(session.resize(LogicalExtent::new(Size::new(96, 80), 1.0)).unwrap());
-    let barrier = session.barrier().unwrap();
+    let barrier = session.render_barrier().unwrap();
     drop(open);
     result_of(barrier).unwrap();
-    let snapshot = session.snapshot().unwrap();
+    let snapshot = session.render_snapshot().unwrap().unwrap();
     assert_eq!(Size::new(96, 80), snapshot.extent.size);
     assert_eq!(before + 1, snapshot.generation);
 }
 
-/// A barrier on a core worker can finish before `barrier` returns, and a
+/// A barrier on a core worker can finish before `render_barrier` returns, and a
 /// callback attached after it would then run on the sending thread: the
-/// callback of `send_then` runs on the session's thread every time.
+/// callback of `send_target_then` runs on the target's thread every time.
 #[test]
 fn send_then_delivers_on_the_sessions_thread() {
     let runtime = runtime();
@@ -751,26 +755,27 @@ fn send_then_delivers_on_the_sessions_thread() {
     for _ in 0..50 {
         let (sent, received) = channel();
         session
-            .send_then(RenderSession::barrier, move |result| sent.send((result, std::thread::current().id())).unwrap())
+            .send_target_then(Map::render_barrier, move |result| {
+                sent.send((result, std::thread::current().id())).unwrap();
+            })
             .unwrap();
         let (result, thread) = received.recv().unwrap();
         result.unwrap();
         assert_ne!(sender, thread);
     }
-    wait(session.detach());
+    wait(session.detach_target());
     // A failed send runs no callback.
-    let error = session.send_then(RenderSession::barrier, |_| panic!("the callback ran")).unwrap_err();
+    let error = session.send_target_then(Map::render_barrier, |_| panic!("the callback ran")).unwrap_err();
     assert_eq!(ErrorKind::InvalidState, error.kind);
 }
 
 /// An attach, resize, detach or release on a core worker can finish before
 /// its call returns too, and a callback attached after it would then run on
-/// the sending thread: the callbacks of `attach_then` and `send_then` run on
-/// the session's thread every time.
+/// the sending thread: the callbacks of `attach_target_then` and
+/// `send_target_then` run on the target's thread every time.
 #[test]
 fn attach_then_and_send_then_deliver_the_lifecycle_on_the_sessions_thread() {
     let runtime = runtime();
-    let map = red_map(&runtime);
     let sender = std::thread::current().id();
     let (sent, received) = channel();
     let delivered = move |name: &'static str| {
@@ -783,24 +788,26 @@ fn attach_then_and_send_then_deliver_the_lifecycle_on_the_sessions_thread() {
         assert_ne!(sender, thread, "{name} ran on the sending thread");
     };
     for round in 0..4 {
-        let session = map
-            .attach_then(offscreen(SIZE), AttachOptions::default(), |session, attached| {
+        let map = red_map(&runtime);
+        let id = map
+            .attach_target_then(offscreen(SIZE), AttachOptions::default(), |id, attached| {
                 attached.on_complete(delivered("attach"));
-                session.clone()
+                id
             })
             .unwrap();
+        assert_eq!(Some(id), map.target_id());
         check();
         for step in 1..=2 {
             let extent = LogicalExtent::new(Size::new(SIZE.width + step, SIZE.height), 1.0);
             let resized = delivered("resize");
-            session.send_then(move |session| session.resize(extent), move |result| resized(result.map(drop))).unwrap();
+            map.send_target_then(move |map| map.resize(extent), move |result| resized(result.map(drop))).unwrap();
             check();
         }
         // Detached on even rounds, and released attached on odd ones.
         if round % 2 == 0 {
-            session.send_then(RenderSession::detach, delivered("detach")).unwrap();
+            map.send_target_then(Map::detach_target, delivered("detach")).unwrap();
         } else {
-            session.send_then(RenderSession::release, delivered("release")).unwrap();
+            map.send_target_then(Map::release, delivered("release")).unwrap();
         }
         check();
     }
@@ -812,38 +819,32 @@ fn attach_then_and_send_then_deliver_the_lifecycle_on_the_sessions_thread() {
 fn attaching_sizes_the_map_and_holds_it() {
     let runtime = runtime();
     let map = red_map(&runtime);
-    let session = attach(&map);
+    let _session = attach(&map);
     assert_eq!(SIZE, map.snapshot().unwrap().view.extent.size);
 
-    let second = map.attach(offscreen(SIZE), AttachOptions::default()).unwrap_err();
+    let second = map.attach_target(offscreen(SIZE), AttachOptions::default()).unwrap_err();
     assert_eq!(ErrorKind::InvalidState, second.kind);
-    assert_eq!(ErrorKind::InvalidState, map.release().unwrap_err().kind);
-    assert_eq!(ErrorKind::InvalidState, map.resize(LogicalExtent::new(Size::new(32, 48), 1.0)).unwrap_err().kind);
-    assert_eq!(SIZE, map.snapshot().unwrap().view.extent.size);
+    let resized = Size::new(32, 48);
+    wait(map.resize(LogicalExtent::new(resized, 1.0)));
+    assert_eq!(resized, map.snapshot().unwrap().view.extent.size);
+    assert_eq!(resized, map.render_snapshot().unwrap().unwrap().extent.size);
 
-    wait(session.release());
-    let other = attach(&map);
-    wait(other.release());
+    wait(map.detach_target());
+    let _other = attach(&map);
     wait(map.release());
 }
 
 #[test]
-fn a_disposed_map_lasts_until_its_session_ends() {
+fn disposing_a_map_tears_down_its_target_too() {
     let runtime = runtime();
     let map = red_map(&runtime);
-    let session = attach(&map);
+    let _session = attach(&map);
     let disposed = map.dispose().unwrap();
     assert_eq!(ErrorKind::InvalidState, map.snapshot().unwrap_err().kind);
     assert_eq!(ErrorKind::InvalidState, map.dispose().unwrap_err().kind);
-    // The runtime keeps the map, which the session still draws.
-    assert_eq!(ErrorKind::InvalidState, runtime.release().unwrap_err().kind);
-    demand(&session, DemandMode::Force, 1);
-    assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
-
-    // A disposed runtime shuts down once the session lets go of the map.
-    runtime.dispose().unwrap();
-    wait(session.release());
+    assert_eq!(ErrorKind::InvalidState, map.demand_frame(FrameDemand::new(DemandMode::Force, 1)).unwrap_err().kind);
     result_of(disposed).unwrap();
+    wait(runtime.release());
 }
 
 #[test]
@@ -857,16 +858,16 @@ fn a_wait_for_session_work_on_the_runtimes_thread_fails_instead_of_hanging() {
         resizing.resize(LogicalExtent::new(Size::new(32, 32), 1.0)).unwrap().wait().map_err(|e| e.kind)
     }));
     assert_eq!(Err(ErrorKind::InvalidState), waited.map(drop));
-    wait(session.release());
+    wait(map.release());
 }
 
 #[test]
 fn attach_rejects_an_empty_target() {
     let runtime = runtime();
     let map = red_map(&runtime);
-    let empty = map.attach(offscreen(Size::new(0, 64)), AttachOptions::default()).unwrap_err();
+    let empty = map.attach_target(offscreen(Size::new(0, 64)), AttachOptions::default()).unwrap_err();
     assert_eq!(ErrorKind::InvalidArgument, empty.kind);
-    // It didn't leave the map with a session.
+    // It didn't leave the map with a target.
     drop(attach(&map));
 }
 
@@ -895,26 +896,24 @@ fn a_detached_session_frees_its_map_and_refuses_work() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let session = attach(&map);
-    wait(session.detach());
-    assert_eq!(RenderSessionState::Detached, session.snapshot().unwrap().state);
-    let other = attach(&map);
-    drop(other);
+    wait(session.detach_target());
+    assert_eq!(RenderSessionState::Detached, session.render_snapshot().unwrap().unwrap().state);
 
     let refused = |error: mln_runtime::Error| assert_eq!(ErrorKind::InvalidState, error.kind);
     refused(session.demand_frame(FrameDemand::default()).unwrap_err());
-    refused(session.barrier().unwrap_err());
-    refused(session.resize(LogicalExtent::new(SIZE, 1.0)).unwrap_err());
+    refused(session.render_barrier().unwrap_err());
     refused(session.reduce_memory_use().unwrap_err());
     refused(session.clear_data().unwrap_err());
-    refused(session.dump_debug_logs().unwrap_err());
+    refused(session.dump_render_debug_logs().unwrap_err());
     refused(session.read_texture().unwrap_err());
-    refused(session.detach().unwrap_err());
-    refused(session.abandon().unwrap_err());
-    assert_eq!(RenderSessionState::Detached, session.snapshot().unwrap().state);
+    refused(session.detach_target().unwrap_err());
+    refused(session.abandon_target().unwrap_err());
+    assert_eq!(RenderSessionState::Detached, session.render_snapshot().unwrap().unwrap().state);
 
-    wait(session.release());
-    refused(session.snapshot().unwrap_err());
-    refused(session.dispose().unwrap_err());
+    let _other = attach(&map);
+    wait(map.release());
+    refused(map.render_snapshot().unwrap_err());
+    refused(map.dispose().unwrap_err());
 }
 
 #[test]
@@ -924,17 +923,16 @@ fn abandon_ends_pending_work_and_frees_the_map_at_once() {
     let session = attach(&map);
     render_until_idle(&map, &session);
     demand(&session, DemandMode::WaitForUpdate, 9);
-    wait(session.dump_debug_logs());
+    wait(session.dump_render_debug_logs());
 
-    session.abandon().unwrap();
-    assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
-    let other = attach(&map);
+    session.abandon_target().unwrap();
+    assert_eq!(RenderSessionState::Abandoned, session.render_snapshot().unwrap().unwrap().state);
     let result = session.take_one();
     assert_eq!((DemandOrigin::Host(9), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
     assert_eq!(ErrorKind::InvalidState, session.demand_frame(FrameDemand::default()).unwrap_err().kind);
-    assert_eq!(ErrorKind::InvalidState, session.abandon().unwrap_err().kind);
-    wait(session.release());
+    assert_eq!(ErrorKind::InvalidState, session.abandon_target().unwrap_err().kind);
 
+    let other = attach(&map);
     render_until_idle(&map, &other);
 }
 
@@ -949,16 +947,16 @@ fn an_abandon_from_a_completion_that_the_worker_delivers_is_busy() {
     let abandoned = session.clone();
     // A plain `on_complete` would run on this thread once the work ran.
     session
-        .send_then(RenderSession::reduce_memory_use, move |result| {
-            let _ = sender.send((result, abandoned.abandon().map_err(|error| error.kind)));
+        .send_target_then(Map::reduce_memory_use, move |result| {
+            let _ = sender.send((result, abandoned.abandon_target().map_err(|error| error.kind)));
         })
         .unwrap();
     let (result, abandon) = receiver.recv().unwrap();
     result.unwrap();
     assert_eq!(Err(ErrorKind::Busy), abandon);
-    assert_eq!(RenderSessionState::Attached, session.snapshot().unwrap().state);
+    assert_eq!(RenderSessionState::Attached, session.render_snapshot().unwrap().unwrap().state);
     // Off the worker's thread, the abandon waits for its call.
-    session.abandon().unwrap();
+    session.abandon_target().unwrap();
 }
 
 #[test]
@@ -970,35 +968,35 @@ fn an_abandon_that_keeps_graphics_counts_the_renderer_and_its_backend() {
     session.take_one();
     demand(&session, DemandMode::WaitForUpdate, 2);
 
-    assert_eq!(2, session.abandon_keeping_graphics().unwrap());
-    assert_eq!(RenderSessionState::Abandoned, session.snapshot().unwrap().state);
+    assert_eq!(2, session.abandon_target_keeping_graphics().unwrap());
+    assert_eq!(RenderSessionState::Abandoned, session.render_snapshot().unwrap().unwrap().state);
     let result = session.take_one();
     assert_eq!((DemandOrigin::Host(2), FrameDisposition::TargetNotReady), (result.origin, result.disposition));
-    assert_eq!(ErrorKind::InvalidState, session.abandon_keeping_graphics().unwrap_err().kind);
-    wait(session.release());
+    assert_eq!(ErrorKind::InvalidState, session.abandon_target_keeping_graphics().unwrap_err().kind);
 
     let other = attach(&map);
     render_until_idle(&map, &other);
 }
 
 #[test]
-fn a_dispose_that_keeps_graphics_frees_the_map_at_once() {
+fn a_map_dispose_that_keeps_graphics_releases_the_map_at_once() {
     let runtime = runtime();
     let map = red_map(&runtime);
     let session = attach(&map);
     demand(&session, DemandMode::Force, 1);
     session.take_one();
 
-    session.dispose_keeping_graphics().unwrap();
-    assert_eq!(ErrorKind::InvalidState, session.snapshot().unwrap_err().kind);
-    assert_eq!(ErrorKind::InvalidState, session.dispose_keeping_graphics().unwrap_err().kind);
-    let other = attach(&map);
-    render_until_idle(&map, &other);
+    wait(map.dispose_keeping_graphics());
+    assert_eq!(ErrorKind::InvalidState, map.render_snapshot().unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, map.dispose_keeping_graphics().unwrap_err().kind);
 
-    // A session that ended already is only released.
-    wait(other.detach());
-    other.dispose_keeping_graphics().unwrap();
-    attach(&map);
+    // A map whose target detached already is only released.
+    let other_map = red_map(&runtime);
+    let other = attach(&other_map);
+    render_until_idle(&other_map, &other);
+    wait(other.detach_target());
+    wait(other_map.dispose_keeping_graphics());
+    wait(runtime.release());
 }
 
 #[test]
@@ -1011,19 +1009,20 @@ fn work_queued_before_an_abandon_completes_as_target_lost() {
     // the session abandoned and waits for teardown once the queue unblocks.
     let resized = session.resize(LogicalExtent::new(Size::new(32, 32), 1.0)).unwrap();
     let abandoning = session.clone();
-    let abandoned = std::thread::spawn(move || abandoning.abandon().unwrap());
-    eventually(|| session.snapshot().unwrap().state == RenderSessionState::Abandoned);
+    let abandoned = std::thread::spawn(move || abandoning.abandon_target().unwrap());
+    eventually(|| session.render_snapshot().unwrap().unwrap().state == RenderSessionState::Abandoned);
     drop(open);
     abandoned.join().unwrap();
     assert_eq!(ErrorKind::TargetLost, result_of(resized).unwrap_err().kind);
 }
 
 #[test]
-fn dropping_the_last_handle_detaches_the_session() {
+fn dropping_the_last_map_handle_detaches_its_target_and_frees_the_runtime() {
     let runtime = runtime();
     let map = red_map(&runtime);
-    drop(attach(&map));
-    eventually(|| map.attach(offscreen(SIZE), AttachOptions::default()).is_ok());
+    let session = attach(&map);
+    drop((session, map));
+    wait(runtime.release());
 }
 
 #[test]
@@ -1036,7 +1035,7 @@ fn maintenance_work_runs_in_order_with_frames() {
     assert_eq!(1, session.drain_frame_results().unwrap().len());
     wait(session.clear_data());
     demand(&session, DemandMode::IfChanged, 2);
-    wait(session.dump_debug_logs());
+    wait(session.dump_render_debug_logs());
     let result = session.drain_frame_results().unwrap();
     assert_eq!(1, result.len());
     assert_eq!((DemandOrigin::Host(2), FrameDisposition::Rendered), (result[0].origin, result[0].disposition));
@@ -1201,7 +1200,7 @@ fn a_still_image_waits_for_the_next_session() {
     let still = held.map.request_still_image().unwrap();
     let first = attach(&held.map);
     held.wait_for_requests(1);
-    wait(first.detach());
+    wait(first.detach_target());
     let ended = first.drain_frame_results().unwrap();
     assert_eq!(vec![(DemandOrigin::StillImage, FrameDisposition::TargetNotReady)], origins_and_dispositions(&ended));
     assert!(!still.is_complete());
@@ -1223,7 +1222,7 @@ fn a_barrier_ends_a_still_image_demand_until_the_next() {
     let session = attach(&held.map);
     let still = held.map.request_still_image().unwrap();
     held.wait_for_requests(1);
-    wait(session.barrier());
+    wait(session.render_barrier());
     let ended = session.take_one();
     assert_eq!((DemandOrigin::StillImage, FrameDisposition::NoUpdate), (ended.origin, ended.disposition));
     assert!(!still.is_complete());
@@ -1257,17 +1256,14 @@ fn host_demands_and_a_still_image_demand_never_replace_each_other() {
     //   image with yet: the demand draws it first. While the tile is still
     //   held, that frame shows nothing, and the demand ends with no update;
     //   once the tile has loaded, the demand's frame draws the map.
-    wait(session.barrier());
-    let mut results = origins_and_dispositions(&session.take_results(2));
-    results.sort_by_key(|(origin, _)| *origin != DemandOrigin::StillImage);
+    wait(session.render_barrier());
+    let results = origins_and_dispositions(&session.take_results(2));
     assert!(
-        matches!(
-            results[..],
-            [
-                (DemandOrigin::StillImage, FrameDisposition::Rendered),
+        results.contains(&(DemandOrigin::StillImage, FrameDisposition::Rendered))
+            && results.iter().any(|entry| matches!(
+                entry,
                 (DemandOrigin::Host(7), FrameDisposition::NoUpdate | FrameDisposition::Rendered)
-            ]
-        ),
+            )),
         "{results:?}"
     );
 }
@@ -1366,7 +1362,7 @@ fn render_and_return(tile_cache_enabled: Option<bool>) -> (usize, usize) {
     let (map, created) = runtime.create_map(options).unwrap();
     result_of(created).unwrap();
     wait(map.set_style_json(TILE_CACHE_STYLE));
-    let (_session, attached) = map.attach(offscreen(size), AttachOptions::default()).unwrap();
+    let attached = map.attach_target(offscreen(size), AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
     let render_at = |latitude: f64, longitude: f64, fall_back: bool| {
         let camera = CameraOptions {
@@ -1438,7 +1434,7 @@ fn query_session(runtime: &Runtime) -> (Map, Session) {
 
 /// A session of a map at zoom 0 around (0, 0) that has drawn `style` with
 /// every source loaded, for which `ready` holds.
-fn styled_query_session(runtime: &Runtime, style: &str, ready: impl Fn(&RenderSession) -> bool) -> (Map, Session) {
+fn styled_query_session(runtime: &Runtime, style: &str, ready: impl Fn(&Map) -> bool) -> (Map, Session) {
     let map = map_in_mode(runtime, MapMode::Continuous);
     wait(map.set_style_json(style));
     wait(map.update_camera(CameraUpdate {
@@ -1472,7 +1468,7 @@ const OVERLAPPING_STYLE: &str = r##"{
 #[test]
 fn rendered_queries_return_the_front_layer_first() {
     let runtime = runtime();
-    let layers = |session: &RenderSession, options| -> Vec<String> {
+    let layers = |session: &Map, options| -> Vec<String> {
         let center = RenderedQueryGeometry::Point(ScreenCoordinate::new(32.0, 32.0));
         wait(session.query_rendered_features(center, options)).into_iter().map(|feature| feature.layer).collect()
     };
@@ -1566,14 +1562,13 @@ fn a_panic_on_the_sessions_thread_fails_the_session() {
     demand(&session, DemandMode::Force, 1);
     let result = session.take_one();
     assert_eq!((DemandOrigin::Host(1), FrameDisposition::Failed), (result.origin, result.disposition));
-    let snapshot = session.snapshot().unwrap();
+    let snapshot = session.render_snapshot().unwrap().unwrap();
     assert_eq!(RenderSessionState::Failed, snapshot.state);
     let failure = snapshot.failure.unwrap();
     assert_eq!(ErrorKind::Failed, failure.kind);
     assert!(failure.message.contains("a bug in the library"), "{failure:?}");
-    // The session detaches and releases as a failed one does, and the map
-    // and runtime go on.
-    wait(session.release());
+    // The target detaches as a failed one does, and the map and runtime go on.
+    wait(session.detach_target());
     wait(map.request_repaint());
     wait(map.release());
 }
@@ -1591,7 +1586,7 @@ fn a_runtime_that_a_panic_stopped_ends_the_work_of_its_sessions() {
     assert_eq!(ErrorKind::Failed, panicked.wait().unwrap_err().kind);
     assert_eq!(ErrorKind::Cancelled, resized.wait().unwrap_err().kind);
     // The session's thread ends once it unbinds from the stopped map.
-    session.abandon().unwrap();
+    session.abandon_target().unwrap();
     drop(session);
     wait(map.release());
 }
@@ -1613,8 +1608,7 @@ fn a_panic_in_a_detach_still_detaches_the_session() {
     wait(lends::add_layer(&map, "panics", PanickingTeardown));
     demand(&session, DemandMode::Force, 1);
     assert_eq!(FrameDisposition::Rendered, session.take_one().disposition);
-    wait(session.detach());
-    assert_eq!(RenderSessionState::Detached, session.snapshot().unwrap().state);
-    wait(session.release());
+    wait(session.detach_target());
+    assert_eq!(RenderSessionState::Detached, session.render_snapshot().unwrap().unwrap().state);
     wait(map.release());
 }

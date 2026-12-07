@@ -13,7 +13,7 @@ use std::sync::Arc;
 use mln_engine::map::MapMode;
 use mln_runtime::{
     AttachOptions, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition, FrameResult, Map,
-    MapOptions, RenderSession, RenderTarget, Runtime, Surface,
+    MapOptions, RenderTarget, Runtime, Surface,
 };
 use mln_style::size::Size;
 use winit::dpi::PhysicalSize;
@@ -45,7 +45,7 @@ fn map(runtime: &Runtime) -> Map {
 /// frame and driver work wakes and of the completions that the test waits
 /// for, which the test waits on.
 struct Presenting {
-    session: RenderSession,
+    map: Map,
     driver: Option<DriverWork>,
     wakes: Count,
 }
@@ -64,10 +64,10 @@ impl Presenting {
 
     /// Demands a forced frame, and takes its result.
     fn frame(&self, token: u64) -> FrameResult {
-        self.session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
+        self.map.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
         let mut results = Vec::new();
         self.until(|| {
-            results.extend(self.session.drain_frame_results().unwrap());
+            results.extend(self.map.drain_frame_results().unwrap());
             !results.is_empty()
         });
         assert_eq!(1, results.len(), "{results:?}");
@@ -103,31 +103,30 @@ fn present(map: &Map, driver_kind: Driver, first: &Arc<Window>, second: &Arc<Win
         driver_work_wake: Some(wakes.wake()),
         ..Default::default()
     };
-    let (session, attached) = map.attach(target, options).unwrap();
-    let driver = (driver_kind == Driver::CallerThread).then(|| session.take_driver_work().unwrap());
-    let host = Presenting { session, driver, wakes };
-    let session = &host.session;
+    let attached = map.attach_target(target, options).unwrap();
+    let driver = (driver_kind == Driver::CallerThread).then(|| map.take_driver_work().unwrap());
+    let host = Presenting { map: map.clone(), driver, wakes };
     host.done(attached);
-    assert!(session.capabilities().unwrap().presentation);
-    assert!(session.snapshot().unwrap().has_target);
+    assert!(map.render_capabilities().unwrap().presentation);
+    assert!(map.render_snapshot().unwrap().unwrap().has_target);
 
     let shown = host.frame(1);
     assert_eq!(FrameDisposition::Rendered, shown.disposition);
     assert_eq!(Size::new(64, 48), shown.view.unwrap().extent.size);
 
-    host.done(session.release_target().unwrap());
-    assert!(!session.snapshot().unwrap().has_target);
+    host.done(map.release_target().unwrap());
+    assert!(!map.render_snapshot().unwrap().unwrap().has_target);
     assert_eq!(FrameDisposition::TargetNotReady, host.frame(2).disposition);
 
-    host.done(session.set_surface(Size::new(80, 40), Surface::window(Arc::clone(second))).unwrap());
-    let snapshot = session.snapshot().unwrap();
+    host.done(map.set_surface(Size::new(80, 40), Surface::window(Arc::clone(second))).unwrap());
+    let snapshot = map.render_snapshot().unwrap().unwrap();
     assert!(snapshot.has_target);
     assert_eq!(Size::new(80, 40), snapshot.extent.size);
     let moved = host.frame(3);
     assert_eq!(FrameDisposition::Rendered, moved.disposition);
     assert_eq!(Size::new(80, 40), moved.view.unwrap().extent.size);
 
-    host.done(session.release().unwrap());
+    host.done(map.detach_target().unwrap());
 }
 
 #[test]

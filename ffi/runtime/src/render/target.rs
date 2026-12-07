@@ -36,13 +36,13 @@ pub enum Driver {
 pub struct AttachOptions {
     pub driver: Driver,
     /// Runs when frame results wait for
-    /// [`drain_frame_results`](crate::RenderSession::drain_frame_results),
+    /// [`drain_frame_results`](crate::Map::drain_frame_results),
     /// and not again until a drain takes them.
     pub frame_wake: Option<Wake>,
     /// Runs when the map has something new to draw, and not again until the
-    /// host demands a frame, or while the session has no target. A session
+    /// host demands a frame, or while the map has no target. A map
     /// without one can have a frame pacer demand its frames instead
-    /// ([`RenderSession::set_frame_pacer`](crate::RenderSession::set_frame_pacer)).
+    /// ([`Map::set_frame_pacer`](crate::Map::set_frame_pacer)).
     pub redraw_wake: Option<Wake>,
     /// Runs when a [`Driver::CallerThread`] session has work for
     /// [`DriverWork::service`](crate::DriverWork::service), and not again
@@ -73,7 +73,7 @@ impl std::fmt::Debug for AttachOptions {
 #[derive(Debug)]
 pub enum RenderTarget {
     /// An image of `size` logical pixels, rendered at the map's pixel ratio,
-    /// whose pixels [`read_texture`](crate::RenderSession::read_texture)
+    /// whose pixels [`read_texture`](crate::Map::read_texture)
     /// reads.
     Offscreen { size: Size, device: Option<Device> },
     /// A surface of `size` logical pixels, rendered at the map's pixel ratio,
@@ -87,26 +87,26 @@ pub enum RenderTarget {
     /// surface can't show it: while a window is minimized or has no client
     /// area, or the surface has an empty extent or gives no image for it.
     ///
-    /// [`release_target`](crate::RenderSession::release_target) lets go of
-    /// the surface, and [`set_surface`](crate::RenderSession::set_surface)
-    /// gives the session another one.
+    /// [`release_target`](crate::Map::release_target) lets go of
+    /// the surface, and [`set_surface`](crate::Map::set_surface)
+    /// gives the map another one.
     Surface { size: Size, surface: Surface, device: Option<Device> },
     /// A ring of the host's textures of `size` logical pixels, on `device`,
     /// whose backend is the ring's. Each frame goes to the host, which
-    /// takes it with [`acquire_frame`](crate::RenderSession::acquire_frame)
+    /// takes it with [`acquire_frame`](crate::Map::acquire_frame)
     /// and gives it back once it has read it. The ring's textures set the
-    /// size in pixels, and [`set_ring`](crate::RenderSession::set_ring)
-    /// gives the session new ones.
+    /// size in pixels, and [`set_ring`](crate::Map::set_ring)
+    /// gives the map new ones.
     Borrowed { size: Size, ring: BorrowedRing, device: Device },
     /// A ring of images of `size` logical pixels, rendered at the map's
-    /// pixel ratio, that the session allocates on `device` and shares with
+    /// pixel ratio, that the map allocates on `device` and shares with
     /// the host in a kind of `ring.kinds`: the first, by
     /// [`ExportKind::BY_PREFERENCE`], that the device exports. Without a
-    /// device, the session renders on the first of [`Device::new`]'s
+    /// device, the map renders on the first of [`Device::new`]'s
     /// backends whose device exports one. Each frame goes to the host, which
-    /// takes it with [`acquire_frame`](crate::RenderSession::acquire_frame)
+    /// takes it with [`acquire_frame`](crate::Map::acquire_frame)
     /// and gives it back once it has read it.
-    /// [`resize`](crate::RenderSession::resize) gives the ring images of a
+    /// [`resize`](crate::Map::resize) gives the ring images of a
     /// new size, and the frames that the host holds keep theirs.
     Exported { size: Size, ring: ExportedRing, device: Option<Device> },
 }

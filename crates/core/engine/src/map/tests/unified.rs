@@ -49,7 +49,7 @@ fn solid_background_style(color: &str) -> String {
     )
 }
 
-#[cfg(all(has_native_webgpu, feature = "webgpu"))]
+#[cfg(all(has_any_backend, not(target_family = "wasm")))]
 fn geojson_fill_style(color: &str) -> String {
     format!(
         r##"{{

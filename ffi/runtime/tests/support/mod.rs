@@ -7,8 +7,8 @@ use mln_engine::map::MapMode;
 use mln_engine::storage::Response;
 use mln_runtime::{
     AttachOptions, BackendType, Completion, DemandMode, DemandOrigin, Device, DeviceOptions, Error, ErrorKind,
-    FrameDemand, FrameResult, Map, MapOptions, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeEvent,
-    RuntimeOptions, Wake,
+    FrameDemand, FrameResult, Map, MapOptions, RenderTarget, ResourceRequest, Runtime, RuntimeEvent, RuntimeOptions,
+    Wake,
 };
 use mln_style::size::Size;
 use parking_lot::{Condvar, Mutex};
@@ -114,11 +114,11 @@ pub(crate) fn device_with(backend: BackendType, options: DeviceOptions) -> Optio
     }
 }
 
-/// The premultiplied RGBA of the center pixel of the frame that `session`
+/// The premultiplied RGBA of the center pixel of the frame that `map`
 /// rendered last.
 #[track_caller]
-pub(crate) fn drawn_center(session: &RenderSession) -> [u8; 4] {
-    still::center_pixel(&wait(session.read_texture()))
+pub(crate) fn drawn_center(map: &Map) -> [u8; 4] {
+    still::center_pixel(&wait(map.read_texture()))
 }
 
 /// A style centered on 10° N, 20° E at zoom 12 and pitch 60, over the
@@ -141,9 +141,9 @@ pub(crate) fn serve_level_dem(runtime: &Runtime) {
 
 /// A 256 by 256 still map of [`LEVEL_TERRAIN_STYLE`] on `runtime`, which
 /// [`serve_level_dem`] serves, whose center the terrain doesn't clamp, so
-/// it stays at sea level, and the offscreen session that draws its stills.
-/// It has drawn none yet.
-pub(crate) fn level_terrain_map(runtime: &Runtime) -> (Map, RenderSession) {
+/// it stays at sea level, with an attached offscreen target. It has drawn none
+/// yet.
+pub(crate) fn level_terrain_map(runtime: &Runtime) -> Map {
     let options = MapOptions {
         map: mln_engine::map::MapOptions {
             size: Size::new(256, 256),
@@ -157,9 +157,9 @@ pub(crate) fn level_terrain_map(runtime: &Runtime) -> (Map, RenderSession) {
     result_of(created).unwrap();
     wait(map.set_style_json(LEVEL_TERRAIN_STYLE));
     let target = RenderTarget::Offscreen { size: Size::new(256, 256), device: None };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
+    let attached = map.attach_target(target, AttachOptions::default()).unwrap();
     result_of(attached).unwrap();
-    (map, session)
+    map
 }
 
 /// Waits for the result of `completion`, on any thread but the one that
@@ -248,10 +248,10 @@ pub(crate) fn until(count: &Count, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// A render session whose frame wake counts its calls, so that a test can
-/// wait for its frame results.
+/// A map with an attached render target whose frame wake counts its calls, so
+/// that a test can wait for its frame results.
 pub(crate) struct Session {
-    pub(crate) session: RenderSession,
+    pub(crate) map: Map,
     /// The calls of the frame wake.
     pub(crate) frame_wakes: Count,
     /// The token of the next frame that [`next_frame`](Self::next_frame)
@@ -261,21 +261,21 @@ pub(crate) struct Session {
 
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Session").field("session", &self.session).finish_non_exhaustive()
+        f.debug_struct("Session").field("map", &self.map).finish_non_exhaustive()
     }
 }
 
 impl std::ops::Deref for Session {
-    type Target = RenderSession;
+    type Target = Map;
 
-    fn deref(&self) -> &RenderSession {
-        &self.session
+    fn deref(&self) -> &Map {
+        &self.map
     }
 }
 
 impl Session {
-    /// Attaches a session to `map` as [`Map::attach`] does, whose frame wake
-    /// counts its calls after it calls the one of `options`.
+    /// Attaches a render target to `map` as [`Map::attach_target`] does, whose
+    /// frame wake counts its calls after it calls the one of `options`.
     pub(crate) fn attach(
         map: &Map,
         target: RenderTarget,
@@ -283,8 +283,8 @@ impl Session {
     ) -> Result<(Session, Completion<()>), Error> {
         let frame_wakes = Count::default();
         options.frame_wake = Some(frame_wakes.wake_after(options.frame_wake.take()));
-        let (session, attached) = map.attach(target, options)?;
-        Ok((Session { session, frame_wakes, next_token: AtomicU64::new(1 << 32) }, attached))
+        let attached = map.attach_target(target, options)?;
+        Ok((Session { map: map.clone(), frame_wakes, next_token: AtomicU64::new(1 << 32) }, attached))
     }
 
     /// Waits until the session has `count` frame results, and takes them,

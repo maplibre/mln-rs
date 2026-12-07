@@ -50,7 +50,7 @@ static mln_render_frame_result render_update(
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
   demand.token = token;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
@@ -301,7 +301,7 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
   );
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture.session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture.map, &demand, NULL));
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(&fixture);
   const mln_render_frame_result unchanged =
@@ -313,8 +313,8 @@ static void a_frame_view_places_coordinates_where_the_frame_drew_them(void) {
   const mln_logical_size resized = {.width = 48, .height = 32};
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_resize(
-      fixture.session, mln_test_session_extent(fixture.session, resized),
+    mln_map_resize(
+      fixture.map, mln_test_render_extent(fixture.map, resized),
       &completion.descriptor, NULL
     )
   );
@@ -450,8 +450,8 @@ static void a_session_resize_reports_the_render_update_of_its_extent(void) {
 
   const mln_logical_size resized = {.width = 48, .height = 32};
   mln_test_completion resize = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_resize(
-    fixture.session, mln_test_session_extent(fixture.session, resized),
+  MLN_TEST_OK(mln_map_resize(
+    fixture.map, mln_test_render_extent(fixture.map, resized),
     &resize.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &resize));

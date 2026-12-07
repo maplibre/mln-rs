@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::sync::mpsc::{Sender, channel};
 
 use httpmock::MockServer;
-use mln_runtime::{AttachOptions, Map, RenderSession, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
+use mln_runtime::{AttachOptions, Map, RenderTarget, ResourceRequest, Runtime, RuntimeOptions};
 use mln_style::size::Size;
 use parking_lot::Mutex;
 
@@ -56,16 +56,9 @@ fn runtime_thread(map: &Map) -> Ended {
     wait(map.with_core(|_| Ended::here()))
 }
 
-fn attach(map: &Map) -> RenderSession {
-    let target = RenderTarget::Offscreen { size: Size::new(64, 64), device: None };
-    let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
-    attached.wait().unwrap();
-    session
-}
-
-/// Attaches an offscreen session whose frame wake increments `dropped` when
+/// Attaches an offscreen target whose frame wake increments `dropped` when
 /// retired during teardown.
-fn attach_tracking_wake(map: &Map, dropped: Count) -> RenderSession {
+fn attach_tracking_wake(map: &Map, dropped: Count) {
     struct SignalOnDrop(Count);
     impl Drop for SignalOnDrop {
         fn drop(&mut self) {
@@ -80,9 +73,8 @@ fn attach_tracking_wake(map: &Map, dropped: Count) -> RenderSession {
         })),
         ..AttachOptions::default()
     };
-    let (session, attached) = map.attach(target, options).unwrap();
+    let attached = map.attach_target(target, options).unwrap();
     attached.wait().unwrap();
-    session
 }
 
 #[test]
@@ -147,16 +139,18 @@ fn dropping_a_runtime_waits_for_its_network_thread_that_a_request_holds() {
 }
 
 #[test]
-fn dropping_a_render_session_waits_for_its_teardown() {
+fn dropping_a_map_waits_for_its_render_target_teardown() {
     let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
     let map = map(&runtime);
     let torn_down = Count::default();
-    let session = attach_tracking_wake(&map, torn_down.clone());
-    drop(session);
-    assert_eq!(torn_down.get(), 1, "the session hadn't finished tearing down before drop returned");
-    // The map claim is already released, so another session can attach at once.
-    let replacement = attach(&map);
-    wait(replacement.release());
+    attach_tracking_wake(&map, torn_down.clone());
+    wait(map.detach_target());
+    assert_eq!(torn_down.get(), 1, "the target hadn't finished tearing down before detach completed");
+    // The map claim is already released, so another target can attach at once.
+    let torn_down = Count::default();
+    attach_tracking_wake(&map, torn_down.clone());
+    drop(map);
+    assert_eq!(torn_down.get(), 1, "the target hadn't finished tearing down before drop returned");
 }
 
 #[test]
@@ -178,19 +172,19 @@ fn a_runtime_dropped_on_its_own_thread_ends() {
 }
 
 #[test]
-fn a_session_dropped_in_its_own_callback_ends() {
+fn a_map_dropped_in_its_target_callback_ends() {
     let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
     let map = map(&runtime);
     let torn_down = Count::default();
-    let session = attach_tracking_wake(&map, torn_down.clone());
+    attach_tracking_wake(&map, torn_down.clone());
     // The runtime's thread waits in a callback until this thread has let go
-    // of the session, then drops its last handle in the next one without
+    // of the map, then drops its last handle in the next one without
     // deadlocking on itself.
     let (open, gate) = channel::<()>();
-    session.send_then(RenderSession::barrier, move |_| gate.recv().unwrap()).unwrap();
-    let last = session.clone();
-    session.send_then(RenderSession::barrier, move |_| drop(last)).unwrap();
-    drop(session);
+    map.send_target_then(Map::render_barrier, move |_| gate.recv().unwrap()).unwrap();
+    let last = map.clone();
+    map.send_target_then(Map::render_barrier, move |_| drop(last)).unwrap();
+    drop(map);
     open.send(()).unwrap();
     torn_down.wait_for(1);
 }
@@ -227,22 +221,19 @@ fn orderly_release_retires_session_wakes_before_completion() {
     let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
     let map = map(&runtime);
 
-    // Releasing a session retires its wakes before completion, even when the
-    // caller still holds the RenderSession handle.
+    // Detaching a target retires its wakes before completion, even when the
+    // caller still holds the Map handle.
     let wake_dropped = Count::default();
-    let session = attach_tracking_wake(&map, wake_dropped.clone());
-    wait(session.release());
-    assert_eq!(wake_dropped.get(), 1, "the session's wake outlived its release");
-    drop(session);
+    attach_tracking_wake(&map, wake_dropped.clone());
+    wait(map.detach_target());
+    assert_eq!(wake_dropped.get(), 1, "the target's wake outlived its detach");
 
-    // Detaching first and then releasing also completes cleanly before runtime
-    // release.
+    // Releasing the map with an attached target retires its wakes before
+    // completion and completes cleanly before runtime release.
     let wake_dropped = Count::default();
-    let session = attach_tracking_wake(&map, wake_dropped.clone());
-    wait(session.detach());
-    assert_eq!(wake_dropped.get(), 1, "the session's wake outlived its detach");
-    wait(session.release());
-
+    attach_tracking_wake(&map, wake_dropped.clone());
     wait(map.release());
+    assert_eq!(wake_dropped.get(), 1, "the target's wake outlived map release");
+
     wait(runtime.release());
 }

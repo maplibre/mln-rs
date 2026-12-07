@@ -1,7 +1,7 @@
 //! Shared host-side C API harness for end-to-end Plugin ABI validation tests.
 //!
 //! Talks to `libmaplibre_native_c` strictly through its public C API headers
-//! (`registry.h`, `plugin_source.h`, `map.h`, `runtime.h`, `render_session.h`)
+//! (`registry.h`, `plugin_source.h`, `map.h`, `runtime.h`, `render_target.h`)
 //! and loads Rust plugins via `mln_registry_builder_load_plugin` using
 //! `MLN_PLUGIN_MODULE_KIND_ENTRY_POINT` and
 //! `MLN_PLUGIN_MODULE_KIND_LIBRARY_PATH`.
@@ -43,7 +43,6 @@ mod c_abi {
 
     pub type mln_runtime = u64;
     pub type mln_map = u64;
-    pub type mln_render_session = u64;
     pub type mln_gpu_device = u64;
     pub type mln_delivery_queue = u64;
     pub type mln_registry_builder = u64;
@@ -411,7 +410,7 @@ mod c_abi {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub struct mln_render_session_attach_options_padded {
+    pub struct mln_render_attach_options_padded {
         pub size: u32,
         pub driver: u32,
         pub _pad: [u64; 32],
@@ -616,22 +615,21 @@ mod c_abi {
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_map_attach(
+        pub fn mln_map_attach_target(
             map: mln_map,
             target: *const mln_render_target_offscreen,
             device: mln_gpu_device,
-            options: *const mln_render_session_attach_options_padded,
-            out_session: *mut mln_render_session,
+            options: *const mln_render_attach_options_padded,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_render_session_read_texture(
-            session: mln_render_session,
+        pub fn mln_map_read_texture(
+            map: mln_map,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_render_session_query_rendered_features(
-            session: mln_render_session,
+        pub fn mln_map_query_rendered_features(
+            map: mln_map,
             geometry: *const mln_rendered_query_geometry,
             options: *const mln_rendered_feature_query_options,
             completion: *const mln_completion,
@@ -658,8 +656,8 @@ mod c_abi {
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
-        pub fn mln_render_session_release(
-            session: mln_render_session,
+        pub fn mln_map_detach_target(
+            map: mln_map,
             completion: *const mln_completion,
             out_diagnostic: *mut Diagnostic,
         ) -> RawStatus;
@@ -1324,7 +1322,6 @@ impl Drop for CDeliveryQueue {
 pub struct CMapHost {
     runtime: c_abi::mln_runtime,
     map: c_abi::mln_map,
-    session: c_abi::mln_render_session,
 }
 
 impl CMapHost {
@@ -1375,29 +1372,27 @@ impl CMapHost {
             logical_size: c_abi::mln_logical_size { width, height },
             _pad: [0; 32],
         };
-        let attach_opts = c_abi::mln_render_session_attach_options_padded {
-            size: size_of::<c_abi::mln_render_session_attach_options_padded>() as u32,
+        let attach_opts = c_abi::mln_render_attach_options_padded {
+            size: size_of::<c_abi::mln_render_attach_options_padded>() as u32,
             driver: c_abi::MLN_RENDER_DRIVER_CORE_WORKER,
             _pad: [0; 32],
         };
         let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-        let mut session = c_abi::MLN_HANDLE_NULL;
         let st = unsafe {
-            c_abi::mln_map_attach(
+            c_abi::mln_map_attach_target(
                 map,
                 &raw const target,
                 c_abi::MLN_HANDLE_NULL,
                 &raw const attach_opts,
-                &raw mut session,
                 &raw const comp,
                 &raw mut diag,
             )
         };
-        assert_eq!(st, STATUS_OK, "mln_map_attach failed: {}", diag_str(&diag));
+        assert_eq!(st, STATUS_OK, "mln_map_attach_target failed: {}", diag_str(&diag));
         let (cst, cmsg) = rx.recv().expect("attach completion");
         assert_eq!(cst, STATUS_OK, "attach completed with error: {cmsg}");
 
-        Self { runtime, map, session }
+        Self { runtime, map }
     }
 
     pub const fn raw_map(&self) -> c_abi::mln_map {
@@ -1572,8 +1567,8 @@ impl CMapHost {
     pub fn read_image(&self) -> ReadbackImage {
         let mut diag = new_diag();
         let (comp, rx) = completion_channel::<(RawStatus, Option<ReadbackImage>)>(on_readback_done);
-        let st = unsafe { c_abi::mln_render_session_read_texture(self.session, &raw const comp, &raw mut diag) };
-        assert_eq!(st, STATUS_OK, "mln_render_session_read_texture failed: {}", diag_str(&diag));
+        let st = unsafe { c_abi::mln_map_read_texture(self.map, &raw const comp, &raw mut diag) };
+        assert_eq!(st, STATUS_OK, "mln_map_read_texture failed: {}", diag_str(&diag));
         let (cst, img) = rx.recv().expect("read_texture completion");
         assert_eq!(cst, STATUS_OK, "read_texture completed with error {cst}");
         img.expect("readback image")
@@ -1595,8 +1590,8 @@ impl CMapHost {
         };
         let (comp, rx) = completion_channel::<(RawStatus, Vec<QueriedFeature>)>(on_query_done);
         let st = unsafe {
-            c_abi::mln_render_session_query_rendered_features(
-                self.session,
+            c_abi::mln_map_query_rendered_features(
+                self.map,
                 &raw const geom,
                 &raw const opts,
                 &raw const comp,
@@ -1613,12 +1608,6 @@ impl CMapHost {
 impl Drop for CMapHost {
     fn drop(&mut self) {
         let mut diag = new_diag();
-        if self.session != c_abi::MLN_HANDLE_NULL {
-            let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
-            if unsafe { c_abi::mln_render_session_release(self.session, &raw const comp, &raw mut diag) } == STATUS_OK {
-                let _ = rx.recv();
-            }
-        }
         if self.map != c_abi::MLN_HANDLE_NULL {
             let (comp, rx) = completion_channel::<(RawStatus, String)>(on_status_done);
             if unsafe { c_abi::mln_map_release(self.map, &raw const comp, &raw mut diag) } == STATUS_OK {

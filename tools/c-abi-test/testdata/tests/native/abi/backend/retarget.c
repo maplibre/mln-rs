@@ -109,7 +109,7 @@ static uint32_t render_frame(const mln_test_render_fixture* fixture) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_FORCE;
   demand.token = next_token++;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(fixture);
   const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
@@ -156,8 +156,8 @@ static void expect_offscreen_color(
   const char* what
 ) {
   mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_render_session_read_texture(
-    fixture->session, &readback.descriptor, NULL
+  MLN_TEST_OK(mln_map_read_texture(
+    fixture->map, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
   mln_texture_readback_result result = {0};
@@ -177,11 +177,11 @@ static void release_target(
 );
 
 static bool has_target(const mln_test_render_fixture* fixture) {
-  mln_render_session_snapshot snapshot = {
-    .size = sizeof(mln_render_session_snapshot)
+  mln_render_snapshot snapshot = {
+    .size = sizeof(mln_render_snapshot)
   };
-  MLN_TEST_OK(mln_render_session_get_snapshot(
-    fixture->session, &snapshot, MLN_TEST_DIAGNOSTIC
+  MLN_TEST_OK(mln_map_get_render_snapshot(
+    fixture->map, &snapshot, MLN_TEST_DIAGNOSTIC
   ));
   return snapshot.has_target;
 }
@@ -266,7 +266,7 @@ static mln_status acquire(
   const mln_test_render_fixture* fixture, mln_acquired_frame* out_frame
 ) {
   *out_frame = MLN_HANDLE_NULL;
-  return mln_render_session_acquire_frame(fixture->session, out_frame, NULL);
+  return mln_map_acquire_frame(fixture->map, out_frame, NULL);
 }
 
 static void release(mln_acquired_frame* frame) {
@@ -342,7 +342,7 @@ static void a_borrowed_retarget_returns_quarantined_slots_to_service(void) {
   demand.token = 2000;
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_STATE,
-    mln_render_session_demand_frame(fixture->session, &demand, NULL)
+    mln_map_demand_frame(fixture->map, &demand, NULL)
   );
 
   mln_test_completion completion = mln_test_completion_default(0);
@@ -387,7 +387,7 @@ static void frames_published_before_a_retarget_cannot_be_acquired(void) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_FORCE;
   demand.token = 1000;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK_MESSAGE(
     mln_test_render_fixture_set_textures(
@@ -439,16 +439,16 @@ static void a_borrowed_retarget_renders_a_waiting_demand(void) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
   demand.token = 3000;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
   // Dumping debug logs publishes no map update, which would end the wait.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_dump_debug_logs(
-    fixture->session, &fence.descriptor, NULL
+  MLN_TEST_OK(mln_map_dump_render_debug_logs(
+    fixture->map, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
+  MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
   mln_test_completion completion = mln_test_completion_default(0);
@@ -494,7 +494,7 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
   demand.token = 3500;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   completion = mln_test_completion_default(0);
   MLN_TEST_OK_MESSAGE(
     mln_test_render_fixture_set_textures(
@@ -507,12 +507,12 @@ static void a_retarget_to_the_current_target_renders_nothing(void) {
   // The fence runs after the replacement. Dumping debug logs publishes no map
   // update, which would end the wait.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_dump_debug_logs(
-    fixture->session, &fence.descriptor, NULL
+  MLN_TEST_OK(mln_map_dump_render_debug_logs(
+    fixture->map, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
+  MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 
   // A release ends the wait, which shows the demand was still waiting.
@@ -734,8 +734,8 @@ static mln_status submit_metal_texture(
       .texture_count = 1,
     },
   };
-  return mln_render_session_set_target(
-    fixture->session, &replacement, &completion->descriptor, MLN_TEST_DIAGNOSTIC
+  return mln_map_set_target(
+    fixture->map, &replacement, &completion->descriptor, MLN_TEST_DIAGNOSTIC
   );
 #else
   (void)fixture;
@@ -796,8 +796,8 @@ static void release_target(
 ) {
   mln_test_completion completion = mln_test_completion_default(0);
   MLN_TEST_OK_MESSAGE(
-    mln_render_session_release_target(
-      fixture->session, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+    mln_map_release_target(
+      fixture->map, &completion.descriptor, MLN_TEST_DIAGNOSTIC
     ),
     mln_test_last_error()
   );
@@ -934,8 +934,8 @@ static void a_released_target_keeps_the_renderer(void) {
     .height = MLN_TEST_HOST_TARGET_SIZE / 2,
   };
   mln_test_completion resized = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_resize(
-    fixture.session, mln_test_session_extent(fixture.session, size),
+  MLN_TEST_OK(mln_map_resize(
+    fixture.map, mln_test_render_extent(fixture.map, size),
     &resized.descriptor, MLN_TEST_DIAGNOSTIC
   ));
   finish(&fixture, &resized, MLN_STATUS_OK, "the resize");
@@ -957,11 +957,11 @@ static void a_release_finishes_a_waiting_demand(void) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
   demand.token = 4000;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
   // The fence runs after the driver evaluated the demand, which then waits.
   mln_test_completion fence = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_dump_debug_logs(
-    fixture->session, &fence.descriptor, NULL
+  MLN_TEST_OK(mln_map_dump_render_debug_logs(
+    fixture->map, &fence.descriptor, NULL
   ));
   finish(fixture, &fence, MLN_STATUS_OK, "the fence");
 
@@ -1012,8 +1012,8 @@ static void an_offscreen_session_refuses_targets(void) {
   refused = mln_test_completion_default(0);
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_UNSUPPORTED,
-    mln_render_session_release_target(
-      fixture->session, &refused.descriptor, MLN_TEST_DIAGNOSTIC
+    mln_map_release_target(
+      fixture->map, &refused.descriptor, MLN_TEST_DIAGNOSTIC
     )
   );
   TEST_ASSERT_NOT_NULL_MESSAGE(
@@ -1037,8 +1037,8 @@ static void releases_that_a_ring_refuses(void) {
   MLN_TEST_OK(acquire(fixture, &held));
   TEST_ASSERT_EQUAL_INT(
     MLN_STATUS_INVALID_STATE,
-    mln_render_session_release_target(
-      fixture->session, &refused.descriptor, MLN_TEST_DIAGNOSTIC
+    mln_map_release_target(
+      fixture->map, &refused.descriptor, MLN_TEST_DIAGNOSTIC
     )
   );
   mln_test_completion_reject(&refused);

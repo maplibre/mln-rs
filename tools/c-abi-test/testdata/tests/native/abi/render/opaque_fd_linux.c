@@ -49,18 +49,21 @@ static mln_status start_attach(
       .export_kinds = MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD,
     },
   };
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options),
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options),
     .driver = MLN_RENDER_DRIVER_CORE_WORKER,
     .keep_depth = attach_keep_depth,
   };
   options.frame_wake = mln_test_pulse_wake();
+  fixture->map = map;
   fixture->driver = MLN_RENDER_DRIVER_CORE_WORKER;
-  const mln_status status = mln_map_attach(
-    map, &target, device, &options, &fixture->session, &completion->descriptor,
-    MLN_TEST_DIAGNOSTIC
+  const mln_status status = mln_map_attach_target(
+    map, &target, device, &options, &completion->descriptor, MLN_TEST_DIAGNOSTIC
   );
-  if (status != MLN_STATUS_OK) mln_test_completion_reject(completion);
+  if (status != MLN_STATUS_OK) {
+    fixture->map = MLN_HANDLE_NULL;
+    mln_test_completion_reject(completion);
+  }
   return status;
 }
 
@@ -118,10 +121,10 @@ static void release_frame(mln_acquired_frame* frame) {
 }
 
 static void release_session(mln_test_render_fixture* fixture) {
-  if (fixture->session != MLN_HANDLE_NULL) {
-    (void)mln_test_render_session_release(fixture->session);
+  if (fixture->map != MLN_HANDLE_NULL) {
+    (void)mln_test_map_detach_target(fixture->map);
   }
-  fixture->session = MLN_HANDLE_NULL;
+  fixture->map = MLN_HANDLE_NULL;
 }
 
 static mln_map create_red_map(mln_runtime runtime) {
@@ -144,14 +147,14 @@ static void a_frame_renders_into_memory_that_the_host_imports(void) {
         MLN_STATUS_UNSUPPORTED, start_attach(map, device, &completion, &fixture)
       );
       mln_test_completion_destroy(&completion);
-      TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.session);
+      TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, fixture.map);
     } else {
       attach(map, device, &fixture);
-      mln_render_session_capabilities capabilities = {
-        .size = sizeof(mln_render_session_capabilities)
+      mln_render_capabilities capabilities = {
+        .size = sizeof(mln_render_capabilities)
       };
-      MLN_TEST_OK(mln_render_session_get_capabilities(
-        fixture.session, &capabilities, MLN_TEST_DIAGNOSTIC
+      MLN_TEST_OK(mln_map_get_render_capabilities(
+        fixture.map, &capabilities, MLN_TEST_DIAGNOSTIC
       ));
       TEST_ASSERT_EQUAL_UINT32(
         MLN_GPU_EXPORT_KIND_OPAQUE_FD, capabilities.export_kind
@@ -210,10 +213,10 @@ static void a_resize_keeps_the_memory_of_a_held_frame(void) {
 
       MLN_TEST_RENDER_AWAIT(
         MLN_STATUS_OK, &fixture,
-        mln_render_session_resize(
-          fixture.session,
-          mln_test_session_extent(
-            fixture.session,
+        mln_map_resize(
+          fixture.map,
+          mln_test_render_extent(
+            fixture.map,
             (mln_logical_size){.width = ring_height, .height = ring_width}
           ),
           &completion.descriptor, MLN_TEST_DIAGNOSTIC

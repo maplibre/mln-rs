@@ -15,14 +15,14 @@ use crate::runtime::Outbox;
 /// when the host's graphics thread calls [`service`](Self::service).
 ///
 /// It stays on the thread that took it from
-/// [`RenderSession::take_driver_work`](crate::RenderSession::take_driver_work),
-/// where the session's renderer and graphics objects live. Service it each
-/// time the session's
+/// [`Map::take_driver_work`](crate::Map::take_driver_work),
+/// where the target's renderer and graphics objects live. Service it each
+/// time the target's
 /// [`driver_work_wake`](crate::AttachOptions::driver_work_wake) runs, until
 /// it [`is_finished`](Self::is_finished).
 ///
-/// Dropping it before then abandons the session, as
-/// [`RenderSession::abandon`](crate::RenderSession::abandon) does, and lets
+/// Dropping it before then abandons the target, as
+/// [`Map::abandon_target`](crate::Map::abandon_target) does, and lets
 /// go of the graphics objects on this thread.
 pub struct DriverWork {
     shared: Arc<SessionShared>,

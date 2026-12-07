@@ -64,8 +64,8 @@ static void reduce_memory_use(
 ) {
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_render_session_reduce_memory_use(
-      fixture->session, &completion.descriptor, NULL
+    mln_map_reduce_memory_use(
+      fixture->map, &completion.descriptor, NULL
     )
   );
   MLN_TEST_OK(mln_test_render_still_image(fixture, map));

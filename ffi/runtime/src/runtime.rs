@@ -986,8 +986,8 @@ mod tests {
     fn releasing_core_sessions_runs_on_the_runtimes_thread_and_clears_state() {
         use mln_style::size::Size;
 
-        use crate::map::MapOptions;
-        use crate::render::{AttachOptions, RenderSession, RenderTarget};
+        use crate::map::{Map, MapOptions};
+        use crate::render::{AttachOptions, RenderTarget};
 
         let runtime = Runtime::new(&RuntimeOptions::default()).unwrap();
         let (map, created) = runtime.create_map(MapOptions::default()).unwrap();
@@ -996,25 +996,22 @@ mod tests {
 
         for detach_first in [false, true] {
             let target = RenderTarget::Offscreen { size: Size::new(16, 16), device: None };
-            let (session, attached) = map.attach(target, AttachOptions::default()).unwrap();
-            attached.wait().unwrap();
+            map.attach_target(target, AttachOptions::default()).unwrap().wait().unwrap();
 
             let (tx, rx) = channel();
-            session
-                .send_then(RenderSession::barrier, move |_| {
-                    tx.send(std::thread::current().id()).unwrap();
-                })
-                .unwrap();
-            assert_eq!(rx.recv().unwrap(), runtime_thread, "core-worker session should run on the runtime thread");
+            map.send_target_then(Map::render_barrier, move |_| {
+                tx.send(std::thread::current().id()).unwrap();
+            })
+            .unwrap();
+            assert_eq!(rx.recv().unwrap(), runtime_thread, "core-worker target should run on the runtime thread");
 
             if detach_first {
-                session.detach().unwrap().wait().unwrap();
-                session.release().unwrap().wait().unwrap();
+                map.detach_target().unwrap().wait().unwrap();
             } else {
-                session.release().unwrap().wait().unwrap();
+                map.abandon_target().unwrap();
             }
             let remaining = runtime.apply(|core| Ok(core.core_sessions.len())).unwrap().wait().unwrap();
-            assert_eq!(remaining, 0, "core session entry was not removed after release (detach_first={detach_first})");
+            assert_eq!(remaining, 0, "core session entry was not removed after teardown (detach_first={detach_first})");
         }
 
         map.release().unwrap().wait().unwrap();

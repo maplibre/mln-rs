@@ -19,7 +19,7 @@ typedef struct still_image_wait {
 static void collect_frames(still_image_wait* wait) {
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status drained = mln_test_drain_frame_results(
-    wait->fixture->session, &batch, MLN_TEST_DIAGNOSTIC
+    wait->fixture->map, &batch, MLN_TEST_DIAGNOSTIC
   );
   if (drained != MLN_STATUS_OK) {
     wait->failure = drained;
@@ -40,8 +40,8 @@ static void collect_frames(still_image_wait* wait) {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE
   };
   mln_acquired_frame frame = MLN_HANDLE_NULL;
-  while (mln_render_session_acquire_frame(
-           wait->fixture->session, &frame, MLN_TEST_DIAGNOSTIC
+  while (mln_map_acquire_frame(
+           wait->fixture->map, &frame, MLN_TEST_DIAGNOSTIC
          ) == MLN_STATUS_OK &&
          frame != MLN_HANDLE_NULL) {
     const mln_status released =

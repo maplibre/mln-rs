@@ -144,7 +144,9 @@ mln_style_expression_release(expression);
 
 Most handles are freed right away, so they have one teardown function,
 `void _release(handle)`. Some handles can't be freed until other work finishes,
-such as a runtime that has to wait for its maps to retire. These have two:
+such as a runtime that has to wait for its maps to retire, or a map that owns an
+attached render target (`mln_map_attach_target` / `mln_map_detach_target`).
+These have two:
 
 - `_release(handle, completion)` is for an orderly shutdown. It rejects a handle
   that isn't ready, such as a runtime that still has maps, and the completion

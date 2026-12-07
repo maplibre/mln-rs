@@ -919,15 +919,14 @@ impl Worker {
             let mut state = self.shared.state.lock();
             (state.take_waiters(), state.map.take(), state.take_wakes())
         };
-        if let Some(map) = &map {
-            map.release_session_claim(self.shared.id);
-        }
         let shared = Arc::clone(&self.shared);
         let clear_driver_waker = self.viewed.is_none().then(|| self.shared.sink.clone());
         let revoke_lease = self.viewed.is_none();
         // Keep the session in `Detaching` until the wakes have retired so a
         // racing `release()` queues here instead of resolving before `wakes`
-        // and the caller-driven queue waker drop.
+        // and the caller-driven queue waker drop, and release the map's target
+        // claim only after wake retirement so `Map::release()` cannot resolve
+        // while wake user-data release callbacks are still running.
         turn.push(move || {
             drop(wakes);
             if let Some(sink) = clear_driver_waker {
@@ -935,6 +934,9 @@ impl Worker {
             }
             if revoke_lease {
                 shared.lease.revoke();
+            }
+            if let Some(map) = &map {
+                map.release_target_claim(shared.id);
             }
             drop(map);
             let extra = {

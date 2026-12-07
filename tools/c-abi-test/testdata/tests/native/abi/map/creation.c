@@ -37,8 +37,8 @@ static void a_creating_map_runs_accepted_work_once_it_is_ready(void) {
   MLN_TEST_OK(mln_map_set_style_json(
     map, mln_test_empty_style_json, &style.descriptor, NULL
   ));
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake = mln_test_pulse_wake();
   options.driver_work_wake = mln_test_pulse_wake();

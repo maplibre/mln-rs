@@ -8,8 +8,7 @@
 static mln_status attach(
   mln_map map, const mln_test_graphics_context* context,
   const mln_test_graphics_texture_info* texture,
-  const mln_render_session_attach_options* options,
-  mln_render_session* out_session, const mln_completion* completion
+  const mln_render_attach_options* options, const mln_completion* completion
 ) {
   const mln_gpu_device_descriptor host = {
     .size = sizeof(mln_gpu_device_descriptor),
@@ -31,8 +30,8 @@ static mln_status attach(
       .texture_count = 1,
     },
   };
-  const mln_status status = mln_map_attach(
-    map, &target, device, options, out_session, completion, NULL
+  const mln_status status = mln_map_attach_target(
+    map, &target, device, options, completion, NULL
   );
   mln_gpu_device_release(device);
   return status;

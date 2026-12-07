@@ -67,7 +67,7 @@ fn the_recognizer_reads_and_moves_a_runtime_map() {
 fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     let runtime = runtime();
     serve_level_dem(&runtime);
-    let (map, session) = level_terrain_map(&runtime);
+    let map = level_terrain_map(&runtime);
     // The still draws the terrain, and the map publishes its ground.
     wait(map.request_still_image());
     let snapshot = map.snapshot().unwrap();
@@ -108,7 +108,6 @@ fn a_box_zoom_over_terrain_centers_on_the_boxed_ground() {
     assert!(near(boxed.center, ground, 1e-6), "{:?}, not {ground:?}", boxed.center);
     assert_abs_diff_eq!(boxed.zoom, 12.0 + 2.56f64.log2(), epsilon = 1e-9);
 
-    drop(session);
     wait(map.release());
 }
 

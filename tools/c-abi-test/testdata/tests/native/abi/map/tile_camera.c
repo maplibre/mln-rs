@@ -214,10 +214,10 @@ static void render_the_tile_and_expect_one_request(const tile_case* item) {
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_resize(
-      fixture.session,
-      mln_test_session_extent(
-        fixture.session,
+    mln_map_resize(
+      fixture.map,
+      mln_test_render_extent(
+        fixture.map,
         (mln_logical_size){.width = item->side, .height = item->side}
       ),
       &completion.descriptor, NULL

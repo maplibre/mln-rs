@@ -32,7 +32,7 @@ void mln_test_render_demand_forced(
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = MLN_FRAME_DEMAND_FORCE;
   demand.token = token;
-  MLN_TEST_OK(mln_render_session_demand_frame(fixture->session, &demand, NULL));
+  MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
 }
 
 typedef struct results_wait {
@@ -44,7 +44,7 @@ typedef struct results_wait {
 static bool results_ready(void* context) {
   results_wait* wait = context;
   const mln_status status =
-    mln_test_drain_frame_results(wait->fixture->session, &wait->batch, NULL);
+    mln_test_drain_frame_results(wait->fixture->map, &wait->batch, NULL);
   wait->failed = status != MLN_STATUS_OK;
   return wait->failed || wait->batch != MLN_HANDLE_NULL;
 }
@@ -61,7 +61,7 @@ static bool result_list_ready(void* context) {
   result_list_wait* wait = context;
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
-    mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
+    mln_test_drain_frame_results(wait->fixture->map, &batch, NULL);
   if (status != MLN_STATUS_OK) {
     wait->failed = true;
     return true;
@@ -112,7 +112,7 @@ static bool update_rendered(void* context) {
   update_wait* wait = context;
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
-    mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
+    mln_test_drain_frame_results(wait->fixture->map, &batch, NULL);
   if (status != MLN_STATUS_OK) {
     wait->failed = true;
     return true;
@@ -149,15 +149,14 @@ static struct {
 static size_t next_drained_view = 0;
 
 mln_status mln_test_drain_frame_results(
-  mln_render_session session, mln_render_frame_batch* out_batch,
+  mln_map map, mln_render_frame_batch* out_batch,
   mln_diagnostic* out_diagnostic
 ) {
   mln_render_frame_batch_view view = {
     .size = sizeof(mln_render_frame_batch_view)
   };
-  const mln_status status = mln_render_session_drain_frame_results(
-    session, out_batch, &view, out_diagnostic
-  );
+  const mln_status status =
+    mln_map_drain_frame_results(map, out_batch, &view, out_diagnostic);
   if (status == MLN_STATUS_OK && *out_batch != MLN_HANDLE_NULL) {
     const size_t slot =
       next_drained_view++ % (sizeof(drained_views) / sizeof(*drained_views));
@@ -227,9 +226,7 @@ void mln_test_render_until_idle(
   for (;;) {
     mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
     demand.flags = flags;
-    MLN_TEST_OK(
-      mln_render_session_demand_frame(fixture->session, &demand, NULL)
-    );
+    MLN_TEST_OK(mln_map_demand_frame(fixture->map, &demand, NULL));
     const mln_render_frame_batch batch =
       mln_test_render_wait_for_results(fixture);
     const mln_render_frame_result frame =
@@ -261,7 +258,7 @@ mln_acquired_frame mln_test_render_and_acquire(
   TEST_ASSERT_EQUAL_UINT64(token, result.token);
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_RESULT_RENDERED, result.disposition);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_render_session_acquire_frame(fixture->session, &frame, NULL));
+  MLN_TEST_OK(mln_map_acquire_frame(fixture->map, &frame, NULL));
   TEST_ASSERT_NOT_EQUAL(MLN_HANDLE_NULL, frame);
   return frame;
 }
@@ -285,9 +282,9 @@ mln_status mln_test_render_read_back(
   uint8_t* out_pixels, size_t capacity
 ) {
   mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_render_session_read_texture(
-    fixture->session, &readback.descriptor, NULL
-  ));
+  MLN_TEST_OK(
+    mln_map_read_texture(fixture->map, &readback.descriptor, NULL)
+  );
   const mln_status status =
     mln_test_render_fixture_finish_operation(fixture, &readback);
   if (status == MLN_STATUS_OK) {

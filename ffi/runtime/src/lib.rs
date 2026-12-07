@@ -7,9 +7,10 @@
 //! runtime and all its maps, and report through a [`Completion`]. A map
 //! publishes a [`MapSnapshot`] after each command, which any thread reads
 //! without waiting, and the events of the runtime and its maps reach one
-//! handler in batches. A [`RenderSession`] that [`Map::attach`] creates
-//! draws a map's frames offscreen or onto a surface, on the runtime's
-//! thread, or on the host's graphics thread through its [`DriverWork`].
+//! handler in batches. Attaching a [`RenderTarget`] with
+//! [`Map::attach_target`] draws a map's frames offscreen or onto a surface, on
+//! the runtime's thread, or on the host's graphics thread through its
+//! [`DriverWork`].
 //!
 //! The synchronous, single-thread core that these handles drive is
 //! `mln_engine::map`'s; [`Map::with_core`] runs a closure on it.
@@ -91,9 +92,8 @@ pub use render::{
     DemandMode, DemandOrigin, DepthStencilFormat, DepthStencilFormats, Device, DeviceOptions, DmaBufFormat,
     DmaBufPlane, Driver, DriverWork, ExportKind, ExportKinds, ExportPlan, ExportedImage, ExportedRing, FrameDemand,
     FrameDepth, FrameDisposition, FrameResult, FrameTexture, FrameTextureKind, FrameView, GlApi, GpuSync, LocalTarget,
-    NativeTexture, PowerPreference, RenderSession, RenderSessionCapabilities, RenderSessionSnapshot,
-    RenderSessionState, RenderTarget, RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceType, SyncKind, SyncKinds,
-    SyncPlan, Wake,
+    NativeTexture, PowerPreference, RenderSessionCapabilities, RenderSessionSnapshot, RenderSessionState, RenderTarget,
+    RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceType, SyncKind, SyncKinds, SyncPlan, Wake,
 };
 pub use runtime::{Runtime, RuntimeOptions};
 pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};

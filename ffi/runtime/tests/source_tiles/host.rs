@@ -271,7 +271,6 @@ impl Drop for Host {
         if std::thread::panicking() {
             return;
         }
-        wait(self.session.release());
         wait(self.map.release());
         if let Ok(released) = self.runtime.release() {
             let _ = released.wait();

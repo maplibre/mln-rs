@@ -237,7 +237,7 @@ impl Worker {
         let mut state = self.shared.state.lock();
         state.size = size;
         state.scale_factor = self.scale_factor;
-        state.generation += 1;
+        state.generation = state.map.as_ref().map_or(state.generation + 1, |map| map.next_target_generation());
         if let Some(has_target) = has_target {
             state.has_target = has_target;
         }

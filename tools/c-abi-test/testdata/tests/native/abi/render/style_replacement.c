@@ -22,19 +22,19 @@ typedef struct replacement_wait {
   bool full;
 } replacement_wait;
 
-static mln_render_session_snapshot session_snapshot(
+static mln_render_snapshot session_snapshot(
   const replacement_wait* wait
 ) {
-  mln_render_session_snapshot snapshot = {.size = sizeof(snapshot)};
+  mln_render_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(wait->fixture->session, &snapshot, NULL)
+    mln_map_get_render_snapshot(wait->fixture->map, &snapshot, NULL)
   );
   return snapshot;
 }
 
 static bool frame_finished_while_retained(void* context) {
   replacement_wait* wait = context;
-  const mln_render_session_snapshot snapshot = session_snapshot(wait);
+  const mln_render_snapshot snapshot = session_snapshot(wait);
   return snapshot.frame_generation > wait->retained_frame;
 }
 
@@ -54,7 +54,7 @@ static void request_next(replacement_wait* wait) {
   demand.flags = MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
   demand.token = ++wait->token;
   MLN_TEST_OK(
-    mln_render_session_demand_frame(wait->fixture->session, &demand, NULL)
+    mln_map_demand_frame(wait->fixture->map, &demand, NULL)
   );
   wait->pending = true;
 }
@@ -72,7 +72,7 @@ static bool note_settlement(const mln_runtime_event* event, void* context) {
 static void drain_requested_frame(replacement_wait* wait) {
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
   const mln_status status =
-    mln_test_drain_frame_results(wait->fixture->session, &batch, NULL);
+    mln_test_drain_frame_results(wait->fixture->map, &batch, NULL);
   MLN_TEST_OK(status);
   if (batch != MLN_HANDLE_NULL) {
     const mln_render_frame_batch_view view = mln_test_render_batch_view(batch);
@@ -90,7 +90,7 @@ static void drain_requested_frame(replacement_wait* wait) {
     wait->pending = false;
     mln_acquired_frame frame = MLN_HANDLE_NULL;
     MLN_TEST_OK(
-      mln_render_session_acquire_frame(wait->fixture->session, &frame, NULL)
+      mln_map_acquire_frame(wait->fixture->map, &frame, NULL)
     );
     TEST_ASSERT_NOT_EQUAL(MLN_HANDLE_NULL, frame);
     mln_test_render_release_frame(&frame);

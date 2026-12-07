@@ -41,21 +41,19 @@ use crate::generated::types::{
     MLN_STYLE_EXPRESSION_OPTION_REGISTRY, mln_buffer_view, mln_completion_result, mln_diagnostic, mln_map,
     mln_plugin_entry_point_module, mln_plugin_host, mln_plugin_library_path_module, mln_plugin_module,
     mln_plugin_module_data, mln_plugin_web_module, mln_registry, mln_registry_builder, mln_render_abandon_result,
-    mln_render_session, mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime,
-    mln_runtime_options, mln_screen_point, mln_status, mln_style_expression_options,
+    mln_rendered_query_geometry, mln_rendered_query_geometry_data, mln_runtime, mln_runtime_options, mln_screen_point,
+    mln_status, mln_style_expression_options,
 };
 use crate::map::tests::{create_map, options as map_options, release_map, view};
 use crate::map::{mln_map_invalidate_expression_functions, mln_map_set_style_json};
-use crate::query::mln_render_session_query_rendered_features;
+use crate::query::mln_map_query_rendered_features;
 use crate::registry::{
     mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_load_plugin,
     mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
 };
-use crate::render_session::mln_render_session_abandon;
-use crate::render_session::tests::{
-    attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
-};
-use crate::render_target::mln_map_attach;
+use crate::render_session::mln_map_abandon_target;
+use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, sized, wait_for_result};
+use crate::render_target::mln_map_attach_target;
 use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, channel_completion, release};
 use crate::style_expression::{
@@ -217,30 +215,20 @@ fn set_style(map: mln_map, style_json: &str) {
     assert_eq!((status, waiter.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 }
 
-fn attach_offscreen(map: mln_map, width: u32, height: u32) -> mln_render_session {
+fn attach_offscreen(map: mln_map, width: u32, height: u32) {
     let target = offscreen_target(width, height);
     let opts = attach_options();
     let waiter = Waiter::new();
-    let mut session = 0;
     // SAFETY: live map and local target/options.
     let status = unsafe {
-        mln_map_attach(
-            map,
-            &raw const target,
-            0,
-            &raw const opts,
-            &raw mut session,
-            &raw const waiter.descriptor,
-            NO_DIAGNOSTIC,
-        )
+        mln_map_attach_target(map, &raw const target, 0, &raw const opts, &raw const waiter.descriptor, NO_DIAGNOSTIC)
     };
     assert_eq!((status, waiter.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-    session
 }
 
-fn render_once(session: mln_render_session, token: u64) {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-    assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+fn render_once(map: mln_map, token: u64) {
+    assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
 }
 
 unsafe extern "C" fn send_count(user_data: *mut c_void, result: *const mln_completion_result) {
@@ -663,15 +651,14 @@ fn projection_plugin_registers_projects_and_releases() {
         map,
         r#"{"version":8,"projection":{"type":"test:planar"},"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"blue"}}]}"#,
     );
-    let session = attach_offscreen(map, 16, 16);
-    render_once(session, 1);
+    attach_offscreen(map, 16, 16);
+    render_once(map, 1);
 
     assert!(forward_calls.load(Ordering::SeqCst) > 0, "projection forward should be called during render");
-    let (_, pixel) = read_pixel(session);
+    let (_, pixel) = read_pixel(map);
     let (_, _, rgba) = pixel.expect("read rendered pixel");
     assert_eq!(rgba, [0, 0, 255, 255]);
 
-    release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live registry.
@@ -1328,26 +1315,26 @@ fn frame_layer_renders_with_program_member_router_and_hit_frame() {
             ]
         }"#,
     );
-    let session = attach_offscreen(map, 16, 16);
-    render_once(session, 1);
+    attach_offscreen(map, 16, 16);
+    render_once(map, 1);
 
     assert!(router_ran.load(Ordering::SeqCst), "target router should have run");
     assert_eq!(*member_eval_seen.lock(), Some(5.0), "compiled member expression should evaluate to 5.0");
-    let (_, pixel) = read_pixel(session);
+    let (_, pixel) = read_pixel(map);
     let (_, _, rgba) = pixel.expect("read rendered pixel");
     assert_eq!(rgba, [0, 255, 0, 255], "plugin quad should paint green over red background");
 
-    // Verify `hit_frame` via `mln_render_session_query_rendered_features`.
+    // Verify `hit_frame` via `mln_map_query_rendered_features`.
     let (completion, rx) = channel_completion::<(mln_status, usize)>(send_count);
     let query_geom = mln_rendered_query_geometry {
         size: size_of::<mln_rendered_query_geometry>() as u32,
         type_: MLN_RENDERED_QUERY_GEOMETRY_TYPE_POINT,
         data: mln_rendered_query_geometry_data { point: mln_screen_point { x: 8.0, y: 8.0 } },
     };
-    // SAFETY: live session and local query geometry.
+    // SAFETY: live map and local query geometry.
     let qstatus = unsafe {
-        mln_render_session_query_rendered_features(
-            session,
+        mln_map_query_rendered_features(
+            map,
             &raw const query_geom,
             core::ptr::null(),
             &raw const completion,
@@ -1360,7 +1347,6 @@ fn frame_layer_renders_with_program_member_router_and_hit_frame() {
     assert!(hit_frame_called.load(Ordering::SeqCst), "hit_frame should have been invoked");
     assert!(count >= 1, "expected at least one queried feature from hit_frame");
 
-    release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live registry.
@@ -1517,18 +1503,17 @@ fn lend_and_after_gpu_report_completed_and_context_lost() {
             map,
             r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"},{"id":"lend","type":"test.lend-after-gpu"}]}"#,
         );
-        let session = attach_offscreen(map, 16, 16);
-        render_once(session, 1);
+        attach_offscreen(map, 16, 16);
+        render_once(map, 1);
         assert!(lend_calls.load(Ordering::SeqCst) >= 1, "lend callback should have run");
 
         if abandon {
             let mut result = sized::<mln_render_abandon_result>();
-            // SAFETY: live session.
-            let status = unsafe { mln_render_session_abandon(session, &raw mut result, NO_DIAGNOSTIC) };
+            // SAFETY: live map.
+            let status = unsafe { mln_map_abandon_target(map, &raw mut result, NO_DIAGNOSTIC) };
             assert_eq!(status, MLN_STATUS_OK);
         }
 
-        release_session(session);
         release_map(map);
         release(runtime);
         // SAFETY: live registry.
@@ -1608,14 +1593,13 @@ fn failed_create_instance_falls_back_cleanly() {
         map,
         r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background","paint":{"background-color":"red"}},{"id":"broken","type":"test.failing-instance"}]}"#,
     );
-    let session = attach_offscreen(map, 16, 16);
-    render_once(session, 1);
+    attach_offscreen(map, 16, 16);
+    render_once(map, 1);
 
-    let (_, pixel) = read_pixel(session);
+    let (_, pixel) = read_pixel(map);
     let (_, _, rgba) = pixel.expect("read rendered pixel");
     assert_eq!(rgba, [255, 0, 0, 255]);
 
-    release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live registry.
@@ -2073,8 +2057,8 @@ fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
         map,
         r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"},{"id":"lend","type":"test.cross-thread-after-gpu"}]}"#,
     );
-    let session = attach_offscreen(map, 16, 16);
-    render_once(session, 1);
+    attach_offscreen(map, 16, 16);
+    render_once(map, 1);
 
     assert!(pushed_from_worker.load(Ordering::Acquire), "cross-thread worker should have pushed callback");
     let handle = cloned_handle.lock().expect("cloned handle recorded");
@@ -2083,7 +2067,6 @@ fn cloned_after_gpu_pushes_and_releases_from_another_thread() {
         "cross-thread AfterGpuRelease must remove the host entry without leaking"
     );
 
-    release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live registry.
@@ -2610,11 +2593,10 @@ fn frame_ground_height_and_view_projection_accept_zoom_32_tile_id() {
         map,
         r#"{"version":8,"sources":{},"layers":[{"id":"bg","type":"background"},{"id":"z32","type":"test.zoom32-host"}]}"#,
     );
-    let session = attach_offscreen(map, 16, 16);
-    render_once(session, 1);
+    attach_offscreen(map, 16, 16);
+    render_once(map, 1);
     assert!(checked.load(Ordering::SeqCst), "zoom-32 host calls must have executed cleanly");
 
-    release_session(session);
     release_map(map);
     release(runtime);
     // SAFETY: live registry.

@@ -21,9 +21,9 @@ static mln_render_target offscreen_target(void) {
   return target;
 }
 
-static mln_render_session_attach_options core_worker_options(void) {
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+static mln_render_attach_options core_worker_options(void) {
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.driver = MLN_RENDER_DRIVER_CORE_WORKER;
   return options;
@@ -33,13 +33,14 @@ static mln_render_session_attach_options core_worker_options(void) {
 static mln_test_render_fixture attach_offscreen_session(
   mln_map map, mln_gpu_device device
 ) {
-  mln_test_render_fixture fixture = {.driver = MLN_RENDER_DRIVER_CORE_WORKER};
+  mln_test_render_fixture fixture = {
+    .map = map, .driver = MLN_RENDER_DRIVER_CORE_WORKER
+  };
   const mln_render_target target = offscreen_target();
-  const mln_render_session_attach_options options = core_worker_options();
+  const mln_render_attach_options options = core_worker_options();
   mln_test_completion attach = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_map_attach(
-    map, &target, device, &options, &fixture.session, &attach.descriptor,
-    MLN_TEST_DIAGNOSTIC
+  MLN_TEST_OK(mln_map_attach_target(
+    map, &target, device, &options, &attach.descriptor, MLN_TEST_DIAGNOSTIC
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attach));
   mln_test_completion_destroy(&attach);
@@ -47,13 +48,7 @@ static mln_test_render_fixture attach_offscreen_session(
 }
 
 static void detach_offscreen_session(mln_test_render_fixture* fixture) {
-  mln_test_completion detach = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_detach(
-    fixture->session, &detach.descriptor, MLN_TEST_DIAGNOSTIC
-  ));
-  MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &detach));
-  mln_test_completion_destroy(&detach);
-  MLN_TEST_OK(mln_test_render_session_release(fixture->session));
+  MLN_TEST_OK(mln_test_map_detach_target(fixture->map));
   *fixture = (mln_test_render_fixture){0};
 }
 
@@ -177,7 +172,7 @@ static void disposing_a_session_without_a_device_ends_it(void) {
   MLN_TEST_OK(mln_test_render_still_image(&fixture, map));
   expect_red_pixels(&fixture);
 
-  MLN_TEST_OK(mln_test_render_session_release(fixture.session));
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }
@@ -234,13 +229,13 @@ static void work_behind_a_readback_runs_after_it(void) {
   const mln_completion second_completion = ordered_completion(&second);
   const mln_completion fence_completion = ordered_completion(&fence);
   MLN_TEST_OK(
-    mln_render_session_read_texture(fixture.session, &first_completion, NULL)
+    mln_map_read_texture(fixture.map, &first_completion, NULL)
   );
   MLN_TEST_OK(
-    mln_render_session_read_texture(fixture.session, &second_completion, NULL)
+    mln_map_read_texture(fixture.map, &second_completion, NULL)
   );
   MLN_TEST_OK(
-    mln_render_session_dump_debug_logs(fixture.session, &fence_completion, NULL)
+    mln_map_dump_render_debug_logs(fixture.map, &fence_completion, NULL)
   );
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&fence.delivered));
 
@@ -277,12 +272,12 @@ static void expect_red_pixels_at(
   TEST_ASSERT_EQUAL_HEX8_ARRAY(red, &pixels[center], 4);
 }
 
-static mln_render_session_snapshot snapshot_of(
+static mln_render_snapshot snapshot_of(
   const mln_test_render_fixture* fixture
 ) {
-  mln_render_session_snapshot snapshot = {.size = sizeof(snapshot)};
+  mln_render_snapshot snapshot = {.size = sizeof(snapshot)};
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(fixture->session, &snapshot, NULL)
+    mln_map_get_render_snapshot(fixture->map, &snapshot, NULL)
   );
   return snapshot;
 }
@@ -299,13 +294,13 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
 
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_resize(
-      fixture.session,
+    mln_map_resize(
+      fixture.map,
       (mln_logical_extent){.width = 64, .height = 64, .scale_factor = 2.0},
       &completion.descriptor, NULL
     )
   );
-  mln_render_session_snapshot snapshot = snapshot_of(&fixture);
+  mln_render_snapshot snapshot = snapshot_of(&fixture);
   TEST_ASSERT_EQUAL_UINT32(64, snapshot.extent.width);
   TEST_ASSERT_EQUAL_UINT32(64, snapshot.extent.height);
   TEST_ASSERT_EQUAL_DOUBLE(2.0, snapshot.extent.scale_factor);
@@ -319,8 +314,8 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
 
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_resize(
-      fixture.session,
+    mln_map_resize(
+      fixture.map,
       (mln_logical_extent){.width = 32, .height = 16, .scale_factor = 1.5},
       &completion.descriptor, NULL
     )
@@ -331,8 +326,8 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
   expect_red_pixels_at(&fixture, 48, 24);
 
   mln_completion rejected = mln_test_discard_completion();
-  MLN_TEST_INVALID(mln_render_session_resize(
-    fixture.session,
+  MLN_TEST_INVALID(mln_map_resize(
+    fixture.map,
     (mln_logical_extent){.width = 32, .height = 16, .scale_factor = -1.0},
     &rejected, NULL
   ));
@@ -346,17 +341,15 @@ static void a_resize_changes_the_scale_factor_and_keeps_the_tiles(void) {
 static void expect_attach_status(
   mln_status expected, mln_map map, mln_gpu_device device,
   const mln_render_target* target,
-  const mln_render_session_attach_options* options
+  const mln_render_attach_options* options
 ) {
-  mln_render_session session = MLN_HANDLE_NULL;
   mln_test_completion attach = mln_test_completion_default(0);
   MLN_TEST_STATUS(
-    expected, mln_map_attach(
-                map, target, device, options, &session, &attach.descriptor,
+    expected, mln_map_attach_target(
+                map, target, device, options, &attach.descriptor,
                 MLN_TEST_DIAGNOSTIC
               )
   );
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, session);
   mln_test_completion_reject(&attach);
   mln_test_completion_destroy(&attach);
 }
@@ -375,21 +368,21 @@ static void a_session_reads_back_after_its_device_is_released(void) {
   mln_test_render_fixture fixture = attach_offscreen_session(map, device);
   mln_gpu_device_release(device);
 
-  mln_render_session_capabilities capabilities = {
-    .size = sizeof(mln_render_session_capabilities)
+  mln_render_capabilities capabilities = {
+    .size = sizeof(mln_render_capabilities)
   };
   MLN_TEST_OK(
-    mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
+    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
   );
   TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_DRIVER_CORE_WORKER, capabilities.driver);
   TEST_ASSERT_EQUAL_UINT32(1, capabilities.texture_ring_depth);
   TEST_ASSERT_EQUAL_UINT32(
-    MLN_RENDER_SESSION_CAPABILITY_READBACK, capabilities.flags
+    MLN_RENDER_CAPABILITY_READBACK, capabilities.flags
   );
   mln_acquired_frame frame = MLN_HANDLE_NULL;
   MLN_TEST_STATUS(
     MLN_STATUS_UNSUPPORTED,
-    mln_render_session_acquire_frame(fixture.session, &frame, NULL)
+    mln_map_acquire_frame(fixture.map, &frame, NULL)
   );
 
   render_red_frame(map, &fixture, 7);
@@ -447,7 +440,7 @@ static void attach_rejects_what_an_offscreen_session_cannot_take(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_gpu_device device = create_device();
   const mln_render_target descriptor = offscreen_target();
-  const mln_render_session_attach_options options = core_worker_options();
+  const mln_render_attach_options options = core_worker_options();
 
   mln_render_target undersized = descriptor;
   undersized.size -= 1;
@@ -469,7 +462,7 @@ static void attach_rejects_what_an_offscreen_session_cannot_take(void) {
   expect_attach_status(
     MLN_STATUS_INVALID_ARGUMENT, map, device, &unknown, &options
   );
-  mln_render_session_attach_options caller_thread = options;
+  mln_render_attach_options caller_thread = options;
   caller_thread.driver = MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
   expect_attach_status(
     MLN_STATUS_UNSUPPORTED, map, device, &descriptor, &caller_thread

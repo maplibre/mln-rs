@@ -34,7 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::acquired_frame::{
     frame_info, mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
-    mln_render_session_acquire_frame,
+    mln_map_acquire_frame,
 };
 use crate::generated::types::{
     MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, MLN_D3D12_COMPOSITION_KIND_VISUAL,
@@ -68,9 +68,9 @@ use crate::registry::{
     mln_registry_builder_register_builtins, mln_registry_builder_release, mln_registry_release,
 };
 use crate::render_session::tests::{
-    attach_options, demand, offscreen_target, read_pixel, release_session, sized, wait_for_result,
+    attach_options, demand, detach_target, offscreen_target, read_pixel, sized, wait_for_result,
 };
-use crate::render_target::mln_map_attach;
+use crate::render_target::mln_map_attach_target;
 use crate::runtime::mln_runtime_create;
 use crate::runtime::tests::{Waiter, create, release};
 use crate::style::mln_map_add_style_layer_json;
@@ -124,26 +124,18 @@ fn red_map(runtime: crate::generated::types::mln_runtime) -> mln_map {
 
 /// Attaches `target` to `map` on `device`, handing frames over with
 /// `producer` sync.
-fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, producer: u32) -> (mln_status, u64) {
-    let (mut session, attached) = (0, Waiter::new());
+fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, producer: u32) -> mln_status {
+    let attached = Waiter::new();
     let mut options = attach_options();
     options.producer_sync_kinds = producer;
     // SAFETY: local arguments.
     let status = unsafe {
-        mln_map_attach(
-            map,
-            target,
-            device,
-            &raw const options,
-            &raw mut session,
-            &raw const attached.descriptor,
-            NO_DIAGNOSTIC,
-        )
+        mln_map_attach_target(map, target, device, &raw const options, &raw const attached.descriptor, NO_DIAGNOSTIC)
     };
     if status != MLN_STATUS_OK {
-        return (status, 0);
+        return status;
     }
-    (attached.status(), session)
+    attached.status()
 }
 
 /// A committed resource of `desc` in a heap of `heap`, made in `state`.
@@ -257,13 +249,13 @@ fn center_pixel(
     }
 }
 
-/// Renders a forced frame of `session` and acquires it.
-fn render_and_acquire(session: u64, token: u64) -> u64 {
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-    assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+/// Renders a forced frame of `map` and acquires it.
+fn render_and_acquire(map: mln_map, token: u64) -> u64 {
+    assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+    assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
     let mut frame = 0;
     // SAFETY: local outputs.
-    assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+    assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     frame
 }
 
@@ -336,13 +328,12 @@ fn a_wrapped_d3d12_device_renders_on_the_hosts_queue() {
     assert_eq!((&d3d, &queue), (&wrapped_device, &wrapped_queue));
     let runtime = create();
     let map = red_map(runtime);
-    let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
+    let status = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
-    assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
-    assert_eq!(read_pixel(session), (MLN_STATUS_OK, Some((WIDTH, HEIGHT, RED))));
-    release_session(session);
+    assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
+    assert_eq!(read_pixel(map), (MLN_STATUS_OK, Some((WIDTH, HEIGHT, RED))));
     release_map(map);
     release(runtime);
 }
@@ -377,12 +368,12 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
     let runtime = create();
     let map = red_map(runtime);
     // A ring renders on the device of its textures.
-    assert_eq!(MLN_STATUS_UNSUPPORTED, attach(map, &target, 0, 0).0);
+    assert_eq!(MLN_STATUS_UNSUPPORTED, attach(map, &target, 0, 0));
     for producer in [MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER] {
-        let (status, session) = attach(map, &target, device, producer);
+        let status = attach(map, &target, device, producer);
         assert_eq!(MLN_STATUS_OK, status, "{producer:#x}");
         for token in 1..=3 {
-            let frame = render_and_acquire(session, token);
+            let frame = render_and_acquire(map, token);
             let mut texture = sized::<mln_d3d12_texture_frame>();
             // SAFETY: local outputs.
             assert_eq!(MLN_STATUS_OK, unsafe {
@@ -409,7 +400,7 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             let pixel = if producer == MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE {
                 assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
                 let mut fence: Option<ID3D12Fence> = None;
-                // SAFETY: the session's live NT handle, which the call
+                // SAFETY: the target's live NT handle, which the call
                 // doesn't take.
                 unsafe { d3d.OpenSharedHandle(HANDLE(sync.handle as usize as *mut c_void), &raw mut fence) }.unwrap();
                 center_pixel(&d3d, &queue, resource, Some((&fence.unwrap(), sync.value)))
@@ -422,7 +413,7 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         }
-        release_session(session);
+        detach_target(map);
     }
     mln_gpu_device_release(device);
     release_map(map);
@@ -449,11 +440,11 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
     };
     let runtime = create();
     let map = red_map(runtime);
-    let (status, session) = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE);
+    let status = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
     for token in 1..=4 {
-        let frame = render_and_acquire(session, token);
+        let frame = render_and_acquire(map, token);
         let mut shared = sized::<mln_dxgi_shared_texture_frame>();
         // SAFETY: local outputs.
         assert_eq!(MLN_STATUS_OK, unsafe {
@@ -478,7 +469,6 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         // SAFETY: the live frame, and a local sync.
         assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
     }
-    release_session(session);
     release_map(map);
     release(runtime);
 }
@@ -504,11 +494,11 @@ fn a_d3d12_exported_ring_hands_frames_over_in_queue_order() {
     };
     let runtime = create();
     let map = red_map(runtime);
-    let (status, session) = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER);
+    let status = attach(map, &target, device, MLN_GPU_SYNC_KIND_FLAG_QUEUE_ORDER);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
     for token in 1..=4 {
-        let frame = render_and_acquire(session, token);
+        let frame = render_and_acquire(map, token);
         let mut texture = sized::<mln_d3d12_texture_frame>();
         // SAFETY: local outputs.
         assert_eq!(MLN_STATUS_OK, unsafe {
@@ -525,7 +515,6 @@ fn a_d3d12_exported_ring_hands_frames_over_in_queue_order() {
         // SAFETY: the live frame, and a local sync.
         assert_eq!(MLN_STATUS_OK, unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) });
     }
-    release_session(session);
     release_map(map);
     release(runtime);
 }
@@ -635,45 +624,44 @@ fn a_composition_target_presents_to_a_direct_composition_visual() {
     };
     let runtime = create();
     let map = red_map(runtime);
-    assert_eq!(MLN_STATUS_INVALID_ARGUMENT, attach(map, &target(7, visual.as_raw()), 0, 0).0);
+    assert_eq!(MLN_STATUS_INVALID_ARGUMENT, attach(map, &target(7, visual.as_raw()), 0, 0));
     assert_eq!(
         MLN_STATUS_INVALID_ARGUMENT,
-        attach(map, &target(MLN_D3D12_COMPOSITION_KIND_VISUAL, core::ptr::null_mut()), 0, 0).0
+        attach(map, &target(MLN_D3D12_COMPOSITION_KIND_VISUAL, core::ptr::null_mut()), 0, 0)
     );
     // A visual is no SwapChainPanel.
     assert_eq!(
         MLN_STATUS_INVALID_ARGUMENT,
-        attach(map, &target(MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, visual.as_raw()), device, 0).0
+        attach(map, &target(MLN_D3D12_COMPOSITION_KIND_SWAP_CHAIN_PANEL, visual.as_raw()), device, 0)
     );
-    // The session presents from its core worker.
+    // The visual presents from its core worker.
     let mut caller = attach_options();
     caller.driver = MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD;
-    let (mut refused, waiter) = (0, Waiter::new());
+    let waiter = Waiter::new();
     let visual_target = target(MLN_D3D12_COMPOSITION_KIND_VISUAL, visual.as_raw());
     // SAFETY: local arguments.
     let status = unsafe {
-        mln_map_attach(
+        mln_map_attach_target(
             map,
             &raw const visual_target,
             device,
             &raw const caller,
-            &raw mut refused,
             &raw const waiter.descriptor,
             NO_DIAGNOSTIC,
         )
     };
     assert_eq!(MLN_STATUS_UNSUPPORTED, status);
     for device in [device, 0] {
-        let (status, session) = attach(map, &target(MLN_D3D12_COMPOSITION_KIND_VISUAL, visual.as_raw()), device, 0);
+        let status = attach(map, &target(MLN_D3D12_COMPOSITION_KIND_VISUAL, visual.as_raw()), device, 0);
         assert_eq!(MLN_STATUS_OK, status);
         // SAFETY: a plain call.
         unsafe { composition.Commit() }.unwrap();
         for token in 1..=2 {
             pump();
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
         }
-        release_session(session);
+        detach_target(map);
     }
     mln_gpu_device_release(device);
     release_map(map);
@@ -852,12 +840,11 @@ fn a_plugin_layer_gets_the_d3d12_pass() {
         )
     };
     assert_eq!((status, added.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-    let (status, session) = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
+    let status = attach(map, &offscreen_target(WIDTH, HEIGHT), device, 0);
     mln_gpu_device_release(device);
     assert_eq!(MLN_STATUS_OK, status);
-    assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
-    assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
-    release_session(session);
+    assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+    assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
     release_map(map);
     release(runtime);
     // SAFETY: live handle.

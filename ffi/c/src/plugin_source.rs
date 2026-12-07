@@ -1909,8 +1909,8 @@ mod tests {
         use crate::generated::types::{
             MLN_FRAME_DEMAND_FORCE, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, MLN_RENDER_RESULT_RENDERED,
             MLN_STATUS_INVALID_STATE, mln_delivery_queue_options, mln_lat_lng, mln_plugin_tile_bytes,
-            mln_plugin_tile_error, mln_plugin_tile_json, mln_plugin_tile_response_data, mln_registry,
-            mln_render_session, mln_runtime, mln_runtime_options,
+            mln_plugin_tile_error, mln_plugin_tile_json, mln_plugin_tile_response_data, mln_registry, mln_runtime,
+            mln_runtime_options,
         };
         use crate::handles;
         use crate::map::mln_map_set_style_json;
@@ -1919,10 +1919,8 @@ mod tests {
             mln_registry_builder_build, mln_registry_builder_create, mln_registry_builder_register_builtins,
             mln_registry_builder_release, mln_registry_release,
         };
-        use crate::render_session::tests::{
-            attach_options, demand, offscreen_target, read_pixel, release_session, wait_for_result,
-        };
-        use crate::render_target::mln_map_attach;
+        use crate::render_session::tests::{attach_options, demand, offscreen_target, read_pixel, wait_for_result};
+        use crate::render_target::mln_map_attach_target;
         use crate::runtime::mln_runtime_create;
         use crate::runtime::tests::{Waiter, release as release_runtime};
 
@@ -2004,11 +2002,11 @@ mod tests {
             }
         }
 
-        fn render_until_pixel(session: mln_render_session, token: &mut u64, size: u32, color: [u8; 4]) {
-            while read_pixel(session) != (MLN_STATUS_OK, Some((size, size, color))) {
+        fn render_until_pixel(map: mln_map, token: &mut u64, size: u32, color: [u8; 4]) {
+            while read_pixel(map) != (MLN_STATUS_OK, Some((size, size, color))) {
                 *token += 1;
-                assert_eq!(demand(session, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
-                let _ = wait_for_result(session);
+                assert_eq!(demand(map, MLN_FRAME_DEMAND_WAIT_FOR_UPDATE, *token), MLN_STATUS_OK);
+                let _ = wait_for_result(map);
             }
         }
 
@@ -2039,25 +2037,22 @@ mod tests {
             runtime
         }
 
-        fn attach_offscreen(map: mln_map, width: u32, height: u32) -> mln_render_session {
+        fn attach_offscreen(map: mln_map, width: u32, height: u32) {
             let target = offscreen_target(width, height);
             let opts = attach_options();
-            let mut session = handles::NULL;
             let attached = Waiter::new();
             // SAFETY: local arguments.
             let status = unsafe {
-                mln_map_attach(
+                mln_map_attach_target(
                     map,
                     &raw const target,
                     0,
                     &raw const opts,
-                    &raw mut session,
                     &raw const attached.descriptor,
                     NO_DIAG,
                 )
             };
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-            session
         }
 
         const MVT_POINT_TILE: &[u8] = &[
@@ -2151,10 +2146,10 @@ mod tests {
             let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
-            let session = attach_offscreen(map, 32, 32);
+            attach_offscreen(map, 32, 32);
             let mut token = 1u64;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
 
             assert!(state.pending.lock().is_empty(), "queued fetch must wait for dispatch");
             while state.pending.lock().is_empty() {
@@ -2178,8 +2173,8 @@ mod tests {
             assert_eq!((status, inv.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            let _ = wait_for_result(session);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let _ = wait_for_result(map);
             while state.pending.lock().is_empty() {
                 // SAFETY: live queue handle.
                 assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2204,8 +2199,8 @@ mod tests {
             assert_eq!((status, inv_region.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            let _ = wait_for_result(session);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let _ = wait_for_result(map);
             while state.pending.lock().is_empty() {
                 // SAFETY: live queue handle.
                 assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2223,7 +2218,7 @@ mod tests {
             // SAFETY: live request handle and static MVT bytes.
             assert_eq!(unsafe { deliver_response(req3, tile_response_mvt(MVT_POINT_TILE, times)) }, MLN_STATUS_OK);
 
-            render_until_pixel(session, &mut token, 32, [0, 255, 0, 255]);
+            render_until_pixel(map, &mut token, 32, [0, 255, 0, 255]);
 
             let cleared = Waiter::new();
             // SAFETY: local arguments.
@@ -2231,8 +2226,8 @@ mod tests {
             assert_eq!((status, cleared.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            let _ = wait_for_result(session);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let _ = wait_for_result(map);
             while state.pending.lock().is_empty() {
                 // SAFETY: live queue handle.
                 assert_eq!(unsafe { mln_delivery_queue_dispatch(queue, NO_DIAG) }, MLN_STATUS_OK);
@@ -2247,7 +2242,6 @@ mod tests {
             for (_, leftover) in state.pending.lock().drain(..) {
                 mln_tile_request_release(leftover);
             }
-            release_session(session);
             release_map(map);
             release_runtime(runtime);
             // SAFETY: live handle.
@@ -2343,15 +2337,14 @@ mod tests {
             let status = unsafe { mln_map_set_style_json(map, bv(style), &raw const styled.descriptor, NO_DIAG) };
             assert_eq!((status, styled.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
-            let session = attach_offscreen(map, 16, 16);
+            attach_offscreen(map, 16, 16);
             let mut token = 1u64;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
 
-            render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
+            render_until_pixel(map, &mut token, 16, [0, 255, 0, 255]);
             assert!(state.fetches.load(Ordering::SeqCst) >= 1);
 
-            release_session(session);
             release_map(map);
             release_runtime(runtime);
             // SAFETY: live handle.
@@ -2439,11 +2432,11 @@ mod tests {
             let status = unsafe { mln_map_set_style_json(map, bv(&s1), &raw const styled1.descriptor, NO_DIAG) };
             assert_eq!((status, styled1.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
-            let session = attach_offscreen(map, 16, 16);
+            attach_offscreen(map, 16, 16);
             let mut token = 1u64;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
-            render_until_pixel(session, &mut token, 16, [0, 0, 255, 255]);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
+            render_until_pixel(map, &mut token, 16, [0, 0, 255, 255]);
 
             let styled2 = Waiter::new();
             let s2 = style_for("green");
@@ -2452,11 +2445,10 @@ mod tests {
             assert_eq!((status, styled2.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
 
             token += 1;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            let _ = wait_for_result(session);
-            render_until_pixel(session, &mut token, 16, [0, 255, 0, 255]);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let _ = wait_for_result(map);
+            render_until_pixel(map, &mut token, 16, [0, 255, 0, 255]);
 
-            release_session(session);
             release_map(map);
             release_runtime(runtime);
             // SAFETY: live handle.

@@ -138,27 +138,26 @@ mod tests {
 
     use crate::acquired_frame::{
         mln_acquired_frame_get_android_hardware_buffer, mln_acquired_frame_get_dma_buf,
-        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_render_session_acquire_frame,
+        mln_acquired_frame_get_producer_sync, mln_acquired_frame_release, mln_map_acquire_frame,
     };
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER,
         MLN_GPU_EXPORT_KIND_FLAG_ANDROID_HARDWARE_BUFFER, MLN_GPU_SYNC_CPU_COMPLETE,
         MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, MLN_GPU_SYNC_KIND_FLAG_SYNC_FD, MLN_GPU_SYNC_SYNC_FD,
-        MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED,
-        MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION,
-        MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_RENDER_TARGET_KIND_ANDROID_WINDOW,
-        MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW, MLN_STATUS_INVALID_STATE,
-        MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED, mln_android_hardware_buffer_frame, mln_android_window_target,
-        mln_dma_buf_frame, mln_exported_ring_target, mln_gpu_device, mln_gpu_device_capabilities,
-        mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map, mln_render_session,
-        mln_render_session_capabilities, mln_render_target, mln_render_target_data,
+        MLN_RENDER_BACKEND_OPEN_GL, MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_CAPABILITY_FRAME_ACQUISITION,
+        MLN_RENDER_CAPABILITY_PRESENTATION, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY,
+        MLN_RENDER_TARGET_KIND_ANDROID_WINDOW, MLN_RENDER_TARGET_KIND_EXPORTED_RING,
+        MLN_RENDER_TARGET_KIND_FLAG_ANDROID_WINDOW, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK, MLN_STATUS_UNSUPPORTED,
+        mln_android_hardware_buffer_frame, mln_android_window_target, mln_dma_buf_frame, mln_exported_ring_target,
+        mln_gpu_device, mln_gpu_device_capabilities, mln_gpu_device_options, mln_gpu_sync, mln_logical_size, mln_map,
+        mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::render_session::mln_render_session_get_capabilities;
-    use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
-    use crate::render_target::{mln_map_attach, mln_render_session_set_target};
+    use crate::render_session::mln_map_get_render_capabilities;
+    use crate::render_session::tests::{attach_options, demand, detach_target, sized, wait_for_result};
+    use crate::render_target::{mln_map_attach_target, mln_map_set_target};
     use crate::runtime::tests::{Waiter, create, release};
 
     #[link(name = "mediandk")]
@@ -329,32 +328,28 @@ mod tests {
         map
     }
 
-    fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, producer: u32) -> mln_render_session {
-        let options = crate::generated::types::mln_render_session_attach_options {
-            producer_sync_kinds: producer,
-            ..attach_options()
-        };
-        let (mut session, attached) = (0, Waiter::new());
+    fn attach(map: mln_map, target: &mln_render_target, device: mln_gpu_device, producer: u32) {
+        let options =
+            crate::generated::types::mln_render_attach_options { producer_sync_kinds: producer, ..attach_options() };
+        let attached = Waiter::new();
         // SAFETY: local arguments.
         let status = unsafe {
-            mln_map_attach(
+            mln_map_attach_target(
                 map,
                 target,
                 device,
                 &raw const options,
-                &raw mut session,
                 &raw const attached.descriptor,
                 NO_DIAGNOSTIC,
             )
         };
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        session
     }
 
-    fn capabilities(session: mln_render_session) -> mln_render_session_capabilities {
-        let mut capabilities = sized::<mln_render_session_capabilities>();
+    fn capabilities(map: mln_map) -> mln_render_capabilities {
+        let mut capabilities = sized::<mln_render_capabilities>();
         // SAFETY: local capabilities.
-        let status = unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, NO_DIAGNOSTIC) };
+        let status = unsafe { mln_map_get_render_capabilities(map, &raw mut capabilities, NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_OK);
         capabilities
     }
@@ -372,14 +367,14 @@ mod tests {
         device
     }
 
-    fn rendered(session: mln_render_session, token: u64) {
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-        assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+    fn rendered(map: mln_map, token: u64) {
+        assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+        assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
     }
 
     // A window target presents to an `ANativeWindow`, moves to another, and
     // outlives the windows that the platform destroys, on a Vulkan and an
-    // OpenGL device and on the device that the session makes.
+    // OpenGL device and on the device that the map makes.
     #[test]
     fn an_android_window_target_presents_moves_and_outlives_its_window() {
         let runtime = create();
@@ -387,33 +382,33 @@ mod tests {
         let devices = [device(MLN_RENDER_BACKEND_VULKAN), device(MLN_RENDER_BACKEND_OPEN_GL), 0];
         for device in devices {
             let first = Reader::new(64, 48);
-            let session = attach(map, &window_target(first.window(), 64, 48), device, 0);
-            assert_eq!(capabilities(session).flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
-            rendered(session, 1);
+            attach(map, &window_target(first.window(), 64, 48), device, 0);
+            assert_eq!(capabilities(map).flags, MLN_RENDER_CAPABILITY_PRESENTATION);
+            rendered(map, 1);
             assert_eq!(first.center(), (64, 48, RED), "device {device}");
 
-            // The session holds its own reference, so the window that it
-            // moves to may go away once the call returns.
+            // The map holds its own reference, so the window that it moves to
+            // may go away once the call returns.
             let second = Reader::new(80, 40);
             let moved = Waiter::new();
             // SAFETY: local arguments.
             let status = unsafe {
-                mln_render_session_set_target(
-                    session,
+                mln_map_set_target(
+                    map,
                     &window_target(second.window(), 80, 40),
                     &raw const moved.descriptor,
                     NO_DIAGNOSTIC,
                 )
             };
             assert_eq!((status, moved.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-            rendered(session, 2);
+            rendered(map, 2);
             assert_eq!(second.center(), (80, 40, RED), "device {device}");
 
             // The platform destroys the window: its frames go nowhere, and
-            // the session lets go of it.
+            // the map lets go of it.
             drop(second);
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 3), MLN_STATUS_OK);
-            let disposition = wait_for_result(session).disposition;
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 3), MLN_STATUS_OK);
+            let disposition = wait_for_result(map).disposition;
             assert!(
                 matches!(disposition, MLN_RENDER_RESULT_RENDERED | MLN_RENDER_RESULT_TARGET_NOT_READY),
                 "device {device}: {disposition}"
@@ -421,14 +416,10 @@ mod tests {
             let released = Waiter::new();
             // SAFETY: a local completion.
             let status = unsafe {
-                crate::render_session::mln_render_session_release_target(
-                    session,
-                    &raw const released.descriptor,
-                    NO_DIAGNOSTIC,
-                )
+                crate::render_session::mln_map_release_target(map, &raw const released.descriptor, NO_DIAGNOSTIC)
             };
             assert_eq!((status, released.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-            release_session(session);
+            detach_target(map);
         }
         for device in devices {
             mln_gpu_device_release(device);
@@ -437,26 +428,19 @@ mod tests {
         release(runtime);
     }
 
-    // A window target that replaces a released session's fails on the
-    // session, without using the window, which a call that fails needn't
-    // name.
+    // A window target that replaces a detached target fails without using the
+    // window, which a call that fails needn't name.
     #[test]
-    fn a_released_sessions_set_target_leaves_the_window_alone() {
+    fn a_detached_targets_set_target_leaves_the_window_alone() {
         let runtime = create();
         let map = red_map(runtime);
         let reader = Reader::new(64, 48);
-        let session = attach(map, &window_target(reader.window(), 64, 48), 0, 0);
-        release_session(session);
+        attach(map, &window_target(reader.window(), 64, 48), 0, 0);
+        detach_target(map);
         let not_a_window = core::ptr::NonNull::<c_void>::dangling().as_ptr();
         // SAFETY: local arguments; the window is never read.
-        let status = unsafe {
-            mln_render_session_set_target(
-                session,
-                &window_target(not_a_window, 64, 48),
-                core::ptr::null(),
-                NO_DIAGNOSTIC,
-            )
-        };
+        let status =
+            unsafe { mln_map_set_target(map, &window_target(not_a_window, 64, 48), core::ptr::null(), NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_INVALID_STATE);
         release_map(map);
         release(runtime);
@@ -472,15 +456,15 @@ mod tests {
         assert_eq!(unsafe { libc::poll(&raw mut waiting, 1, 10_000) }, 1, "the frame's sync file signals");
     }
 
-    /// Acquires the session's frame, checks that its hardware buffer is red
-    /// and of the host's usage, and returns it and its slot.
+    /// Acquires the map's frame, checks that its hardware buffer is red and of
+    /// the host's usage, and returns it and its slot.
     fn read_frame(
-        session: mln_render_session,
-        capabilities: &mln_render_session_capabilities,
+        map: mln_map,
+        capabilities: &mln_render_capabilities,
     ) -> (crate::generated::types::mln_acquired_frame, u32) {
         let mut frame = 0;
         // SAFETY: a local output.
-        assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         let mut buffer = sized::<mln_android_hardware_buffer_frame>();
         // SAFETY: a local output.
         let status = unsafe { mln_acquired_frame_get_android_hardware_buffer(frame, &raw mut buffer, NO_DIAGNOSTIC) };
@@ -552,10 +536,10 @@ mod tests {
             ..sized()
         };
         let producer = MLN_GPU_SYNC_KIND_FLAG_SYNC_FD | MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE;
-        let session = attach(map, &target, device, producer);
-        let capabilities = capabilities(session);
+        attach(map, &target, device, producer);
+        let capabilities = capabilities(map);
         assert_eq!(capabilities.export_kind, MLN_GPU_EXPORT_KIND_ANDROID_HARDWARE_BUFFER, "device {device}");
-        assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION);
+        assert_eq!(capabilities.flags, MLN_RENDER_CAPABILITY_FRAME_ACQUISITION);
         // A sync file where the device has them.
         assert!(matches!(capabilities.producer_sync_kind, MLN_GPU_SYNC_SYNC_FD | MLN_GPU_SYNC_CPU_COMPLETE));
         // Two rounds of a frame in each buffer, which the host holds until
@@ -563,8 +547,8 @@ mod tests {
         for round in 0..2 {
             let mut frames = Vec::new();
             for token in 1..=3 {
-                rendered(session, 10 * round + token);
-                frames.push(read_frame(session, &capabilities));
+                rendered(map, 10 * round + token);
+                frames.push(read_frame(map, &capabilities));
             }
             let mut slots: Vec<u32> = frames.iter().map(|(_, slot)| *slot).collect();
             slots.sort_unstable();
@@ -575,7 +559,6 @@ mod tests {
                 assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
             }
         }
-        release_session(session);
         release_map(map);
         release(runtime);
     }

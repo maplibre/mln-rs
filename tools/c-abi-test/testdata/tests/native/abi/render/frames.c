@@ -46,10 +46,10 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_test_render_fixture fixture = {0};
   TEST_ASSERT_TRUE(mln_test_render_fixture_create_offscreen(map, &fixture));
-  MLN_TEST_OK(mln_test_render_session_failure(fixture.session, NULL, 0));
+  MLN_TEST_OK(mln_test_render_failure(fixture.map, NULL, 0));
   mln_test_completion readback = mln_test_completion_readback();
   MLN_TEST_OK(
-    mln_render_session_read_texture(fixture.session, &readback.descriptor, NULL)
+    mln_map_read_texture(fixture.map, &readback.descriptor, NULL)
   );
   MLN_TEST_STATUS(
     MLN_STATUS_INVALID_STATE,
@@ -60,7 +60,7 @@ static void texture_readback_copies_the_latest_rendered_frame(void) {
     mln_test_completion_diagnostic(&readback)
   );
   mln_test_completion_destroy(&readback);
-  MLN_TEST_OK(mln_test_render_session_failure(fixture.session, NULL, 0));
+  MLN_TEST_OK(mln_test_render_failure(fixture.map, NULL, 0));
 
   mln_test_load_style_and_wait(map, mln_test_red_background_style_json);
   mln_test_render_demand_forced(&fixture, 260);
@@ -224,11 +224,11 @@ static void only_the_sessions_backend_describes_its_frame_texture(void) {
   mln_test_render_fixture fixture = {0};
   attach(&runtime, &map, &fixture, mln_test_background_style_json);
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
-  mln_render_session_snapshot snapshot = {
-    .size = sizeof(mln_render_session_snapshot)
+  mln_render_snapshot snapshot = {
+    .size = sizeof(mln_render_snapshot)
   };
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(fixture.session, &snapshot, NULL)
+    mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
   );
 
   for (size_t index = 0; index < accessor_count; index += 1) {
@@ -379,11 +379,11 @@ static void accessors_and_release_reject_a_broken_frame_or_record(void) {
     mln_acquired_frame_release(frame, &refused, MLN_TEST_DIAGNOSTIC)
   );
   TEST_ASSERT_NOT_NULL(strstr(mln_test_last_error(), "gpu sync kind"));
-  mln_render_session_capabilities capabilities = {
-    .size = sizeof(mln_render_session_capabilities)
+  mln_render_capabilities capabilities = {
+    .size = sizeof(mln_render_capabilities)
   };
   MLN_TEST_OK(
-    mln_render_session_get_capabilities(fixture.session, &capabilities, NULL)
+    mln_map_get_render_capabilities(fixture.map, &capabilities, NULL)
   );
   TEST_ASSERT_BITS_HIGH(
     MLN_GPU_SYNC_KIND_FLAG_CPU_COMPLETE, capabilities.consumer_sync_kinds
@@ -423,7 +423,7 @@ static void an_acquired_frame_still_releases_after_abandon(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_render_session_abandon(fixture.session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
 #if defined(MLN_FFI_TEST_BACKEND_VULKAN) || defined(MLN_FFI_TEST_BACKEND_METAL)
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
@@ -464,7 +464,7 @@ static void a_stale_release_during_detach_is_refused_before_its_sync(void) {
 
   mln_test_completion detached = mln_test_completion_default(0);
   MLN_TEST_OK(
-    mln_render_session_detach(fixture.session, &detached.descriptor, NULL)
+    mln_map_detach_target(fixture.map, &detached.descriptor, NULL)
   );
   mln_gpu_sync unsupported = {.size = sizeof(mln_gpu_sync)};
   unsupported.kind = 999;
@@ -530,20 +530,20 @@ static void an_open_view_holds_an_abandon_back(void) {
   };
   MLN_TEST_STATUS(
     MLN_STATUS_BUSY,
-    mln_render_session_abandon(fixture.session, &abandoned, NULL)
+    mln_map_abandon_target(fixture.map, &abandoned, NULL)
   );
-  mln_render_session_snapshot snapshot = {
-    .size = sizeof(mln_render_session_snapshot)
+  mln_render_snapshot snapshot = {
+    .size = sizeof(mln_render_snapshot)
   };
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(fixture.session, &snapshot, NULL)
+    mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_SESSION_STATE_ATTACHED, snapshot.state);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_STATE_ATTACHED, snapshot.state);
   mln_gpu_sync sync = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_OK(mln_acquired_frame_get_producer_sync(frame, &sync, NULL));
 
   mln_acquired_frame_view_end(scope);
-  MLN_TEST_OK(mln_render_session_abandon(fixture.session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
   mln_test_render_release_frame(&frame);
   detach(runtime, map, &fixture);
 }
@@ -551,7 +551,7 @@ static void an_open_view_holds_an_abandon_back(void) {
 // A frame wake that runs on the session's thread, as one without a delivery
 // queue does, opens a view while another thread abandons the session.
 typedef struct view_during_abandon {
-  mln_render_session session;
+  mln_map map;
   mln_acquired_frame frame;
   atomic_bool armed;
   atomic_bool entered;
@@ -561,12 +561,12 @@ typedef struct view_during_abandon {
 
 static bool session_abandoned(void* context) {
   const view_during_abandon* probe = context;
-  mln_render_session_snapshot snapshot = {
-    .size = sizeof(mln_render_session_snapshot)
+  mln_render_snapshot snapshot = {
+    .size = sizeof(mln_render_snapshot)
   };
-  return mln_render_session_get_snapshot(probe->session, &snapshot, NULL) ==
+  return mln_map_get_render_snapshot(probe->map, &snapshot, NULL) ==
            MLN_STATUS_OK &&
-         snapshot.state == MLN_RENDER_SESSION_STATE_ABANDONED;
+         snapshot.state == MLN_RENDER_STATE_ABANDONED;
 }
 
 static void open_a_view_once_abandoned(void* user_data) {
@@ -599,8 +599,8 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
   atomic_init(&probe.armed, false);
   atomic_init(&probe.entered, false);
   atomic_init(&probe.done, false);
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake =
     (mln_wake){.callback = open_a_view_once_abandoned, .user_data = &probe};
@@ -612,7 +612,7 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&fixture, &attached));
   mln_test_completion_destroy(&attached);
-  probe.session = fixture.session;
+  probe.map = fixture.map;
   probe.frame = mln_test_render_and_acquire(&fixture, 1);
   // A caller driver runs the wake on this thread.
   if (fixture.driver != MLN_RENDER_DRIVER_CORE_WORKER) {
@@ -627,7 +627,7 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_render_session_abandon(fixture.session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
   TEST_ASSERT_TRUE(mln_test_wait_for_flag(&probe.done));
   MLN_TEST_STATUS(MLN_STATUS_TARGET_LOST, probe.view_status);
 
@@ -640,12 +640,12 @@ static void a_view_opened_during_an_abandon_finds_the_session_gone(void) {
 static void expect_parked_demand(const mln_test_render_fixture* fixture) {
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_render_session_reduce_memory_use(
-      fixture->session, &completion.descriptor, NULL
+    mln_map_reduce_memory_use(
+      fixture->map, &completion.descriptor, NULL
     )
   );
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_test_drain_frame_results(fixture->session, &batch, NULL));
+  MLN_TEST_OK(mln_test_drain_frame_results(fixture->map, &batch, NULL));
   TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
 }
 
@@ -673,13 +673,13 @@ static void disposing_a_frame_quarantines_only_its_slot(void) {
   mln_acquired_frame_view_end(sibling);
   mln_acquired_frame_view_end(open);
 
-  mln_render_session_snapshot snapshot = {
-    .size = sizeof(mln_render_session_snapshot)
+  mln_render_snapshot snapshot = {
+    .size = sizeof(mln_render_snapshot)
   };
   MLN_TEST_OK(
-    mln_render_session_get_snapshot(fixture.session, &snapshot, NULL)
+    mln_map_get_render_snapshot(fixture.map, &snapshot, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_SESSION_STATE_ATTACHED, snapshot.state);
+  TEST_ASSERT_EQUAL_UINT32(MLN_RENDER_STATE_ATTACHED, snapshot.state);
   TEST_ASSERT_EQUAL_UINT32(1, snapshot.acquired_frame_count);
   mln_test_render_release_frame(&kept);
 
@@ -723,8 +723,8 @@ static void a_fully_quarantined_ring_takes_no_more_demands(void) {
 
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.token = 5;
-  MLN_TEST_INVALID_STATE(mln_render_session_demand_frame(
-    fixture.session, &demand, MLN_TEST_DIAGNOSTIC
+  MLN_TEST_INVALID_STATE(mln_map_demand_frame(
+    fixture.map, &demand, MLN_TEST_DIAGNOSTIC
   ));
   TEST_ASSERT_NOT_NULL_MESSAGE(
     strstr(mln_test_last_error(), "quarantined"), mln_test_last_error()
@@ -757,8 +757,8 @@ static void a_resize_renders_and_reads_back_at_the_new_size(void) {
   const mln_logical_size resized = {.width = 48, .height = 24};
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_resize(
-      fixture.session, mln_test_session_extent(fixture.session, resized),
+    mln_map_resize(
+      fixture.map, mln_test_render_extent(fixture.map, resized),
       &completion.descriptor, NULL
     )
   );
@@ -826,7 +826,7 @@ static mln_render_frame_result render_one(
   const mln_render_frame_result result = mln_test_render_batch_result(batch, 0);
   mln_render_frame_batch_release(batch);
   mln_acquired_frame frame = MLN_HANDLE_NULL;
-  while (mln_render_session_acquire_frame(fixture->session, &frame, NULL) ==
+  while (mln_map_acquire_frame(fixture->map, &frame, NULL) ==
            MLN_STATUS_OK &&
          frame != MLN_HANDLE_NULL) {
     mln_test_render_release_frame(&frame);
