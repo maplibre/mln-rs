@@ -691,7 +691,9 @@ impl<E: Exporter> ExportedTarget<E> {
 
     /// Has the next frame draw into the image at `slot`.
     pub fn select(&mut self, slot: usize) {
-        self.generations.current_mut().target.select(slot);
+        if let Some(current) = self.generations.current_mut() {
+            current.target.select(slot);
+        }
     }
 
     /// The host gave the frame at `slot` back, once its reads reach
@@ -708,14 +710,19 @@ impl<E: Exporter> ExportedTarget<E> {
         if self.generations.give_back(slot, |mut generation| generation.tear_down(gpu)) {
             return Ok(());
         }
-        self.generations.current_mut().target.release(gpu, slot, consumer)
+        match self.generations.current_mut() {
+            Some(current) => current.target.release(gpu, slot, consumer),
+            None => Ok(()),
+        }
     }
 
     /// The host gave the frame at `slot` up without saying when its reads
     /// end.
     pub fn discard(&mut self, gpu: &mut <E::Ring as RingBackend>::Gpu, slot: usize) {
-        if !self.generations.give_back(slot, |mut generation| generation.tear_down(gpu)) {
-            self.generations.current_mut().target.discard(gpu, slot);
+        if !self.generations.give_back(slot, |mut generation| generation.tear_down(gpu))
+            && let Some(current) = self.generations.current_mut()
+        {
+            current.target.discard(gpu, slot);
         }
     }
 
@@ -731,19 +738,42 @@ impl<E: Exporter> ExportedTarget<E> {
         size: Size,
         held: &[usize],
     ) -> Result<bool, Error> {
-        if self.size() == size {
+        if self.size() == Some(size) {
             return Ok(false);
         }
-        let next = Generation::new(&self.exporter, backend, size, self.producer)?;
-        let mut gpu = backend.gpu();
-        self.generations.replace(next, held, |mut generation| generation.tear_down(&mut gpu));
+        self.renew(backend, size, held)?;
         Ok(true)
     }
 
-    /// The size of the images that frames draw into.
+    /// Draws into new images of `size` pixels from now on, also when it has
+    /// images of that size or none. The frames that the host holds, at
+    /// `held` slots, keep their images.
+    ///
+    /// Fails as [`new`](Self::new) does, and the target then keeps the
+    /// images it had.
+    pub fn renew(
+        &mut self,
+        backend: &mut <E::Ring as RingBackend>::Renderer,
+        size: Size,
+        held: &[usize],
+    ) -> Result<(), Error> {
+        let next = Generation::new(&self.exporter, backend, size, self.producer)?;
+        let mut gpu = backend.gpu();
+        self.generations.replace(next, held, |mut generation| generation.tear_down(&mut gpu));
+        Ok(())
+    }
+
+    /// Lets go of the images that frames draw into, which the host holds no
+    /// frame of. Frames draw into none until [`renew`](Self::renew).
+    pub fn release_images(&mut self, gpu: &mut <E::Ring as RingBackend>::Gpu) {
+        self.generations.take_current(|mut generation| generation.tear_down(gpu));
+    }
+
+    /// The size of the images that frames draw into, or `None` once the
+    /// target let go of them.
     #[must_use]
-    pub fn size(&self) -> Size {
-        self.generations.current().target.size()
+    pub fn size(&self) -> Option<Size> {
+        self.generations.current().map(|current| current.target.size())
     }
 
     /// The images of the frame at `slot`: of the generation that the host
@@ -751,7 +781,7 @@ impl<E: Exporter> ExportedTarget<E> {
     #[must_use]
     pub fn image(&self, slot: usize) -> Option<ExportedFrame> {
         let generations = &self.generations;
-        let generation = generations.retired(slot).unwrap_or(generations.current());
+        let generation = generations.retired(slot).or(generations.current())?;
         self.exporter.frame(generation.images.as_ref()?, generation.target.textures.as_ref()?, slot)
     }
 }
@@ -760,11 +790,12 @@ impl<E: Exporter> FrameTarget for ExportedTarget<E> {
     type Gpu = <E::Ring as RingBackend>::Gpu;
 
     fn begin_frame(&mut self, gpu: &mut Self::Gpu) -> Option<FrameImage> {
-        self.generations.current_mut().target.begin_frame(gpu)
+        self.generations.current_mut()?.target.begin_frame(gpu)
     }
 
     fn end_frame(&mut self, gpu: &mut Self::Gpu) -> Result<Handoff, Error> {
-        self.generations.current_mut().target.end_frame(gpu).map(|handoff| match handoff {
+        let Some(current) = self.generations.current_mut() else { return Ok(Handoff::Dropped) };
+        current.target.end_frame(gpu).map(|handoff| match handoff {
             Handoff::GivenBack { slot, sync } => Handoff::Queued { slot, sync },
             other => other,
         })
@@ -1388,7 +1419,7 @@ mod tests {
         assert!(matches!(target.end_frame(&mut backend.gpu), Ok(Handoff::Queued { slot: 1, .. })));
         assert!(!target.resize(&mut backend, size, &[1]).expect("no resize"));
         assert!(target.resize(&mut backend, Size::new(8, 8), &[1]).expect("a resize"));
-        assert_eq!(target.size(), Size::new(8, 8));
+        assert_eq!(target.size(), Some(Size::new(8, 8)));
         // The host holds slot 1 of the first generation.
         assert_eq!((fd(target.image(0)), fd(target.image(1))), (Some(30), Some(20)));
         assert_eq!(backend.gpu.imported(), [10, 20, 30, 40]);

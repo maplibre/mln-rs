@@ -247,9 +247,10 @@ static void an_exported_ring_rejects_invalid_descriptors(void) {
   destroy_map_and_runtime(map, runtime);
 }
 
-// A ring that the library allocates resizes rather than taking a new target,
-// and keeps its textures until the session ends.
-static void an_exported_ring_keeps_its_target(void) {
+// A ring that the library allocates lets go of its images while the host
+// holds none of its frames, and takes images again as a target of the depth
+// and kinds that it attached with.
+static void an_exported_ring_releases_and_takes_its_images_again(void) {
   const mln_runtime runtime = mln_test_create_runtime();
   const mln_map map = mln_test_create_map(runtime);
   mln_test_render_fixture fixture = {0};
@@ -264,24 +265,32 @@ static void an_exported_ring_keeps_its_target(void) {
         mln_test_render_fixture_finish_operation(&fixture, &completion)
       );
       mln_test_completion_destroy(&completion);
-      completion = mln_test_completion_default(0);
-      MLN_TEST_STATUS(
-        MLN_STATUS_UNSUPPORTED,
-        mln_render_session_set_target(
-          fixture.session, &target, &completion.descriptor, MLN_TEST_DIAGNOSTIC
-        )
-      );
-      mln_test_completion_reject(&completion);
-      mln_test_completion_destroy(&completion);
-      completion = mln_test_completion_default(0);
-      MLN_TEST_STATUS(
-        MLN_STATUS_UNSUPPORTED,
+
+      MLN_TEST_RENDER_AWAIT(
+        MLN_STATUS_OK, &fixture,
         mln_render_session_release_target(
           fixture.session, &completion.descriptor, MLN_TEST_DIAGNOSTIC
         )
       );
+
+      mln_render_target deeper = target;
+      deeper.data.exported_ring.texture_count += 1U;
+      completion = mln_test_completion_default(0);
+      MLN_TEST_STATUS(
+        MLN_STATUS_INVALID_ARGUMENT,
+        mln_render_session_set_target(
+          fixture.session, &deeper, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+        )
+      );
       mln_test_completion_reject(&completion);
       mln_test_completion_destroy(&completion);
+
+      MLN_TEST_RENDER_AWAIT(
+        MLN_STATUS_OK, &fixture,
+        mln_render_session_set_target(
+          fixture.session, &target, &completion.descriptor, MLN_TEST_DIAGNOSTIC
+        )
+      );
     }
   }
   release_session(&fixture);
@@ -293,5 +302,5 @@ MLN_TEST_GROUP {
   RUN_TEST(a_ring_takes_the_first_kind_that_its_device_exports);
   RUN_TEST(a_ring_with_no_kind_that_its_device_exports_is_unsupported);
   RUN_TEST(an_exported_ring_rejects_invalid_descriptors);
-  RUN_TEST(an_exported_ring_keeps_its_target);
+  RUN_TEST(an_exported_ring_releases_and_takes_its_images_again);
 }

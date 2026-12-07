@@ -157,7 +157,39 @@ fn an_exported_ring_rejects_what_it_cannot_take() {
         return;
     };
     let session = attach(&map, ring(&[kind]), Some(device), SyncKinds::NONE).unwrap();
-    assert_eq!(ErrorKind::Unsupported, session.release_target().unwrap_err().kind);
+    let mut deeper = ring(&[kind]);
+    deeper.depth += 1;
+    assert_eq!(ErrorKind::InvalidArgument, session.set_exported(SIZE, &deeper).unwrap_err().kind);
+    let others: Vec<ExportKind> = EVERY_KIND.into_iter().filter(|other| *other != kind).collect();
+    assert_eq!(ErrorKind::InvalidArgument, session.set_exported(SIZE, &ring(&others)).unwrap_err().kind);
+    let held = render_and_acquire(&session, 1);
+    assert_eq!(ErrorKind::InvalidState, session.release_target().unwrap_err().kind);
+    assert_eq!(ErrorKind::InvalidState, session.set_exported(SIZE, &ring(&[kind])).unwrap_err().kind);
+    drop(held);
+}
+
+#[test]
+fn a_released_exported_ring_renders_nothing_until_it_gets_images_again() {
+    let runtime = runtime();
+    let larger = Size::new(SIZE.width * 2, SIZE.height);
+    for kind in EVERY_KIND {
+        for (backend, session) in sessions_exporting(&runtime, kind, SyncKinds::NONE) {
+            drop(render_and_acquire(&session, 1));
+            assert_eq!(None, wait(session.release_target()), "{backend:?} {kind:?}");
+            assert!(!session.snapshot().unwrap().has_target, "{backend:?} {kind:?}");
+            let result = session.frame(DemandMode::Force, 2);
+            assert_eq!(FrameDisposition::TargetNotReady, result.disposition, "{backend:?} {kind:?}");
+            // A resize while released sizes the map alone.
+            resize(&session, larger);
+            assert!(!session.snapshot().unwrap().has_target, "{backend:?} {kind:?}");
+            wait(session.set_exported(larger, &ring(&[kind])));
+            assert!(session.snapshot().unwrap().has_target, "{backend:?} {kind:?}");
+            for token in 3..3 + DEPTH as u64 {
+                let frame = render_and_acquire(&session, token);
+                assert_eq!(larger, exported_image(&frame).0, "{backend:?} {kind:?}");
+            }
+        }
+    }
 }
 
 /// Sessions of red maps whose devices export `kind`, one for each backend

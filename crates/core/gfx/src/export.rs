@@ -260,30 +260,30 @@ pub struct FrameDepth {
 /// A target's generations of images: the ones it renders into now, and the
 /// older ones that frames the host held at a resize keep alive, each with
 /// the slots still held. A generation goes once the host gives back each of
-/// its held slots.
+/// its held slots. A target that let go of its images has no current one.
 pub struct Generations<G> {
-    current: G,
+    current: Option<G>,
     retired: Vec<(G, Vec<usize>)>,
 }
 
 impl<G> Generations<G> {
     pub fn new(current: G) -> Self {
-        Generations { current, retired: Vec::new() }
+        Generations { current: Some(current), retired: Vec::new() }
     }
 
-    pub fn current(&self) -> &G {
-        &self.current
+    pub fn current(&self) -> Option<&G> {
+        self.current.as_ref()
     }
 
-    pub fn current_mut(&mut self) -> &mut G {
-        &mut self.current
+    pub fn current_mut(&mut self) -> Option<&mut G> {
+        self.current.as_mut()
     }
 
     /// Renders into `next` from now on. The current generation stays while
     /// the host holds one of the `held` slots, and goes to `release` now
     /// otherwise.
     pub fn replace(&mut self, next: G, held: &[usize], release: impl FnOnce(G)) {
-        let previous = std::mem::replace(&mut self.current, next);
+        let Some(previous) = self.current.replace(next) else { return };
         // A slot that the host held already in an older generation isn't
         // the previous one's.
         let held: Vec<usize> = held.iter().copied().filter(|slot| self.retired_holding(*slot).is_none()).collect();
@@ -291,6 +291,14 @@ impl<G> Generations<G> {
             release(previous);
         } else {
             self.retired.push((previous, held));
+        }
+    }
+
+    /// Lets go of the current generation, which the host holds no slot of,
+    /// to `release`, and renders into none until [`replace`](Self::replace).
+    pub fn take_current(&mut self, release: impl FnOnce(G)) {
+        if let Some(current) = self.current.take() {
+            release(current);
         }
     }
 
@@ -323,7 +331,9 @@ impl<G> Generations<G> {
             release(generation);
         }
         self.retired.clear();
-        release(&mut self.current);
+        if let Some(current) = &mut self.current {
+            release(current);
+        }
     }
 }
 
@@ -373,7 +383,7 @@ mod tests {
         let gone = std::cell::RefCell::new(Vec::new());
         let release = |generation| gone.borrow_mut().push(generation);
         generations.replace("second", &[0, 2], release);
-        assert_eq!(*generations.current(), "second");
+        assert_eq!(generations.current(), Some(&"second"));
         assert_eq!(generations.retired(0), Some(&"first"));
         assert_eq!(generations.retired(1), None);
         // Slot 0 is still held at the next resize, in the first generation.
@@ -392,5 +402,10 @@ mod tests {
         generations.replace("fourth", &[], release);
         assert_eq!(generations.retired(0), None);
         assert_eq!(*gone.borrow(), ["first", "second", "third"]);
+        // Taken, the current generation goes, and the next replaces none.
+        generations.take_current(release);
+        assert_eq!(generations.current(), None);
+        generations.replace("fifth", &[], release);
+        assert_eq!(*gone.borrow(), ["first", "second", "third", "fourth"]);
     }
 }

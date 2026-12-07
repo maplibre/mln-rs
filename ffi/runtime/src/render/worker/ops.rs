@@ -230,6 +230,32 @@ impl Worker {
         Ok(())
     }
 
+    /// Gives an exported ring new images of `size` logical pixels at
+    /// `scale_factor`, also after a release, and renders the demands that
+    /// wait. A ring that gets no images fails the session: the map has the
+    /// new size already.
+    pub(crate) fn restore_exported(&mut self, size: Size, scale_factor: f64, outbox: &mut Outbox) -> Result<(), Error> {
+        let physical = physical_size(size, scale_factor)?;
+        self.set_scale_factor(scale_factor)?;
+        let gfx = self.gfx.as_mut().ok_or_else(target_lost)?;
+        if let Err(error) = gfx.target.restore_exported(physical) {
+            self.fail(error.clone(), outbox);
+            return Err(error);
+        }
+        // The host holds no frame: every slot has a new image.
+        for slot in &mut self.shared.state.lock().ring {
+            slot.frame = None;
+            slot.quarantined = false;
+        }
+        self.target_changed(size, Some(true));
+        self.wake_for_redraw(outbox);
+        let waiting: Vec<_> = self.waiting.drain(..).map(|(pending, _)| pending).collect();
+        self.parked.extend(waiting);
+        self.pump(outbox);
+        post(&self.shared.queue, Worker::still_image_changed);
+        Ok(())
+    }
+
     /// Draws at `scale_factor` from the next frame on, which the map took
     /// too: the renderer lays out the tiles it has again.
     fn set_scale_factor(&mut self, scale_factor: f64) -> Result<(), Error> {

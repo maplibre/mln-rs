@@ -200,35 +200,40 @@ MLN_API mln_status mln_map_attach(
 ) MLN_NOEXCEPT;
 
 /**
- * Replaces the window, surface, or borrowed ring that the session renders to,
- * and resizes the map to it.
+ * Replaces the window, surface, or ring that the session renders to, and
+ * resizes the map to it.
  *
  * Use it to give the session a target again after
  * mln_render_session_release_target(), to move it to another window or
- * surface, or to give a borrowed ring new textures, such as of a new size. The
+ * surface, or to give a ring new textures, such as of a new size. The
  * session renders to `target` with the device that it attached with. Once the
  * replacement completes, the session no longer uses the old target. A
  * borrowed ring takes only a ring of the kind it attached with, with as many
  * textures, with depth textures only when it attached with them, and with the
- * same formats, final layouts, and owner. Release every acquired frame of a
- * borrowed ring first. For a borrowed ring, the replacement completes with an
- * mln_gpu_sync: wait for it before you reuse or destroy the textures that the
- * new ring doesn't have, as mln_render_session_release_target() says. When it
- * lets go of no textures, such as after a release, the sync is
- * MLN_GPU_SYNC_CPU_COMPLETE. For another target, the completion has no value.
+ * same formats, final layouts, and owner. An exported ring takes only an
+ * exported ring with as many textures as it attached with and export kinds
+ * that include the one it exports: the session allocates new textures of
+ * `target`'s size, with the export kind, dmabuf formats, and hardware buffer
+ * usage that it attached with. Release every acquired frame of a ring first.
+ * When the session can't allocate an exported ring's textures, it fails, as
+ * when mln_render_session_resize() can't. For a borrowed ring, the replacement
+ * completes with an mln_gpu_sync: wait for it before you reuse or destroy the
+ * textures that the new ring doesn't have, as
+ * mln_render_session_release_target() says. When it lets go of no textures,
+ * such as after a release, the sync is MLN_GPU_SYNC_CPU_COMPLETE. For another
+ * target, the completion has no value.
  *
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT when a borrowed ring gets more or fewer
  *   textures than it attached with, or depth textures but not one for each
- *   texture.
+ *   texture, or an exported ring gets more or fewer textures than it attached
+ *   with, or export kinds without the one that it exports.
  * - MLN_STATUS_INVALID_STATE when a window is minimized or has no client
- *   area, or while you hold one of a borrowed ring's acquired frames.
- * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring, when `target` is offscreen or an exported ring, when a
- *   session that presents gets a borrowed ring or a borrowed ring gets
- *   anything else, or when no backend of this build renders to the target's
- *   kind. An exported ring takes a new size from mln_render_session_resize()
- *   instead.
+ *   area, or while you hold one of a ring's acquired frames.
+ * - MLN_STATUS_UNSUPPORTED when the session renders offscreen, when `target`
+ *   is offscreen, when a session that presents gets a ring, a borrowed ring
+ *   gets anything else, or an exported ring gets anything else, or when no
+ *   backend of this build renders to the target's kind.
  *
  * Completes with:
  * - MLN_STATUS_INVALID_STATE when a window was minimized or had no client
@@ -574,9 +579,16 @@ MLN_API mln_status mln_render_session_resize(
  * texture that a later target gives it again is a new one, even one that you
  * discarded a frame of. For another target, the completion has no value.
  *
+ * An exported ring lets go of its textures, which frees the memory that they
+ * share with other processes, and the session keeps what it loaded, so that
+ * the first frame after mln_render_session_set_target() shows the whole map.
+ * mln_render_session_resize() then resizes the map alone, and
+ * mln_render_session_set_target() allocates the ring's textures again.
+ *
  * Returns:
- * - MLN_STATUS_UNSUPPORTED when the session renders offscreen or into an
- *   exported ring.
+ * - MLN_STATUS_UNSUPPORTED when the session renders offscreen.
+ * - MLN_STATUS_INVALID_STATE while you hold one of the session's acquired
+ *   frames.
  *
  * Completes with:
  * - MLN_STATUS_TARGET_LOST when the session loses its target before the

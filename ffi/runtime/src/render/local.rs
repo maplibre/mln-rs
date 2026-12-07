@@ -61,7 +61,9 @@ pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
     fn discard(&mut self, gpu: &mut B::Gpu, slot: usize);
     fn resize_images(&mut self, backend: &mut B, size: mln_gfx::Size, held: &[usize]) -> Result<bool, mln_gfx::Error>;
-    fn size(&self) -> mln_gfx::Size;
+    fn renew_images(&mut self, backend: &mut B, size: mln_gfx::Size) -> Result<(), mln_gfx::Error>;
+    fn release_images(&mut self, gpu: &mut B::Gpu);
+    fn size(&self) -> Option<mln_gfx::Size>;
     fn image(&self, slot: usize) -> Option<ExportedFrame>;
 }
 
@@ -109,7 +111,17 @@ impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::Exporte
     ) -> Result<bool, mln_gfx::Error> {
         ring::ExportedTarget::resize(self, backend, size, held)
     }
-    fn size(&self) -> mln_gfx::Size {
+    fn renew_images(
+        &mut self,
+        backend: &mut <E::Ring as RingBackend>::Renderer,
+        size: mln_gfx::Size,
+    ) -> Result<(), mln_gfx::Error> {
+        ring::ExportedTarget::renew(self, backend, size, &[])
+    }
+    fn release_images(&mut self, gpu: &mut <E::Ring as RingBackend>::Gpu) {
+        ring::ExportedTarget::release_images(self, gpu);
+    }
+    fn size(&self) -> Option<mln_gfx::Size> {
         ring::ExportedTarget::size(self)
     }
     fn image(&self, slot: usize) -> Option<ExportedFrame> {
@@ -200,6 +212,7 @@ pub(super) trait Gfx {
     fn discard_slot(&mut self, slot: usize) -> Result<(), Error>;
     fn exported_size(&self) -> Option<mln_gfx::Size>;
     fn resize_exported(&mut self, size: mln_gfx::Size, held: &[usize]) -> Result<bool, Error>;
+    fn restore_exported(&mut self, size: mln_gfx::Size) -> Result<(), Error>;
     fn exported_image(&self, slot: usize) -> Option<ExportedFrame>;
     fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error>;
     fn resize(&mut self, size: mln_gfx::Size);
@@ -403,7 +416,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
 
     fn exported_size(&self) -> Option<mln_gfx::Size> {
         match &self.frames {
-            Frames::Exported(target) => Some(target.size()),
+            Frames::Exported(target) => target.size(),
             _ => None,
         }
     }
@@ -411,6 +424,13 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
     fn resize_exported(&mut self, size: mln_gfx::Size, held: &[usize]) -> Result<bool, Error> {
         match &mut self.frames {
             Frames::Exported(target) => target.resize_images(&mut self.backend, size, held).map_err(gfx_error),
+            _ => Err(Error::unsupported("the target exports no ring")),
+        }
+    }
+
+    fn restore_exported(&mut self, size: mln_gfx::Size) -> Result<(), Error> {
+        match &mut self.frames {
+            Frames::Exported(target) => target.renew_images(&mut self.backend, size).map_err(gfx_error),
             _ => Err(Error::unsupported("the target exports no ring")),
         }
     }
@@ -475,7 +495,10 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
             }
             #[cfg(any(not(target_family = "wasm"), has_webgl))]
             Frames::Offscreen(_) => Ok(None),
-            Frames::Exported(_) => Ok(None),
+            Frames::Exported(target) => {
+                target.release_images(gpu);
+                Ok(None)
+            }
         }
     }
 
@@ -817,7 +840,7 @@ impl LocalTarget {
     }
 
     /// The size in pixels of an exported ring's images, or `None` for
-    /// another target.
+    /// another target or a ring that let go of its images.
     #[must_use]
     pub fn exported_size(&self) -> Option<Size> {
         self.gfx.exported_size().map(|size| Size::new(size.width, size.height))
@@ -833,6 +856,17 @@ impl LocalTarget {
     /// the ring keeps its images.
     pub fn resize_exported(&mut self, size: Size, held: &[usize]) -> Result<bool, Error> {
         self.gfx.resize_exported(gfx_size(size), held)
+    }
+
+    /// Gives an exported ring new images of `size` pixels, which frames draw
+    /// into from now on, also after it let go of its images. The host holds
+    /// none of its frames.
+    ///
+    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
+    /// target that isn't an exported ring, and with the backend's error, when
+    /// the ring keeps the images it had, if any.
+    pub fn restore_exported(&mut self, size: Size) -> Result<(), Error> {
+        self.gfx.restore_exported(gfx_size(size))
     }
 
     /// The exported image of the frame at `slot`, of the size it has.

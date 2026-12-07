@@ -23,7 +23,9 @@ use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
 use super::frame::{FrameDemand, FrameResult};
 use super::query::RenderedQueryGeometry;
-use super::target::{BorrowedRing, Driver, ExportKind, GpuSync, SentSurface, Surface, SyncKind, SyncKinds};
+use super::target::{
+    BorrowedRing, Driver, ExportKind, ExportedRing, GpuSync, SentSurface, Surface, SyncKind, SyncKinds,
+};
 use super::worker::{self, Worker};
 use crate::completion::Completion;
 use crate::frame_pacer::FramePacer;
@@ -341,7 +343,7 @@ impl RenderSession {
                 return Err(Error::unsupported("a surface session takes no caller-owned texture"));
             }
             if shared.capabilities.export_kind.is_some() {
-                return Err(Error::unsupported("an exported ring resizes instead of taking new textures"));
+                return Err(Error::unsupported("an exported ring takes an exported ring, not the host's textures"));
             }
             if state.acquired_frames != 0 {
                 return Err(Error::invalid_state("cannot replace the render target while a texture frame is acquired"));
@@ -512,14 +514,15 @@ impl RenderSession {
     /// the released textures: one that a later ring has again starts fresh,
     /// even one that the host gave up.
     ///
+    /// An exported ring lets go of its images, which the host must hold no
+    /// frame of, and keeps the renderer and what it loaded, so that
+    /// [`set_exported`](Self::set_exported) draws the map again at once.
+    ///
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for an
-    /// offscreen session or an exported ring, whose targets are their own.
+    /// offscreen session, whose target is its own.
     /// Completes with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when a ring
     /// can't submit its work on the textures, which it keeps then.
     pub fn release_target(&self) -> Result<Completion<Option<GpuSync>>, Error> {
-        if self.shared().capabilities.export_kind.is_some() {
-            return Err(Error::unsupported("an exported ring keeps its images until the session ends"));
-        }
         let shared = Arc::clone(self.shared());
         let capabilities = shared.capabilities;
         if !capabilities.presentation && !capabilities.frame_acquisition {
@@ -542,6 +545,48 @@ impl RenderSession {
         self.operation(move |worker, outbox| {
             let _guard = guard;
             worker.release_target(outbox)
+        })
+    }
+
+    /// Gives a session that exports its ring new images of `size` logical
+    /// pixels, after [`release_target`](Self::release_target) or in place of
+    /// the ones it has. `ring` has as many images as the ring that the
+    /// session attached with, and kinds that include the one it exports; the
+    /// session keeps that ring's export kind, dmabuf formats and hardware
+    /// buffer usage. The map resizes with the images, as
+    /// [`resize`](Self::resize) resizes it, and demands render again. A ring
+    /// that gets no images fails the session.
+    ///
+    /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for
+    /// a session that doesn't export its ring, with
+    /// [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a ring
+    /// of another depth or kinds, or an empty size, and with
+    /// [`ErrorKind::InvalidState`](mln_style::error::ErrorKind) while the host
+    /// holds one of the session's frames.
+    pub fn set_exported(&self, size: Size, ring: &ExportedRing) -> Result<Completion<Applied>, Error> {
+        let shared = Arc::clone(self.shared());
+        {
+            let mut state = shared.state.lock();
+            check_usable(&state)?;
+            let capabilities = shared.capabilities;
+            let Some(kind) = capabilities.export_kind else {
+                return Err(Error::unsupported("only a session that exports its ring takes an exported ring"));
+            };
+            if ring.depth != capabilities.texture_ring_depth as usize || !ring.kinds.contains(kind) {
+                return Err(Error::invalid_argument(
+                    "an exported ring takes the depth and kinds that it attached with",
+                ));
+            }
+            if state.acquired_frames != 0 {
+                return Err(Error::invalid_state("release every acquired frame before the target"));
+            }
+            // No frame is acquired until the new images replace the old.
+            state.pending_retargets += 1;
+        }
+        let guard = RetargetGuard(Arc::clone(&shared));
+        self.resize_then(size, None, move |worker, size, scale_factor, applied, outbox| {
+            let _guard = guard;
+            worker.restore_exported(size, scale_factor, outbox).map(|()| applied)
         })
     }
 

@@ -1161,9 +1161,6 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
         if let Target::Offscreen(_) = target {
             return Err(unsupported("an offscreen target replaces no window"));
         }
-        if let Target::Exported { .. } = target {
-            return Err(unsupported("an exported ring is no replacement target: resize the session instead"));
-        }
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
         let object = render_session::resolve(session)?;
@@ -1200,8 +1197,19 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
                     }
                 });
             }
-            Target::Exported { .. } => {
-                return Err(unsupported("an exported ring is no replacement target: resize the session instead"));
+            Target::Exported { size, ring } => {
+                let map = object.map.clone();
+                return render_session::send_then(
+                    &object.session,
+                    |session| session.set_exported(size, &ring),
+                    pending,
+                    {
+                        move |result| {
+                            let generations = map::generations(&map, &result);
+                            (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
+                        }
+                    },
+                );
             }
             Target::Unsupported(message) => return Err(unsupported(message)),
             Target::Offscreen(_) => return Err(unsupported("an offscreen target replaces no window")),
