@@ -1,6 +1,6 @@
 use mln_engine::draw::ground::{FrameGround, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
-use mln_engine::draw::{Draw, Draws, LayerFrame, MeshDesc, Pass, RenderTile, Textures, VertexBinding};
+use mln_engine::draw::{Draw, Draws, LayerFrame, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding};
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -17,12 +17,13 @@ use mln_style::layers::Circle;
 use mln_style::layers::circle_layer_properties::CirclePaintProperties;
 use mln_style::types::{AlignmentType, CirclePitchScaleType};
 
-use crate::layers::circle::bucket::{CircleBinders, CircleLayoutVertex};
+use crate::layers::circle::bucket::{CircleBinders, CircleBucket, CircleLayoutVertex};
 use crate::layers::circle::layout::CircleLayout;
 use crate::layers::circle::programs;
 use crate::layers::circle::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use crate::layers::point_grid::{
-    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, needs_globe_grid, per_quad,
+    GRID_VERTICES, MAX_QUAD_SAG_PX, PointDraw, PointGridTemplate, compact_quad_bytes, needs_compact_quad_paint,
+    needs_globe_grid, per_quad,
 };
 use crate::layers::segments::SegmentBase;
 
@@ -48,6 +49,31 @@ fn viewport_geometry(
 ) -> mln_style::feature::GeometryCoordinates {
     let height = f64::from(size.height);
     screen.iter().map(|p| mln_style::feature::GeometryCoordinate::new(p.x as i16, (height - p.y) as i16)).collect()
+}
+
+/// Builds the per-instance paint binding for `CIRCLE_GRID`: reuses the quad
+/// paint buffer at `4 * stride` when within WebGL's 255-byte stride limit, or
+/// uploads a compact per-point buffer at `stride` when `4 * stride > 255`.
+fn grid_paint_binding(
+    res: &mut Resources<'_>,
+    bucket: &CircleBucket,
+    layer_id: &str,
+    binders: &CircleBinders,
+    paint: VertexBinding,
+) -> VertexBinding {
+    if !needs_compact_quad_paint(paint.stride as usize) {
+        return per_quad(paint);
+    }
+    let stride = paint.stride as usize;
+    let compact = if binders.depends_on_feature_state() {
+        compact_quad_bytes(&binders.interleaved_vertex_buffer.shared_vertex_vector.data(), stride)
+    } else if let Some(bytes) = bucket.compact_paint.get(layer_id) {
+        bytes.clone()
+    } else {
+        return per_quad(paint);
+    };
+    let buffer = res.vertices(&compact);
+    paint.with_buffer(&buffer)
 }
 
 pub(crate) struct RenderCircleLayer {
@@ -220,7 +246,9 @@ impl Layer for RenderCircleLayer {
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
                 if let Some(paint) = binders.paint(evaluated, paint.as_ref()).vertices {
-                    draw.set_paint(res, &paint);
+                    draw.set_paint(res, &paint, |res| {
+                        grid_paint_binding(res, bucket, layer_id, binders, paint.clone())
+                    });
                 }
             }
             draw.stand(res, ground, tile_id.to_unwrapped(), "ground_height", &bucket.centers);
@@ -250,7 +278,7 @@ impl Layer for RenderCircleLayer {
                 let template = grid_template.get_or_insert_with(|| PointGridTemplate::new(res));
                 let mut instances = vec![per_quad(VertexBinding::of::<CircleLayoutVertex>(&vertices))];
                 if let Some(paint) = paint.vertices {
-                    instances.push(per_quad(paint));
+                    instances.push(grid_paint_binding(res, bucket, layer_id, binders, paint));
                 }
                 if let Some(heights) = heights_buffer {
                     instances.push(per_quad(height_binding(heights, "ground_height")));

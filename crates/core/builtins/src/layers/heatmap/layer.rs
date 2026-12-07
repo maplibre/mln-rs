@@ -209,7 +209,7 @@ impl RenderHeatmapLayer {
                 let buffer = &binders.interleaved_vertex_buffer;
                 let paint = paint_vertices(res, geometry, buffer, binders.depends_on_feature_state());
                 if let Some(paint) = binders.paint(evaluated, paint.as_ref()).vertices {
-                    draw.set_paint(res, &paint);
+                    draw.set_paint(res, &paint, |_| per_quad(paint.clone()));
                 }
             }
             // Over terrain, the kernels stand on the frame's ground. They
