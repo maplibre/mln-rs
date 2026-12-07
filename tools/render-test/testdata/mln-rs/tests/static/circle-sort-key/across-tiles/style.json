@@ -1,0 +1,108 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Four circles, each in one of the four tiles that meet at [0, 0], overlap there, stacked in the order of their sort keys across the tiles: the black one over the green, the blue and the red, in that order.",
+      "width": 64,
+      "height": 64
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1,
+  "sources": {
+    "points": {
+      "type": "geojson",
+      "data": {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 2,
+              "color": "green"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -3,
+                3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 0,
+              "color": "red"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                3,
+                3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 3,
+              "color": "black"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                -3,
+                -3
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "key": 1,
+              "color": "blue"
+            },
+            "geometry": {
+              "type": "Point",
+              "coordinates": [
+                3,
+                -3
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "circles",
+      "type": "circle",
+      "source": "points",
+      "layout": {
+        "circle-sort-key": [
+          "get",
+          "key"
+        ]
+      },
+      "paint": {
+        "circle-color": [
+          "get",
+          "color"
+        ],
+        "circle-radius": 14
+      }
+    }
+  ]
+}

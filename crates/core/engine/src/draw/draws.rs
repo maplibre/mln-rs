@@ -38,7 +38,7 @@ use crate::camera::{FrameProjection, View};
 use crate::draw::after_gpu::AfterGpu;
 use crate::draw::context::Context;
 use crate::draw::identity::SimpleIdentity;
-use crate::draw::objects::{DrawBuffers, Mesh};
+use crate::draw::objects::{DrawAt, DrawBuffers, Mesh};
 use crate::draw::target::Target;
 use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
@@ -223,6 +223,8 @@ pub struct ClipLayerDepth {
 /// the entries at its index in the storage buffers of its group.
 struct GroupDraw {
     mesh: Mesh,
+    /// The mesh's ranges it draws, `None` for all of them.
+    ranges: Option<Range<usize>>,
     /// The tile whose mask it clips to.
     tile: Option<OverscaledTileID>,
     passes: Passes,
@@ -526,7 +528,7 @@ impl Group {
     /// that the mesh's program reads, in its order. The draw's projection,
     /// where its program reads one, is zeros.
     pub fn push<B: DrawBlocks>(&mut self, mesh: &Mesh, draw: Draw, blocks: B) -> &mut Self {
-        self.add(mesh, None, None, draw, blocks)
+        self.add(mesh, None, None, None, draw, blocks)
     }
 
     /// Adds a draw of `mesh` of the tile `tile` with `projection`, as
@@ -541,12 +543,29 @@ impl Group {
         draw: Draw,
         blocks: B,
     ) -> &mut Self {
-        self.add(mesh, Some(tile), Some(projection), draw, blocks)
+        self.add(mesh, None, Some(tile), Some(projection), draw, blocks)
+    }
+
+    /// Adds a draw of the ranges `ranges` of `mesh`, by their index among
+    /// its ranges, as [`push_at`](Self::push_at) does. Several draws of one
+    /// mesh can draw its ranges apart, with draws of other meshes between
+    /// them. A selection past the mesh's ranges draws none.
+    pub fn push_ranges_at<B: DrawBlocks>(
+        &mut self,
+        mesh: &Mesh,
+        ranges: Range<usize>,
+        tile: OverscaledTileID,
+        projection: &ProjectionUBO,
+        draw: Draw,
+        blocks: B,
+    ) -> &mut Self {
+        self.add(mesh, Some(ranges), Some(tile), Some(projection), draw, blocks)
     }
 
     fn add<B: DrawBlocks>(
         &mut self,
         mesh: &Mesh,
+        ranges: Option<Range<usize>>,
         tile: Option<OverscaledTileID>,
         projection: Option<&ProjectionUBO>,
         draw: Draw,
@@ -562,6 +581,7 @@ impl Group {
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
+            ranges,
             tile,
             passes: draw.passes(),
             depth: draw.depth,
@@ -655,6 +675,7 @@ impl Group {
         self.order.push((draw.order, self.pending.len()));
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
+            ranges: None,
             tile,
             passes: draw.passes(),
             depth: draw.depth,
@@ -838,7 +859,8 @@ impl Group {
                 debug_assert!(false, "a draw of a mesh the context doesn't have");
                 continue;
             };
-            drawn &= objects.draw(gpu, parameters, &mut self.buffers, depth, stencil, index as u32);
+            let at = DrawAt { global_index: index as u32, ranges: draw.ranges.clone() };
+            drawn &= objects.draw(gpu, parameters, &mut self.buffers, depth, stencil, at);
             parameters.context.put_mesh(&draw.mesh, objects);
         }
         if let Some(composited) = composited {

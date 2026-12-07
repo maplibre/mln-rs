@@ -55,7 +55,7 @@ impl HeatmapBucket {
         let in_tile = |p: &&Point<i16>| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
         let points = geometry.iter().flatten().filter(in_tile).copied();
         let mut triangles = Indexed { indexes: self.triangles.get_mut(), segments: &mut self.segments };
-        add_point_quads(self.vertices.get_mut(), &mut triangles, points, |a1| HeatmapLayoutVertex { a1 });
+        add_point_quads(self.vertices.get_mut(), &mut triangles, 0.0, points, |a1| HeatmapLayoutVertex { a1 });
     }
 }
 

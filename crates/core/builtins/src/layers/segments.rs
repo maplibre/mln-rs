@@ -65,12 +65,13 @@ impl SegmentBase {
 pub(crate) const MAX_SEGMENT_VERTICES: usize = u16::MAX as usize;
 
 /// Adds the quads that circles and heatmap points are drawn as, one for
-/// each of `points`, and indexes their triangles. `vertex` makes each
-/// corner from the point doubled, with the corner's right and top sides in
-/// the low bits.
+/// each of `points`, and indexes their triangles into segments of
+/// `sort_key` ([`Indexed::add_keyed`]). `vertex` makes each corner from the
+/// point doubled, with the corner's right and top sides in the low bits.
 pub(crate) fn add_point_quads<V: Copy>(
     vertices: &mut Vec<V>,
     triangles: &mut Indexed<'_>,
+    sort_key: f32,
     points: impl IntoIterator<Item = Point<i16>>,
     vertex: impl Fn([i16; 2]) -> V,
 ) {
@@ -78,7 +79,7 @@ pub(crate) fn add_point_quads<V: Copy>(
         let (x, y) = (p.x.wrapping_mul(2), p.y.wrapping_mul(2));
         let first = vertices.len();
         vertices.extend([[x, y], [x | 1, y], [x | 1, y | 1], [x, y | 1]].map(&vertex));
-        triangles.add(vertices, first, [[0, 1, 2], [0, 3, 2]]);
+        triangles.add_keyed(vertices, first, sort_key, [[0, 1, 2], [0, 3, 2]]);
     }
 }
 

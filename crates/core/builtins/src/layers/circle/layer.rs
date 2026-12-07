@@ -1,6 +1,8 @@
 use mln_engine::draw::ground::{FrameGround, height_binding};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
-use mln_engine::draw::{Draw, Draws, LayerFrame, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding};
+use mln_engine::draw::{
+    Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, RenderTile, Resources, Textures, VertexBinding,
+};
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
     EvaluateCx, EvaluatedLayer, Evaluation, Features, FrameTile, Hit, Layer, LayerValues, OnTerrain, PrepareCx,
@@ -76,10 +78,32 @@ fn grid_paint_binding(
     paint.with_buffer(&buffer)
 }
 
+/// A tile's draw that [`prepare`](Layer::prepare) pushes as draws of runs
+/// of its segments.
+struct TileDraw {
+    mesh: Mesh,
+    tile_id: OverscaledTileID,
+    projection: ProjectionUBO,
+    block: CircleDrawableUBO,
+}
+
+/// A segment of the draw of the tile at `tile` among a frame's
+/// [`TileDraw`]s, and its sort key.
+struct SortedSegment {
+    sort_key: f32,
+    tile: usize,
+    segment: usize,
+}
+
+#[derive(Default)]
 pub(crate) struct RenderCircleLayer {
     /// Shared 3 by 3 grid template instanced for large map-aligned circles on
     /// the globe, created on first use.
     grid: Option<PointGridTemplate>,
+    /// The frame's tiles' draws and their segments, kept from frame to
+    /// frame for their memory.
+    tiles: Vec<TileDraw>,
+    segments: Vec<SortedSegment>,
 }
 
 impl RenderCircleLayer {
@@ -159,7 +183,7 @@ impl Layer for RenderCircleLayer {
     const TERRAIN: OnTerrain = OnTerrain::Stands { hides_behind_ground: true };
 
     fn new(_values: &LayerValues<Circle>) -> Self {
-        RenderCircleLayer { grid: None }
+        RenderCircleLayer::default()
     }
 
     fn evaluate(&mut self, cx: EvaluateCx<'_, Self>) -> Evaluation {
@@ -214,7 +238,11 @@ impl Layer for RenderCircleLayer {
         Some(PointDraw::new(mesh))
     }
 
-    /// Pushes the frame's draws of the layer, one of each of its tiles.
+    /// Pushes the frame's draws of the layer: the segments of all its tiles'
+    /// draws in `circle-sort-key` order, so a circle draws over those of
+    /// lower keys in every tile. Segments of one key draw in the tiles'
+    /// order, and a run of one tile's segments in one draw: without a sort
+    /// key, one draw of each tile.
     fn prepare(
         &mut self,
         cx: &mut PrepareCx<'_, '_, Self>,
@@ -228,6 +256,7 @@ impl Layer for RenderCircleLayer {
         // Over terrain, the circles stand on the frame's ground and hide
         // behind it.
         let ground = cx.frame.ground.as_deref();
+        let (tiles, segments) = (&mut self.tiles, &mut self.segments);
         for tile in render_tiles {
             let tile_id = tile.id();
             let Some(render_data) = tile.data_for_pass(RENDER_PASS) else {
@@ -293,15 +322,48 @@ impl Layer for RenderCircleLayer {
                     vertex_count: GRID_VERTICES,
                     instances: Some(instances),
                     indexes: template.indexes(),
-                    ranges: vec![PointGridTemplate::range(bucket.vertices.len() / 4)],
+                    // A range of each segment, of its quads' instances, as
+                    // the quads' mesh has, so that the frame draws them apart.
+                    ranges: bucket
+                        .segments
+                        .iter()
+                        .map(|segment| DrawRange {
+                            first_instance: (segment.vertex_offset / 4) as u32,
+                            ..PointGridTemplate::range(segment.vertex_length / 4)
+                        })
+                        .collect(),
                     textures: Textures::default(),
                 }))
             });
             mesh.set_texture(res, GROUND_DEPTH_SLOT, ground.and_then(FrameGround::depth));
-            // The draws keep the order they're pushed in, the tiles'.
-            out.main().push_at(mesh, tile_id, &projection, Draw::DEFAULT, draw_ubo);
+            let index = tiles.len();
+            segments.extend(bucket.segments.iter().enumerate().map(|(segment, base)| SortedSegment {
+                sort_key: base.sort_key,
+                tile: index,
+                segment,
+            }));
+            tiles.push(TileDraw { mesh: mesh.clone(), tile_id, projection, block: draw_ubo });
+        }
+        // A stable sort keeps segments of one key in the tiles' order, and
+        // each tile's in its own.
+        segments.sort_by(|a, b| a.sort_key.total_cmp(&b.sort_key));
+        let mut rest = &segments[..];
+        while let Some(first) = rest.first() {
+            let run = rest
+                .iter()
+                .zip(first.segment..)
+                .take_while(|(next, segment)| next.tile == first.tile && next.segment == *segment)
+                .count();
+            rest = &rest[run..];
+            let Some(TileDraw { mesh, tile_id, projection, block }) = tiles.get(first.tile) else {
+                continue;
+            };
+            let ranges = first.segment..first.segment + run;
+            out.main().push_ranges_at(mesh, ranges, *tile_id, projection, Draw::DEFAULT, *block);
         }
         out.main().block(&Self::props(layer));
+        tiles.clear();
+        segments.clear();
     }
 
     // query

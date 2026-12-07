@@ -41,6 +41,8 @@ pub(crate) struct CircleBucket {
     #[wire(skip)]
     pub(crate) centers: Vec<[i16; 2]>,
     pub(crate) triangles: GeometryVec<u16>,
+    /// In `circle-sort-key` order, each of the circles of one key, which a
+    /// frame orders across its tiles.
     pub(crate) segments: Vec<SegmentBase>,
     pub(crate) paint_property_binders: LayerBinders<CircleBinders>,
     /// Compact per-point paint bytes (vertex 0 of each quad) for layers whose

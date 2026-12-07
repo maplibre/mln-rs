@@ -84,7 +84,10 @@ impl Layout<Circle> for CircleLayout {
                 |p: &&Point<i16>| (0..EXTENT).contains(&i32::from(p.x)) && (0..EXTENT).contains(&i32::from(p.y));
             let points = geometry.iter().flatten().filter(|p| mode == MapMode::Tile || in_tile(p)).copied();
             let mut triangles = Indexed { indexes: bucket.triangles.get_mut(), segments: &mut bucket.segments };
-            add_point_quads(bucket.vertices.get_mut(), &mut triangles, points, |a1| CircleLayoutVertex { a1 });
+            let sort_key = circle_feature.sort_key;
+            add_point_quads(bucket.vertices.get_mut(), &mut triangles, sort_key, points, |a1| CircleLayoutVertex {
+                a1,
+            });
             cx.populate(&mut bucket.paint_property_binders, i, &feature, bucket.vertices.len(), None, None);
 
             cx.index(i, &geometry);

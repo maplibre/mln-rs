@@ -13,6 +13,8 @@
 //! buffers (`Caps::binds_vertex_buffers`), as a storage buffer that it
 //! indexes itself (`Mesh::read_as_storage`).
 
+use std::ops::Range;
+
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
@@ -352,6 +354,14 @@ struct PipelineVariant {
     targets: TargetFormats,
 }
 
+/// One draw of a mesh among its group's: its index there, at which shaders
+/// read its entries in the group's storage buffers, and the mesh's ranges
+/// it draws, `None` for all of them.
+pub(crate) struct DrawAt {
+    pub(crate) global_index: u32,
+    pub(crate) ranges: Option<Range<usize>>,
+}
+
 /// Geometry drawn with one program, and the GPU objects that draw it: its
 /// vertices, indexes and the ranges it draws of them, the textures it binds, the color and cull
 /// modes it draws with, and the shader, pipelines and geometry it made of
@@ -551,10 +561,9 @@ impl DrawObjects {
         self.shader.program()
     }
 
-    /// Draws the ranges into `parameters`' open pass on `gpu`, the
-    /// context's, with `depth_mode` and `stencil_mode`, binding the buffers
-    /// of the draws in `frame`. Shaders read the draw's entries in those
-    /// storage buffers at `global_index`. Returns whether it didn't fail; a
+    /// Draws the ranges `at` selects into `parameters`' open pass on `gpu`,
+    /// the context's, with `depth_mode` and `stencil_mode`, binding the
+    /// buffers of the draws in `frame`. Returns whether it didn't fail; a
     /// draw that fails fails the frame
     /// ([`Context::fail`](crate::draw::context::Context::fail)).
     pub(crate) fn draw(
@@ -564,9 +573,9 @@ impl DrawObjects {
         frame: &mut DrawBuffers,
         depth_mode: DepthMode,
         stencil_mode: StencilMode,
-        global_index: u32,
+        at: DrawAt,
     ) -> bool {
-        let drawn = self.draw_in(gpu, parameters, frame, depth_mode, stencil_mode, global_index);
+        let drawn = self.draw_in(gpu, parameters, frame, depth_mode, stencil_mode, at);
         if let Err(error) = &drawn {
             parameters.context.fail(format!("Drawing {} failed: {error}", self.shader.program().name));
         }
@@ -580,8 +589,9 @@ impl DrawObjects {
         frame: &mut DrawBuffers,
         depth_mode: DepthMode,
         stencil_mode: StencilMode,
-        global_index: u32,
+        at: DrawAt,
     ) -> Result<(), GpuError> {
+        let DrawAt { global_index, ranges } = at;
         let Some(DrawTarget { size, targets, scissor }) = parameters.draw_target() else {
             return Ok(());
         };
@@ -631,7 +641,12 @@ impl DrawObjects {
         let stencil = StencilState::from(&stencil_mode);
         let mut draws = 0;
         let mode = self.mode;
-        for range in &self.ranges {
+        // A selection past the ranges draws none of them.
+        let ranges = match ranges {
+            Some(ranges) => self.ranges.get(ranges).unwrap_or_default(),
+            None => &self.ranges[..],
+        };
+        for range in ranges {
             if range.index_count == 0 {
                 continue;
             }
