@@ -4,6 +4,7 @@
 //
 // Each plugin runs in its own `WebAssembly.Instance` with its own linear memory.
 // Host calls cross through `mln_plugin_host.host_call` -> `glue.mlnWebPluginHostCall`,
+// which `glue.mlnWebPluginHostCommit` commits once the reply is written,
 // and guest invocations cross through `mln_plugin_entry` / `mln_plugin_invoke`,
 // copying byte slices across the two memories and allocating/freeing guest buffers
 // with 8-byte alignment.
@@ -177,10 +178,25 @@ function writeWasmOutput(
   dv.setUint32(20, diagAlloc.len, true);
 }
 
+// Sets the diagnostic of the output record at `outMetaPtr`, whose reply
+// `writeWasmOutput` wrote without one.
+function writeWasmDiagnostic(exports, outMetaPtr, diagText) {
+  const diagAlloc = allocPluginBytes(exports, encoder.encode(diagText));
+  // Re-read `exports.memory.buffer` after the allocation in case memory grew.
+  const dv = new DataView(
+    exports.memory.buffer,
+    outMetaPtr >>> 0,
+    WASM_OUTPUT_SIZE,
+  );
+  dv.setUint32(16, diagAlloc.ptr, true);
+  dv.setUint32(20, diagAlloc.len, true);
+}
+
 /**
  * Creates the JavaScript plugin bridge installed via `mlnWebSetPluginBridge`.
  *
- * `glue` is the wasm-bindgen bindings namespace exporting `mlnWebPluginHostCall`.
+ * `glue` is the wasm-bindgen bindings namespace exporting `mlnWebPluginHostCall`
+ * and `mlnWebPluginHostCommit`.
  */
 export function createPluginBridge(glue) {
   const instances = new Map();
@@ -216,14 +232,38 @@ export function createPluginBridge(glue) {
               req,
               payload,
             );
-            if (outMetaPtr >>> 0 !== 0) {
-              writeWasmOutput(
-                exports,
-                outMetaPtr,
-                toUint8Array(res?.reply),
-                toUint8Array(res?.payload),
-                res?.diagnostic ?? null,
-              );
+            try {
+              if (outMetaPtr >>> 0 !== 0) {
+                writeWasmOutput(
+                  exports,
+                  outMetaPtr,
+                  toUint8Array(res?.reply),
+                  toUint8Array(res?.payload),
+                  res?.diagnostic ?? null,
+                );
+              }
+            } catch (error) {
+              // A plugin that never gets its reply keeps what the call
+              // registered.
+              glue.mlnWebPluginHostCommit(false);
+              throw error;
+            }
+            // The host takes what the call registered only once the plugin
+            // has its reply.
+            const committed = glue.mlnWebPluginHostCommit(true);
+            if (committed.status !== MLN_STATUS_OK) {
+              if (outMetaPtr >>> 0 !== 0 && committed.diagnostic != null) {
+                try {
+                  writeWasmDiagnostic(
+                    exports,
+                    outMetaPtr,
+                    committed.diagnostic,
+                  );
+                } catch {
+                  // The status reports the failure without its diagnostic.
+                }
+              }
+              return committed.status | 0;
             }
             return (res?.status ?? MLN_STATUS_NATIVE_ERROR) | 0;
           } catch (error) {

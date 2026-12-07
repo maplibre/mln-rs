@@ -218,12 +218,27 @@ mod plugin_bridge {
     /// Dispatches a `"mln_plugin_host".host_call` from a standalone Wasm
     /// plugin instance through the active host-call context.
     ///
-    /// Returns `{ status, reply, payload, diagnostic }`.
+    /// Returns `{ status, reply, payload, diagnostic }`. The bridge then
+    /// commits the call with [`plugin_host_commit`].
     #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
     #[wasm_bindgen(js_name = mlnWebPluginHostCall)]
     #[must_use]
     pub fn plugin_host_call(opcode: u32, handle: u64, req: &[u8], payload: &[u8]) -> JsValue {
         crate::plugin_host::web::handle_plugin_host_call(opcode, handle, req, payload)
+    }
+
+    /// Commits what the latest uncommitted [`plugin_host_call`] registered,
+    /// once the bridge has written its reply into the plugin's memory, or
+    /// abandons it when `commit` is false because the bridge couldn't. A
+    /// call's registration takes effect only at its commit.
+    ///
+    /// Returns `{ status, diagnostic }`, the commit's failure, which the
+    /// plugin gets as the host call's.
+    #[expect(unreachable_pub, reason = "wasm-bindgen exports only `pub` functions")]
+    #[wasm_bindgen(js_name = mlnWebPluginHostCommit)]
+    #[must_use]
+    pub fn plugin_host_commit(commit: bool) -> JsValue {
+        crate::plugin_host::web::commit_plugin_host_call(commit)
     }
 }
 
