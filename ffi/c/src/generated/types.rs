@@ -4695,6 +4695,21 @@ pub struct mln_style_expression_info {
     /// True when the result doesn't depend on the zoom level.
     pub is_zoom_constant: bool,
 }
+/// The texture of an acquired frame, whatever its render backend.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_acquired_frame_info {
+    pub size: u32,
+    /// The texture's width in pixels.
+    pub width: u32,
+    /// The texture's height in pixels.
+    pub height: u32,
+    /// The map's scale factor in the frame.
+    pub scale_factor: f64,
+    /** The texture's index in its ring: in a borrowed ring's descriptor's
+ `textures`, or among an exported ring's textures.*/
+    pub slot: u32,
+}
 /** The Metal texture of an acquired frame.
 
  The depth members are set when the frame has a depth texture: one of a
@@ -4704,11 +4719,6 @@ pub struct mln_style_expression_info {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The MTLTexture.
     pub texture: *mut ::core::ffi::c_void,
     /// The texture's MTLDevice.
@@ -4728,11 +4738,6 @@ pub struct mln_metal_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The image's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The VkImage.
     pub image: mln_vulkan_non_dispatchable_handle,
     /// The VkImageView.
@@ -4760,11 +4765,6 @@ pub struct mln_vulkan_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gpu_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `GPUTexture`.
     pub texture: mln_web_object,
     /// The texture's `GPUDevice`.
@@ -4784,11 +4784,6 @@ pub struct mln_web_gpu_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_open_gl_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     pub texture: u32,
     pub target: u32,
     /// The `GL_TEXTURE_2D` texture that holds the frame's depth and stencil.
@@ -4805,11 +4800,6 @@ pub struct mln_open_gl_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_web_gl_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`.
-    pub slot: u32,
     /// The `WebGLTexture`.
     pub texture: mln_web_object,
     /// The texture's target (`GL_TEXTURE_2D`).
@@ -4822,11 +4812,6 @@ pub struct mln_web_gl_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_io_surface_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The surface's index in the ring.
-    pub slot: u32,
     /// The `IOSurfaceRef`.
     pub surface: *mut ::core::ffi::c_void,
 }
@@ -4847,11 +4832,6 @@ pub struct mln_dma_buf_plane {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dma_buf_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The buffer's index in the ring.
-    pub slot: u32,
     pub fourcc: u32,
     pub modifier: u64,
     /** The buffer's planes, in the order that its fourcc and modifier define.
@@ -4865,11 +4845,6 @@ pub struct mln_dma_buf_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_android_hardware_buffer_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The buffer's index in the ring.
-    pub slot: u32,
     /// The `AHardwareBuffer*`.
     pub buffer: *mut ::core::ffi::c_void,
 }
@@ -4881,11 +4856,6 @@ pub struct mln_android_hardware_buffer_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_d3d12_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the descriptor's `textures`, or in the ring.
-    pub slot: u32,
     /// The `ID3D12Resource`.
     pub resource: *mut ::core::ffi::c_void,
     /// The resource's `ID3D12Device`.
@@ -4906,11 +4876,6 @@ pub struct mln_d3d12_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_dxgi_shared_texture_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the ring.
-    pub slot: u32,
     /// The texture's `DXGI_FORMAT`.
     pub format: u32,
     /// The texture's shared NT `HANDLE`.
@@ -4943,11 +4908,6 @@ pub struct mln_dxgi_shared_texture_frame {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_opaque_fd_frame {
     pub size: u32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    /// The texture's index in the ring.
-    pub slot: u32,
     /// The file descriptor of the image's memory.
     pub fd: i32,
     /// The size of the memory in bytes.

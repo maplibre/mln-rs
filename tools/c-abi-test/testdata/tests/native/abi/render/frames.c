@@ -94,6 +94,7 @@ typedef union frame_record {
   mln_vulkan_texture_frame vulkan;
   mln_open_gl_texture_frame opengl;
   mln_web_gpu_texture_frame webgpu;
+  mln_acquired_frame_info info;
   mln_render_frame_result result;
   mln_gpu_sync sync;
 } frame_record;
@@ -124,6 +125,13 @@ static mln_status get_webgpu(
 ) {
   return mln_acquired_frame_get_web_gpu_texture(
     frame, out == NULL ? NULL : &out->webgpu, diagnostic
+  );
+}
+static mln_status get_info(
+  mln_acquired_frame frame, frame_record* out, mln_diagnostic* diagnostic
+) {
+  return mln_acquired_frame_get_info(
+    frame, out == NULL ? NULL : &out->info, diagnostic
   );
 }
 static mln_status get_result(
@@ -162,6 +170,7 @@ static const accessor_entry accessors[] = {
   [WEBGPU] =
     {"webgpu texture", get_webgpu, sizeof(mln_web_gpu_texture_frame),
      PRESET_FRAME_BACKEND == WEBGPU},
+  {"info", get_info, sizeof(mln_acquired_frame_info), true},
   {"result", get_result, sizeof(mln_render_frame_result), true},
   {"producer sync", get_producer_sync, sizeof(mln_gpu_sync), true},
 };
@@ -176,8 +185,7 @@ static mln_status call_with_record(
   return accessor->call(frame, record, diagnostic);
 }
 
-// The preset's texture record describes the frame the session rendered, at the
-// session's extent.
+// The preset's texture record describes the frame the session rendered.
 static void expect_preset_texture(const frame_record* record) {
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   const mln_metal_texture_frame* frame = &record->metal;
@@ -201,9 +209,13 @@ static void expect_preset_texture(const frame_record* record) {
   TEST_ASSERT_NOT_EQUAL_UINT32(0, frame->device);
   TEST_ASSERT_NOT_EQUAL_size_t(0, frame->format.size);
 #endif
-  TEST_ASSERT_EQUAL_UINT32(64, frame->width);
-  TEST_ASSERT_EQUAL_UINT32(64, frame->height);
-  TEST_ASSERT_EQUAL_DOUBLE(1.0, frame->scale_factor);
+}
+
+// The info describes the frame's texture at the session's extent.
+static void expect_info(const mln_acquired_frame_info* info) {
+  TEST_ASSERT_EQUAL_UINT32(64, info->width);
+  TEST_ASSERT_EQUAL_UINT32(64, info->height);
+  TEST_ASSERT_EQUAL_DOUBLE(1.0, info->scale_factor);
 }
 
 static void only_the_sessions_backend_describes_its_frame_texture(void) {
@@ -243,6 +255,8 @@ static void only_the_sessions_backend_describes_its_frame_texture(void) {
       TEST_ASSERT_EQUAL_UINT64(
         snapshot.frame_generation, record.result.frame_generation
       );
+    } else if (accessor->call == get_info) {
+      expect_info(&record.info);
     } else if (accessor->call != get_producer_sync) {
       expect_preset_texture(&record);
     }
@@ -421,10 +435,12 @@ static void an_acquired_frame_still_releases_after_abandon(void) {
   );
   TEST_ASSERT_EQUAL_UINT32(2, abandoned.quarantined_resource_count);
 #endif
-  // The frame keeps its own result, but the session no longer backs the
-  // objects that it lends.
+  // The frame keeps its own result and info, but the session no longer backs
+  // the objects that it lends.
   mln_render_frame_result result = {.size = sizeof(mln_render_frame_result)};
   MLN_TEST_OK(mln_acquired_frame_get_result(frame, &result, NULL));
+  const mln_acquired_frame_info info = mln_test_frame_info(frame);
+  expect_info(&info);
   mln_gpu_sync sync = {.size = sizeof(mln_gpu_sync)};
   MLN_TEST_STATUS(
     MLN_STATUS_TARGET_LOST,

@@ -485,7 +485,8 @@ mod tests {
         // SAFETY: a local output.
         let status = unsafe { mln_acquired_frame_get_android_hardware_buffer(frame, &raw mut buffer, NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_OK);
-        assert_eq!((buffer.width, buffer.height, buffer.scale_factor), (64, 48, 1.0));
+        let info = crate::acquired_frame::frame_info(frame);
+        assert_eq!((info.width, info.height, info.scale_factor), (64, 48, 1.0));
         let mut dma_buf = sized::<mln_dma_buf_frame>();
         // SAFETY: a local output.
         let status = unsafe { mln_acquired_frame_get_dma_buf(frame, &raw mut dma_buf, NO_DIAGNOSTIC) };
@@ -509,8 +510,8 @@ mod tests {
             assert_eq!(AHardwareBuffer_unlock(buffer.buffer, core::ptr::null_mut()), 0);
             pixel
         };
-        assert_eq!(center, RED, "slot {}", buffer.slot);
-        (frame, buffer.slot)
+        assert_eq!(center, RED, "slot {}", info.slot);
+        (frame, info.slot)
     }
 
     // An exported ring of a session that makes its own device, and of one on

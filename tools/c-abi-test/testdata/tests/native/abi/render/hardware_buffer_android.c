@@ -213,18 +213,19 @@ static void expect_buffer_size(
   uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_android_hardware_buffer_frame buffer = frame_buffer(frame);
+  const mln_acquired_frame_info info = mln_test_frame_info(frame);
   uint32_t width = 0;
   uint32_t height = 0;
   MLN_TEST_OK(mln_logical_extent_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
-      .scale_factor = buffer.scale_factor,
+      .scale_factor = info.scale_factor,
     },
     &width, &height, MLN_TEST_DIAGNOSTIC
   ));
-  TEST_ASSERT_EQUAL_UINT32(width, buffer.width);
-  TEST_ASSERT_EQUAL_UINT32(height, buffer.height);
+  TEST_ASSERT_EQUAL_UINT32(width, info.width);
+  TEST_ASSERT_EQUAL_UINT32(height, info.height);
   AHardwareBuffer_Desc description = {0};
   functions->describe(buffer.buffer, &description);
   TEST_ASSERT_EQUAL_UINT32(width, description.width);
@@ -324,18 +325,19 @@ static void a_held_frame_keeps_its_buffer(void) {
     attach(map, &fixture);
     held = mln_test_render_and_acquire(&fixture, 1);
     const mln_android_hardware_buffer_frame first = frame_buffer(held);
+    const uint32_t first_slot = mln_test_frame_info(held).slot;
 
     for (uint64_t token = 2; token < 2 + buffer_count; ++token) {
       next = mln_test_render_and_acquire(&fixture, token);
       const mln_android_hardware_buffer_frame other = frame_buffer(next);
-      TEST_ASSERT_NOT_EQUAL_UINT32(first.slot, other.slot);
+      TEST_ASSERT_NOT_EQUAL_UINT32(first_slot, mln_test_frame_info(next).slot);
       TEST_ASSERT_TRUE(first.buffer != other.buffer);
       expect_red_buffer(&functions, next);
       release_frame(&next);
     }
 
     const mln_android_hardware_buffer_frame again = frame_buffer(held);
-    TEST_ASSERT_EQUAL_UINT32(first.slot, again.slot);
+    TEST_ASSERT_EQUAL_UINT32(first_slot, mln_test_frame_info(held).slot);
     TEST_ASSERT_TRUE(first.buffer == again.buffer);
     expect_red_buffer(&functions, held);
     release_frame(&held);

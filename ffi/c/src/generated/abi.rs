@@ -2,6 +2,10 @@
 
 use super::types::*;
 
+const _: () = assert!(core::mem::offset_of!(mln_acquired_frame_info, size) == 0);
+unsafe impl crate::abi::Versioned for mln_acquired_frame_info {
+    const NAME: &'static str = "mln_acquired_frame_info";
+}
 const _: () = assert!(
     core::mem::offset_of!(mln_android_hardware_buffer_frame, size) == 0
 );

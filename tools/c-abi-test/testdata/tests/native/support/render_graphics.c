@@ -812,6 +812,11 @@ uint64_t mln_test_texture_handle(const mln_test_graphics_texture* texture) {
 uint64_t mln_test_frame_texture_handle(
   mln_acquired_frame frame, uint32_t* out_slot
 ) {
+  mln_acquired_frame_info info = {.size = sizeof(info)};
+  if (mln_acquired_frame_get_info(frame, &info, NULL) != MLN_STATUS_OK) {
+    return 0;
+  }
+  *out_slot = info.slot;
 #if defined(MLN_FFI_TEST_BACKEND_METAL)
   mln_metal_texture_frame record = {.size = sizeof(record)};
   if (
@@ -819,7 +824,6 @@ uint64_t mln_test_frame_texture_handle(
   ) {
     return 0;
   }
-  *out_slot = record.slot;
   return (uint64_t)(uintptr_t)record.texture;
 #elif defined(MLN_FFI_TEST_BACKEND_VULKAN)
   mln_vulkan_texture_frame record = {.size = sizeof(record)};
@@ -828,7 +832,6 @@ uint64_t mln_test_frame_texture_handle(
   ) {
     return 0;
   }
-  *out_slot = record.slot;
   return record.image;
 #else
   mln_open_gl_texture_frame record = {.size = sizeof(record)};
@@ -838,7 +841,6 @@ uint64_t mln_test_frame_texture_handle(
   ) {
     return 0;
   }
-  *out_slot = record.slot;
   return record.texture;
 #endif
 }

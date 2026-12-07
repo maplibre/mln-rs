@@ -20,8 +20,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::acquired_frame::{
-    mln_acquired_frame_get_dxgi_shared_texture, mln_acquired_frame_get_open_gl_texture, mln_acquired_frame_release,
-    mln_render_session_acquire_frame,
+    frame_info, mln_acquired_frame_get_dxgi_shared_texture, mln_acquired_frame_get_open_gl_texture,
+    mln_acquired_frame_release, mln_render_session_acquire_frame,
 };
 use crate::generated::types::{
     MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_GPU_DEVICE_OPTION_OPEN_GL_CLIENT_API,
@@ -443,7 +443,8 @@ fn a_wrapped_wgl_context_renders_into_host_textures_and_surfaces() {
         // SAFETY: as above.
         let status = unsafe { mln_acquired_frame_get_open_gl_texture(frame, &raw mut texture, NO_DIAGNOSTIC) };
         assert_eq!(status, MLN_STATUS_OK);
-        assert_eq!((texture.width, texture.height, texture.target), (WIDTH, HEIGHT, GL_TEXTURE_2D));
+        let info = frame_info(frame);
+        assert_eq!((info.width, info.height, texture.target), (WIDTH, HEIGHT, GL_TEXTURE_2D));
         let pixels = host.with(|| {
             let mut pixels = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
             // SAFETY: the context is current, and the buffer holds the
@@ -559,7 +560,8 @@ fn a_wgl_exported_ring_shares_dxgi_textures() {
             unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC) },
             MLN_STATUS_OK
         );
-        assert_eq!((shared.width, shared.height), (WIDTH, HEIGHT));
+        let info = frame_info(frame);
+        assert_eq!((info.width, info.height), (WIDTH, HEIGHT));
         assert!(!shared.handle.is_null());
         let done = mln_gpu_sync { kind: MLN_GPU_SYNC_CPU_COMPLETE, ..sized() };
         // SAFETY: local sync.

@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::acquired_frame::{
-    mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
+    frame_info, mln_acquired_frame_get_d3d12_texture, mln_acquired_frame_get_dxgi_shared_texture,
     mln_acquired_frame_get_producer_sync, mln_acquired_frame_get_vulkan_texture, mln_acquired_frame_release,
     mln_render_session_acquire_frame,
 };
@@ -382,8 +382,9 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             assert_eq!(MLN_STATUS_OK, unsafe {
                 mln_acquired_frame_get_d3d12_texture(frame, &raw mut texture, NO_DIAGNOSTIC)
             });
-            assert_eq!((WIDTH, HEIGHT), (texture.width, texture.height));
-            assert_eq!(textures[texture.slot as usize].as_raw(), texture.resource);
+            let info = frame_info(frame);
+            assert_eq!((WIDTH, HEIGHT), (info.width, info.height));
+            assert_eq!(textures[info.slot as usize].as_raw(), texture.resource);
             assert_eq!(d3d.as_raw(), texture.device);
             assert_eq!(DXGI_FORMAT_R8G8B8A8_UNORM.0 as u32, texture.format);
             assert_eq!(D3D12_RESOURCE_STATE_COMMON.0 as u32, texture.state);
@@ -398,7 +399,7 @@ fn a_d3d12_ring_hands_frames_to_the_host() {
             assert_eq!(MLN_STATUS_OK, unsafe {
                 mln_acquired_frame_get_producer_sync(frame, &raw mut sync, NO_DIAGNOSTIC)
             });
-            let resource = &textures[texture.slot as usize];
+            let resource = &textures[info.slot as usize];
             let pixel = if producer == MLN_GPU_SYNC_KIND_FLAG_D3D12_FENCE {
                 assert_eq!(MLN_GPU_SYNC_D3D12_FENCE, sync.kind);
                 let mut fence: Option<ID3D12Fence> = None;
@@ -452,14 +453,14 @@ fn a_d3d12_exported_ring_frame_has_its_shared_texture_and_resource() {
         assert_eq!(MLN_STATUS_OK, unsafe {
             mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut shared, NO_DIAGNOSTIC)
         });
-        assert_eq!((32, 16, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32), (shared.width, shared.height, shared.format));
+        let info = frame_info(frame);
+        assert_eq!((32, 16, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32), (info.width, info.height, shared.format));
         assert!(!shared.handle.is_null());
         let mut texture = sized::<mln_d3d12_texture_frame>();
         // SAFETY: local outputs.
         assert_eq!(MLN_STATUS_OK, unsafe {
             mln_acquired_frame_get_d3d12_texture(frame, &raw mut texture, NO_DIAGNOSTIC)
         });
-        assert_eq!(shared.slot, texture.slot);
         assert!(!texture.resource.is_null() && !texture.device.is_null());
         assert_eq!(DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32, texture.format);
         assert_eq!(D3D12_RESOURCE_STATE_COMMON.0 as u32, texture.state);

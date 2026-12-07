@@ -122,7 +122,9 @@ static mln_dma_buf_frame frame_buffer(mln_acquired_frame frame) {
   TEST_ASSERT_EQUAL_size_t(1, buffer.plane_count);
   TEST_ASSERT_NOT_NULL(buffer.planes);
   TEST_ASSERT_TRUE(buffer.planes[0].fd >= 0);
-  TEST_ASSERT_TRUE(buffer.planes[0].stride >= buffer.width * 4);
+  TEST_ASSERT_TRUE(
+    buffer.planes[0].stride >= mln_test_frame_info(frame).width * 4
+  );
   return buffer;
 }
 
@@ -152,17 +154,18 @@ static void wait_for_producer(mln_acquired_frame frame) {
 static void expect_red_buffer(mln_acquired_frame frame) {
   wait_for_producer(frame);
   const mln_dma_buf_frame buffer = frame_buffer(frame);
+  const mln_acquired_frame_info info = mln_test_frame_info(frame);
   const mln_dma_buf_plane plane = buffer.planes[0];
   const size_t length =
-    (size_t)plane.offset + ((size_t)plane.stride * buffer.height);
+    (size_t)plane.offset + ((size_t)plane.stride * info.height);
   uint8_t* data = mmap(NULL, length, PROT_READ, MAP_SHARED, plane.fd, 0);
   TEST_ASSERT_TRUE_MESSAGE(data != MAP_FAILED, "the dmabuf doesn't map");
   struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
   (void)ioctl(plane.fd, DMA_BUF_IOCTL_SYNC, &sync);
   uint8_t pixel[4] = {0};
   const size_t offset = plane.offset +
-                        ((size_t)(buffer.height / 2) * plane.stride) +
-                        ((size_t)(buffer.width / 2) * 4);
+                        ((size_t)(info.height / 2) * plane.stride) +
+                        ((size_t)(info.width / 2) * 4);
   memcpy(pixel, data + offset, sizeof(pixel));
   sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
   (void)ioctl(plane.fd, DMA_BUF_IOCTL_SYNC, &sync);
@@ -179,19 +182,19 @@ static void expect_red_buffer(mln_acquired_frame frame) {
 static void expect_buffer_size(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
-  const mln_dma_buf_frame buffer = frame_buffer(frame);
+  const mln_acquired_frame_info info = mln_test_frame_info(frame);
   uint32_t width = 0;
   uint32_t height = 0;
   MLN_TEST_OK(mln_logical_extent_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
-      .scale_factor = buffer.scale_factor,
+      .scale_factor = info.scale_factor,
     },
     &width, &height, MLN_TEST_DIAGNOSTIC
   ));
-  TEST_ASSERT_EQUAL_UINT32(width, buffer.width);
-  TEST_ASSERT_EQUAL_UINT32(height, buffer.height);
+  TEST_ASSERT_EQUAL_UINT32(width, info.width);
+  TEST_ASSERT_EQUAL_UINT32(height, info.height);
 }
 
 static void release_frame(mln_acquired_frame* frame) {
@@ -277,18 +280,21 @@ static void a_held_frame_keeps_its_buffer(void) {
       held = mln_test_render_and_acquire(&fixture, 1);
       const mln_dma_buf_frame first = frame_buffer(held);
       const int first_fd = first.planes[0].fd;
+      const uint32_t first_slot = mln_test_frame_info(held).slot;
 
       for (uint64_t token = 2; token < 2 + buffer_count; ++token) {
         next = mln_test_render_and_acquire(&fixture, token);
         const mln_dma_buf_frame other = frame_buffer(next);
-        TEST_ASSERT_NOT_EQUAL_UINT32(first.slot, other.slot);
+        TEST_ASSERT_NOT_EQUAL_UINT32(
+          first_slot, mln_test_frame_info(next).slot
+        );
         TEST_ASSERT_NOT_EQUAL_INT(first_fd, other.planes[0].fd);
         expect_red_buffer(next);
         release_frame(&next);
       }
 
       const mln_dma_buf_frame again = frame_buffer(held);
-      TEST_ASSERT_EQUAL_UINT32(first.slot, again.slot);
+      TEST_ASSERT_EQUAL_UINT32(first_slot, mln_test_frame_info(held).slot);
       TEST_ASSERT_EQUAL_INT(first_fd, again.planes[0].fd);
       expect_red_buffer(held);
       release_frame(&held);

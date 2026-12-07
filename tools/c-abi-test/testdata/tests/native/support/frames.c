@@ -266,6 +266,12 @@ mln_acquired_frame mln_test_render_and_acquire(
   return frame;
 }
 
+mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame) {
+  mln_acquired_frame_info info = {.size = sizeof(info)};
+  MLN_TEST_OK(mln_acquired_frame_get_info(frame, &info, MLN_TEST_DIAGNOSTIC));
+  return info;
+}
+
 void mln_test_render_release_frame(mln_acquired_frame* frame) {
   const mln_gpu_sync sync = {
     .size = sizeof(mln_gpu_sync), .kind = MLN_GPU_SYNC_CPU_COMPLETE

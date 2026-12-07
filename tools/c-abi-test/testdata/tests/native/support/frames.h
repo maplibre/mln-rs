@@ -87,6 +87,10 @@ mln_acquired_frame mln_test_render_and_acquire(
   const mln_test_render_fixture* fixture, uint64_t token
 );
 
+// The size, scale factor, and slot of `frame`'s texture, which the frame
+// must answer.
+mln_acquired_frame_info mln_test_frame_info(mln_acquired_frame frame);
+
 // Releases `*frame` with no consumer synchronization, and expects the release
 // to consume the handle.
 void mln_test_render_release_frame(mln_acquired_frame* frame);

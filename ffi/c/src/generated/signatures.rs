@@ -25,6 +25,11 @@ const _: unsafe extern "C" fn(
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_dxgi_shared_texture;
 const _: unsafe extern "C" fn(
     mln_acquired_frame,
+    *mut mln_acquired_frame_info,
+    *mut mln_diagnostic,
+) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_info;
+const _: unsafe extern "C" fn(
+    mln_acquired_frame,
     *mut mln_io_surface_frame,
     *mut mln_diagnostic,
 ) -> mln_status = crate::acquired_frame::mln_acquired_frame_get_io_surface;

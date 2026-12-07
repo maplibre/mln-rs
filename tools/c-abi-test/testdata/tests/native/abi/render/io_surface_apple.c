@@ -123,18 +123,19 @@ static void expect_surface_size(
   mln_acquired_frame frame, uint32_t logical_width, uint32_t logical_height
 ) {
   const mln_io_surface_frame surface = frame_surface(frame);
+  const mln_acquired_frame_info info = mln_test_frame_info(frame);
   uint32_t width = 0;
   uint32_t height = 0;
   MLN_TEST_OK(mln_logical_extent_physical_size(
     (mln_logical_extent){
       .width = logical_width,
       .height = logical_height,
-      .scale_factor = surface.scale_factor,
+      .scale_factor = info.scale_factor,
     },
     &width, &height, MLN_TEST_DIAGNOSTIC
   ));
-  TEST_ASSERT_EQUAL_UINT32(width, surface.width);
-  TEST_ASSERT_EQUAL_UINT32(height, surface.height);
+  TEST_ASSERT_EQUAL_UINT32(width, info.width);
+  TEST_ASSERT_EQUAL_UINT32(height, info.height);
   TEST_ASSERT_EQUAL_size_t(width, IOSurfaceGetWidth(surface.surface));
   TEST_ASSERT_EQUAL_size_t(height, IOSurfaceGetHeight(surface.surface));
   // kCVPixelFormatType_32BGRA.
@@ -215,18 +216,19 @@ static void a_held_frame_keeps_its_surface(void) {
     attach(map, 0, &fixture);
     held = mln_test_render_and_acquire(&fixture, 1);
     const mln_io_surface_frame first = frame_surface(held);
+    const uint32_t first_slot = mln_test_frame_info(held).slot;
 
     for (uint64_t token = 2; token < 2 + buffer_count; ++token) {
       next = mln_test_render_and_acquire(&fixture, token);
       const mln_io_surface_frame other = frame_surface(next);
-      TEST_ASSERT_NOT_EQUAL_UINT32(first.slot, other.slot);
+      TEST_ASSERT_NOT_EQUAL_UINT32(first_slot, mln_test_frame_info(next).slot);
       TEST_ASSERT_TRUE(first.surface != other.surface);
       expect_red_surface(next);
       release_frame(&next);
     }
 
     const mln_io_surface_frame again = frame_surface(held);
-    TEST_ASSERT_EQUAL_UINT32(first.slot, again.slot);
+    TEST_ASSERT_EQUAL_UINT32(first_slot, mln_test_frame_info(held).slot);
     TEST_ASSERT_TRUE(first.surface == again.surface);
     expect_red_surface(held);
     release_frame(&held);

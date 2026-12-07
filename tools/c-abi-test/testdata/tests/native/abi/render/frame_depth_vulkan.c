@@ -85,7 +85,9 @@ static void a_rings_depth_images_hold_the_frames_depth(void) {
   mln_vulkan_texture_frame texture = {.size = sizeof(texture)};
   MLN_TEST_OK(mln_acquired_frame_get_vulkan_texture(frame, &texture, NULL));
   mln_test_graphics_texture* depth =
-    mln_test_render_fixture_depth_texture(&fixture, texture.slot);
+    mln_test_render_fixture_depth_texture(
+      &fixture, mln_test_frame_info(frame).slot
+    );
   TEST_ASSERT_NOT_NULL(depth);
   mln_test_graphics_texture_info info = {0};
   TEST_ASSERT_TRUE(mln_test_graphics_texture_get_info(depth, &info));
