@@ -8,11 +8,11 @@ mod overlays;
 mod probes;
 mod schema;
 
+use mln_engine::Map;
 use mln_engine::camera::{CameraUpdate, CameraUpdateMode};
 use mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_engine::gestures::{GestureAnchor, GestureOptions};
 use mln_engine::map::CameraChange;
-use mln_runtime::Map;
 use mln_style::error::Error;
 use mln_style::geo::LatLngBounds;
 use mln_style::image::StyleImage;
@@ -44,7 +44,7 @@ pub enum LabEffect {
     SetCenterAnchoredZoom(bool),
     /// Sync `OpeningHoursClock` across map + tile workers and invalidate `org.maplibre.is-open-now`.
     SyncOpeningHoursClock(i64),
-    /// Run `RenderSession::query_rendered_features` and feed results back to [`Lab::on_query_result`].
+    /// Run `Map::query_rendered_features` and feed results back to [`Lab::on_query_result`].
     QueryRenderedFeatures { screen: ScreenCoordinate, layers: Option<Vec<String>> },
     /// Fetch a JSON document over HTTP(S) and feed the response back to [`Lab::on_fetch_result`].
     FetchJson { request_id: u64, url: String },
@@ -52,7 +52,7 @@ pub enum LabEffect {
 
 /// Context passed into `Probe` hooks to mutate the live map and queue [`LabEffect`]s.
 pub(crate) struct ProbeCx<'a> {
-    map: &'a Map,
+    map: &'a mut Map,
     effects: &'a mut Vec<LabEffect>,
     popup: &'a mut Option<MapPopup>,
     next_fetch_id: &'a mut u64,
@@ -78,55 +78,51 @@ impl ProbeCx<'_> {
         *self.popup = popup;
     }
 
-    pub(crate) fn add_source_json(&self, id: &str, json: &str) {
-        log_sent(self.map.add_style_source_json(id, json));
+    pub(crate) fn add_source_json(&mut self, id: &str, json: &str) {
+        log_err(self.map.add_style_source_json(id, json));
     }
 
-    pub(crate) fn remove_source(&self, id: &str) {
-        log_sent(self.map.remove_style_source(id));
+    pub(crate) fn remove_source(&mut self, id: &str) {
+        log_err(self.map.remove_style_source(id));
     }
 
-    pub(crate) fn add_layer_json(&self, json: &str, before: Option<&str>) {
-        log_sent(self.map.add_style_layer_json(json, before.map(str::to_owned)));
+    pub(crate) fn add_layer_json(&mut self, json: &str, before: Option<&str>) {
+        log_err(self.map.add_style_layer_json(json, before));
     }
 
-    pub(crate) fn add_layer_json_before_first(&self, json: &str, candidates: &[&'static str]) {
-        let json = json.to_owned();
-        let candidates: Vec<&'static str> = candidates.to_vec();
-        log_sent(self.map.with_core(move |map| {
-            map.edit_loaded_style(|style| {
-                let before = candidates.iter().copied().find(|id| style.layer(id).is_some());
-                style.add_layer_json(&json, before)
-            })
+    pub(crate) fn add_layer_json_before_first(&mut self, json: &str, candidates: &[&'static str]) {
+        log_err(self.map.edit_loaded_style(|style| {
+            let before = candidates.iter().copied().find(|id| style.layer(id).is_some());
+            style.add_layer_json(json, before)
         }));
     }
 
-    pub(crate) fn remove_layer(&self, id: &str) {
-        log_sent(self.map.remove_style_layer(id));
+    pub(crate) fn remove_layer(&mut self, id: &str) {
+        log_err(self.map.remove_style_layer(id));
     }
 
-    pub(crate) fn set_layer_property(&self, layer_id: &str, property: &str, value_json: &str) {
-        log_sent(self.map.set_style_layer_property(layer_id, property, value_json));
+    pub(crate) fn set_layer_property(&mut self, layer_id: &str, property: &str, value_json: &str) {
+        log_err(self.map.set_style_layer_property(layer_id, property, value_json));
     }
 
-    pub(crate) fn edit_style(&self, edit: impl FnOnce(&mut mln_style::Style) -> Result<(), Error> + Send + 'static) {
-        log_sent(self.map.with_core(move |map| map.edit_loaded_style(edit)));
+    pub(crate) fn edit_style(&mut self, edit: impl FnOnce(&mut mln_style::Style) -> Result<(), Error>) {
+        log_err(self.map.edit_loaded_style(edit));
     }
 
-    pub(crate) fn set_root_property(&self, property: &str, value_json: &str) {
-        log_sent(self.map.set_style_root_property(property, value_json));
+    pub(crate) fn set_root_property(&mut self, property: &str, value_json: &str) {
+        log_err(self.map.set_style_root_property(property, value_json));
     }
 
-    pub(crate) fn set_style_image(&self, image: StyleImage) {
-        log_sent(self.map.set_style_image(image));
+    pub(crate) fn set_style_image(&mut self, image: StyleImage) {
+        log_err(self.map.set_style_image(image));
     }
 
-    pub(crate) fn remove_style_image(&self, id: &str) {
-        log_sent(self.map.remove_style_image(id));
+    pub(crate) fn remove_style_image(&mut self, id: &str) {
+        log_err(self.map.remove_style_image(id));
     }
 }
 
-pub(super) fn log_sent<T: Send + 'static>(result: Result<mln_runtime::Completion<T>, Error>) {
+pub(super) fn log_err(result: Result<(), Error>) {
     if let Err(err) = result {
         tracing::debug!(target: "mln_example::lab", error = %err.message, "map command rejected");
     }
@@ -304,7 +300,7 @@ impl Lab {
     }
 
     /// Activates the showcase with `id`, or stops the active showcase for `None`.
-    pub fn select_probe(&mut self, id: Option<&str>, map: &Map) -> Vec<LabEffect> {
+    pub fn select_probe(&mut self, id: Option<&str>, map: &mut Map) -> Vec<LabEffect> {
         let next = id.and_then(|target| self.probes.iter().position(|p| p.meta().id == target));
         if next == self.active {
             return Vec::new();
@@ -377,7 +373,7 @@ impl Lab {
     /// style directly. Drops the outgoing showcase's `RestoreCatalogStyle` and
     /// deactivate camera reset, and optionally defers `next_camera` until the
     /// replacement style loads (so a planar showcase projection cannot clamp it).
-    pub fn dismiss_style_probe(&mut self, map: &Map, next_camera: Option<CameraUpdate>) -> Vec<LabEffect> {
+    pub fn dismiss_style_probe(&mut self, map: &mut Map, next_camera: Option<CameraUpdate>) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         self.popup = None;
         self.pending_camera = next_camera.map(Box::new);
@@ -403,7 +399,7 @@ impl Lab {
     }
 
     /// Forwards a control change to the active showcase.
-    pub fn set_control(&mut self, id: &str, value: ControlValue, map: &Map) -> Vec<LabEffect> {
+    pub fn set_control(&mut self, id: &str, value: ControlValue, map: &mut Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
@@ -417,7 +413,7 @@ impl Lab {
     }
 
     /// Toggles one of the developer tools (`tile-grid`, `label-boxes`, `inspect`).
-    pub fn set_tool(&mut self, id: &str, on: bool, map: &Map) -> Vec<LabEffect> {
+    pub fn set_tool(&mut self, id: &str, on: bool, map: &mut Map) -> Vec<LabEffect> {
         let changed = match id {
             "tile-grid" if self.tools.tile_grid != on => {
                 self.tools.tile_grid = on;
@@ -444,7 +440,7 @@ impl Lab {
     }
 
     /// Must be called whenever a style finishes loading (`MapEvent::StyleLoaded`).
-    pub fn on_style_loaded(&mut self, map: &Map) -> Vec<LabEffect> {
+    pub fn on_style_loaded(&mut self, map: &mut Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         if let Some(update) = self.pending_camera.take() {
             effects.push(LabEffect::Camera(update));
@@ -461,7 +457,7 @@ impl Lab {
     }
 
     /// Must be called when the user single-taps the map canvas.
-    pub fn on_tap(&mut self, tap: TapEvent, map: &Map) -> Vec<LabEffect> {
+    pub fn on_tap(&mut self, tap: TapEvent, map: &mut Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         self.last_tap = Some(tap);
         let mut handled_by_probe = false;
@@ -484,7 +480,7 @@ impl Lab {
     }
 
     /// Delivers the result of a [`LabEffect::QueryRenderedFeatures`] back into the Lab.
-    pub fn on_query_result(&mut self, screen: ScreenCoordinate, hits: &[QueryHit], map: &Map) -> Vec<LabEffect> {
+    pub fn on_query_result(&mut self, screen: ScreenCoordinate, hits: &[QueryHit], map: &mut Map) -> Vec<LabEffect> {
         let tap = self.last_tap.filter(|t| t.screen == screen).unwrap_or(TapEvent { screen, lng_lat: None });
         let mut effects = Vec::new();
         let mut probe_set_popup = false;
@@ -508,7 +504,12 @@ impl Lab {
     }
 
     /// Delivers the result of a [`LabEffect::FetchJson`] back into the Lab.
-    pub fn on_fetch_result(&mut self, request_id: u64, result: Result<String, String>, map: &Map) -> Vec<LabEffect> {
+    pub fn on_fetch_result(
+        &mut self,
+        request_id: u64,
+        result: Result<String, String>,
+        map: &mut Map,
+    ) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
@@ -523,7 +524,7 @@ impl Lab {
     }
 
     /// Periodic tick for animated showcases (call only while [`needs_tick`](Self::needs_tick) is true).
-    pub fn tick(&mut self, dt_ms: f64, map: &Map) -> Vec<LabEffect> {
+    pub fn tick(&mut self, dt_ms: f64, map: &mut Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)
@@ -540,7 +541,7 @@ impl Lab {
 
     /// Forwards a map camera-change notification so active showcases can react
     /// to user gestures (such as disengaging Follow mode on a pan).
-    pub fn on_camera_change(&mut self, change: CameraChange, map: &Map) -> Vec<LabEffect> {
+    pub fn on_camera_change(&mut self, change: CameraChange, map: &mut Map) -> Vec<LabEffect> {
         let mut effects = Vec::new();
         if let Some(idx) = self.active
             && let Some(probe) = self.probes.get_mut(idx)

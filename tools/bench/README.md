@@ -195,9 +195,9 @@ runtime runs on its thread, with its background work on that thread too.
 network (see [Network and cache](#network-and-cache)), and `macro/download`
 downloads an offline region over it into a database on disk, whose worker runs
 on the scenario's thread too (`mln_engine::bench::RegionWorker`).
-`macro/load/runtime` instead loads a map through `mln_runtime`, as an
-application or the C API does: its thread, its pool's workers and an offscreen
-render session, which interleave differently from run to run.
+`macro/load/runtime` instead loads a map through `mln_engine::Context`, as an
+application does: its worker pool runs on background threads, which interleave
+differently from run to run.
 
 ## Fixtures
 
@@ -549,13 +549,9 @@ backend.
 
 ### Driving a map
 
-`support::map::HeadlessMap` is a map on the runtime (`mln_runtime`), with an
-offscreen render session that renders on the scenario's thread
-(`Driver::CallerThread`). It runs only when the scenario drives it, so that it
-does the same work on every run. The runtime's thread runs the map's commands
-and handles what its renderer and workers report, but everything that reports
-runs on the scenario's thread, so each wait for the runtime's thread
-(`HeadlessMap::wait_for_workers`) finds the same work:
+`support::map::HeadlessMap` is a unified `mln_engine::Map` attached to an
+offscreen `MapTarget` on the scenario's thread. It runs only when the scenario
+drives it, so that it does the same work on every run:
 
 - Each frame is a tick of a 60 Hz frame clock that only frames advance, so
   symbol placement, fades and transitions don't depend on how long a frame took.
@@ -564,15 +560,12 @@ runs on the scenario's thread, so each wait for the runtime's thread
   `HeadlessMap::load`, `settle` and `render_still` run all of it before each
   frame, so each frame has everything the frames before it asked for, and a map
   loads in the same steps, in the same order, on every run. A macro scenario's
-  times are therefore the sum of its work, not what the runtime's four workers
-  would take in parallel. The runtime takes the pool and the scenario's file
-  source through `mln_runtime::bench::runtime`.
-- The scenario waits for a command by polling its completion as a future. A
-  callback would be boxed only when the command's result hadn't come yet, so a
-  wait's counts would depend on which thread won; a poll does the same work
-  either way.
-- Frames are the session's frame demands, at the frame clock's time, which
-  `mln_runtime::bench::hold_frame_clock` holds instead of the system's clock.
+  times are therefore the sum of its work, not what a context's four workers
+  would take in parallel. The context takes the pool and the scenario's file
+  source through `mln_engine::Context::with_pool_and_file_source`.
+- Frames are rendered synchronously with `Map::render(DemandMode::Force)`, at
+  the frame clock's time, which `Map::hold_frame_clock` holds instead of the
+  system's clock.
 - `support::map::Frontend` holds the GPU device, made apart from the map, so
   that a scenario can leave it out of what it measures. A frame's part includes
   waiting for the GPU to finish it.

@@ -23,7 +23,7 @@
 // The page names this worker `webgl2` where the map draws with WebGL2: it
 // then runs that build of the module (pkg/webgl). When the browser's API
 // can't start the map, the worker says `unsupported` rather than `fatal`,
-// and when the map lost its device, `lost` (src/map.rs's `drain_frames`).
+// and when the map lost its device, `lost` (src/map.rs's `WebMap::frame`).
 
 import type { WebMap } from "./pkg/mln_web.js";
 import type {
@@ -417,8 +417,9 @@ async function run({
   let frameRequest: number | null = null;
   let frameTimer: { at: number; id: ReturnType<typeof setTimeout> } | null =
     null;
+  let ready = false;
   function requestFrame() {
-    if (stopped || frameRequest !== null || rendering === undefined) return;
+    if (stopped || frameRequest !== null || !ready) return;
     frameRequest = requestAnimationFrame(frame);
   }
   // Asks for an animation frame at `time`, on performance.now()'s clock.
@@ -435,14 +436,6 @@ async function run({
       }, delay),
     };
   }
-  // In the task that rendered a frame, while the canvas has it.
-  let rendering: WebMap | undefined;
-  const onFrame = () => {
-    guard(() => {
-      if (rendering) framesRendered(rendering);
-    });
-    requestFrame();
-  };
   let map: WebMap;
   try {
     map = await WebMap.create(
@@ -453,14 +446,13 @@ async function run({
       loadShaper,
       fallbackFontFaces,
       localIdeographs,
-      onFrame,
       capDrapeMemory,
     );
   } catch (error) {
     if (!stopToRestart(error)) throw error;
     return () => {};
   }
-  rendering = map;
+  ready = true;
   clockMap = map;
   map.set_wake(requestFrame);
   let publishedLabRev = -1n;
@@ -495,19 +487,21 @@ async function run({
             })
             .then(
               (text) => {
-                if (stopped) return;
-                map.lab_fetch_result(request_id, true, text);
-                syncLab();
+                guard(() => {
+                  map.lab_fetch_result(request_id, true, text);
+                  syncLab();
+                });
                 requestFrame();
               },
               (err: unknown) => {
-                if (stopped) return;
-                map.lab_fetch_result(
-                  request_id,
-                  false,
-                  err instanceof Error ? err.message : String(err),
-                );
-                syncLab();
+                guard(() => {
+                  map.lab_fetch_result(
+                    request_id,
+                    false,
+                    err instanceof Error ? err.message : String(err),
+                  );
+                  syncLab();
+                });
               },
             );
         } else {
@@ -645,6 +639,20 @@ async function run({
   let lastDrawn: number | null = null;
   function drawFrame(time: number) {
     const drew = map.frame(performance.now());
+    if (drew && readPixels > 0) {
+      const pixels = canvasPixels(canvas);
+      if (pixels !== undefined) {
+        readPixels--;
+        post(
+          {
+            type: "pixels",
+            pixels: { width: canvas.width, height: canvas.height, pixels },
+          },
+          [pixels.buffer],
+        );
+        if (readPixels > 0) map.request_pixels();
+      }
+    }
     syncLab();
     if (map.take_notch()) post({ type: "notch" });
     if (map.take_map_tap()) post({ type: "mapTap" });
@@ -697,22 +705,6 @@ async function run({
       report(true);
     }
     report(false);
-  }
-  // The session rendered frames: the canvas has the last one until this task
-  // ends.
-  function framesRendered(map: WebMap) {
-    if (map.drain_frames() === 0 || readPixels === 0) return;
-    const pixels = canvasPixels(canvas);
-    if (pixels === undefined) return;
-    readPixels--;
-    post(
-      {
-        type: "pixels",
-        pixels: { width: canvas.width, height: canvas.height, pixels },
-      },
-      [pixels.buffer],
-    );
-    if (readPixels > 0) map.request_pixels();
   }
   requestFrame();
 
