@@ -27,6 +27,7 @@ use mln_engine::tile::UnwrappedTileID;
 use mln_engine::tile::dem::{DemUnpack, TERRAIN_RGB_MAXZOOM};
 use mln_gfx::gpu::ShaderKey;
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
@@ -45,7 +46,7 @@ use crate::layers::hillshade::ubo::{HillshadeDrawableUBO, HillshadePrepareDrawab
 use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 
 /// The slots of the programs' textures that the draws bind.
-const IMAGE_SLOT: usize = programs::HILLSHADE.texture_slot("image");
+const IMAGE_SLOT: TextureSlot = programs::HILLSHADE.texture_slot("image");
 
 /// What the layer keeps of a tile: the draw that shades its DEM's slopes,
 /// and the target they are prepared in.

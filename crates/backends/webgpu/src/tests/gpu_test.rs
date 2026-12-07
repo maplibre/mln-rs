@@ -203,7 +203,7 @@ fn steady_state_draw_runs_cache_in_bundles_and_evict_on_destroy() {
             label: "palette",
             shader,
             entries: &[BindGroupEntry::Texture {
-                slot: VERTEX_TEXEL.texture_slot("image") as u32,
+                slot: VERTEX_TEXEL.texture_slot("image").index() as u32,
                 texture: palette,
                 sampler,
             }],

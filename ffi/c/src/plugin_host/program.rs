@@ -2,7 +2,7 @@
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    FIRST_UNIFORM_ID, FIRST_VERTICES_ID, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS,
+    BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -220,7 +220,7 @@ enum ValidatedBufferKind {
 }
 
 struct ValidatedBuffer {
-    id: usize,
+    id: BufferBinding,
     name: String,
     kind: ValidatedBufferKind,
     stages: Stages,
@@ -399,14 +399,14 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
         let (id, kind) = match b.kind {
             BufferKindJson::Uniform => {
                 let slot = b.slot as usize;
-                if slot >= UNIFORM_SLOTS {
+                let Some(id) = BufferBinding::uniform(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "uniform buffer '{}' slot {slot} exceeds maximum ({UNIFORM_SLOTS})",
                         b.name
                     )));
-                }
+                };
                 let block = validate_block(b.block, &b.name)?;
-                (FIRST_UNIFORM_ID + slot, ValidatedBufferKind::Uniform(block))
+                (id, ValidatedBufferKind::Uniform(block))
             }
             BufferKindJson::DrawUniform => {
                 let block = validate_block(b.block, &b.name)?;
@@ -425,12 +425,12 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
             }
             BufferKindJson::VerticesUint | BufferKindJson::VerticesFloat => {
                 let slot = b.slot as usize;
-                if slot >= VERTICES_SLOTS {
+                let Some(id) = VerticesBinding::slot(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "vertex storage buffer '{}' slot {slot} exceeds maximum ({VERTICES_SLOTS})",
                         b.name
                     )));
-                }
+                };
                 if stages != Stages::Vertex {
                     return Err(Error::invalid_argument(format!(
                         "vertex storage buffer '{}' must use vertex stage only",
@@ -444,7 +444,7 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
                     )));
                 }
                 let word = if b.kind == BufferKindJson::VerticesUint { VertexWord::Uint } else { VertexWord::Float };
-                (FIRST_VERTICES_ID + slot, ValidatedBufferKind::Vertices(word))
+                (id.binding(), ValidatedBufferKind::Vertices(word))
             }
         };
 
@@ -816,7 +816,7 @@ pub(crate) fn buffer_id(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<H
     let NameReq { name } = decode_wire(req).map_err(abi_error)?;
     for buf in program.buffers {
         if buf.name == name {
-            return HostReply::wire(&U32Reply { value: buf.id as u32 });
+            return HostReply::wire(&U32Reply { value: buf.id.index() as u32 });
         }
     }
     Err(Error::new(ErrorKind::NotFound, format!("program '{}' has no buffer named '{name}'", program.name)))

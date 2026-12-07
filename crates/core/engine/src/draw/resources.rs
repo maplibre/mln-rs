@@ -500,7 +500,11 @@ impl Resources<'_> {
     /// The buffer `mesh` binds as its storage buffer `id`, as of its last
     /// upload.
     #[must_use]
-    pub fn test_storage_buffer(&self, mesh: &Mesh, id: usize) -> Option<mln_gfx::gpu::BufferId> {
+    pub fn test_storage_buffer(
+        &self,
+        mesh: &Mesh,
+        id: mln_gfx::shaders::bindings::VerticesBinding,
+    ) -> Option<mln_gfx::gpu::BufferId> {
         mesh.storage_buffer(self.context, id)
     }
 

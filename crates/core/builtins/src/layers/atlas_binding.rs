@@ -4,6 +4,7 @@
 use mln_engine::draw::{LayerFrame, Mesh, Resources, Texture, Textures};
 use mln_engine::layer::TileAtlasTextures;
 use mln_gfx::gpu::ShaderKey;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -15,8 +16,8 @@ use mln_style::types::AlignmentType;
 pub(crate) struct AtlasBinding {
     glyph: Option<Texture>,
     icon: Option<Texture>,
-    icon_slot: Option<u8>,
-    glyph_slot: Option<u8>,
+    icon_slot: Option<TextureSlot>,
+    glyph_slot: Option<TextureSlot>,
     is_text: bool,
     always_linear_icons: bool,
     rotation_alignment: AlignmentType,
@@ -24,13 +25,13 @@ pub(crate) struct AtlasBinding {
 }
 
 impl AtlasBinding {
-    fn base(atlases: &TileAtlasTextures, icon_slot: Option<usize>, glyph_slot: Option<usize>) -> Self {
+    fn base(atlases: &TileAtlasTextures, icon_slot: Option<TextureSlot>, glyph_slot: Option<TextureSlot>) -> Self {
         debug_assert_ne!(icon_slot, glyph_slot);
         AtlasBinding {
             glyph: atlases.glyph().cloned(),
             icon: atlases.icon().cloned(),
-            icon_slot: icon_slot.and_then(|slot| u8::try_from(slot).ok()),
-            glyph_slot: glyph_slot.and_then(|slot| u8::try_from(slot).ok()),
+            icon_slot,
+            glyph_slot,
             is_text: false,
             always_linear_icons: false,
             rotation_alignment: AlignmentType::Auto,
@@ -40,7 +41,7 @@ impl AtlasBinding {
 
     /// The binding of a tile's pattern atlas texture to `slot`.
     #[must_use]
-    pub(crate) fn pattern(atlases: &TileAtlasTextures, slot: usize, linear: bool) -> Self {
+    pub(crate) fn pattern(atlases: &TileAtlasTextures, slot: TextureSlot, linear: bool) -> Self {
         AtlasBinding { always_linear_icons: linear, ..Self::base(atlases, None, Some(slot)) }
     }
 
@@ -48,8 +49,8 @@ impl AtlasBinding {
     #[must_use]
     pub(crate) fn text(
         atlases: &TileAtlasTextures,
-        icon_slot: usize,
-        glyph_slot: usize,
+        icon_slot: TextureSlot,
+        glyph_slot: TextureSlot,
         rotation_alignment: AlignmentType,
         text_size_is_zoom_constant: bool,
     ) -> Self {
@@ -65,8 +66,8 @@ impl AtlasBinding {
     #[must_use]
     pub(crate) fn icon(
         atlases: &TileAtlasTextures,
-        icon_slot: usize,
-        glyph_slot: usize,
+        icon_slot: TextureSlot,
+        glyph_slot: TextureSlot,
         rotation_alignment: AlignmentType,
         always_linear: bool,
     ) -> Self {
@@ -113,13 +114,12 @@ impl AtlasBinding {
 
     /// Sets the atlases' textures, those of a program that samples the icon
     /// texture or not, with `set(slot, texture, is_glyph)`.
-    fn set_textures(&self, samples_icon: bool, mut set: impl FnMut(usize, Option<&Texture>, bool)) {
+    fn set_textures(&self, samples_icon: bool, mut set: impl FnMut(TextureSlot, Option<&Texture>, bool)) {
         let Some(glyph_slot) = self.glyph_slot else {
             return;
         };
         let (glyph, icon) = (self.glyph.as_ref(), self.icon.as_ref());
-        let glyph_slot = usize::from(glyph_slot);
-        if let Some(icon_slot) = self.icon_slot.map(usize::from).filter(|_| samples_icon) {
+        if let Some(icon_slot) = self.icon_slot.filter(|_| samples_icon) {
             debug_assert_ne!(glyph_slot, icon_slot);
             set(glyph_slot, glyph, true);
             set(icon_slot, icon, false);
@@ -133,6 +133,6 @@ impl AtlasBinding {
     /// Whether `program` samples the icon texture.
     fn samples_icon(&self, program: &Program) -> bool {
         let textures = program.textures;
-        self.icon_slot.is_some_and(|slot| textures.get(usize::from(slot)).is_some_and(|texture| !texture.is_unused()))
+        self.icon_slot.is_some_and(|slot| textures.get(slot.index()).is_some_and(|texture| !texture.is_unused()))
     }
 }

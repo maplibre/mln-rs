@@ -36,7 +36,12 @@ fn bindings_and_geometry_go_before_what_they_were_made_of() {
 
         let shader = context.shader(gpu, &ShaderKey::new(&programs::CLIPPING_MASK, [])).expect("the shader");
         let entries = [
-            BindGroupEntry::Buffer { id: PROJECTION_ID as u32, buffer: ubo_id, offset: 0, size: projection as u64 },
+            BindGroupEntry::Buffer {
+                id: PROJECTION_ID.index() as u32,
+                buffer: ubo_id,
+                offset: 0,
+                size: projection as u64,
+            },
             BindGroupEntry::Texture { slot: 0, texture: texture_id, sampler },
         ];
         let bindings =

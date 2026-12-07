@@ -12,6 +12,7 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::TextureFormat;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -40,8 +41,8 @@ use crate::layers::pattern_layout::{LineLayoutSpec, PatternLayout};
 use crate::layers::segments::SegmentBase;
 
 /// The slots of the programs' textures that the draws bind.
-const DASH_SLOT: usize = programs::LINE_GRADIENT_SDF.texture_slot("image_dash");
-const IMAGE_SLOT: usize = programs::LINE_PATTERN.texture_slot("image");
+const DASH_SLOT: TextureSlot = programs::LINE_GRADIENT_SDF.texture_slot("image_dash");
+const IMAGE_SLOT: TextureSlot = programs::LINE_PATTERN.texture_slot("image");
 
 /// What a line draws: its shader and the uniforms it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

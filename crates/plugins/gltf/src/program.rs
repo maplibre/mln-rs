@@ -187,7 +187,7 @@ mod tests {
     use core::mem::offset_of;
 
     use mln_gfx::gfx_types::AttributeDataType;
-    use mln_gfx::shaders::bindings::FIRST_UNIFORM_ID;
+    use mln_gfx::shaders::bindings::BufferBinding;
     use mln_gfx::shaders::block::{Block, Member, MemberType};
     use mln_gfx::shaders::program::{
         Attribute, BufferKind as GfxBufferKind, Program as GfxProgram, ProgramBuffer, ProgramTexture, Projection,
@@ -257,7 +257,7 @@ mod tests {
                     variants: GfxVariants::All,
                 },
                 ProgramBuffer {
-                    id: FIRST_UNIFORM_ID + 1,
+                    id: BufferBinding::uniform(1).unwrap(),
                     name: "props",
                     kind: GfxBufferKind::Uniform(&PROPS_BLOCK),
                     stages: Stages::Both,

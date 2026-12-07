@@ -13,7 +13,7 @@ use mln_gfx::gpu::{
     TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout,
     VertexStep, read_texels,
 };
-use mln_gfx::shaders::bindings::PROJECTION_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::types::CompareFunction;
@@ -81,8 +81,8 @@ fn buffer(gpu: &mut GlGpu, usage: BufferUsage, data: &[u8]) -> BufferId {
     buffer
 }
 
-fn whole(id: usize, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
-    BindGroupEntry::Buffer { id: id as u32, buffer, offset: 0, size: data.len() as u64 }
+fn whole(id: BufferBinding, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
+    BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: data.len() as u64 }
 }
 
 /// The background shader's vertex buffer layout.

@@ -16,7 +16,8 @@
 
 use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::bindings::{
-    BUFFER_IDS, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, GLOBAL_INDEX_ID, MAX_TEXTURES, VERTEX_DRAW_ID, VERTICES_SLOTS,
+    BUFFER_IDS, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, GLOBAL_INDEX_ID, MAX_TEXTURES, VERTEX_DRAW_ID,
+    VERTICES_SLOTS,
 };
 use mln_gfx::shaders::program::Program;
 
@@ -95,19 +96,19 @@ impl BufferSetShape {
 
 /// The uniform buffers of the global set, bound at their ids: the paint
 /// parameters and the global index.
-pub const GLOBAL_UNIFORM_COUNT: usize = GLOBAL_INDEX_ID + 1;
+pub const GLOBAL_UNIFORM_COUNT: usize = GLOBAL_INDEX_ID.index() + 1;
 
 /// The storage buffers of the layer set: the bindings from 0
 /// (`layerSSBOStartId` in the GLSL), for the ids from [`VERTEX_DRAW_ID`] up
 /// to that of the storage buffer that both stages read.
-pub const LAYER_STORAGE_COUNT: usize = FIRST_UNIFORM_ID + 1 - VERTEX_DRAW_ID;
+pub const LAYER_STORAGE_COUNT: usize = FIRST_UNIFORM_ID.index() + 1 - VERTEX_DRAW_ID.index();
 /// The uniform buffers of the layer set: the bindings from
 /// `LAYER_STORAGE_COUNT` (`layerUBOStartId` in the GLSL).
-pub const LAYER_UNIFORM_COUNT: usize = BUFFER_IDS - FIRST_UNIFORM_ID;
+pub const LAYER_UNIFORM_COUNT: usize = BUFFER_IDS - FIRST_UNIFORM_ID.index();
 
 /// The uniform buffers of the drawable set: the bindings from 0
 /// (`drawableUBOStartId` in the GLSL).
-pub const DRAWABLE_UNIFORM_COUNT: usize = BUFFER_IDS - VERTEX_DRAW_ID;
+pub const DRAWABLE_UNIFORM_COUNT: usize = BUFFER_IDS - VERTEX_DRAW_ID.index();
 
 /// The vertex buffers of the drawable set, which the pulled shaders read as
 /// storage buffers: the bindings after its uniform buffers, for the ids
@@ -122,42 +123,39 @@ pub const IMAGE_SAMPLER_START: usize = MAX_TEXTURES;
 
 /// The binding in the global set of the uniform buffer `id`.
 #[must_use]
-pub const fn global_uniform_binding(id: usize) -> Option<u32> {
+pub const fn global_uniform_binding(id: BufferBinding) -> Option<u32> {
+    let id = id.index();
     if id < GLOBAL_UNIFORM_COUNT { Some(id as u32) } else { None }
 }
 
 /// The binding in the layer set of the storage buffer `id`.
 #[must_use]
-pub const fn layer_storage_binding(id: usize) -> Option<u32> {
-    if id >= VERTEX_DRAW_ID && id < VERTEX_DRAW_ID + LAYER_STORAGE_COUNT {
-        Some((id - VERTEX_DRAW_ID) as u32)
-    } else {
-        None
-    }
+pub const fn layer_storage_binding(id: BufferBinding) -> Option<u32> {
+    let (id, start) = (id.index(), VERTEX_DRAW_ID.index());
+    if id >= start && id < start + LAYER_STORAGE_COUNT { Some((id - start) as u32) } else { None }
 }
 
 /// The binding in the layer set of the uniform buffer `id`.
 #[must_use]
-pub const fn layer_uniform_binding(id: usize) -> Option<u32> {
-    if id >= FIRST_UNIFORM_ID && id < BUFFER_IDS {
-        Some((LAYER_STORAGE_COUNT + id - FIRST_UNIFORM_ID) as u32)
-    } else {
-        None
-    }
+pub const fn layer_uniform_binding(id: BufferBinding) -> Option<u32> {
+    let (id, start) = (id.index(), FIRST_UNIFORM_ID.index());
+    if id >= start && id < BUFFER_IDS { Some((LAYER_STORAGE_COUNT + id - start) as u32) } else { None }
 }
 
 /// The binding in the drawable set of the uniform buffer `id`.
 #[must_use]
-pub const fn drawable_uniform_binding(id: usize) -> Option<u32> {
-    if id >= VERTEX_DRAW_ID && id < BUFFER_IDS { Some((id - VERTEX_DRAW_ID) as u32) } else { None }
+pub const fn drawable_uniform_binding(id: BufferBinding) -> Option<u32> {
+    let (id, start) = (id.index(), VERTEX_DRAW_ID.index());
+    if id >= start && id < BUFFER_IDS { Some((id - start) as u32) } else { None }
 }
 
 /// The binding in the drawable set of the vertex buffer `id`, which a shader
 /// reads as a storage buffer.
 #[must_use]
-pub const fn drawable_vertex_binding(id: usize) -> Option<u32> {
-    if id >= FIRST_VERTICES_ID && id < FIRST_VERTICES_ID + DRAWABLE_VERTEX_COUNT {
-        Some((id - VERTEX_DRAW_ID) as u32)
+pub const fn drawable_vertex_binding(id: BufferBinding) -> Option<u32> {
+    let id = id.index();
+    if id >= FIRST_VERTICES_ID.index() && id < FIRST_VERTICES_ID.index() + DRAWABLE_VERTEX_COUNT {
+        Some((id - VERTEX_DRAW_ID.index()) as u32)
     } else {
         None
     }
@@ -194,7 +192,7 @@ pub enum Resource {
 /// binding past its set's range.
 #[must_use]
 pub const fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Resource)> {
-    let start = VERTEX_DRAW_ID as u32;
+    let start = VERTEX_DRAW_ID.index() as u32;
     let storage = LAYER_STORAGE_COUNT as u32;
     let set = match set {
         0 => DescriptorSetType::Global,
@@ -207,7 +205,7 @@ pub const fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Reso
         DescriptorSetType::Global if (binding as usize) < GLOBAL_UNIFORM_COUNT => Resource::Buffer(binding),
         DescriptorSetType::Layer if binding < storage => Resource::Buffer(binding + start),
         DescriptorSetType::Layer if (binding as usize) < LAYER_STORAGE_COUNT + LAYER_UNIFORM_COUNT => {
-            Resource::Buffer(binding - storage + FIRST_UNIFORM_ID as u32)
+            Resource::Buffer(binding - storage + FIRST_UNIFORM_ID.index() as u32)
         }
         DescriptorSetType::DrawableUniform if (binding as usize) < DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT => {
             Resource::Buffer(binding + start)

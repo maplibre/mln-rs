@@ -5,7 +5,7 @@
 // (`first_vertex_buffer`), one at each index.
 
 use mln_gfx::gpu::GpuError;
-use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID};
 use mln_gfx::shaders::program::{Program, Stage};
 use mln_gfx::shaders::source::MslSource;
 
@@ -46,5 +46,5 @@ pub(crate) fn first_vertex_buffer(program: &Program) -> Option<usize> {
         return None;
     }
     let buffers = program.buffers.iter().chain(program.projection_buffer());
-    Some(buffers.map(|buffer| buffer.id).fold(GLOBAL_INDEX_ID, usize::max) + 1)
+    Some(buffers.map(|buffer| buffer.id).fold(GLOBAL_INDEX_ID, BufferBinding::max).index() + 1)
 }

@@ -183,7 +183,7 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let unit = (size_of::<BackgroundPropsUBO>() as u64).next_multiple_of(alignment);
     let uniform = gpu.create_buffer(&BufferDesc { label: "uniform", usage: BufferUsage::Uniform, size: 2 * unit })?;
     let props = |buffer, offset, size| BindGroupEntry::Buffer {
-        id: const { BACKGROUND.buffer_id("props") } as u32,
+        id: const { BACKGROUND.buffer_id("props").index() } as u32,
         buffer,
         offset,
         size,
@@ -324,7 +324,7 @@ pub fn foreign_ids<G: Gpu>(first: &mut G, second: &mut G) -> Result<(), GpuError
     let unknown = |result: Result<(), GpuError>, what| matches!(result, Err(GpuError::UnknownId(kind)) if kind == what);
     assert!(unknown(second.write_buffer(theirs.quad, 0, &[0; 4]), "buffer"), "a write to their buffer");
     let entries = [BindGroupEntry::Buffer {
-        id: const { BACKGROUND.buffer_id("props") } as u32,
+        id: const { BACKGROUND.buffer_id("props").index() } as u32,
         buffer: theirs.quad,
         offset: 0,
         size: 4,
@@ -1571,7 +1571,7 @@ pub fn host_writes<G: Gpu + ?Sized>(
                 whole(PROJECTION_ID, projection_buffer, projection),
                 whole(const { BACKGROUND.buffer_id("drawableVector") }, drawable_buffer, drawable),
                 BindGroupEntry::Buffer {
-                    id: const { BACKGROUND.buffer_id("props") } as u32,
+                    id: const { BACKGROUND.buffer_id("props").index() } as u32,
                     buffer: props,
                     offset: 0,
                     size: props_size,

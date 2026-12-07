@@ -15,7 +15,7 @@ use mln_gfx::draw_mode::DrawMode as GfxDrawMode;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::TextureFormat as GfxTextureFormat;
 use mln_gfx::projection_variant::ProjectionVariant as GfxProjectionVariant;
-use mln_gfx::shaders::bindings::MAX_TEXTURES;
+use mln_gfx::shaders::bindings::{MAX_TEXTURES, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program as GfxProgram;
 use mln_gfx::texture2d::SamplerState as GfxSamplerState;
@@ -1631,7 +1631,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
             )));
         }
         let mut textures = Textures::default();
-        for (slot, tex_opt) in desc.textures.iter().enumerate() {
+        for (slot, tex_opt) in TextureSlot::all().zip(desc.textures) {
             if let Some(tex) = tex_opt {
                 textures[slot] = Some(downcast_texture(tex)?.clone());
             }
@@ -1653,10 +1653,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
     }
 
     fn mesh_set_texture(&mut self, mesh: &PluginMesh, slot: u32, texture: Option<&PluginTexture>) -> PluginResult<()> {
-        let slot = slot as usize;
-        if slot >= MAX_TEXTURES {
-            return Err(PluginError::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
-        }
+        let slot = TextureSlot::try_from(slot).map_err(|error| PluginError::invalid_argument(error.to_string()))?;
         let mesh = downcast_mesh(mesh)?;
         let tex = texture.map(downcast_texture).transpose()?;
         mesh.set_texture(self.inner, slot, tex);
@@ -1664,10 +1661,7 @@ impl ResourcesBackend for EngineResources<'_, '_> {
     }
 
     fn mesh_set_sampler(&mut self, mesh: &PluginMesh, slot: u32, sampler: SamplerState) -> PluginResult<()> {
-        let slot = slot as usize;
-        if slot >= MAX_TEXTURES {
-            return Err(PluginError::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
-        }
+        let slot = TextureSlot::try_from(slot).map_err(|error| PluginError::invalid_argument(error.to_string()))?;
         let mesh = downcast_mesh(mesh)?;
         mesh.set_sampler(self.inner, slot, Some(to_sampler(sampler)));
         Ok(())

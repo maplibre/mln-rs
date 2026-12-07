@@ -49,6 +49,7 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ClipDepthRange, ShaderKey};
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
@@ -71,13 +72,13 @@ use crate::layers::quads::{pulled_quads_ranges, quads_ranges};
 use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
-const WALL_VERTICES_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallVertices");
-const WALL_PAINT_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallPaint");
-const WALL_HEIGHTS_ID: usize = programs::FILL_EXTRUSION_PULLED.buffer_id("wallHeights");
+const WALL_VERTICES_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallVertices");
+const WALL_PAINT_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallPaint");
+const WALL_HEIGHTS_ID: VerticesBinding = programs::FILL_EXTRUSION_PULLED.vertices_binding("wallHeights");
 
 /// The slots of the programs' textures that the draws bind.
-const IMAGE_SLOT: usize = programs::FILL_EXTRUSION_PATTERN.texture_slot("image");
-const ELEVATION_COLORS_SLOT: usize = programs::FILL_EXTRUSION.texture_slot("elevation_colors");
+const IMAGE_SLOT: TextureSlot = programs::FILL_EXTRUSION_PATTERN.texture_slot("image");
+const ELEVATION_COLORS_SLOT: TextureSlot = programs::FILL_EXTRUSION.texture_slot("elevation_colors");
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
@@ -945,8 +946,9 @@ impl RenderFillExtrusionLayer {
 
 #[cfg(test)]
 mod tests {
-    use mln_engine::draw::{DrawRange, MeshDesc, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::draw::{DrawRange, MeshDesc, Textures, Uniforms, VertexAttribute, VertexBinding};
     use mln_gfx::AttributeDataType::{Float, Float4};
+    use mln_gfx::shaders::bindings::VerticesBinding;
     use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 
     use super::paint_layout;
@@ -957,7 +959,7 @@ mod tests {
     // a buffer of its own, which its uploads write the vertices' updates to.
     #[test]
     fn a_draw_binds_the_vertices_it_reads_as_a_storage_buffer() {
-        const ID: usize = FILL_EXTRUSION_PULLED.buffer_id("wallVertices");
+        const ID: VerticesBinding = FILL_EXTRUSION_PULLED.vertices_binding("wallVertices");
         with_resources(|res| {
             let variant = mln_gfx::projection_variant::ProjectionVariant::Mercator;
             let shader = res.shader_key(&FILL_EXTRUSION_PULLED, Uniforms::default(), variant);
@@ -973,7 +975,7 @@ mod tests {
                 instances: None,
                 indexes,
                 ranges: vec![DrawRange::indexes(0)],
-                textures: Default::default(),
+                textures: Textures::default(),
             });
             mesh.read_as_storage(res, ID, Some(vertices.clone()));
             assert!(res.test_storage_buffer(&mesh, ID).is_none(), "bound before the upload");

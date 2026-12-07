@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BUFFER_IDS, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID, PROJECTION_ID,
-    VERTEX_DRAW_ID,
+    BUFFER_IDS, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID,
+    PROJECTION_ID, VERTEX_DRAW_ID,
 };
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, PAINT_PARAMS, Program, Variants};
@@ -93,12 +93,12 @@ fn every_stage_validates() {
 /// A buffer the renderer binds for a shader: the set it is in, with its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Buffer {
-    Global(usize),
-    LayerStorage(usize),
-    LayerUniform(usize),
-    DrawableUniform(usize),
+    Global(BufferBinding),
+    LayerStorage(BufferBinding),
+    LayerUniform(BufferBinding),
+    DrawableUniform(BufferBinding),
     /// A vertex buffer that the shader reads as a storage buffer.
-    DrawableVertex(usize),
+    DrawableVertex(BufferBinding),
 }
 
 impl Buffer {
@@ -554,6 +554,10 @@ fn stages_agree_on_what_passes_between_them() {
 // The bindings the GLSL spells out as numbers are the ones the packed ids
 // have: `layerSSBOStartId`, `layerUBOStartId` and `drawableUBOStartId` with
 // the offsets the shader preludes add, and `samplerBindingStartId`.
+fn ids(range: std::ops::Range<usize>) -> impl Iterator<Item = BufferBinding> {
+    range.map(|id| BufferBinding::new(id).unwrap())
+}
+
 #[test]
 fn bindings_follow_from_the_packed_ids() {
     use mln_builtins::layers::background::programs::BACKGROUND;
@@ -630,39 +634,39 @@ fn bindings_follow_from_the_packed_ids() {
     assert_eq!(image_sampler_binding(0), 3);
 
     // Inverse (set, binding) -> Resource round-trip for every valid slot.
-    for id in 0..GLOBAL_UNIFORM_COUNT {
+    for id in ids(0..GLOBAL_UNIFORM_COUNT) {
         let binding = global_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Global.set_index(), binding),
-            Some((DescriptorSetType::Global, layout::Resource::Buffer(id as u32)))
+            Some((DescriptorSetType::Global, layout::Resource::Buffer(id.index() as u32)))
         );
     }
-    for id in VERTEX_DRAW_ID..VERTEX_DRAW_ID + LAYER_STORAGE_COUNT {
+    for id in ids(VERTEX_DRAW_ID.index()..VERTEX_DRAW_ID.index() + LAYER_STORAGE_COUNT) {
         let binding = layer_storage_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Layer.set_index(), binding),
-            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id as u32)))
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id.index() as u32)))
         );
     }
-    for id in FIRST_UNIFORM_ID..BUFFER_IDS {
+    for id in ids(FIRST_UNIFORM_ID.index()..BUFFER_IDS) {
         let binding = layer_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Layer.set_index(), binding),
-            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id as u32)))
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id.index() as u32)))
         );
     }
-    for id in VERTEX_DRAW_ID..BUFFER_IDS {
+    for id in ids(VERTEX_DRAW_ID.index()..BUFFER_IDS) {
         let binding = drawable_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
-            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id as u32)))
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id.index() as u32)))
         );
     }
-    for id in FIRST_VERTICES_ID..FIRST_VERTICES_ID + DRAWABLE_VERTEX_COUNT {
+    for id in ids(FIRST_VERTICES_ID.index()..FIRST_VERTICES_ID.index() + DRAWABLE_VERTEX_COUNT) {
         let binding = drawable_vertex_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
-            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id as u32)))
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id.index() as u32)))
         );
     }
     for slot in 0..IMAGE_TEXTURE_COUNT {

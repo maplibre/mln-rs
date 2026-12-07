@@ -52,7 +52,7 @@ use mln_gfx::gpu::{
     PipelineDesc, PipelineId, ResourceId, Scissor, ShaderId, ShaderKey, StencilState, StoreOp, TargetFormats,
     TextureDesc, TextureFormat, TextureId, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
 };
-use mln_gfx::shaders::bindings::PROJECTION_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::{StencilMode, Test};
@@ -134,8 +134,8 @@ fn buffer(gpu: &mut (impl Gpu + ?Sized), usage: BufferUsage, data: &[u8]) -> Res
     Ok(buffer)
 }
 
-fn whole(id: usize, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
-    BindGroupEntry::Buffer { id: id as u32, buffer, offset: 0, size: data.len() as u64 }
+fn whole(id: BufferBinding, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
+    BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: data.len() as u64 }
 }
 
 /// The location of `program`'s attribute `name`.
@@ -145,7 +145,7 @@ fn location(program: &Program, name: &str) -> u32 {
 
 /// The slot of `program`'s texture `name`.
 fn slot(program: &Program, name: &str) -> u32 {
-    program.texture_slot(name) as u32
+    program.texture_slot(name).index() as u32
 }
 
 /// The layout of a buffer of `program`'s attribute `pos`, alone.

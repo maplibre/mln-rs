@@ -28,7 +28,7 @@ impl IndexTable {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("UBO index"),
             entries: &[wgpu::BindGroupLayoutEntry {
-                binding: GLOBAL_INDEX_ID as u32,
+                binding: GLOBAL_INDEX_ID.index() as u32,
                 visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
@@ -76,7 +76,7 @@ impl IndexTable {
             label: Some("UBO index"),
             layout: &self.layout,
             entries: &[wgpu::BindGroupEntry {
-                binding: GLOBAL_INDEX_ID as u32,
+                binding: GLOBAL_INDEX_ID.index() as u32,
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &buffer,
                     offset: 0,

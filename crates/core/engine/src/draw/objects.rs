@@ -13,6 +13,8 @@
 //! buffers (`Caps::binds_vertex_buffers`), as a storage buffer that it
 //! indexes itself (`Mesh::read_as_storage`).
 
+use std::ops::{Index, IndexMut};
+
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
@@ -23,7 +25,7 @@ use mln_gfx::gpu::{
     GeometryId, Gpu, GpuError, MAX_BASE_VERTEX, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
     StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
 };
-use mln_gfx::shaders::bindings::{BUFFER_IDS, MAX_TEXTURES};
+use mln_gfx::shaders::bindings::{BUFFER_IDS, BufferBinding, MAX_TEXTURES, TextureSlot, VerticesBinding};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
@@ -46,7 +48,22 @@ use crate::log_target;
 use crate::render::paint_parameters::{DrawTarget, PaintParameters};
 
 /// The textures a draw binds, by the slots of its program's textures.
-pub type Textures = [Option<Texture>; MAX_TEXTURES];
+#[derive(Clone, Default, PartialEq)]
+pub struct Textures([Option<Texture>; MAX_TEXTURES]);
+
+impl Index<TextureSlot> for Textures {
+    type Output = Option<Texture>;
+
+    fn index(&self, slot: TextureSlot) -> &Option<Texture> {
+        &self.0[slot.index()]
+    }
+}
+
+impl IndexMut<TextureSlot> for Textures {
+    fn index_mut(&mut self, slot: TextureSlot) -> &mut Option<Texture> {
+        &mut self.0[slot.index()]
+    }
+}
 
 /// The most vertex buffers a draw binds, WebGPU's default limit.
 const MAX_VERTEX_BUFFERS: usize = 8;
@@ -201,7 +218,13 @@ pub(crate) struct DrawBuffers {
 impl DrawBuffers {
     /// Writes `value` to the uniform buffer `id`, as
     /// [`UniformBufferArray::write_pod`] does.
-    pub(crate) fn write_pod<T: bytemuck::Pod>(&mut self, gpu: &mut dyn Gpu, id: usize, value: &T, device: &mut Device) {
+    pub(crate) fn write_pod<T: bytemuck::Pod>(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        id: BufferBinding,
+        value: &T,
+        device: &mut Device,
+    ) {
         let epoch = self.buffers.epoch();
         let _replaced = self.buffers.write_pod(gpu, id, value, device);
         self.made(epoch);
@@ -209,7 +232,7 @@ impl DrawBuffers {
 
     /// Writes `data`, the bytes of a block, to the uniform buffer `id`, as
     /// [`UniformBufferArray::write_uniform`] does.
-    pub(crate) fn write_uniform(&mut self, gpu: &mut dyn Gpu, id: usize, data: &[u8], device: &mut Device) {
+    pub(crate) fn write_uniform(&mut self, gpu: &mut dyn Gpu, id: BufferBinding, data: &[u8], device: &mut Device) {
         let epoch = self.buffers.epoch();
         let _replaced = self.buffers.write_uniform(gpu, id, data, device);
         self.made(epoch);
@@ -217,7 +240,7 @@ impl DrawBuffers {
 
     /// Writes `data` to the storage buffer `id`, as
     /// [`UniformBufferArray::write_storage`] does.
-    pub(crate) fn write_storage(&mut self, gpu: &mut dyn Gpu, id: usize, data: &[u8], device: &mut Device) {
+    pub(crate) fn write_storage(&mut self, gpu: &mut dyn Gpu, id: BufferBinding, data: &[u8], device: &mut Device) {
         let epoch = self.buffers.epoch();
         let _replaced = self.buffers.write_storage(gpu, id, data, device);
         self.made(epoch);
@@ -250,8 +273,8 @@ impl DrawBuffers {
         let program = mesh.shader.program();
         let mut textures = [None; MAX_TEXTURES];
         for slot in sampled_slots(program) {
-            if let Some(texture) = mesh.textures.get(slot).and_then(Option::as_ref) {
-                textures[slot] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot])?);
+            if let Some(texture) = mesh.textures[slot].as_ref() {
+                textures[slot.index()] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot.index()])?);
             }
         }
         let global = context.global_uniform_buffers();
@@ -263,12 +286,12 @@ impl DrawBuffers {
         }
         self.bindings.remove(&mesh.id);
         let mut entries = Entries::new();
-        for id in 0..BUFFER_IDS {
+        for id in BufferBinding::blocks() {
             // The frame's buffer wins over the global one.
             let buffer = self.buffers.get(id).or_else(|| global.get(id));
             if let Some(buffer) = buffer {
                 entries.push(BindGroupEntry::Buffer {
-                    id: id as u32,
+                    id: id.index() as u32,
                     buffer: buffer.id(),
                     offset: 0,
                     size: buffer.size() as u64,
@@ -279,18 +302,23 @@ impl DrawBuffers {
         for (id, vertices, buffer) in &mesh.storage_vertices {
             let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
             if let Some(buffer) = buffer.filter(|_| size > 0) {
-                entries.push(BindGroupEntry::Buffer { id: *id as u32, buffer, offset: 0, size: size as u64 });
+                entries.push(BindGroupEntry::Buffer {
+                    id: id.binding().index() as u32,
+                    buffer,
+                    offset: 0,
+                    size: size as u64,
+                });
                 held.push(vertices.held());
             }
         }
-        for (slot, binding) in textures.iter().enumerate() {
-            if let Some((texture, sampler)) = *binding {
-                entries.push(BindGroupEntry::Texture { slot: slot as u32, texture, sampler });
+        for (slot, binding) in TextureSlot::all().zip(textures) {
+            if let Some((texture, sampler)) = binding {
+                entries.push(BindGroupEntry::Texture { slot: slot.index() as u32, texture, sampler });
             }
         }
         held.extend(
             sampled_slots(program)
-                .filter_map(|slot| context.gpu_texture(mesh.textures.get(slot)?.as_ref()?).cloned().map(Held::Texture)),
+                .filter_map(|slot| context.gpu_texture(mesh.textures[slot].as_ref()?).cloned().map(Held::Texture)),
         );
         let bindings =
             gpu.create_bindings(&BindingsDesc { label: program.name, shader: shader_id, entries: entries.as_slice() })?;
@@ -363,9 +391,8 @@ pub(crate) struct DrawObjects {
     /// own.
     samplers: [Option<SamplerState>; MAX_TEXTURES],
     /// The vertices the shader reads as storage buffers, each with the
-    /// buffer id it binds at, past the uniform buffers' ids, and its buffer
-    /// as of the last upload.
-    storage_vertices: Vec<(usize, VertexBuffer, Option<BufferId>)>,
+    /// buffer id it binds at and its buffer as of the last upload.
+    storage_vertices: Vec<(VerticesBinding, VertexBuffer, Option<BufferId>)>,
     /// How often a buffer of `storage_vertices` changed.
     storage_epoch: u64,
     color_mode: ColorMode,
@@ -515,7 +542,7 @@ impl DrawObjects {
             }
         }
 
-        for texture in self.textures.iter().flatten() {
+        for texture in self.textures.0.iter().flatten() {
             if let Err(error) = context.upload_texture(gpu, texture) {
                 context.fail(format!("Uploading a texture failed: {error}"));
             }
@@ -700,11 +727,9 @@ impl DrawObjects {
     }
 
     /// Makes `vertices` what the shader reads as the storage buffer `id`,
-    /// an id past the uniform buffers', on a device that binds vertex
-    /// buffers; nothing with `None`. The next upload writes them, and the
-    /// draws after it bind their buffer.
-    pub(crate) fn read_as_storage(&mut self, id: usize, vertices: Option<VertexBuffer>) {
-        debug_assert!(id >= BUFFER_IDS, "a uniform buffer's id");
+    /// on a device that binds vertex buffers; nothing with `None`. The next
+    /// upload writes them, and the draws after it bind their buffer.
+    pub(crate) fn read_as_storage(&mut self, id: VerticesBinding, vertices: Option<VertexBuffer>) {
         self.storage_vertices.retain(|(at, ..)| *at != id);
         debug_assert!(vertices.is_none() || self.storage_vertices.len() < MAX_STORAGE_VERTICES);
         if let Some(vertices) = vertices {
@@ -715,7 +740,7 @@ impl DrawObjects {
 
     /// The buffer the draws bind as the storage buffer `id`, of the
     /// vertices read there as of the last upload.
-    pub(crate) fn storage_buffer(&self, id: usize) -> Option<BufferId> {
+    pub(crate) fn storage_buffer(&self, id: VerticesBinding) -> Option<BufferId> {
         self.storage_vertices.iter().find(|(at, ..)| *at == id).and_then(|&(_, _, buffer)| buffer)
     }
 
@@ -727,13 +752,13 @@ impl DrawObjects {
 
     /// The texture it binds at its program's texture slot `slot`.
     #[must_use]
-    pub(crate) fn texture(&self, slot: usize) -> Option<&Texture> {
+    pub(crate) fn texture(&self, slot: TextureSlot) -> Option<&Texture> {
         self.textures[slot].as_ref()
     }
 
     /// Makes `texture` the one it binds at its program's texture slot
     /// `slot`.
-    pub(crate) fn set_texture(&mut self, slot: usize, texture: Option<&Texture>) {
+    pub(crate) fn set_texture(&mut self, slot: TextureSlot, texture: Option<&Texture>) {
         let bound = &mut self.textures[slot];
         if bound.as_ref() != texture {
             *bound = texture.cloned();
@@ -742,8 +767,8 @@ impl DrawObjects {
 
     /// Samples the texture at its program's texture slot `slot` with
     /// `state`, or with the texture's own state with `None`.
-    pub(crate) fn set_sampler(&mut self, slot: usize, state: Option<SamplerState>) {
-        self.samplers[slot] = state;
+    pub(crate) fn set_sampler(&mut self, slot: TextureSlot, state: Option<SamplerState>) {
+        self.samplers[slot.index()] = state;
     }
 
     /// Replaces the indexes and the ranges drawn of them.
@@ -954,7 +979,7 @@ impl Mesh {
     }
 
     /// See `DrawObjects::read_as_storage`.
-    pub fn read_as_storage(&self, res: &mut Resources<'_>, id: usize, vertices: Option<VertexBuffer>) {
+    pub fn read_as_storage(&self, res: &mut Resources<'_>, id: VerticesBinding, vertices: Option<VertexBuffer>) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.read_as_storage(id, vertices);
         }
@@ -962,7 +987,7 @@ impl Mesh {
 
     /// See `DrawObjects::storage_buffer`.
     #[must_use]
-    pub(crate) fn storage_buffer(&self, context: &Context, id: usize) -> Option<BufferId> {
+    pub(crate) fn storage_buffer(&self, context: &Context, id: VerticesBinding) -> Option<BufferId> {
         context.mesh(self)?.storage_buffer(id)
     }
 
@@ -974,19 +999,19 @@ impl Mesh {
 
     /// See `DrawObjects::texture`.
     #[must_use]
-    pub fn texture<'r>(&self, res: &'r Resources<'_>, slot: usize) -> Option<&'r Texture> {
+    pub fn texture<'r>(&self, res: &'r Resources<'_>, slot: TextureSlot) -> Option<&'r Texture> {
         res.context.mesh(self)?.texture(slot)
     }
 
     /// See `DrawObjects::set_texture`.
-    pub fn set_texture(&self, res: &mut Resources<'_>, slot: usize, texture: Option<&Texture>) {
+    pub fn set_texture(&self, res: &mut Resources<'_>, slot: TextureSlot, texture: Option<&Texture>) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.set_texture(slot, texture);
         }
     }
 
     /// See `DrawObjects::set_sampler`.
-    pub fn set_sampler(&self, res: &mut Resources<'_>, slot: usize, state: Option<SamplerState>) {
+    pub fn set_sampler(&self, res: &mut Resources<'_>, slot: TextureSlot, state: Option<SamplerState>) {
         if let Some(objects) = res.context.mesh_mut(self) {
             objects.set_sampler(slot, state);
         }
@@ -1022,9 +1047,8 @@ impl Mesh {
 }
 
 /// The slots of the textures `program` samples.
-fn sampled_slots(program: &Program) -> impl Iterator<Item = usize> + use<> {
-    let textures = program.textures;
-    (0..textures.len()).filter(move |&slot| !textures[slot].is_unused())
+fn sampled_slots(program: &Program) -> impl Iterator<Item = TextureSlot> + use<> {
+    TextureSlot::all().zip(program.textures).filter(|(_, texture)| !texture.is_unused()).map(|(slot, _)| slot)
 }
 
 fn fixed_state(variant: PipelineVariant, color_mode: &ColorMode, cull: CullFaceMode) -> FixedState {

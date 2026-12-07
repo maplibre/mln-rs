@@ -248,7 +248,7 @@ impl ProgramBlocks {
         let mut offset = 0;
         for buffer in program.buffers {
             if let BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) = buffer.kind {
-                at[buffer.id] = Some((offset, block));
+                at[buffer.id.index()] = Some((offset, block));
                 offset += block.size;
             }
         }
@@ -421,7 +421,9 @@ impl Pushes {
         });
         for (of, buffer) in shared_first.chain(per_draw) {
             // A mesh binds its vertices read as storage buffers.
-            if matches!(buffer.kind, BufferKind::Vertices(_)) || std::mem::replace(&mut written[buffer.id], true) {
+            if matches!(buffer.kind, BufferKind::Vertices(_))
+                || std::mem::replace(&mut written[buffer.id.index()], true)
+            {
                 continue;
             }
             match buffer.kind {
@@ -437,7 +439,7 @@ impl Pushes {
                     for &(_, index) in order {
                         let Pushed { program, blocks, .. } = pushed[index];
                         let end = scratch.len() + stride;
-                        if let Some((offset, block)) = programs[program].at[buffer.id] {
+                        if let Some((offset, block)) = programs[program].at[buffer.id.index()] {
                             let at = blocks + offset;
                             scratch.extend_from_slice(&bytes[at..at + block.size]);
                         }
@@ -447,11 +449,11 @@ impl Pushes {
                 }
                 BufferKind::DrawUniform(block) => {
                     let mut own = order.iter().map(|&(_, index)| &pushed[index]).filter(|draw| {
-                        programs[draw.program].at[buffer.id].is_some_and(|(_, of)| same_block(of, block))
+                        programs[draw.program].at[buffer.id.index()].is_some_and(|(_, of)| same_block(of, block))
                     });
                     let Some(&Pushed { program, blocks, .. }) = own.next() else { continue };
                     debug_assert!(own.next().is_none(), "two draws of a block of {}'s own", block.name);
-                    if let Some((offset, _)) = programs[program].at[buffer.id] {
+                    if let Some((offset, _)) = programs[program].at[buffer.id.index()] {
                         let at = blocks + offset;
                         buffers.write_uniform(gpu, buffer.id, &bytes[at..at + block.size], context.device());
                     }
@@ -1203,7 +1205,7 @@ mod tests {
     use super::*;
     use crate::draw::POS;
     use crate::draw::indexes::DrawIndexes;
-    use crate::draw::objects::DrawGeometry;
+    use crate::draw::objects::{DrawGeometry, Textures};
     use crate::draw::range::DrawRange;
     use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
     use crate::shaders::ubo::{LayerCompositeUBO, SkyPropsUBO};
@@ -1238,7 +1240,7 @@ mod tests {
             ranges: vec![DrawRange::indexes(0)],
             instances: None,
         };
-        Mesh::new(context, shader, ColorMode::alpha_blended(), CullFaceMode::disabled(), geometry, Default::default())
+        Mesh::new(context, shader, ColorMode::alpha_blended(), CullFaceMode::disabled(), geometry, Textures::default())
     }
 
     #[test]

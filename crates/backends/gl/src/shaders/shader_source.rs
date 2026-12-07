@@ -169,7 +169,7 @@ pub(crate) fn uniform_block(program: &Program, name: &str, alignment: usize, pac
         };
         (buffer, buffer.block()?, element_size)
     };
-    let (id, name) = (buffer.id, buffer.name);
+    let (id, name) = (buffer.id.index(), buffer.name);
     let Some(element_size) = element_size else {
         return Some(UniformBlockInfo { id, buffer: name, size: block.size, elements: None });
     };

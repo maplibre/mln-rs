@@ -36,7 +36,7 @@ use mln_gfx::gpu::{
     TextureId, TextureRegion, TextureUsage, VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::PROJECTION_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::stencil_mode::StencilMode;
@@ -214,8 +214,8 @@ impl Scene {
         let props = buffer(gpu, BufferUsage::Uniform, bytemuck::bytes_of(&BackgroundPropsUBO::zeroed()));
         let drawable = buffer(gpu, BufferUsage::Storage, bytemuck::bytes_of(&BackgroundDrawableUnionUBO::zeroed()));
         let projection = buffer(gpu, BufferUsage::Storage, bytemuck::bytes_of(&ProjectionUBO::default()));
-        let entry = |id: usize, buffer, size: usize| BindGroupEntry::Buffer {
-            id: id as u32,
+        let entry = |id: BufferBinding, buffer, size: usize| BindGroupEntry::Buffer {
+            id: id.index() as u32,
             buffer,
             offset: 0,
             size: size as u64,

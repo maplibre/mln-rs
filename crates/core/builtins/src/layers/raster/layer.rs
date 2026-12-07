@@ -23,6 +23,7 @@ use mln_engine::layer::{
 use mln_engine::source::RasterTiles;
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::ShaderKey;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
@@ -37,8 +38,8 @@ use crate::layers::raster::ubo::{RasterDrawableUBO, RasterEvaluatedPropsUBO};
 use crate::layers::{opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
-const IMAGE0_SLOT: usize = programs::RASTER.texture_slot("image0");
-const IMAGE1_SLOT: usize = programs::RASTER.texture_slot("image1");
+const IMAGE0_SLOT: TextureSlot = programs::RASTER.texture_slot("image0");
+const IMAGE1_SLOT: TextureSlot = programs::RASTER.texture_slot("image1");
 
 /// The most samples that the layer's linear sampler takes along a pixel's
 /// footprint, as many as most devices allow.

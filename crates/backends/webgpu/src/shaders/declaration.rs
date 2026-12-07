@@ -92,7 +92,7 @@ impl Declaration {
                     (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), 4)
                 }
             };
-            let binding = buffer.id as u32;
+            let binding = buffer.id.index() as u32;
             _ = writeln!(
                 declarations,
                 "@group({BUFFER_GROUP}) @binding({binding}) var<{space}> {}: {ty};",

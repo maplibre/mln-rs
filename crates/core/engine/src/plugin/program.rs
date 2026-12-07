@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    FIRST_UNIFORM_ID, FIRST_VERTICES_ID, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS,
+    BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -39,7 +39,7 @@ impl ProgramHandle for EngineProgram {
     fn buffer_id(&self, name: &str) -> Result<u32> {
         for buf in self.program.buffers {
             if buf.name == name {
-                return u32::try_from(buf.id).map_err(|_| Error::invalid_argument("buffer id overflow"));
+                return Ok(buf.id.index() as u32);
             }
         }
         Err(Error::not_found(format!("program '{}' has no buffer named '{name}'", self.program.name)))
@@ -200,7 +200,7 @@ enum ValidatedBufferKind {
 }
 
 struct ValidatedBuffer {
-    id: usize,
+    id: BufferBinding,
     name: String,
     kind: ValidatedBufferKind,
     stages: Stages,
@@ -367,19 +367,19 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         let (id, kind) = match b.kind {
             PluginBufferKind::Uniform => {
                 let slot = b.slot as usize;
-                if slot >= UNIFORM_SLOTS {
+                let Some(id) = BufferBinding::uniform(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "uniform buffer '{}' slot {slot} exceeds maximum ({UNIFORM_SLOTS})",
                         b.name
                     )));
-                }
+                };
                 let block = validate_block(
                     b.block.ok_or_else(|| {
                         Error::invalid_argument(format!("uniform buffer '{}' requires a block", b.name))
                     })?,
                     b.name,
                 )?;
-                (FIRST_UNIFORM_ID + slot, ValidatedBufferKind::Uniform(block))
+                (id, ValidatedBufferKind::Uniform(block))
             }
             PluginBufferKind::DrawUniform => {
                 let block = validate_block(
@@ -408,12 +408,12 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
             }
             PluginBufferKind::VerticesUint | PluginBufferKind::VerticesFloat => {
                 let slot = b.slot as usize;
-                if slot >= VERTICES_SLOTS {
+                let Some(id) = VerticesBinding::slot(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "vertex storage buffer '{}' slot {slot} exceeds maximum ({VERTICES_SLOTS})",
                         b.name
                     )));
-                }
+                };
                 if stages != Stages::Vertex {
                     return Err(Error::invalid_argument(format!(
                         "vertex storage buffer '{}' must use ShaderStages::Vertex",
@@ -427,7 +427,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
                     )));
                 }
                 let word = if b.kind == PluginBufferKind::VerticesUint { VertexWord::Uint } else { VertexWord::Float };
-                (FIRST_VERTICES_ID + slot, ValidatedBufferKind::Vertices(word))
+                (id.binding(), ValidatedBufferKind::Vertices(word))
             }
         };
 

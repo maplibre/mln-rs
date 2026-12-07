@@ -8,8 +8,8 @@ use crate::gfx_types::AttributeDataType;
 use crate::gpu::{ShaderKey, VertexStep};
 use crate::projection_variant::ProjectionVariant;
 use crate::shaders::bindings::{
-    FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, PAINT_PARAMS_ID, PROJECTION_ID, UNIFORM_SLOTS,
-    VERTEX_DRAW_ID, VERTICES_SLOTS,
+    BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_TEXTURES, PAINT_PARAMS_ID, PROJECTION_ID,
+    TextureSlot, UNIFORM_SLOTS, VERTEX_DRAW_ID, VERTICES_SLOTS, VerticesBinding,
 };
 use crate::shaders::block::{Block, UniformBlock};
 use crate::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
@@ -93,7 +93,7 @@ pub enum Projection {
 #[derive(Clone, Copy, Debug)]
 pub struct ProgramBuffer {
     /// The id a draw binds it at.
-    pub id: usize,
+    pub id: BufferBinding,
     /// The name its shaders read it by: the variable of a block, or of an
     /// array of its elements or of the vertices.
     pub name: &'static str,
@@ -188,7 +188,7 @@ impl Stages {
 
     /// The id of a block of each draw's values that these stages read.
     #[must_use]
-    pub const fn id(self) -> usize {
+    pub const fn id(self) -> BufferBinding {
         match self {
             Stages::Vertex => VERTEX_DRAW_ID,
             Stages::Fragment => FRAGMENT_DRAW_ID,
@@ -219,7 +219,8 @@ impl ProgramBuffer {
     #[must_use]
     pub const fn uniform<T: UniformBlock>(name: &'static str, slot: usize, stages: Stages) -> ProgramBuffer {
         assert!(slot < UNIFORM_SLOTS, "a program has two uniform block slots");
-        ProgramBuffer::new(FIRST_UNIFORM_ID + slot, name, BufferKind::Uniform(T::BLOCK), stages)
+        let id = BufferBinding(FIRST_UNIFORM_ID.0 + slot as u8);
+        ProgramBuffer::new(id, name, BufferKind::Uniform(T::BLOCK), stages)
     }
 
     /// The uniform block `name` of a `T` of a draw's own values, which
@@ -250,10 +251,11 @@ impl ProgramBuffer {
     #[must_use]
     pub const fn vertices(name: &'static str, slot: usize, word: VertexWord) -> ProgramBuffer {
         assert!(slot < VERTICES_SLOTS, "a program has three vertex buffer slots");
-        ProgramBuffer::new(FIRST_VERTICES_ID + slot, name, BufferKind::Vertices(word), Stages::Vertex)
+        let id = BufferBinding(FIRST_VERTICES_ID.0 + slot as u8);
+        ProgramBuffer::new(id, name, BufferKind::Vertices(word), Stages::Vertex)
     }
 
-    const fn new(id: usize, name: &'static str, kind: BufferKind, stages: Stages) -> ProgramBuffer {
+    const fn new(id: BufferBinding, name: &'static str, kind: BufferKind, stages: Stages) -> ProgramBuffer {
         ProgramBuffer { id, name, kind, stages, variants: Variants::All }
     }
 
@@ -487,26 +489,37 @@ impl Program {
     /// [`textures`](Program::textures). For a `const`, whose build fails
     /// where the program has no such texture, as the call does.
     #[must_use]
-    pub const fn texture_slot(&self, name: &str) -> usize {
+    pub const fn texture_slot(&self, name: &str) -> TextureSlot {
         let mut slot = 0;
         while slot < self.textures.len() && (self.textures[slot].is_unused() || !same(self.textures[slot].name, name)) {
             slot += 1;
         }
         assert!(slot < self.textures.len(), "the program has no texture of the name");
-        slot
+        assert!(slot < MAX_TEXTURES, "the program has more textures than a program can sample");
+        TextureSlot(slot as u8)
     }
 
     /// The id of the buffer `name` of [`buffers`](Program::buffers). For a
     /// `const`, whose build fails where the program has no such buffer, as
     /// the call does.
     #[must_use]
-    pub const fn buffer_id(&self, name: &str) -> usize {
+    pub const fn buffer_id(&self, name: &str) -> BufferBinding {
         let mut index = 0;
         while index < self.buffers.len() && !same(self.buffers[index].name, name) {
             index += 1;
         }
         assert!(index < self.buffers.len(), "the program has no buffer of the name");
         self.buffers[index].id
+    }
+
+    /// The id of the vertex buffer `name` of [`buffers`](Program::buffers),
+    /// which the vertex stage reads as a storage buffer. For a `const`, as
+    /// [`buffer_id`](Program::buffer_id) is.
+    #[must_use]
+    pub const fn vertices_binding(&self, name: &str) -> VerticesBinding {
+        let id = self.buffer_id(name);
+        assert!(id.0 >= FIRST_VERTICES_ID.0, "the program's buffer of the name is not a vertex buffer");
+        VerticesBinding(id)
     }
 
     /// The engine's buffer that the program reads its projection from, as

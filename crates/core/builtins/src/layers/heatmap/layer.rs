@@ -18,6 +18,7 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::OverscaledTileID;
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureChannelDataType, TextureFilterType, TextureWrapType};
@@ -38,8 +39,8 @@ use crate::layers::quads::{QUAD_RANGE, quad_triangle_indices};
 use crate::layers::segments::SegmentBase;
 
 /// The slots of the programs' textures that the draws bind.
-const COLOR_RAMP_SLOT: usize = programs::HEATMAP_TEXTURE.texture_slot("color_ramp");
-const IMAGE_SLOT: usize = programs::HEATMAP_TEXTURE.texture_slot("image");
+const COLOR_RAMP_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("color_ramp");
+const IMAGE_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("image");
 
 /// The pass the layer's draws draw in, onto the frame and into its render
 /// target.

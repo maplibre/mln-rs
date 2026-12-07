@@ -1142,7 +1142,7 @@ fn shader_bindings(
                 )));
             }
             ReflectedKind::Buffer if vertex && vertex_buffer_indices.contains(&Some(index)) => continue,
-            ReflectedKind::Buffer if index == GLOBAL_INDEX_ID => Resource::GlobalIndex,
+            ReflectedKind::Buffer if index == GLOBAL_INDEX_ID.index() => Resource::GlobalIndex,
             ReflectedKind::Buffer => Resource::Buffer(index as u32),
             ReflectedKind::Texture => Resource::Texture(texture_id()?),
             ReflectedKind::Sampler => Resource::Sampler(texture_id()?),

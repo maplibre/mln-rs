@@ -11,6 +11,7 @@ use mln_engine::layer::{
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::gpu::{Caps, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::shaders::bindings::{TextureSlot, VerticesBinding};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DepthMaskType, DrawMode};
@@ -35,12 +36,12 @@ use crate::layers::quads::{positions, pulled_quads_ranges};
 use crate::layers::segments::SegmentBase;
 
 /// The ids of the buffers that the draws bind.
-const OUTLINE_VERTICES_ID: usize = programs::FILL_OUTLINE_PULLED.buffer_id("outlineVertices");
-const OUTLINE_ENDS_ID: usize = programs::FILL_OUTLINE_PULLED.buffer_id("outlineEnds");
-const OUTLINE_PAINT_ID: usize = programs::FILL_OUTLINE_PULLED.buffer_id("outlinePaint");
+const OUTLINE_VERTICES_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineVertices");
+const OUTLINE_ENDS_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlineEnds");
+const OUTLINE_PAINT_ID: VerticesBinding = programs::FILL_OUTLINE_PULLED.vertices_binding("outlinePaint");
 
 /// The slots of the programs' textures that the draws bind.
-const IMAGE_SLOT: usize = programs::FILL_PATTERN.texture_slot("image");
+const IMAGE_SLOT: TextureSlot = programs::FILL_PATTERN.texture_slot("image");
 
 /// The outlines' line width, which the style spec doesn't give. The render
 /// tests' expected images have outlines of 1 px and of 2 px; the outline

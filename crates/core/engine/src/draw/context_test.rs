@@ -122,7 +122,7 @@ fn dynamic_vertices_write_all_again_after_a_failed_submission() {
 fn a_draw_writes_an_update_of_the_vertices_it_binds() {
     use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 
-    use crate::draw::objects::{DrawGeometry, Mesh};
+    use crate::draw::objects::{DrawGeometry, Mesh, Textures};
     use crate::draw::vertex_attribute::{SharedAttribute, Uniforms, VertexAttributeArray};
 
     with_context(|gpu, context| {
@@ -147,7 +147,7 @@ fn a_draw_writes_an_update_of_the_vertices_it_binds() {
             ColorMode::alpha_blended(),
             CullFaceMode::disabled(),
             geometry,
-            Default::default(),
+            Textures::default(),
         );
         mesh.upload(gpu, context);
         let uploaded = context.rendering_stats().buffer_updates;

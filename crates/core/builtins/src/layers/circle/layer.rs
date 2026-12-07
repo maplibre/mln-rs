@@ -9,6 +9,7 @@ use mln_engine::layer::{
     QueryRegion, TileCx, TileData, bucket_indexes, bucket_vertices, paint_vertices,
 };
 use mln_engine::tile::OverscaledTileID;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
 use mln_style::color::Color;
@@ -24,7 +25,7 @@ use crate::layers::circle::ubo::{CircleDrawableUBO, CircleEvaluatedPropsUBO};
 use crate::layers::segments::SegmentBase;
 
 /// The slots of the programs' textures that the draws bind.
-const GROUND_DEPTH_SLOT: usize = programs::CIRCLE.texture_slot("ground_depth");
+const GROUND_DEPTH_SLOT: TextureSlot = programs::CIRCLE.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
 const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;

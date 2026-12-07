@@ -11,6 +11,7 @@ use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::gpu::{ClipDepthRange, Gpu, ShaderKey};
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::{AttributeDataType, DepthMaskType, DrawMode};
 use mln_style::tile_id::CanonicalTileID;
 
@@ -34,8 +35,8 @@ use crate::render::terrain::programs;
 use crate::render::terrain::ubo::{HillshadeTilePropsUBO, TerrainDrawableUBO, TerrainFog, TerrainSurfaceUBO};
 
 /// The slots of the programs' textures that the draws bind.
-const GROUND_DEM_SLOT: usize = programs::TERRAIN.texture_slot("ground_dem");
-const DRAPE_SLOT: usize = programs::TERRAIN.texture_slot("drape");
+const GROUND_DEM_SLOT: TextureSlot = programs::TERRAIN.texture_slot("ground_dem");
+const DRAPE_SLOT: TextureSlot = programs::TERRAIN.texture_slot("drape");
 
 /// A grid, in the context's stores.
 struct SharedMesh {

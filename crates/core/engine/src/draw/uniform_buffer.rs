@@ -1,5 +1,5 @@
 use mln_gfx::gpu::Gpu;
-use mln_gfx::shaders::bindings::BUFFER_IDS;
+use mln_gfx::shaders::bindings::{BUFFER_IDS, BufferBinding};
 
 use crate::draw::buffer::Buffer;
 use crate::draw::resources::Device;
@@ -28,8 +28,8 @@ impl UniformBufferArray {
     }
 
     /// The buffer `id`, if the array has one.
-    pub(crate) fn get(&self, id: usize) -> Option<&Buffer> {
-        self.buffers.get(id).and_then(Option::as_ref)
+    pub(crate) fn get(&self, id: BufferBinding) -> Option<&Buffer> {
+        self.buffers.get(id.index()).and_then(Option::as_ref)
     }
 
     /// Writes `data` to the uniform buffer `id`, first making one if there
@@ -39,7 +39,7 @@ impl UniformBufferArray {
     pub(crate) fn write_pod<T: bytemuck::Pod>(
         &mut self,
         gpu: &mut dyn Gpu,
-        id: usize,
+        id: BufferBinding,
         data: &T,
         device: &mut Device,
     ) -> bool {
@@ -49,18 +49,30 @@ impl UniformBufferArray {
     /// Writes `data`, the bytes of a block, to the uniform buffer `id`, as
     /// [`write_pod`](Self::write_pod) does.
     #[must_use]
-    pub(crate) fn write_uniform(&mut self, gpu: &mut dyn Gpu, id: usize, data: &[u8], device: &mut Device) -> bool {
+    pub(crate) fn write_uniform(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        id: BufferBinding,
+        data: &[u8],
+        device: &mut Device,
+    ) -> bool {
         self.write(gpu, id, data, false, device)
     }
 
     /// Writes `data` to the storage buffer `id`, as
     /// [`write_pod`](Self::write_pod) does.
-    pub(crate) fn write_storage(&mut self, gpu: &mut dyn Gpu, id: usize, data: &[u8], device: &mut Device) -> bool {
+    pub(crate) fn write_storage(
+        &mut self,
+        gpu: &mut dyn Gpu,
+        id: BufferBinding,
+        data: &[u8],
+        device: &mut Device,
+    ) -> bool {
         self.write(gpu, id, data, true, device)
     }
 
-    fn write(&mut self, gpu: &mut dyn Gpu, id: usize, data: &[u8], storage: bool, device: &mut Device) -> bool {
-        let slot = &mut self.buffers[id];
+    fn write(&mut self, gpu: &mut dyn Gpu, id: BufferBinding, data: &[u8], storage: bool, device: &mut Device) -> bool {
+        let Some(slot) = self.buffers.get_mut(id.index()) else { return false };
         let before = slot.as_ref().map(Buffer::id);
         let replaced = device.write_uniforms(gpu, slot, data, storage);
         if slot.as_ref().map(Buffer::id) != before {

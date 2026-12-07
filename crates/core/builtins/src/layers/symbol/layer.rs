@@ -22,6 +22,7 @@ use mln_engine::layer::{
 };
 use mln_engine::tile::{OverscaledTileID, UnwrappedTileID};
 use mln_gfx::projection_variant::ProjectionVariant;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::{AttributeDataType, ColorMode, CullFaceMode, DrawMode};
 use mln_style::StyleValue as _;
@@ -47,9 +48,9 @@ use crate::layers::symbol::projection::{gl_coord_matrix, label_plane_matrix};
 use crate::layers::symbol::ubo::{SymbolDrawableUBO, SymbolEvaluatedPropsUBO};
 
 /// The slots of the programs' textures that the draws bind.
-const GROUND_DEPTH_SLOT: usize = programs::SYMBOL_SDF.texture_slot("ground_depth");
-const TEXTURE_SLOT: usize = programs::SYMBOL_SDF.texture_slot("texture");
-const TEXTURE_ICON_SLOT: usize = programs::SYMBOL_TEXT_AND_ICON.texture_slot("texture_icon");
+const GROUND_DEPTH_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("ground_depth");
+const TEXTURE_SLOT: TextureSlot = programs::SYMBOL_SDF.texture_slot("texture");
+const TEXTURE_ICON_SLOT: TextureSlot = programs::SYMBOL_TEXT_AND_ICON.texture_slot("texture_icon");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SymbolType {
@@ -386,7 +387,7 @@ pub(crate) struct SymbolTile {
 }
 
 /// The size of the texture `mesh` binds at `slot`, zero for none.
-fn texture_size(res: &Resources<'_>, mesh: &Mesh, slot: usize) -> [f32; 2] {
+fn texture_size(res: &Resources<'_>, mesh: &Mesh, slot: TextureSlot) -> [f32; 2] {
     mesh.texture(res, slot).map_or([0.0, 0.0], |texture| {
         let size = res.texture_size(texture);
         [size.width as f32, size.height as f32]

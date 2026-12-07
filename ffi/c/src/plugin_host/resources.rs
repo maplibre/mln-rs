@@ -15,7 +15,7 @@ use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::draw_mode::DrawMode;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::TextureFormat;
-use mln_gfx::shaders::bindings::MAX_TEXTURES;
+use mln_gfx::shaders::bindings::{MAX_TEXTURES, TextureSlot};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{
@@ -462,7 +462,7 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
     }
     let mut textures = Textures::default();
     with_render_handles(|tables| -> Result<(), Error> {
-        for (slot, maybe_handle) in desc.texture_handles.iter().enumerate() {
+        for (slot, maybe_handle) in TextureSlot::all().zip(&desc.texture_handles) {
             if let Some(tex_handle) = maybe_handle {
                 let tex = tables
                     .textures
@@ -499,10 +499,7 @@ pub(crate) fn create_mesh(owner: HandleOwner, handle: u64, req: &[u8]) -> Result
 pub(crate) fn mesh_set_texture(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshSetTextureReq { mesh_handle, slot, texture_handle } = decode_wire(req).map_err(abi_error)?;
-    let slot = slot as usize;
-    if slot >= MAX_TEXTURES {
-        return Err(Error::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
-    }
+    let slot = TextureSlot::try_from(slot).map_err(|error| Error::invalid_argument(error.to_string()))?;
     let tex = match texture_handle {
         Some(th) => Some(
             with_render_handles(|tables| tables.textures.get(owner, th).cloned())
@@ -526,10 +523,7 @@ pub(crate) fn mesh_set_texture(owner: HandleOwner, handle: u64, req: &[u8]) -> R
 pub(crate) fn mesh_set_sampler(owner: HandleOwner, handle: u64, req: &[u8]) -> Result<HostReply, Error> {
     let res = borrow_resources(handle)?;
     let MeshSetSamplerReq { mesh_handle, slot, sampler } = decode_wire(req).map_err(abi_error)?;
-    let slot = slot as usize;
-    if slot >= MAX_TEXTURES {
-        return Err(Error::invalid_argument(format!("texture slot {slot} exceeds maximum ({MAX_TEXTURES})")));
-    }
+    let slot = TextureSlot::try_from(slot).map_err(|error| Error::invalid_argument(error.to_string()))?;
     let state = to_sampler(sampler);
     with_render_handles(|tables| -> Result<(), Error> {
         let mesh = tables

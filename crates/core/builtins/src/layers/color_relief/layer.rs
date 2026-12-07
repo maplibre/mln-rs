@@ -24,6 +24,7 @@ use mln_engine::layer::{
 use mln_engine::source::DemTiles;
 use mln_engine::tile::dem::DemUnpack;
 use mln_gfx::gpu::TextureFormat;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{TextureFilterType, TextureWrapType};
 use mln_gfx::{ColorMode, CullFaceMode, DrawMode};
@@ -43,9 +44,9 @@ use crate::layers::quads::{MaskedTileGeometry, TileGeometry};
 use crate::layers::{opaque_2d, opaque_image};
 
 /// The slots of the programs' textures that the draws bind.
-const COLOR_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("color_stops");
-const ELEVATION_STOPS_SLOT: usize = programs::COLOR_RELIEF.texture_slot("elevation_stops");
-const IMAGE_SLOT: usize = programs::COLOR_RELIEF.texture_slot("image");
+const COLOR_STOPS_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("color_stops");
+const ELEVATION_STOPS_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("elevation_stops");
+const IMAGE_SLOT: TextureSlot = programs::COLOR_RELIEF.texture_slot("image");
 
 /// What the layer keeps of a tile: the mesh that colors its DEM, with the
 /// DEM's properties it was built with and the texture of its heights.

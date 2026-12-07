@@ -6,7 +6,7 @@ use mln_gfx::gpu::{
     VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::{BUFFER_IDS, PROJECTION_ID};
+use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::stencil_mode::Test;
 use mln_gfx::types::StencilOpType;
@@ -227,7 +227,7 @@ impl ClipMasks {
             let stride = size.next_multiple_of(context.caps().buffer_offset_alignment as usize);
             for slot in 0..projections.size() / stride {
                 let mut entries = Entries::new();
-                for id in 0..BUFFER_IDS {
+                for id in BufferBinding::blocks() {
                     let (buffer, offset, size) = if id == PROJECTION_ID {
                         (projections, (slot * stride) as u64, size as u64)
                     } else if let Some(buffer) = global.get(id) {
@@ -235,7 +235,7 @@ impl ClipMasks {
                     } else {
                         continue;
                     };
-                    entries.push(BindGroupEntry::Buffer { id: id as u32, buffer: buffer.id(), offset, size });
+                    entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer: buffer.id(), offset, size });
                 }
                 let bindings = gpu.create_bindings(&BindingsDesc {
                     label: "clipping mask",

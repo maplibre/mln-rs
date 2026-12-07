@@ -24,7 +24,7 @@ use mln_gfx::gpu::{
     VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::{BUFFER_IDS, PROJECTION_ID};
+use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::ColorBlendFactorType;
@@ -44,7 +44,7 @@ use crate::shaders::programs;
 use crate::shaders::ubo::{LayerCompositeBlendMode, LayerCompositeUBO};
 
 /// The ids of the buffers that the draws bind.
-const PROPS_ID: usize = programs::LAYER_COMPOSITE.buffer_id("props");
+const PROPS_ID: BufferBinding = programs::LAYER_COMPOSITE.buffer_id("props");
 
 /// The format of the texture a composited layer draws into: its colors are
 /// premultiplied, as the frame's are.
@@ -54,8 +54,8 @@ const COLOR: TextureFormat = TextureFormat::Rgba8Unorm;
 const DEPTH_STENCIL: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
 /// The slots of the layer's texture and of the frame's behind it.
-const IMAGE_SLOT: usize = programs::LAYER_COMPOSITE.texture_slot("image");
-const BACKDROP_SLOT: usize = programs::LAYER_COMPOSITE.texture_slot("backdrop");
+const IMAGE_SLOT: TextureSlot = programs::LAYER_COMPOSITE.texture_slot("image");
+const BACKDROP_SLOT: TextureSlot = programs::LAYER_COMPOSITE.texture_slot("backdrop");
 
 /// The vertex layout of the quad that covers the frame: a corner of the unit
 /// square in two shorts.
@@ -502,7 +502,7 @@ impl LayerComposite {
                     None => (layer, layer),
                 };
                 let mut entries = Entries::new();
-                for id in 0..BUFFER_IDS {
+                for id in BufferBinding::blocks() {
                     let (buffer, offset, size) = match id {
                         PROPS_ID => (uniforms, (slot * stride) as u64, size as u64),
                         PROJECTION_ID => (projection, 0, projection.size() as u64),
@@ -511,11 +511,11 @@ impl LayerComposite {
                             None => continue,
                         },
                     };
-                    entries.push(BindGroupEntry::Buffer { id: id as u32, buffer: buffer.id(), offset, size });
+                    entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer: buffer.id(), offset, size });
                 }
                 for (slot, texture) in [(IMAGE_SLOT, image), (BACKDROP_SLOT, backdrop)] {
                     entries.push(BindGroupEntry::Texture {
-                        slot: slot as u32,
+                        slot: slot.index() as u32,
                         texture: texture.id(),
                         sampler: texture.sampler,
                     });
