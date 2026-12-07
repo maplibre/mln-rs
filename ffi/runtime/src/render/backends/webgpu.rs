@@ -1,6 +1,6 @@
 //! WebGPU backend glue for targets, rings, surfaces, and devices.
 
-use mln_gfx::{SyncKind, SyncKinds};
+use mln_gfx::{SyncKind, SyncPlan};
 use mln_style::error::Error;
 
 #[cfg(has_native_webgpu)]
@@ -123,9 +123,7 @@ fn wgpu_power_preference(preference: PowerPreference) -> wgpu::PowerPreference {
     }
 }
 
-pub(in super::super) fn borrowed_sync_kinds(
-    textures: &mln_webgpu::BorrowedTextures,
-) -> Result<(SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn borrowed_sync_kinds(textures: &mln_webgpu::BorrowedTextures) -> Result<SyncPlan, Error> {
     textures.check().map_err(gfx_error)?;
     Ok(mln_webgpu::BorrowedTextures::sync_kinds())
 }

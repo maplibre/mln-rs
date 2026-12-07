@@ -128,6 +128,16 @@ impl SyncKinds {
     }
 }
 
+/// The kinds of sync that a target and a host can use for the frames of a
+/// texture that they share.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SyncPlan {
+    /// The kinds with which the host can wait for a frame.
+    pub producer: SyncKinds,
+    /// The kinds with which the target can wait for the host's reads.
+    pub consumer: SyncKinds,
+}
+
 /// A point in one side's GPU work that the other side waits for before it
 /// uses a shared texture: the object to wait on, as an integer, for the
 /// kinds that name one, and the value a timeline reaches.

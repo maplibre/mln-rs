@@ -10,7 +10,9 @@ use std::ptr::NonNull;
 
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureFormat, TextureId};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds};
+use mln_gfx::{
+    ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, GpuSync, Size, SyncKind, SyncKinds, SyncPlan,
+};
 use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -73,16 +75,16 @@ impl BorrowedTextures {
         DepthStencilFormats::of(&[DepthStencilFormat::Depth32FloatStencil8])
     }
 
-    /// The kinds of sync with which the host can wait for a frame (the
-    /// producer's) and the target for the host's reads (the consumer's), on
-    /// `device`: queue order only on the host's queue.
+    /// The kinds of sync with which the host can wait for a frame and the
+    /// target for the host's reads, on `device`: queue order only on the
+    /// host's queue.
     #[must_use]
-    pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds(device: &Device) -> SyncPlan {
         let mut kinds = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::MetalSharedEvent]);
         if device.has_host_queue() {
             kinds = kinds.with(SyncKind::QueueOrder);
         }
-        (kinds, kinds)
+        SyncPlan { producer: kinds, consumer: kinds }
     }
 
     /// Checks the textures against their ring and `device`.
@@ -211,7 +213,7 @@ impl RingBackend for MetalRing {
     fn new(backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();
         textures.check(&device)?;
-        if !BorrowedTextures::sync_kinds(&device).0.contains(producer) {
+        if !BorrowedTextures::sync_kinds(&device).producer.contains(producer) {
             return Err(Error::unsupported(format!("the Metal device can't hand frames over with {producer:?}")));
         }
         let event = match producer {

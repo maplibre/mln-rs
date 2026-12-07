@@ -750,7 +750,8 @@ impl Map {
     /// reports success.
     ///
     /// While the image waits, the session has a demand of its own for it,
-    /// whose [`FrameResult`](crate::FrameResult) has no token. The demand
+    /// whose [`FrameResult`](crate::FrameResult) has the origin
+    /// [`DemandOrigin::StillImage`](crate::DemandOrigin::StillImage). The demand
     /// waits for the map to load what the image needs, and parks while a
     /// borrowed ring has no texture to render into. It finishes with the
     /// image's frame, which completes the image once its result is queued:

@@ -56,9 +56,9 @@ use mln_example_common::style::add_terrain;
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::frame_pacer::{FramePacer, RefreshWaiter};
 use mln_runtime::{
-    CacheDatabaseOperation, CameraFitArea, CameraFitUpdate, Completion, DemandMode, Device, ErrorKind, EventMask,
-    EventType, FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderedQueryGeometry, Runtime,
-    RuntimeEventKind, RuntimeOptions, ViewportOptions,
+    CacheDatabaseOperation, CameraFitArea, CameraFitUpdate, Completion, DemandMode, DemandOrigin, Device, ErrorKind,
+    EventMask, EventType, FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderedQueryGeometry,
+    Runtime, RuntimeEventKind, RuntimeOptions, ViewportOptions,
 };
 use mln_style::error::Error;
 use mln_style::geo::{LatLng, WrapMode};
@@ -720,7 +720,7 @@ impl View {
         let mut rendered = false;
         let now = Instant::now();
         for result in results {
-            if result.token.is_some() && result.token == self.demanded {
+            if self.demanded.is_some_and(|token| result.origin == DemandOrigin::Host(token)) {
                 self.demanded = None;
             }
             match result.disposition {
@@ -728,7 +728,7 @@ impl View {
                     rendered = true;
                     self.target_not_ready = false;
                     if let Some(benchmark) = &mut self.benchmark
-                        && benchmark.rendered(result.token, now, result.mode == RenderMode::Full, result.needs_repaint)
+                        && benchmark.rendered(result.origin, now, result.mode == RenderMode::Full, result.needs_repaint)
                     {
                         self.quit = true;
                     }

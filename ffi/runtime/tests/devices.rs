@@ -571,7 +571,7 @@ mod vulkan {
     fn with_timelines() -> Option<(Device, Host)> {
         let (device, host) = Host::new()?;
         let Device::Vulkan(vulkan) = &device else { unreachable!() };
-        if !vulkan.sync_kinds().1.contains(SyncKind::VulkanTimelineSemaphore) {
+        if !vulkan.sync_kinds().consumer.contains(SyncKind::VulkanTimelineSemaphore) {
             eprintln!("skipped: the Vulkan device has no timelines");
             return None;
         }
@@ -1166,8 +1166,8 @@ fn a_webgpu_ring_hands_each_frame_back() {
     wait(session.barrier());
     let ended = session.drain_frame_results().unwrap();
     assert_eq!(
-        vec![(Some(2), FrameDisposition::NoUpdate)],
-        ended.iter().map(|r| (r.token, r.disposition)).collect::<Vec<_>>()
+        vec![(mln_runtime::DemandOrigin::Host(2), FrameDisposition::NoUpdate)],
+        ended.iter().map(|r| (r.origin, r.disposition)).collect::<Vec<_>>()
     );
     first.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder))).unwrap();
     second.release(ConsumerSync::of(GpuSync::of(SyncKind::CpuComplete))).unwrap();

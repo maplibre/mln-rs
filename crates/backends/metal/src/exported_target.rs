@@ -6,7 +6,7 @@
 use mln_gfx::ring::{self, Exporter};
 use mln_gfx::{
     Error, ExportKind, ExportKinds, ExportedFrame, ExportedImage, ExportedRing, FrameDepth, NativeTexture, Size,
-    SyncKind, SyncKinds,
+    SyncKind, SyncPlan,
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -59,12 +59,12 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
         .ok_or_else(|| Error::unsupported("the Metal device exports none of the ring's kinds of image"))
 }
 
-/// The kinds of sync with which the host waits for a frame (the
-/// producer's), and the target for the host's reads (the consumer's): a
-/// shared event, which other APIs import, a finished frame, or queue order
-/// when the device wraps the host's command queue.
+/// The kinds of sync with which the host waits for a frame, and the target
+/// for the host's reads: a shared event, which other APIs import, a
+/// finished frame, or queue order when the device wraps the host's command
+/// queue.
 #[must_use]
-pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
+pub fn sync_kinds(device: &Device) -> SyncPlan {
     BorrowedTextures::sync_kinds(device)
 }
 
@@ -146,7 +146,7 @@ impl Exporter for MetalExporter {
         if !backend.device().export_kinds().contains(kind) {
             return Err(Error::unsupported(format!("the Metal device exports no {kind:?}")));
         }
-        if !sync_kinds(backend.device()).0.contains(producer) {
+        if !sync_kinds(backend.device()).producer.contains(producer) {
             return Err(Error::unsupported(format!("an exported IOSurface hands no frame over with {producer:?}")));
         }
         Ok(MetalExporter { depth: ring.depth, keep_depth: ring.keep_depth })

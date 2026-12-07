@@ -11,7 +11,7 @@ use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use mln_gfx::ring::{self, Exporter};
 use mln_gfx::{
     Error, ExportKind, ExportKinds, ExportedFrame, ExportedImage, ExportedRing, FrameDepth, NativeTexture, Size,
-    SyncKind, SyncKinds,
+    SyncKind, SyncPlan,
 };
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT,
@@ -71,13 +71,12 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
         .ok_or_else(|| Error::unsupported("the D3D12 device exports none of the ring's kinds of image"))
 }
 
-/// The kinds of sync with which the host waits for a frame (the
-/// producer's), and the target for the host's reads (the consumer's): a
-/// shared fence, which other devices and APIs open, a finished frame, or
-/// the order of the device's direct queue, which the host submits to as
-/// well.
+/// The kinds of sync with which the host waits for a frame, and the target
+/// for the host's reads: a shared fence, which other devices and APIs open,
+/// a finished frame, or the order of the device's direct queue, which the
+/// host submits to as well.
 #[must_use]
-pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
+pub fn sync_kinds() -> SyncPlan {
     BorrowedTextures::sync_kinds()
 }
 
@@ -177,7 +176,7 @@ impl Exporter for D3d12Exporter {
         if !export_kinds(backend.device()).contains(kind) {
             return Err(Error::unsupported(format!("the D3D12 device exports no {kind:?}")));
         }
-        if !sync_kinds().0.contains(producer) {
+        if !sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("an exported D3D12 texture hands no frame over with {producer:?}")));
         }
         Ok(D3d12Exporter { depth: ring.depth, keep_depth: ring.keep_depth })

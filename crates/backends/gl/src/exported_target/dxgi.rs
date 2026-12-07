@@ -15,7 +15,7 @@ use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::sync::{Arc, OnceLock};
 
 use glow::HasContext;
-use mln_gfx::{Error, ExportKind, ExportedImage, ExportedRing, Size, SyncKind, SyncKinds};
+use mln_gfx::{Error, ExportKind, ExportedImage, ExportedRing, Size, SyncKind, SyncKinds, SyncPlan};
 use windows::Win32::Foundation::{HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL};
 use windows::Win32::Graphics::Direct3D11::{
@@ -447,9 +447,9 @@ impl PlatformExporter for Exporter {
         Ok(Layout)
     }
 
-    fn sync_kinds(&self) -> (SyncKinds, SyncKinds) {
+    fn sync_kinds(&self) -> SyncPlan {
         let kinds = SyncKinds::of(&[SyncKind::CpuComplete]);
-        (kinds, kinds)
+        SyncPlan { producer: kinds, consumer: kinds }
     }
 
     fn begin_generation(self: &Arc<Self>) -> Result<GenerationBackend, Error> {

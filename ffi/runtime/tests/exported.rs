@@ -369,9 +369,9 @@ fn a_wrapped_device_exports_through_the_extensions_that_the_host_lists() {
     };
     let unlisted = wrap(Vec::new());
     assert_eq!(ExportKinds::NONE, unlisted.export_kinds());
-    let (producer, consumer) = unlisted.sync_kinds();
+    let sync = unlisted.sync_kinds();
     for kind in [SyncKind::SyncFd, SyncKind::D3d12Fence] {
-        assert!(!producer.contains(kind) && !consumer.contains(kind), "{kind:?}");
+        assert!(!sync.producer.contains(kind) && !sync.consumer.contains(kind), "{kind:?}");
     }
     let listed = wrap(library.enabled_extensions().to_vec());
     assert_eq!(library.export_kinds(), listed.export_kinds());
@@ -922,9 +922,9 @@ mod win32 {
         else {
             return;
         };
-        let (producer, consumer) = library.export_sync_kinds();
-        assert!(producer.contains(SyncKind::QueueOrder));
-        assert!(consumer.contains(SyncKind::QueueOrder));
+        let sync = library.export_sync_kinds();
+        assert!(sync.producer.contains(SyncKind::QueueOrder));
+        assert!(sync.consumer.contains(SyncKind::QueueOrder));
         let Device::D3d12(ref d3d_device) = library else { unreachable!() };
         let (d3d, queue): (ID3D12Device, ID3D12CommandQueue) =
             (d3d_device.device().clone(), d3d_device.queue().clone());
@@ -1039,8 +1039,8 @@ mod win32 {
     }
 
     fn hands_frames_over_with_d3d12_fences(library: Device, luid: [u8; 8]) {
-        let (producer, consumer) = library.export_sync_kinds();
-        if !producer.contains(SyncKind::D3d12Fence) || !consumer.contains(SyncKind::D3d12Fence) {
+        let sync = library.export_sync_kinds();
+        if !sync.producer.contains(SyncKind::D3d12Fence) || !sync.consumer.contains(SyncKind::D3d12Fence) {
             eprintln!("skipped: the {:?} device shares no D3D12 fences", library.backend());
             return;
         }
@@ -1199,9 +1199,9 @@ mod apple {
         // A library device owns its own command queue, so it offers no queue
         // order for exported rings.
         let library = Device::Metal(mln_mtl::Device::new(None).unwrap());
-        let (library_producer, library_consumer) = library.export_sync_kinds();
-        assert!(!library_producer.contains(SyncKind::QueueOrder));
-        assert!(!library_consumer.contains(SyncKind::QueueOrder));
+        let library_sync = library.export_sync_kinds();
+        assert!(!library_sync.producer.contains(SyncKind::QueueOrder));
+        assert!(!library_sync.consumer.contains(SyncKind::QueueOrder));
 
         let runtime = runtime();
         let map = red_map(&runtime);
@@ -1221,9 +1221,9 @@ mod apple {
             }
             .unwrap(),
         );
-        let (producer, consumer) = wrapped.export_sync_kinds();
-        assert!(producer.contains(SyncKind::QueueOrder));
-        assert!(consumer.contains(SyncKind::QueueOrder));
+        let sync = wrapped.export_sync_kinds();
+        assert!(sync.producer.contains(SyncKind::QueueOrder));
+        assert!(sync.consumer.contains(SyncKind::QueueOrder));
 
         let submit_read = |frame: &AcquiredFrame| {
             let texture = frame.texture().expect("a texture");

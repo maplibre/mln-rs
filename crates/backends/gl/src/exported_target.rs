@@ -20,7 +20,7 @@ use mln_gfx::gpu::{GpuError, TargetFormats, TextureDesc, TextureId, TextureUsage
 use mln_gfx::ring::{self, RingBackend, RingTextures};
 use mln_gfx::{
     ConsumerSync, Error, ExportKind, ExportKinds, ExportedFrame, ExportedImage, ExportedRing, FrameDepth, GpuSync,
-    NativeTexture, Size, SyncKind, SyncKinds,
+    NativeTexture, Size, SyncKind, SyncKinds, SyncPlan,
 };
 
 use crate::borrowed_target::leave_host_depth;
@@ -59,7 +59,7 @@ trait PlatformExporter: Sized {
     const EXPOSES_GL_TEXTURE: bool;
 
     fn layout(&self, ring: &ExportedRing) -> Result<Self::Layout, Error>;
-    fn sync_kinds(&self) -> (SyncKinds, SyncKinds);
+    fn sync_kinds(&self) -> SyncPlan;
     fn begin_generation(self: &Arc<Self>) -> Result<Self::Generation, Error>;
 }
 
@@ -125,7 +125,7 @@ mod egl_backend {
 
     use glow::HasContext;
     use khronos_egl as egl;
-    use mln_gfx::{Error, ExportKind, ExportedImage, ExportedRing, Size, SyncKind, SyncKinds};
+    use mln_gfx::{Error, ExportKind, ExportedImage, ExportedRing, Size, SyncKind, SyncKinds, SyncPlan};
 
     #[cfg(not(target_os = "android"))]
     use super::dma_buf as platform;
@@ -272,11 +272,11 @@ mod egl_backend {
             })
         }
 
-        fn sync_kinds(&self) -> (SyncKinds, SyncKinds) {
+        fn sync_kinds(&self) -> SyncPlan {
             let kinds = SyncKinds::of(&[SyncKind::CpuComplete]);
             #[cfg(target_os = "android")]
             let kinds = if self.fences.is_some() { kinds.with(SyncKind::SyncFd) } else { kinds };
-            (kinds, kinds)
+            SyncPlan { producer: kinds, consumer: kinds }
         }
 
         fn begin_generation(self: &Arc<Self>) -> Result<GenerationBackend, Error> {
@@ -374,14 +374,13 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
     exporter.layout(ring).map(|_| Exporter::KIND)
 }
 
-/// The kinds of sync with which the host waits for a frame (the
-/// producer's), and the target for the host's reads (the consumer's): a
-/// finished frame, since the host reads outside the share group, and on
-/// Android a sync file, where the display has them.
+/// The kinds of sync with which the host waits for a frame, and the target
+/// for the host's reads: a finished frame, since the host reads outside the
+/// share group, and on Android a sync file, where the display has them.
 #[must_use]
-pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
+pub fn sync_kinds(device: &Device) -> SyncPlan {
     let default = SyncKinds::of(&[SyncKind::CpuComplete]);
-    device.exporter().map_or((default, default), |exporter| exporter.sync_kinds())
+    device.exporter().map_or(SyncPlan { producer: default, consumer: default }, |exporter| exporter.sync_kinds())
 }
 
 /// A slot's buffer, its backend import handle, and the texture over it with
@@ -653,7 +652,7 @@ impl RingBackend for ExportedGlRing {
 
     fn new(backend: &mut RendererBackend, _textures: &ExportedGlTextures, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().ok_or_else(|| Error::unsupported("an exported ring needs an OpenGL device"))?;
-        let (producers, consumers) = sync_kinds(device);
+        let SyncPlan { producer: producers, consumer: consumers } = sync_kinds(device);
         if !producers.contains(producer) {
             return Err(Error::unsupported(format!(
                 "an exported {:?} hands no frame over with {producer:?}",
@@ -794,7 +793,7 @@ impl ring::Exporter for GlExporter {
             return Err(Error::unsupported(format!("an OpenGL device here exports no {kind:?}")));
         }
         let device = backend.device().ok_or_else(|| Error::unsupported("an exported ring needs an OpenGL device"))?;
-        if !sync_kinds(device).0.contains(producer) {
+        if !sync_kinds(device).producer.contains(producer) {
             return Err(Error::unsupported(format!("an exported {kind:?} hands no frame over with {producer:?}")));
         }
         let exporter = device

@@ -1,6 +1,6 @@
 //! Direct3D 12 backend glue for targets, rings, surfaces, and devices.
 
-use mln_gfx::{ExportKind, ExportedRing, RendererBackend as _, SyncKind, SyncKinds};
+use mln_gfx::{ExportKind, ExportPlan, ExportedRing, RendererBackend as _, SyncKind, SyncPlan};
 use mln_style::error::Error;
 
 use crate::render::gfx_error;
@@ -108,18 +108,14 @@ pub(in super::super) fn create_device(adapter: Option<Adapter>) -> Result<Device
 pub(in super::super) fn borrowed_sync_kinds(
     device: &mln_d3d12::Device,
     textures: &mln_d3d12::BorrowedTextures,
-) -> Result<(SyncKinds, SyncKinds), Error> {
+) -> Result<SyncPlan, Error> {
     textures.check(device).map_err(gfx_error)?;
     Ok(mln_d3d12::BorrowedTextures::sync_kinds())
 }
 
-pub(in super::super) fn export_plan(
-    device: &mln_d3d12::Device,
-    ring: &ExportedRing,
-) -> Result<(ExportKind, SyncKinds, SyncKinds), Error> {
+pub(in super::super) fn export_plan(device: &mln_d3d12::Device, ring: &ExportedRing) -> Result<ExportPlan, Error> {
     let kind = mln_d3d12::exported_target::plan(device, ring).map_err(gfx_error)?;
-    let (producer, consumer) = mln_d3d12::exported_target::sync_kinds();
-    Ok((kind, producer, consumer))
+    Ok(ExportPlan { kind, sync: mln_d3d12::exported_target::sync_kinds() })
 }
 
 impl LocalBackend for mln_d3d12::RendererBackend {

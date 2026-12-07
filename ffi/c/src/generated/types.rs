@@ -4489,7 +4489,8 @@ pub type mln_frame_demand_flags = u32;
 pub struct mln_frame_demand {
     pub size: u32,
     pub flags: mln_frame_demand_flags,
-    /// A value of your choice that the demand's frame result carries.
+    /** A value of your choice that the demand's frame result carries, other than
+ MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.*/
     pub token: u64,
 }
 /// How one frame demand finished.
@@ -4498,6 +4499,9 @@ pub struct mln_frame_demand {
 pub struct mln_render_frame_result {
     pub size: u32,
     pub disposition: mln_render_result,
+    /** The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
+ session's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the
+ session's demand of a still image.*/
     pub token: u64,
     /** The map update that a rendered frame shows. The frame includes a command's
  change when this is at least the command's

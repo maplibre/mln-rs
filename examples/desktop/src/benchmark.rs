@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use mln_bench_workload::Snapshot;
 use mln_bench_workload::paths::{FRAMES, Path};
 use mln_engine::camera::CameraOptions;
+use mln_runtime::DemandOrigin;
 
 /// What the benchmark mode draws, and the frames it has timed.
 pub(crate) struct Benchmark {
@@ -95,13 +96,13 @@ impl Benchmark {
         Some((self.camera)(frame))
     }
 
-    /// Takes a rendered frame of the demand `token`, which came `at`, showed
+    /// Takes a rendered frame of the demand of `origin`, which came `at`, showed
     /// everything loaded if `complete`, and left transitions running, such as
     /// symbols fading in, if `animating`. The timing begins after the first
     /// frame of the path's start that is complete with nothing to animate.
     /// Returns whether the benchmark has timed all its frames.
-    pub(crate) fn rendered(&mut self, token: Option<u64>, at: Instant, complete: bool, animating: bool) -> bool {
-        let timed = matches!((token, self.first_token), (Some(token), Some(first)) if token >= first);
+    pub(crate) fn rendered(&mut self, origin: DemandOrigin, at: Instant, complete: bool, animating: bool) -> bool {
+        let timed = matches!((origin, self.first_token), (DemandOrigin::Host(token), Some(first)) if token >= first);
         if !timed {
             self.measuring |= complete && !animating;
             return false;

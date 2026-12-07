@@ -7,7 +7,7 @@ use std::convert::Infallible;
 
 use mln_gfx::gpu::{GpuError, TargetFormats, TextureFormat, TextureId};
 use mln_gfx::ring::{self, RingBackend, RingTextures};
-use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds};
+use mln_gfx::{ConsumerSync, DepthStencilFormat, DepthStencilFormats, Error, Size, SyncKind, SyncKinds, SyncPlan};
 
 use crate::gpu::{WebGpu, from_wgpu_format};
 use crate::renderer_backend::RendererBackend;
@@ -25,15 +25,15 @@ pub struct BorrowedTextures {
 }
 
 impl BorrowedTextures {
-    /// The kinds of sync with which the host can wait for a frame (the
-    /// producer's) and the target for the host's reads (the consumer's):
-    /// both share the device's queue. In a browser, which can't block on
-    /// the GPU, a frame is handed over in queue order only.
+    /// The kinds of sync with which the host can wait for a frame and the
+    /// target for the host's reads: both share the device's queue. In a
+    /// browser, which can't block on the GPU, a frame is handed over in
+    /// queue order only.
     #[must_use]
-    pub fn sync_kinds() -> (SyncKinds, SyncKinds) {
+    pub fn sync_kinds() -> SyncPlan {
         let consumer = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::QueueOrder]);
         let producer = if cfg!(target_family = "wasm") { SyncKinds::of(&[SyncKind::QueueOrder]) } else { consumer };
-        (producer, consumer)
+        SyncPlan { producer, consumer }
     }
 
     /// The formats of the depth textures that frames draw into on `device`.
@@ -149,7 +149,7 @@ impl RingBackend for WebGpuRing {
     /// the target can't hand over.
     fn new(_backend: &mut RendererBackend, textures: &BorrowedTextures, producer: SyncKind) -> Result<Self, Error> {
         textures.check()?;
-        if !BorrowedTextures::sync_kinds().0.contains(producer) {
+        if !BorrowedTextures::sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("a WebGPU target hands frames over with no {producer:?}")));
         }
         Ok(WebGpuRing)

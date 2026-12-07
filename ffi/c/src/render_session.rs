@@ -9,8 +9,8 @@ use std::thread::ThreadId;
 
 use ::mln_runtime::frame_pacer::{FramePacer, Limit};
 use ::mln_runtime::{
-    AttachOptions, ClipDepthRange, DemandMode, Driver, DriverWork, FrameDemand, FrameDisposition, FrameProjection,
-    FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget,
+    AttachOptions, ClipDepthRange, DemandMode, DemandOrigin, Driver, DriverWork, FrameDemand, FrameDisposition,
+    FrameProjection, FrameResult, LogicalExtent, RenderSession, RenderSessionState, RenderTarget,
 };
 use mln_style::error::ErrorKind;
 use mln_style::hash::HashMap;
@@ -107,6 +107,10 @@ pub(crate) fn resolve(session: mln_render_session) -> Result<Arc<SessionObject>,
 /// `MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE`: the token of a still image's frame
 /// results, which a host's demand can't use.
 const STILL_IMAGE_TOKEN: u64 = u64::MAX;
+
+/// `MLN_FRAME_DEMAND_TOKEN_PACED`: the token of the frame results of a frame
+/// pacer's demands, which a host's demand can't use.
+const PACED_TOKEN: u64 = u64::MAX - 1;
 
 // MARK: - Attach
 
@@ -369,8 +373,10 @@ pub(crate) unsafe extern "C" fn mln_render_session_demand_frame(
                 return Err(Error::invalid_argument("a frame demand that waits for a map update cannot force"));
             }
         };
-        if demand.token == STILL_IMAGE_TOKEN {
-            return Err(Error::invalid_argument("the token is reserved for still images"));
+        match demand.token {
+            STILL_IMAGE_TOKEN => return Err(Error::invalid_argument("the token is reserved for still images")),
+            PACED_TOKEN => return Err(Error::invalid_argument("the token is reserved for paced frames")),
+            _ => {}
         }
         let object = resolve(session)?;
         object.redraw_wake.answer(|| Ok(object.session.demand_frame(FrameDemand::new(mode, demand.token))?))
@@ -438,6 +444,15 @@ fn disposition(disposition: FrameDisposition) -> u32 {
     }
 }
 
+/// The `mln_render_frame_result.token` of a demand of `origin`.
+fn demand_token(origin: DemandOrigin) -> u64 {
+    match origin {
+        DemandOrigin::Host(token) => token,
+        DemandOrigin::Paced => PACED_TOKEN,
+        DemandOrigin::StillImage => STILL_IMAGE_TOKEN,
+    }
+}
+
 pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> mln_render_frame_result {
     let view = match &result.view {
         Some(view) => {
@@ -452,7 +467,7 @@ pub(crate) fn frame_result(result: &FrameResult, initial_scale_factor: f64) -> m
     mln_render_frame_result {
         size: size_of::<mln_render_frame_result>() as u32,
         disposition: disposition(result.disposition),
-        token: result.token.unwrap_or(STILL_IMAGE_TOKEN),
+        token: demand_token(result.origin),
         map_update_generation: result.map_update_generation,
         generation: result.generation,
         frame_generation: result.frame_generation,
@@ -1175,7 +1190,8 @@ pub(crate) mod tests {
         assert_eq!(read_pixel(session).0, MLN_STATUS_INVALID_STATE);
         let both = MLN_FRAME_DEMAND_FORCE | MLN_FRAME_DEMAND_WAIT_FOR_UPDATE;
         assert_eq!(demand(session, both, 1), MLN_STATUS_INVALID_ARGUMENT);
-        assert_eq!(demand(session, 0, u64::MAX), MLN_STATUS_INVALID_ARGUMENT);
+        assert_eq!(demand(session, 0, STILL_IMAGE_TOKEN), MLN_STATUS_INVALID_ARGUMENT);
+        assert_eq!(demand(session, 0, PACED_TOKEN), MLN_STATUS_INVALID_ARGUMENT);
         assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 7), MLN_STATUS_OK);
         let result = wait_for_result(session);
         assert_eq!((result.token, result.disposition), (7, MLN_RENDER_RESULT_RENDERED));
@@ -1280,7 +1296,7 @@ pub(crate) mod tests {
     fn a_result_that_rendered_nothing_has_no_view() {
         let result = FrameResult {
             disposition: FrameDisposition::Superseded,
-            token: Some(3),
+            origin: DemandOrigin::Host(3),
             map_update_generation: 4,
             generation: 0,
             frame_generation: 0,
@@ -1294,6 +1310,30 @@ pub(crate) mod tests {
         assert_eq!(fields, (MLN_RENDER_RESULT_SUPERSEDED, 3, 4));
         assert_eq!(converted.view.size, 0);
         assert_eq!(converted.frame_projection.clip_depth_range, 0);
+    }
+
+    #[test]
+    fn a_results_token_tells_who_demanded_it() {
+        let cases = [
+            (DemandOrigin::Host(0), 0),
+            (DemandOrigin::Host(7), 7),
+            (DemandOrigin::Paced, PACED_TOKEN),
+            (DemandOrigin::StillImage, STILL_IMAGE_TOKEN),
+        ];
+        for (origin, token) in cases {
+            let result = FrameResult {
+                disposition: FrameDisposition::NoUpdate,
+                origin,
+                map_update_generation: 0,
+                generation: 0,
+                frame_generation: 0,
+                needs_repaint: false,
+                view: None,
+                mode: ::mln_engine::RenderMode::Partial,
+                projection: None,
+            };
+            assert_eq!(frame_result(&result, 1.0).token, token, "{origin:?}");
+        }
     }
 }
 

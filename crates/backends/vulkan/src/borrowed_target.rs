@@ -436,7 +436,7 @@ impl RingBackend for VulkanRing {
     fn new(backend: &mut RendererBackend, images: &BorrowedImages, producer: SyncKind) -> Result<Self, Error> {
         let device = backend.device().clone();
         images.check(&device)?;
-        if !device.sync_kinds().0.contains(producer) {
+        if !device.sync_kinds().producer.contains(producer) {
             return Err(Error::unsupported(format!("the Vulkan device can't hand frames over with {producer:?}")));
         }
         let mut ring = VulkanRing {

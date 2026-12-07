@@ -35,9 +35,9 @@ use mln_example_common::style::{Terrain, add_terrain, set_projection};
 use mln_example_common::{IS_OPEN_NOW_EXPRESSION, PluginHandles};
 use mln_runtime::web::{pump, shaper};
 use mln_runtime::{
-    AttachOptions, CameraFitArea, CameraFitUpdate, DemandMode, Error, ErrorKind, EventMask, EventType, FrameDemand,
-    FrameDisposition, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry, Runtime,
-    RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface, ViewportOptions,
+    AttachOptions, CameraFitArea, CameraFitUpdate, DemandMode, DemandOrigin, Error, ErrorKind, EventMask, EventType,
+    FrameDemand, FrameDisposition, LogicalExtent, Map, MapOptions, RenderSession, RenderTarget, RenderedQueryGeometry,
+    Runtime, RuntimeEvent, RuntimeEventKind, RuntimeOptions, Surface, ViewportOptions,
 };
 use mln_style::geo::{LatLng, WrapMode};
 use mln_style::hash::HashMap;
@@ -631,7 +631,7 @@ impl WebMap {
                 failure => js_error(failure.map_or_else(|| "the render session failed".to_owned(), |e| e.to_string())),
             });
         }
-        let answered = results.iter().filter(|result| result.token.is_some()).count() as u32;
+        let answered = results.iter().filter(|result| result.origin != DemandOrigin::StillImage).count() as u32;
         self.awaiting = self.awaiting.saturating_sub(answered);
         let rendered = results.iter().filter(|result| result.disposition == FrameDisposition::Rendered).count() as u32;
         self.rendered += rendered;

@@ -28,7 +28,7 @@ use mln_gfx::export::{
 use mln_gfx::ring::{self, Exporter};
 use mln_gfx::{
     DmaBufFormat, Error, ExportKind, ExportKinds, ExportedFrame, ExportedImage, ExportedRing, FrameDepth,
-    NativeTexture, Size, SyncKind, SyncKinds,
+    NativeTexture, Size, SyncKind, SyncKinds, SyncPlan,
 };
 
 use crate::borrowed_target::{BorrowedDepth, BorrowedImage, BorrowedImages, ImageOwner, VulkanRing};
@@ -843,16 +843,16 @@ pub fn plan(device: &Device, ring: &ExportedRing) -> Result<ExportKind, Error> {
 }
 
 /// The kinds of sync with which the host waits for an exported image's
-/// frame (the producer's), and the target for the host's reads (the
-/// consumer's): a finished frame, or the sync that crosses APIs on the
-/// platform: a sync file, or on Windows, a D3D12 fence.
+/// frame, and the target for the host's reads: a finished frame, or the
+/// sync that crosses APIs on the platform: a sync file, or on Windows, a
+/// D3D12 fence.
 #[must_use]
-pub fn sync_kinds(device: &Device) -> (SyncKinds, SyncKinds) {
-    let (producer, consumer) = device.sync_kinds();
+pub fn sync_kinds(device: &Device) -> SyncPlan {
+    let SyncPlan { producer, consumer } = device.sync_kinds();
     let crossing = SyncKinds::of(&[SyncKind::CpuComplete, SyncKind::SyncFd, SyncKind::D3d12Fence]);
     let keep =
         |kinds: SyncKinds| crossing.iter().filter(|kind| kinds.contains(*kind)).fold(SyncKinds::NONE, SyncKinds::with);
-    (keep(producer), keep(consumer))
+    SyncPlan { producer: keep(producer), consumer: keep(consumer) }
 }
 
 /// Frames drawn into images of the target's own, which it exports, and
@@ -903,7 +903,7 @@ impl Exporter for VulkanExporter {
         if !device.export_kinds().contains(kind) {
             return Err(Error::unsupported(format!("the Vulkan device exports no {kind:?}")));
         }
-        if !sync_kinds(device).0.contains(producer) {
+        if !sync_kinds(device).producer.contains(producer) {
             return Err(Error::unsupported(format!("an exported image hands no frame over with {producer:?}")));
         }
         let layout = match kind {
