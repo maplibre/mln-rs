@@ -85,9 +85,13 @@ ci:
     ABI codegen checks, and `tools/ci/` tests. Changes limited to documentation,
     formatting, or those checks need no units.
 
-    `linux-x64` is the default check for shared Rust code, rendering, and the C
-    library. Other platform units matter only when a change reaches code,
-    targets, packaging, or CI setup that `linux-x64` does not exercise.
+    `linux-x64` is the default check for shared Rust code and the C library.
+    Other platform units matter when a change reaches code, targets, packaging,
+    or CI setup that `linux-x64` does not exercise, or when it can change
+    rendered pixel output on a backend whose GPU driver or software rasterizer
+    differs from `linux-x64`. Shaders are split by backend: Metal uses `msl.rs`,
+    WebGPU uses `wgsl.rs`, and OpenGL/WebGL2, Vulkan, and Direct3D 12 compile
+    `glsl.rs`.
 
     Changing a job's definition in `.github/workflows/ci.yml`,
     `tools/ci/jobs.json`, or `.github/actions/setup-ci-deps/` puts the units
@@ -129,19 +133,84 @@ ci:
               - crates/**/src/**/msl.rs
               - crates/core/builtins/src/conformance.rs
               - crates/core/builtins/src/conformance/**
+              - tools/render-test/manifests/macos-*.json
+              - tools/render-test/allowed.json
+              - tools/render-test/allowed-opengl.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/metal.json
+              - tools/render-test/ignores/opengl.json
+              - tools/render-test/ignores/vulkan.json
+              - tools/render-test/testdata/**
+              - tools/render-test/expectations/**
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that Metal render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that WebGPU render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that Vulkan render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that OpenGL render tests
+                produce?
+              threshold: 0.7
           then: apply
     android:
       covers: >-
-        Android cross-target clippy for all four Android ABIs, and workspace and
-        render tests on Vulkan (SwiftShader) on an x86_64 Android emulator.
-        Catches Android platform code, NDK/JNI/AHardwareBuffer integration,
-        Vulkan backend portability, and Android CI setup issues.
+        Android cross-target clippy for all four Android ABIs, workspace and
+        render tests on Vulkan (SwiftShader) and backend-only tests on OpenGL ES
+        (SwiftShader via ANGLE) on an x86_64 Android emulator. Catches Android
+        platform code, NDK/JNI/AHardwareBuffer integration, Vulkan and OpenGL ES
+        portability, SwiftShader rendering differences, and Android CI setup
+        issues.
       rules:
         - if:
             files:
               - .config/mise/*.target-android.*
               - tools/android-test-host/**
               - tools/ci/boot-android.sh
+              - tools/render-test/manifests/android-*.json
+              - tools/render-test/allowed.json
+              - tools/render-test/allowed-opengl.json
+              - tools/render-test/allowed-swiftshader.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/non-apple.json
+              - tools/render-test/ignores/android-*.json
+              - tools/render-test/ignores/mali.json
+              - tools/render-test/ignores/opengl.json
+              - tools/render-test/ignores/vulkan.json
+              - tools/render-test/testdata/**
+              - tools/render-test/expectations/**
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that Vulkan render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that OpenGL render tests
+                produce?
+              threshold: 0.7
           then: apply
     android-device-farm:
       covers: >-
@@ -174,6 +243,11 @@ ci:
               - crates/core/builtins/src/conformance/**
               - .config/mise/*.target-apple.*
               - .config/mise/tasks/check/ios-symbols
+              - tools/render-test/manifests/ios-*.json
+              - tools/render-test/allowed.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/ios.json
+              - tools/render-test/ignores/metal.json
           then: apply
     ios-device-farm:
       covers: >-
@@ -202,30 +276,85 @@ ci:
               - crates/core/builtins/src/conformance.rs
               - crates/core/builtins/src/conformance/**
               - .github/actions/setup-windows-*/**
+              - tools/render-test/manifests/windows-*.json
+              - tools/render-test/allowed.json
+              - tools/render-test/allowed-opengl.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/non-apple.json
+              - tools/render-test/ignores/d3d12.json
+              - tools/render-test/ignores/opengl.json
+              - tools/render-test/ignores/vulkan.json
+              - tools/render-test/testdata/**
+              - tools/render-test/expectations/**
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that Direct3D 12 render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that WebGPU render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that OpenGL render tests
+                produce?
+              threshold: 0.7
           then: apply
     freebsd:
       covers: >-
-        FreeBSD x64 cross-target clippy and workspace and render tests on Vulkan
-        (with validation) in a FreeBSD virtual machine. Catches FreeBSD
-        platform, Unix/BSD portability, Zig cross-linking, and FreeBSD CI
-        issues.
+        FreeBSD x64 cross-target clippy, workspace and render tests on Vulkan
+        (with validation), and backend-only tests on OpenGL ES (llvmpipe) in a
+        FreeBSD virtual machine. Catches FreeBSD platform, Unix/BSD portability,
+        Zig cross-linking, and FreeBSD CI issues.
       rules:
         - if:
             files:
               - .config/mise/*.target-freebsd.*
               - tools/ci/boot-freebsd.sh
               - tools/zig-cc.sh
+              - tools/render-test/allowed.json
+              - tools/render-test/allowed-opengl.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/non-apple.json
+              - tools/render-test/ignores/opengl.json
+              - tools/render-test/ignores/vulkan.json
           then: apply
     ohos:
       covers: >-
         OpenHarmony cross-target clippy (aarch64, armv7, x86_64) and workspace
         and render tests on the x86_64 OpenHarmony emulator with the OpenGL ES
-        backend. Catches OpenHarmony/HarmonyOS platform, native window/VSync,
-        OpenGL ES/EGL, and `target-ohos` CI issues.
+        backend (Mesa 22.2.5 llvmpipe). Catches OpenHarmony/HarmonyOS platform,
+        native window/VSync, OpenGL ES/EGL, older-Mesa llvmpipe rendering
+        differences, and `target-ohos` CI issues.
       rules:
         - if:
             files:
               - .config/mise/*.target-ohos.*
+              - tools/render-test/manifests/ohos-*.json
+              - tools/render-test/allowed.json
+              - tools/render-test/allowed-opengl.json
+              - tools/render-test/allowed-ohos-*.json
+              - tools/render-test/ignores/all.json
+              - tools/render-test/ignores/non-apple.json
+              - tools/render-test/ignores/ohos-*.json
+              - tools/render-test/ignores/opengl.json
+              - tools/render-test/testdata/**
+              - tools/render-test/expectations/**
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that OpenGL render tests
+                produce?
+              threshold: 0.7
           then: apply
     web:
       covers: >-
@@ -242,6 +371,20 @@ ci:
               - ffi/c/web-package/**
               - ffi/c/web-check/**
               - examples/web/**
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that WebGPU render tests
+                produce?
+              threshold: 0.7
+          then: apply
+        - if:
+            ask:
+              question: >-
+                Could this diff change the pixels that WebGL2 render tests
+                produce?
+              threshold: 0.7
           then: apply
     package:
       covers: >-
