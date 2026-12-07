@@ -3100,6 +3100,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mln-rs-particles"
+version = "0.0.24"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
+]
+
+[[package]]
 name = "mln-rs-plugin"
 version = "0.0.24"
 

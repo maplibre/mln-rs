@@ -1,0 +1,65 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256,
+      "operations": [
+        ["setRoll", 20],
+        ["setPadding", { "top": 32, "bottom": 0, "left": 48, "right": 0 }],
+        ["wait"]
+      ]
+    }
+  },
+  "center": [2.8125, 1.4114],
+  "zoom": 6.5,
+  "pitch": 55,
+  "projection": {
+    "type": "globe"
+  },
+  "sources": {
+    "dem": {
+      "type": "raster-dem",
+      "tiles": ["local://tiles/hill.terrain.png"],
+      "maxzoom": 6,
+      "tileSize": 256
+    }
+  },
+  "terrain": {
+    "source": "dem",
+    "exaggeration": 1
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#172554"
+      }
+    },
+    {
+      "id": "hillshade",
+      "type": "hillshade",
+      "source": "dem",
+      "paint": {
+        "hillshade-exaggeration": 0.5
+      }
+    },
+    {
+      "id": "particles",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-density": 12,
+        "particle-direction": 15,
+        "particle-elevation": -75,
+        "particle-spread": 10,
+        "particle-speed": 260,
+        "particle-stretch": 0.08,
+        "particle-size": 4,
+        "particle-blur": 0.35,
+        "particle-color": "rgba(224, 242, 254, 0.92)",
+        "particle-time": 2.0
+      }
+    }
+  ]
+}

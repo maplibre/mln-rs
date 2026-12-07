@@ -1,0 +1,35 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 12,
+  "pitch": 0,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0f172a"
+      }
+    },
+    {
+      "id": "top-down",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-density": 10,
+        "particle-size": 5,
+        "particle-direction": 45,
+        "particle-elevation": -75,
+        "particle-speed": 120,
+        "particle-stretch": 0.05,
+        "particle-time": 1.5
+      }
+    }
+  ]
+}
