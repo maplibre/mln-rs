@@ -562,6 +562,10 @@ runs on the scenario's thread, so each wait for the runtime's thread
   times are therefore the sum of its work, not what the runtime's four workers
   would take in parallel. The runtime takes the pool and the scenario's file
   source through `mln_runtime::bench::runtime`.
+- The scenario waits for a command by polling its completion as a future. A
+  callback would be boxed only when the command's result hadn't come yet, so a
+  wait's counts would depend on which thread won; a poll does the same work
+  either way.
 - Frames are the session's frame demands, at the frame clock's time, which
   `mln_runtime::bench::hold_frame_clock` holds instead of the system's clock.
 - `support::map::Frontend` holds the GPU device, made apart from the map, so
