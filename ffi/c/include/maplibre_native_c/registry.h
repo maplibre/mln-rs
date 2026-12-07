@@ -138,7 +138,8 @@ MLN_API void mln_registry_builder_release(
  * expression functions, and projections.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE if the builder has already been built.
+ * - MLN_STATUS_INVALID_STATE if the builder has already been built, or a
+ *   plugin's entry function is still running on it.
  * - MLN_STATUS_ALREADY_EXISTS if built-ins were already registered or collide
  *   with a type already added to the builder.
  */
@@ -156,7 +157,8 @@ MLN_API mln_status mln_registry_builder_register_builtins(
  * Returns:
  * - MLN_STATUS_INVALID_ARGUMENT if `plugin` is null or malformed, or if the
  *   plugin's registration descriptors are invalid.
- * - MLN_STATUS_INVALID_STATE if `builder` has already been built.
+ * - MLN_STATUS_INVALID_STATE if `builder` has already been built, or another
+ *   plugin's entry function is still running on it.
  * - MLN_STATUS_UNSUPPORTED if `plugin->kind` is not supported on this platform.
  * - MLN_STATUS_NOT_FOUND if the shared library or entry symbol cannot be found.
  * - MLN_STATUS_ALREADY_EXISTS if a plugin registration collides with an
@@ -177,7 +179,8 @@ MLN_API mln_status mln_registry_builder_load_plugin(
  * further mutations or build calls on it fail with MLN_STATUS_INVALID_STATE.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE if the builder has already been built.
+ * - MLN_STATUS_INVALID_STATE if the builder has already been built, or a
+ *   plugin's entry function is still running on it.
  */
 MLN_API mln_status mln_registry_builder_build(
   mln_registry_builder builder,
