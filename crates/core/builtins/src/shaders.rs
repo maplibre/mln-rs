@@ -55,6 +55,8 @@ pub static PROGRAMS: &[&Program] = &[
     &crate::conformance::programs::TERRAIN_PROBE,
 ];
 
+const _: () = Program::assert_textures_fit(PROGRAMS);
+
 /// Those of [`PROGRAMS`] with variants that stand on terrain: the programs
 /// of the built-in layer types that stand on it.
 pub static STANDING: &[&Program] = &[

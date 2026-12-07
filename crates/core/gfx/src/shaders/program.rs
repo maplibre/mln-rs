@@ -493,6 +493,20 @@ impl Program {
         defines
     }
 
+    /// Asserts that each of `programs` samples at most [`MAX_TEXTURES`]
+    /// textures. For a `const` over a crate's programs, whose build fails
+    /// where one samples more, as the call does.
+    pub const fn assert_textures_fit(programs: &[&Program]) {
+        let mut i = 0;
+        while i < programs.len() {
+            assert!(
+                programs[i].textures.len() <= MAX_TEXTURES,
+                "a program has more textures than a program can sample"
+            );
+            i += 1;
+        }
+    }
+
     /// The slot of the texture `name`, its index in
     /// [`textures`](Program::textures). For a `const`, whose build fails
     /// where the program has no such texture, as the call does.

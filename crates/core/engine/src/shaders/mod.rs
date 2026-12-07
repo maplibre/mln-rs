@@ -107,6 +107,8 @@ pub static PROGRAMS: &[&Program] = &[
     &crate::render::terrain::programs::TERRAIN_DEPTH,
 ];
 
+const _: () = Program::assert_textures_fit(PROGRAMS);
+
 /// The projection variants of a program: those that stand on terrain too,
 /// for one that `stands`, a program of a layer type that stands on terrain
 /// ([`OnTerrain::Stands`](crate::layer::OnTerrain::Stands)).
