@@ -107,6 +107,10 @@ impl ProbeCx<'_> {
     pub(crate) fn set_layer_property(&self, layer_id: &str, property: &str, value_json: &str) {
         log_sent(self.map.set_style_layer_property(layer_id, property, value_json));
     }
+
+    pub(crate) fn edit_style(&self, edit: impl FnOnce(&mut mln_style::Style) -> Result<(), Error> + Send + 'static) {
+        log_sent(self.map.with_core(move |map| map.edit_loaded_style(edit)));
+    }
 }
 
 pub(super) fn log_sent<T: Send + 'static>(result: Result<mln_runtime::Completion<T>, Error>) {

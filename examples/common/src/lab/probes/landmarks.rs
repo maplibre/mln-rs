@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase};
 use mln_gltf::LAYER_TYPE as GLTF_LAYER_TYPE;
+use mln_style::error::Error;
 use mln_style::geo::LatLng;
+use mln_style::{Edit, Style};
 use serde::Deserialize;
 
 use crate::lab::{
@@ -29,6 +31,9 @@ const ALL_LAYERS: [&str; 4] = [LAYER_LOW_MAJOR, LAYER_DETAIL_MAJOR, LAYER_LOW_ST
 
 /// Liberty's building layers that we carve out (and restore on exit).
 const LIBERTY_BUILDING_3D: &str = "building-3d";
+/// Clone of Liberty's `building-3d` for zooms 14–15 in Auto mode, carving only
+/// landmarks already visible below z15 so standard-tier base buildings remain.
+const LIBERTY_BUILDING_3D_Z14: &str = "lab-landmarks-building-3d-z14";
 const LIBERTY_BUILDING_2D: &str = "building";
 const LIBERTY_BUILDING_3D_DEFAULT_FILTER: &str = r#"["!",["has","hide_3d"]]"#;
 
@@ -177,10 +182,10 @@ struct LoadedChannel {
     attribution: String,
     assets: Vec<LandmarkAsset>,
     source_json: String,
-    /// `MultiPolygon` GeoJSON of all landmark footprints for `building-3d`.
+    /// `MultiPolygon` GeoJSON of all landmark footprints (z15+ in Auto, z13+ in Low/Detail).
     footprints_all_json: Option<String>,
-    /// `MultiPolygon` GeoJSON of footprints visible below zoom 14 for `building`.
-    footprints_low_zoom_json: Option<String>,
+    /// `MultiPolygon` GeoJSON of major-tier footprints (`minZoom < 14.5`) visible below z15.
+    footprints_major_json: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -312,8 +317,7 @@ impl LandmarksProbe {
     }
 
     fn restore_liberty_filters(cx: &ProbeCx<'_>) {
-        cx.set_layer_property(LIBERTY_BUILDING_3D, "filter", LIBERTY_BUILDING_3D_DEFAULT_FILTER);
-        cx.set_layer_property(LIBERTY_BUILDING_2D, "filter", "null");
+        cx.edit_style(restore_liberty_cutouts_in_style);
     }
 
     fn apply_carve_outs(&self, cx: &ProbeCx<'_>) {
@@ -325,24 +329,12 @@ impl LandmarksProbe {
             Self::restore_liberty_filters(cx);
             return;
         }
-        if let Some(ref footprints) = data.footprints_all_json {
-            let filter_3d = build_building_3d_filter(footprints);
-            cx.set_layer_property(LIBERTY_BUILDING_3D, "filter", &filter_3d);
-        } else {
-            cx.set_layer_property(LIBERTY_BUILDING_3D, "filter", LIBERTY_BUILDING_3D_DEFAULT_FILTER);
-        }
-
-        let footprints_2d = if self.detail_mode == "auto" {
-            data.footprints_low_zoom_json.as_deref()
-        } else {
-            data.footprints_all_json.as_deref()
-        };
-        if let Some(footprints) = footprints_2d {
-            let filter_2d = build_building_2d_filter(footprints);
-            cx.set_layer_property(LIBERTY_BUILDING_2D, "filter", &filter_2d);
-        } else {
-            cx.set_layer_property(LIBERTY_BUILDING_2D, "filter", "null");
-        }
+        let split_z14 = self.detail_mode == "auto";
+        let footprints_all = data.footprints_all_json.clone();
+        let footprints_major = data.footprints_major_json.clone();
+        cx.edit_style(move |style| {
+            apply_liberty_cutouts_in_style(style, split_z14, footprints_all.as_deref(), footprints_major.as_deref())
+        });
     }
 
     fn attach(&self, cx: &ProbeCx<'_>) {
@@ -717,13 +709,73 @@ fn parse_assets_channel(body: &str, catalogue_attribution: &str) -> Result<Loade
     .to_string();
 
     let all_polys: Vec<&Vec<Vec<[f64; 2]>>> = assets.iter().flat_map(|a| a.footprints.iter()).collect();
-    let low_zoom_polys: Vec<&Vec<Vec<[f64; 2]>>> =
-        assets.iter().filter(|a| a.min_zoom < 14.0).flat_map(|a| a.footprints.iter()).collect();
+    let major_polys: Vec<&Vec<Vec<[f64; 2]>>> =
+        assets.iter().filter(|a| a.min_zoom < 14.5).flat_map(|a| a.footprints.iter()).collect();
 
     let footprints_all_json = (!all_polys.is_empty()).then(|| multipolygon_json(&all_polys));
-    let footprints_low_zoom_json = (!low_zoom_polys.is_empty()).then(|| multipolygon_json(&low_zoom_polys));
+    let footprints_major_json = (!major_polys.is_empty()).then(|| multipolygon_json(&major_polys));
 
-    Ok(LoadedChannel { attribution, assets, source_json, footprints_all_json, footprints_low_zoom_json })
+    Ok(LoadedChannel { attribution, assets, source_json, footprints_all_json, footprints_major_json })
+}
+
+fn restore_liberty_cutouts_in_style(style: &mut Style) -> Result<(), Error> {
+    if style.layer(LIBERTY_BUILDING_3D_Z14).is_some() {
+        let _ = style.apply(Edit::RemoveLayer(LIBERTY_BUILDING_3D_Z14.to_owned()));
+    }
+    if style.layer(LIBERTY_BUILDING_3D).is_some() {
+        style.set_layer_property_json(LIBERTY_BUILDING_3D, "minzoom", "14")?;
+        style.set_layer_property_json(LIBERTY_BUILDING_3D, "filter", LIBERTY_BUILDING_3D_DEFAULT_FILTER)?;
+    }
+    if style.layer(LIBERTY_BUILDING_2D).is_some() {
+        style.set_layer_property_json(LIBERTY_BUILDING_2D, "filter", "null")?;
+    }
+    Ok(())
+}
+
+fn apply_liberty_cutouts_in_style(
+    style: &mut Style,
+    split_z14: bool,
+    footprints_all: Option<&str>,
+    footprints_major: Option<&str>,
+) -> Result<(), Error> {
+    if style.layer(LIBERTY_BUILDING_3D_Z14).is_some() {
+        let _ = style.apply(Edit::RemoveLayer(LIBERTY_BUILDING_3D_Z14.to_owned()));
+    }
+
+    let filter_all =
+        footprints_all.map_or_else(|| LIBERTY_BUILDING_3D_DEFAULT_FILTER.to_owned(), build_building_3d_filter);
+    let filter_major =
+        footprints_major.map_or_else(|| LIBERTY_BUILDING_3D_DEFAULT_FILTER.to_owned(), build_building_3d_filter);
+
+    if let Some(raw_3d) = style.layer_json(LIBERTY_BUILDING_3D) {
+        if split_z14 {
+            if let Ok(mut obj) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw_3d)
+                && let Ok(filter_val) = serde_json::from_str::<serde_json::Value>(&filter_major)
+            {
+                obj.insert("id".to_owned(), serde_json::json!(LIBERTY_BUILDING_3D_Z14));
+                obj.insert("minzoom".to_owned(), serde_json::json!(14));
+                obj.insert("maxzoom".to_owned(), serde_json::json!(15));
+                obj.insert("filter".to_owned(), filter_val);
+                let z14_json = serde_json::Value::Object(obj).to_string();
+                style.add_layer_json(&z14_json, Some(LIBERTY_BUILDING_3D))?;
+            }
+            style.set_layer_property_json(LIBERTY_BUILDING_3D, "minzoom", "15")?;
+        } else {
+            style.set_layer_property_json(LIBERTY_BUILDING_3D, "minzoom", "14")?;
+        }
+        style.set_layer_property_json(LIBERTY_BUILDING_3D, "filter", &filter_all)?;
+    }
+
+    if style.layer(LIBERTY_BUILDING_2D).is_some() {
+        let footprints_2d = if split_z14 { footprints_major } else { footprints_all };
+        if let Some(footprints) = footprints_2d {
+            let filter_2d = build_building_2d_filter(footprints);
+            style.set_layer_property_json(LIBERTY_BUILDING_2D, "filter", &filter_2d)?;
+        } else {
+            style.set_layer_property_json(LIBERTY_BUILDING_2D, "filter", "null")?;
+        }
+    }
+    Ok(())
 }
 
 fn multipolygon_json(polygons: &[&Vec<Vec<[f64; 2]>>]) -> String {
@@ -991,8 +1043,6 @@ fn point_to_segment_dist2(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use mln_style::Style;
-
     use super::*;
 
     const SAMPLE_ASSETS_JSON: &str = r#"{
@@ -1064,9 +1114,9 @@ mod tests {
         // Bridge uses the two tower bases from bridgeReplacement.buildingFootprint, not the wide strait box.
         assert_eq!(loaded.assets[1].footprints.len(), 2);
         assert!(loaded.footprints_all_json.is_some());
-        assert!(loaded.footprints_low_zoom_json.is_some());
+        assert!(loaded.footprints_major_json.is_some());
 
-        // Verify the source, glTF layers, and building-3d distance filter parse against the Lab registry.
+        // Verify the source, glTF layers, and zoom-gated building-3d cutouts parse against the Lab registry.
         let reg = crate::registry();
         let style_reg = reg.style();
         let source_val: serde_json::Value = serde_json::from_str(&loaded.source_json).expect("source json");
@@ -1101,10 +1151,36 @@ mod tests {
         for layer_json in probe.layer_specs() {
             style.add_layer_json(&layer_json, None).expect("gltf layer parses");
         }
-        let filter_3d = build_building_3d_filter(loaded.footprints_all_json.as_deref().expect("footprints"));
-        style.set_layer_property_json(LIBERTY_BUILDING_3D, "filter", &filter_3d).expect("building-3d distance filter");
-        let filter_2d = build_building_2d_filter(loaded.footprints_low_zoom_json.as_deref().expect("low-zoom"));
-        style.set_layer_property_json(LIBERTY_BUILDING_2D, "filter", &filter_2d).expect("building distance filter");
+
+        // Auto mode splits building-3d into z14-15 (major-only cutouts) and z15+ (all cutouts).
+        apply_liberty_cutouts_in_style(
+            &mut style,
+            true,
+            loaded.footprints_all_json.as_deref(),
+            loaded.footprints_major_json.as_deref(),
+        )
+        .expect("auto cutouts apply");
+        let z14 = style.layer(LIBERTY_BUILDING_3D_Z14).expect("z14 building-3d clone added");
+        assert_eq!(z14.min_zoom(), 14.0);
+        assert_eq!(z14.max_zoom(), 15.0);
+        assert_eq!(style.layer(LIBERTY_BUILDING_3D).expect("building-3d").min_zoom(), 15.0);
+
+        // Low/Detail mode removes the z14 split and restores building-3d to minzoom 14.
+        apply_liberty_cutouts_in_style(
+            &mut style,
+            false,
+            loaded.footprints_all_json.as_deref(),
+            loaded.footprints_major_json.as_deref(),
+        )
+        .expect("low/detail cutouts apply");
+        assert!(style.layer(LIBERTY_BUILDING_3D_Z14).is_none());
+        assert_eq!(style.layer(LIBERTY_BUILDING_3D).expect("building-3d").min_zoom(), 14.0);
+
+        // Restore resets building-3d and building back to Liberty defaults.
+        restore_liberty_cutouts_in_style(&mut style).expect("cutouts restore");
+        assert!(style.layer(LIBERTY_BUILDING_3D_Z14).is_none());
+        assert_eq!(style.layer(LIBERTY_BUILDING_3D).expect("building-3d").min_zoom(), 14.0);
+        assert_eq!(style.layer_property_json(LIBERTY_BUILDING_2D, "filter").expect("building filter"), None);
     }
 
     #[test]
