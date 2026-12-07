@@ -26,6 +26,7 @@
 // host's pump runs its queue (`OnlineFileSource::local`).
 
 use std::collections::VecDeque;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicU32;
@@ -67,15 +68,23 @@ struct OnlineRequest {
     /// The task of the deadline that starts it again, while one runs.
     timer: Option<TimedTask>,
 
-    /// Counts the number of subsequent failed requests. We're using this
-    /// value for exponential backoff when retrying requests.
-    failed_requests: u32,
-    failed_request_reason: Reason,
-    retry_after: Option<Timestamp>,
+    /// amount and type of failures in a row since the request last succeeded.
+    /// This decides when it retries with `None` meaning "succeded last".
+    failure: Option<Failure>,
 
     /// Whether the resource transform failed the request. A retry calls the
     /// transform again instead of loading the original URL.
     transform_failed: bool,
+}
+
+/// A request's run of failures, the last of which failed for `reason`.
+#[derive(Clone, Copy)]
+struct Failure {
+    /// How many requests in a row failed.
+    count: NonZeroU32,
+    reason: Reason,
+    /// When the server asked the last failed request to retry.
+    retry_after: Option<Timestamp>,
 }
 
 /// A transfer in flight, for the requests that wait for it.
@@ -172,7 +181,8 @@ impl OnlineRequest {
     fn update_interval(&self, response: &Response) -> Option<Duration> {
         let now = now();
         if response.error.is_some() {
-            return error_retry_timeout(self.failed_request_reason, self.failed_requests, self.retry_after, now);
+            let failure = self.failure?;
+            return error_retry_timeout(failure.reason, failure.count.get(), failure.retry_after, now);
         }
         response
             .caching
@@ -277,9 +287,7 @@ impl OnlineCore {
                 transfer: None,
                 transforming: None,
                 timer: None,
-                failed_requests: 0,
-                failed_request_reason: Reason::Success,
-                retry_after: None,
+                failure: None,
                 transform_failed: false,
             },
         );
@@ -430,7 +438,11 @@ impl OnlineCore {
             // We need all requests to fail at least once before we are
             // going to start retrying them, and we only immediately restart
             // request that failed due to connection issues.
-            if self.requests.get(&id).is_some_and(|req| req.failed_request_reason == Reason::Connection) {
+            if self
+                .requests
+                .get(&id)
+                .is_some_and(|req| req.failure.is_some_and(|failure| failure.reason == Reason::Connection))
+            {
                 self.schedule(id, Some(Duration::ZERO));
             }
         }
@@ -443,8 +455,7 @@ impl OnlineCore {
         // meanwhile.
         if self.network.get() == Status::Offline {
             let Some(req) = self.requests.get_mut(&id) else { return };
-            req.failed_request_reason = Reason::Connection;
-            req.failed_requests = 1;
+            req.failure = Some(Failure { count: NonZeroU32::MIN, reason: Reason::Connection, retry_after: None });
             let resource = &req.resource;
             let has_copy = resource.prior_data.is_none()
                 && (resource.prior_caching.expires.is_some()
@@ -495,8 +506,7 @@ impl OnlineCore {
         // don't retry: the request will get re-triggered when the
         // NetworkStatus is set back to Online.
         if offline {
-            req.failed_request_reason = Reason::Connection;
-            req.failed_requests = 1;
+            req.failure = Some(Failure { count: NonZeroU32::MIN, reason: Reason::Connection, retry_after: None });
             return;
         }
 
@@ -516,12 +526,10 @@ impl OnlineCore {
                     "The resource wasn't found"
                 );
             }
-            req.failed_requests += 1;
-            req.failed_request_reason = error.reason;
-            req.retry_after = error.retry_after;
+            let count = req.failure.map_or(NonZeroU32::MIN, |failure| failure.count.saturating_add(1));
+            req.failure = Some(Failure { count, reason: error.reason, retry_after: error.retry_after });
         } else {
-            req.failed_requests = 0;
-            req.failed_request_reason = Reason::Success;
+            req.failure = None;
         }
         // After an error, the request retries, even while the requester
         // shows a stale copy.
@@ -801,7 +809,7 @@ impl FileSource for OnlineFileSource {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(crate::storage::resource::LoadingMethod::NETWORK)
+        resource.loading_method.allows_network()
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }

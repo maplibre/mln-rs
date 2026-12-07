@@ -299,7 +299,7 @@ pub(crate) fn error_reason(reason: Reason) -> mln_resource_error_reason {
         Reason::Server => MLN_RESOURCE_ERROR_REASON_SERVER,
         Reason::Connection => MLN_RESOURCE_ERROR_REASON_CONNECTION,
         Reason::RateLimit => MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
-        Reason::Success | Reason::Other => MLN_RESOURCE_ERROR_REASON_OTHER,
+        Reason::Other => MLN_RESOURCE_ERROR_REASON_OTHER,
     }
 }
 

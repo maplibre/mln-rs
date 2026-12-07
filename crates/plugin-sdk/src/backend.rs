@@ -16,7 +16,7 @@ use crate::layer::{
     IndexBuffer, LayoutResource, LoadedFeatureInfo, LoadedResource, Mesh, MeshDesc, PaintAttributes, RasterTileInfo,
     ResourceId, Resources, Target, Texture, Tile, TileGeometry, VertexBinding, VertexBuffer, View, WeakResource,
 };
-use crate::program::{Program, ProgramDesc};
+use crate::program::{Program, ProgramDesc, TextureSlot};
 use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
@@ -343,8 +343,8 @@ pub trait ResourcesBackend {
     fn target_set_size(&mut self, target: &Target, width: u32, height: u32) -> Result<()>;
     fn target_holds(&self, target: &Target) -> bool;
     fn create_mesh(&mut self, desc: &MeshDesc<'_>) -> Result<Mesh>;
-    fn mesh_set_texture(&mut self, mesh: &Mesh, slot: u32, texture: Option<&Texture>) -> Result<()>;
-    fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: u32, sampler: SamplerState) -> Result<()>;
+    fn mesh_set_texture(&mut self, mesh: &Mesh, slot: TextureSlot, texture: Option<&Texture>) -> Result<()>;
+    fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: TextureSlot, sampler: SamplerState) -> Result<()>;
     fn mesh_set_paint(&mut self, mesh: &Mesh, paint: &PaintAttributes) -> Result<()>;
     fn mesh_bind_vertices(&mut self, mesh: &Mesh, binding: &VertexBinding<'_>) -> Result<()>;
     fn apply_ground_heights(

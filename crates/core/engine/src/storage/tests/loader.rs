@@ -16,7 +16,6 @@ use crate::storage::database_file_source::DatabaseFileSource;
 use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::loader::Loader;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
-use crate::storage::resource_options::ResourceOptions;
 use crate::storage::resource_transform::FinishedCallback;
 use crate::storage::response::{Caching, Data, Reason, Response};
 
@@ -237,7 +236,7 @@ fn a_request_made_again_after_a_cancel_is_answered() {
 fn a_cache_only_request_returns_the_copy_fresh_or_stale() {
     for expires in [hours_from_now(1), hours_from_now(-1)] {
         let sources = Sources::new();
-        let resource = Resource::with_tile_data(Kind::Unknown, url("/test"), None, LoadingMethod::CACHE);
+        let resource = Resource::with_tile_data(Kind::Unknown, url("/test"), None, LoadingMethod::CacheOnly);
         sources.database.put(&resource, &cached_value(expires));
 
         let res = answer(&sources.loader, &resource);
@@ -246,7 +245,7 @@ fn a_cache_only_request_returns_the_copy_fresh_or_stale() {
     }
 
     let sources = Sources::new();
-    let resource = Resource::with_tile_data(Kind::Unknown, url("/test"), None, LoadingMethod::CACHE);
+    let resource = Resource::with_tile_data(Kind::Unknown, url("/test"), None, LoadingMethod::CacheOnly);
     let res = answer(&sources.loader, &resource);
     let error = res.error.as_ref().expect("an error");
     assert_eq!((Reason::NotFound, "Not found in offline database"), (error.reason, error.message.as_str()));
@@ -273,7 +272,7 @@ fn a_network_only_request_skips_the_cache() {
     for case in cases {
         let mut sources = Sources::new();
         let mut resource = Resource::new(Kind::Unknown, url(case.path));
-        resource.loading_method = LoadingMethod::NETWORK;
+        resource.loading_method = LoadingMethod::NetworkOnly;
         resource.prior_etag = case.prior_etag.map(str::to_owned);
         resource.prior_modified = case.prior_modified;
         sources.database.put(&resource, &cached_value(hours_from_now(1)));
@@ -318,7 +317,7 @@ fn the_resource_transform_rewrites_urls_until_cleared() {
 fn a_stale_copy_that_must_revalidate_is_revalidated_with_the_server() {
     let mut sources = Sources::new();
     let mut resource = Resource::new(Kind::Unknown, url("/revalidate-same"));
-    resource.loading_method = LoadingMethod::CACHE;
+    resource.loading_method = LoadingMethod::CacheOnly;
     let mut cached = cached_value(DEC_1_2014);
     cached.modified = Some(DEC_1_2014);
     cached.caching.must_revalidate = true;
@@ -331,7 +330,7 @@ fn a_stale_copy_that_must_revalidate_is_revalidated_with_the_server() {
     assert_eq!(b"Cached value", data(&res));
     assert_eq!((cached.caching, cached.modified, cached.etag), (res.caching, res.modified, res.etag.clone()));
 
-    resource.loading_method = LoadingMethod::NETWORK;
+    resource.loading_method = LoadingMethod::NetworkOnly;
     resource.prior_etag = res.etag;
     resource.prior_modified = res.modified;
     resource.prior_caching.expires = res.caching.expires;
@@ -352,7 +351,7 @@ fn a_stale_copy_that_must_revalidate_is_revalidated_with_the_server() {
 fn revalidating_a_cached_copy_waits_behind_new_resources() {
     let mut sources = Sources::new();
     let resource =
-        |n: u32| Resource::with_tile_data(Kind::Unknown, url(&format!("/load/{n}")), None, LoadingMethod::ALL);
+        |n: u32| Resource::with_tile_data(Kind::Unknown, url(&format!("/load/{n}")), None, LoadingMethod::All);
     for n in [3, 4] {
         let mut response = cached_value(hours_from_now(-1));
         response.data = Some(bytes(&format!("Cached Request {n}")));
@@ -400,8 +399,8 @@ fn a_revalidated_copy_is_not_delivered_twice() {
 
 #[test]
 fn a_request_no_source_accepts_is_unsupported() {
-    let loader = Loader::new(&ResourceOptions::default(), &super::pool());
-    let resource = Resource::with_tile_data(Kind::Unknown, "http://example.com/x.json", None, LoadingMethod::NONE);
+    let loader = Loader::builder(&super::pool()).build();
+    let resource = Resource::with_tile_data(Kind::Unknown, "http://example.com/x.json", None, LoadingMethod::All);
     let res = answer(&loader, &resource);
     assert!(res.no_content);
     assert_eq!("Unsupported resource request.", res.error.unwrap().message);

@@ -255,8 +255,8 @@ fn parse_input_value(
     };
 
     if let Some(it) = input_type {
-        if let Some(err) = check_subtype(it, &ty) {
-            parent_context.error_at(err, index);
+        if let Err(err) = check_subtype(it, &ty) {
+            parent_context.error_at(err.to_string(), index);
             return None;
         }
     } else {
@@ -368,9 +368,9 @@ pub(crate) fn parse_match(value: &Convertible<'_>, ctx: &mut ParsingContext) -> 
 
     let actual_input_type = input.ty();
     if actual_input_type != Type::Value
-        && let Some(err) = check_subtype(&input_type, &actual_input_type)
+        && let Err(err) = check_subtype(&input_type, &actual_input_type)
     {
-        ctx.error_at(err, 1);
+        ctx.error_at(err.to_string(), 1);
         return None;
     }
 

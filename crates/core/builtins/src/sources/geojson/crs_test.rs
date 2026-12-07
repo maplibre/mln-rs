@@ -133,10 +133,11 @@ fn assert_at_45(features: &[Feature<f64>]) {
 #[test]
 fn geojson_data_returns_a_clusters_children_and_leaves_in_lng_lat_in_a_registered_projection() {
     let (data, id) = cluster_at_45();
-    let children = data.children(id).expect("children");
+    let clusters = data.clusters().expect("clusters");
+    let children = clusters.children(id).expect("children");
     assert_eq!(2, children.len());
     assert_at_45(&children);
-    let leaves = data.leaves(id, 10, 0).expect("leaves");
+    let leaves = clusters.leaves(id, 10, 0).expect("leaves");
     assert_eq!(2, leaves.len());
     assert_at_45(&leaves);
 }

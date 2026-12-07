@@ -269,7 +269,7 @@ impl FileSource for Loader {
         if let Some(local) = sources.local_for(resource) {
             local.load(resource, responder);
         } else if let Some(database) = sources.database_for(resource) {
-            if resource.loading_method == LoadingMethod::CACHE {
+            if resource.loading_method == LoadingMethod::CacheOnly {
                 database.load(resource, responder);
             } else {
                 #[cfg(any(feature = "sqlite-cache", all(feature = "memory-cache", not(target_family = "wasm"))))]

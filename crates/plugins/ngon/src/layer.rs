@@ -7,8 +7,8 @@ use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Frame, GroundHeights, Hit, HitCx, Host, LayerDesc, LayerInput,
     LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionUbo, PropertyDefault,
-    PropertyDesc, RenderPasses, Result, TerrainMode, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileId,
-    TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
+    PropertyDesc, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx, TileGeometry,
+    TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
 };
 
 use crate::program::{NgonDrawableUbo, NgonEvaluatedPropsUbo, create_program};
@@ -59,22 +59,21 @@ const RANGE_QUADS: usize = u16::MAX as usize / 4;
 /// ABI with `mln_plugin_c::RegistryBuilder::register_layer(NgonPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct NgonPlugin {
-    program: Option<Program>,
-    ground_depth_slot: u32,
+    program: Option<(Program, TextureSlot)>,
 }
 
 impl NgonPlugin {
     /// Creates an uninitialized `org.maplibre.ngon` plugin ready to register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None, ground_depth_slot: 0 }
+        Self { program: None }
     }
 }
 
 /// Per-layer render-thread instance for [`NgonPlugin`].
 pub struct NgonInstance {
     program: Program,
-    ground_depth_slot: u32,
+    ground_depth_slot: TextureSlot,
 }
 
 /// Per-tile GPU resources for [`NgonInstance`].
@@ -173,17 +172,17 @@ impl LayerPlugin for NgonPlugin {
 
     fn init(&mut self, host: &Host<'_>) -> Result<()> {
         let program = create_program(host)?;
-        self.ground_depth_slot = program.texture_slot("ground_depth")?;
-        self.program = Some(program);
+        let ground_depth_slot = program.texture_slot("ground_depth")?;
+        self.program = Some((program, ground_depth_slot));
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let program = self
+        let (program, ground_depth_slot) = self
             .program
             .clone()
             .ok_or_else(|| Error::invalid_state("NgonPlugin::init must run before create_instance"))?;
-        Ok(NgonInstance { program, ground_depth_slot: self.ground_depth_slot })
+        Ok(NgonInstance { program, ground_depth_slot })
     }
 
     fn build_tile_geometry(&self, cx: &mut TileBuildCx<'_>, out: &mut TileGeometryBuilder<'_>) -> Result<()> {

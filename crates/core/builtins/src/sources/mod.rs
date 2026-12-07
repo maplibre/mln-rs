@@ -7,7 +7,7 @@ pub mod geojson;
 pub mod image;
 pub mod tileset;
 
-pub use geojson::{GeoJSONData, GeoJsonSource};
+pub use geojson::{ClusterQueries, GeoJSONData, GeoJsonSource};
 pub use image::ImageSource;
 use mln_engine::RegistryBuilder;
 use mln_style::expression::functions::RegisterError;

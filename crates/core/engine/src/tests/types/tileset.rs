@@ -222,7 +222,7 @@ impl<K: TestTilesetKind> DataOrigin for TestTilesetOrigin<K> {
         let canonical = cx.id().canonical;
         let format = if K::VECTOR { TileFormat::Mvt } else { TileFormat::Image };
         let (x, y, z) = (canonical.x as i32, canonical.y as i32, canonical.z as i8);
-        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::NETWORK);
+        let mut resource = Resource::tile(url, self.pixel_ratio, x, y, z, scheme, format, LoadingMethod::NetworkOnly);
         resource.order = cx.order();
         let mut tile =
             TestTilesetTile { resource, request: None, failed: false, has_data: false, caching: Caching::default() };

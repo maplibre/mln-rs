@@ -582,7 +582,7 @@ mod tests {
             0,
             scheme,
             format,
-            crate::storage::LoadingMethod::ALL,
+            crate::storage::LoadingMethod::All,
         )
     }
 

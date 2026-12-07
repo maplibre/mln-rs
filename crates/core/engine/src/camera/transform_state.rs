@@ -23,9 +23,12 @@ use crate::geo::{EdgeInsets, ScreenCoordinate};
 /// Where a non-Mercator world keeps the center: `bounds` as a box in its world
 /// square, or the projection's valid world box without bounds (or for bounds
 /// that the projection has no place for).
-fn center_world_box(world: &WorldMapping, bounds: &LatLngBounds) -> WorldBox {
+fn center_world_box(world: &WorldMapping, bounds: Option<&LatLngBounds>) -> WorldBox {
     let valid = world.valid_world_box();
-    if world.is_mercator() || *bounds == LatLngBounds::default() {
+    let Some(bounds) = bounds else {
+        return valid;
+    };
+    if world.is_mercator() {
         return valid;
     }
     let world_box = world.lng_lat_box_to_world_box(bounds);
@@ -77,7 +80,7 @@ impl TransformState {
 
     /// A state that shows `params` within `limits`, as they are.
     pub(crate) fn from_parts(params: ViewParams, limits: CameraLimits) -> Self {
-        let center_world_box = center_world_box(params.projection.world(), &limits.bounds);
+        let center_world_box = center_world_box(params.projection.world(), limits.bounds.as_ref());
         let mut state = TransformState { view: View::new(params), limits, center_world_box };
         state.update(|_| ());
         state
@@ -94,7 +97,7 @@ impl TransformState {
     fn update(&mut self, change: impl FnOnce(&mut ViewParams)) {
         let mut params = self.view.params().clone();
         change(&mut params);
-        params.center_wrap = if params.projection.transition() > 0.0 && self.limits.bounds == LatLngBounds::default() {
+        params.center_wrap = if params.projection.transition() > 0.0 && self.limits.bounds.is_none() {
             WrapMode::Wrapped
         } else {
             WrapMode::Unwrapped
@@ -119,7 +122,7 @@ impl TransformState {
         let zoom = self.view.zoom();
         self.update(|p| p.projection = projection);
         if let Some(center) = center {
-            self.center_world_box = center_world_box(self.view.world(), &self.limits.bounds);
+            self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
             self.set_lat_lng_zoom(&center, zoom);
             return;
         }
@@ -128,8 +131,7 @@ impl TransformState {
         // Mercator's limits and its wrapped center apply again.
         let leaves_globe = self.view.projection_transition() == 0.0 && previous_transition > 0.0;
         if leaves_globe && !self.view.size().is_empty() {
-            let wrap_mode =
-                if self.limits.bounds == LatLngBounds::default() { WrapMode::Wrapped } else { WrapMode::Unwrapped };
+            let wrap_mode = if self.limits.bounds.is_none() { WrapMode::Wrapped } else { WrapMode::Unwrapped };
             let center = self.view.center(wrap_mode);
             self.set_lat_lng_zoom(&center, zoom);
         }
@@ -339,7 +341,7 @@ impl TransformState {
         let bounds_changed = limits.bounds != self.limits.bounds;
         self.limits = limits;
         if bounds_changed {
-            self.center_world_box = center_world_box(self.view.world(), &self.limits.bounds);
+            self.center_world_box = center_world_box(self.view.world(), self.limits.bounds.as_ref());
             let lat_lng = self.view.center(WrapMode::Unwrapped);
             let zoom = self.view.zoom();
             self.set_lat_lng_zoom(&lat_lng, zoom);
@@ -464,7 +466,7 @@ impl TransformState {
             let world_size = Projection::world_size(scale);
             let valid = world.valid_world_box();
             let WorldBox { min, max } = self.center_world_box;
-            let x = if world.wraps() && self.limits.bounds == LatLngBounds::default() {
+            let x = if world.wraps() && self.limits.bounds.is_none() {
                 x
             } else {
                 mln_style::math::clamp_f64(
@@ -530,7 +532,10 @@ impl TransformState {
         requested_camera: &mut CameraOptions,
         requested_zoom: &mut f64,
     ) {
-        if self.constrain_mode() != ConstrainMode::Screen || self.limits.bounds == LatLngBounds::default() {
+        let Some(bounds) = self.limits.bounds else {
+            return;
+        };
+        if self.constrain_mode() != ConstrainMode::Screen {
             return;
         }
 
@@ -564,7 +569,7 @@ impl TransformState {
             }
         }
 
-        let (ne_bounds, sw_bounds) = self.bounds_corners(requested_scale);
+        let (ne_bounds, sw_bounds) = self.bounds_corners(&bounds, requested_scale);
         let center = view.world().project(&center_lat_lng, requested_scale);
         let current_center = view.world().project(&current_center, requested_scale);
 
@@ -666,16 +671,18 @@ impl TransformState {
     /// away is another place, and `lat_lng` stays as it is.
     #[must_use]
     pub(crate) fn bounds_copy(&self, lat_lng: &LatLng) -> LatLng {
-        if self.view.world().wraps() { self.limits.bounds.nearest_copy(lat_lng) } else { *lat_lng }
+        match &self.limits.bounds {
+            Some(bounds) if self.view.world().wraps() => bounds.nearest_copy(lat_lng),
+            _ => *lat_lng,
+        }
     }
 
     /// The bounds' north-east and south-west corners in pixels at `scale`. A
     /// registered projection takes the corners of their box in its valid world
     /// rectangle: corners alone miss most of a box whose edges curve.
-    fn bounds_corners(&self, scale: f64) -> (Point<f64>, Point<f64>) {
+    fn bounds_corners(&self, bounds: &LatLngBounds, scale: f64) -> (Point<f64>, Point<f64>) {
         let world = self.view.world();
         if world.is_mercator() {
-            let bounds = &self.limits.bounds;
             return (world.project(&bounds.northeast(), scale), world.project(&bounds.southwest(), scale));
         }
         let world_size = Projection::world_size(scale);
@@ -693,12 +700,13 @@ impl TransformState {
     /// raises lower zooms to. `None` in the other modes or without bounds.
     #[must_use]
     pub(crate) fn min_zoom_for_screen_bounds(&self) -> Option<f64> {
-        if self.constrain_mode() != ConstrainMode::Screen || self.limits.bounds == LatLngBounds::default() {
+        let bounds = self.limits.bounds?;
+        if self.constrain_mode() != ConstrainMode::Screen {
             return None;
         }
         // The bounds' extent on screen grows with the scale alone, so they
         // fill the screen at the same zoom wherever the center is.
-        let (ne, sw) = self.bounds_corners(1.0);
+        let (ne, sw) = self.bounds_corners(&bounds, 1.0);
         let size = self.view.size();
         let scale_x = f64::from(size.width) / (ne.x - sw.x);
         let scale_y = f64::from(size.height) / (sw.y - ne.y);
@@ -747,8 +755,7 @@ impl TransformState {
         let center = self.center_for_lat_lng_at(lat_lng, anchor, height)?;
         // Wrapped, as an ease leaves it, unless bounds keep it in their
         // range.
-        let target =
-            if self.limits.bounds == LatLngBounds::default() { self.view.world().wrap(center) } else { center };
+        let target = if self.limits.bounds.is_none() { self.view.world().wrap(center) } else { center };
         let zoom = self.view.zoom();
         self.set_lat_lng_zoom(&target, zoom);
         Ok(())
@@ -801,19 +808,18 @@ impl TransformState {
             // user bounds there); wrapping projections keep x unwrapped when
             // unbounded.
             let scale = mln_style::math::clamp_f64(zoom_scale(zoom), self.constrained_min_scale(), self.max_scale());
-            let target = if self.view.world().wraps() && self.limits.bounds != LatLngBounds::default() {
-                self.limits.bounds.constrain(lat_lng)
-            } else {
-                *lat_lng
+            let target = match &self.limits.bounds {
+                Some(bounds) if self.view.world().wraps() => bounds.constrain(lat_lng),
+                _ => *lat_lng,
             };
             let (x, y) = center_offset(self.view.world(), &target, scale)?;
             return Some(self.constrain(scale, x, y));
         }
-        let mut constrained = self.limits.bounds.constrain(lat_lng);
+        let mut constrained = self.limits.bounds.map_or(*lat_lng, |bounds| bounds.constrain(lat_lng));
         // The globe's tile cover picks each tile's wrap from the center, so a
         // center that jumped a whole world at the antimeridian would re-key
         // every tile; keep it on the copy nearest the current one.
-        if globe && self.limits.bounds == LatLngBounds::default() {
+        if globe && self.limits.bounds.is_none() {
             let current = self.view.center(WrapMode::Unwrapped).longitude();
             if current.is_finite() {
                 let turns = ((current - constrained.longitude()) / constants::DEGREES_MAX).round();
@@ -998,7 +1004,7 @@ impl TransformState {
         let center = mapping.unproject(&world, 1.0 / TILE_SIZE_D, WrapMode::Unwrapped).ok()?;
         // Wrapped, as move_lat_lng leaves it, unless bounds keep it in their
         // range.
-        let center = if self.limits.bounds == LatLngBounds::default() { mapping.wrap(center) } else { center };
+        let center = if self.limits.bounds.is_none() { mapping.wrap(center) } else { center };
         let zoom = scale_zoom(view.camera_to_center_distance() * meters / distance / TILE_SIZE_D);
         Some((center, eye.z + forward.z * distance, zoom))
     }

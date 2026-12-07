@@ -7,6 +7,7 @@ use mln_engine::camera::{CameraOptions, CameraUpdate};
 use mln_engine::geo::ScreenCoordinate;
 use mln_engine::gestures::{DragAction, GestureCamera, GestureRecognizer, Input, PointerFlags, PointerKind};
 use mln_style::geo::{LatLng, WrapMode};
+use mln_style::size::Size;
 
 use crate::support::{level_terrain_map, map, runtime, serve_level_dem, wait};
 
@@ -26,10 +27,10 @@ fn the_recognizer_reads_and_moves_a_runtime_map() {
     wait(map.update_camera(update));
 
     // The reads are the snapshot's: the map is 256 pixels square.
-    assert_eq!(GestureCamera::viewport(&map), at(256.0, 256.0));
+    assert_eq!(GestureCamera::viewport(&map), Size::new(256, 256));
     assert_eq!(GestureCamera::camera(&map).zoom, Some(4.0));
-    let (min, max) = GestureCamera::zoom_range(&map);
-    assert!(min <= 4.0 && 4.0 <= max, "{min} {max}");
+    let range = GestureCamera::zoom_range(&map);
+    assert!(range.min <= 4.0 && 4.0 <= range.max, "{range:?}");
     let under = GestureCamera::lat_lng_for_pixel(&map, at(128.0, 128.0)).unwrap();
     assert_abs_diff_eq!(under.latitude(), 10.0, epsilon = 1e-6);
     assert_abs_diff_eq!(under.longitude(), 20.0, epsilon = 1e-6);
@@ -135,8 +136,8 @@ fn the_recognizer_reads_a_runtime_map_in_its_registered_projection() {
     let projected = map.projection(None).unwrap().pixel_for_lat_lng(&LatLng::new(56.25, 56.25).unwrap());
     assert_abs_diff_eq!(192.0, projected.x, epsilon = 1e-6);
     assert_abs_diff_eq!(64.0, projected.y, epsilon = 1e-6);
-    let (min, max) = GestureCamera::zoom_range(&map);
-    assert!(min <= 1.0 && 1.0 <= max, "{min} {max}");
+    let range = GestureCamera::zoom_range(&map);
+    assert!(range.min <= 1.0 && 1.0 <= range.max, "{range:?}");
 
     wait(map.release());
 }

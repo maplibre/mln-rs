@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use glam::DVec2;
+use mln_style::size::Size;
 use mln_style::unitbezier::UnitBezier;
 
 use crate::camera::{
@@ -1570,7 +1571,8 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         let Some(center) = self.camera.lat_lng_for_pixel(to_screen((a + b) / 2.0)) else {
             return;
         };
-        let viewport = to_vec2(self.camera.viewport());
+        let Size { width, height } = self.camera.viewport();
+        let viewport = DVec2::new(f64::from(width), f64::from(height));
         let zoom = (viewport.x / size.x).min(viewport.y / size.y).log2();
         // The box is what the user sees now: setting the zoom stops a
         // running notch ease.
@@ -1738,16 +1740,16 @@ fn zoom_of(camera: &impl GestureCamera) -> f64 {
 }
 
 fn clamp_zoom(camera: &impl GestureCamera, zoom: f64) -> f64 {
-    let (min, max) = camera.zoom_range();
-    zoom.max(min).min(max)
+    let range = camera.zoom_range();
+    zoom.max(range.min).min(range.max)
 }
 
 /// `levels` of zoom from the camera's zoom, cut at its zoom range. A zoom
 /// outside the range may still move toward it.
 fn within_zoom_range(camera: &impl GestureCamera, levels: f64) -> f64 {
     let zoom = zoom_of(camera);
-    let (min, max) = camera.zoom_range();
-    levels.clamp((min - zoom).min(0.0), (max - zoom).max(0.0))
+    let range = camera.zoom_range();
+    levels.clamp((range.min - zoom).min(0.0), (range.max - zoom).max(0.0))
 }
 
 /// The clockwise angle from `a` to `b` on screen, in degrees.

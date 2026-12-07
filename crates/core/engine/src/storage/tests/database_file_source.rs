@@ -9,7 +9,7 @@ use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
 use crate::storage::response::{Reason, Response};
 
 fn cache_only(url: &str) -> Resource {
-    Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CACHE)
+    Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CacheOnly)
 }
 
 fn cached() -> Response {
@@ -28,7 +28,7 @@ fn it_loads_what_may_come_from_the_cache_but_files_and_assets() {
     assert!(source.can_request(&cache_only("http://example.com")));
     assert!(!source.can_request(&cache_only("asset://example.json")));
     assert!(!source.can_request(&cache_only("file://example.json")));
-    let network_only = Resource::with_tile_data(Kind::Unknown, "http://example.com", None, LoadingMethod::NETWORK);
+    let network_only = Resource::with_tile_data(Kind::Unknown, "http://example.com", None, LoadingMethod::NetworkOnly);
     assert!(!source.can_request(&network_only));
 }
 

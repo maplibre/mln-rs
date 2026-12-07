@@ -16,10 +16,11 @@ use mln_plugin::backend::{
 use mln_plugin::{
     Alignment, CollisionItem, CollisionShape, Color, CompiledExpr, Composite, DrawGroup, DrawOptions, DrawRange, Error,
     EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, LatLng, LayoutResource, LendAt, LightInfo,
-    LoadedFeatureInfo, LoadedResource, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState, PointI16, Program,
-    ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources, Result,
-    SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat, Tile,
-    TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View, ViewInfo,
+    LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState,
+    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources,
+    Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat,
+    TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View,
+    ViewInfo,
 };
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
@@ -1413,8 +1414,12 @@ impl ResourcesBackend for AbiResources {
         let indexes_handle = downcast_index_buffer(desc.indexes)?;
         let vertex_count =
             u32::try_from(desc.vertex_count).map_err(|_| Error::invalid_argument("vertex_count exceeds u32::MAX"))?;
-        let texture_handles =
-            desc.textures.iter().map(|slot| slot.map(downcast_texture).transpose()).collect::<Result<Vec<_>>>()?;
+        let mut texture_handles = vec![None; MAX_TEXTURES];
+        for &(slot, texture) in desc.textures {
+            if texture_handles[slot.get() as usize].replace(downcast_texture(texture)?).is_some() {
+                return Err(Error::invalid_argument(format!("mesh_desc.textures binds slot {} twice", slot.get())));
+            }
+        }
         let wire_desc = WireMeshDesc {
             program_handle,
             projection_variant: projection_variant_to_wire(desc.projection_variant),
@@ -1435,17 +1440,17 @@ impl ResourcesBackend for AbiResources {
         Ok(Mesh::from_handle(Box::new(AbiMesh { host: self.host, handle: info.handle, seq: info.seq })))
     }
 
-    fn mesh_set_texture(&mut self, mesh: &Mesh, slot: u32, texture: Option<&Texture>) -> Result<()> {
+    fn mesh_set_texture(&mut self, mesh: &Mesh, slot: TextureSlot, texture: Option<&Texture>) -> Result<()> {
         let mesh_handle = downcast_mesh(mesh)?;
         let texture_handle = texture.map(downcast_texture).transpose()?;
-        let req = MeshSetTextureReq { mesh_handle, slot, texture_handle };
+        let req = MeshSetTextureReq { mesh_handle, slot: slot.get(), texture_handle };
         let _ = self.host.call_wire_no_reply(HostOp::ResourcesMeshSetTexture, self.handle, &req, &[])?;
         Ok(())
     }
 
-    fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: u32, sampler: SamplerState) -> Result<()> {
+    fn mesh_set_sampler(&mut self, mesh: &Mesh, slot: TextureSlot, sampler: SamplerState) -> Result<()> {
         let mesh_handle = downcast_mesh(mesh)?;
-        let req = MeshSetSamplerReq { mesh_handle, slot, sampler: sampler_state_to_wire(sampler) };
+        let req = MeshSetSamplerReq { mesh_handle, slot: slot.get(), sampler: sampler_state_to_wire(sampler) };
         let _ = self.host.call_wire_no_reply(HostOp::ResourcesMeshSetSampler, self.handle, &req, &[])?;
         Ok(())
     }

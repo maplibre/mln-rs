@@ -1,6 +1,7 @@
 import {
   Building2,
   Clock,
+  CloudRain,
   Compass,
   Hand,
   Landmark,
@@ -15,6 +16,7 @@ import {
 const ICONS: Record<string, LucideIcon> = {
   "building-2": Building2,
   clock: Clock,
+  "cloud-rain": CloudRain,
   compass: Compass,
   hand: Hand,
   landmark: Landmark,

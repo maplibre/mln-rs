@@ -28,7 +28,7 @@ use crate::expression::forms::slice::Slice;
 use crate::expression::forms::step::Step;
 use crate::expression::forms::within::Within;
 use crate::expression::functions::Functions;
-use crate::expression::type_::{Type, check_subtype};
+use crate::expression::type_::{Type, TypeMismatch, check_subtype};
 use crate::expression::value::Value;
 use crate::expression::zoom_curve::find_zoom_curve;
 use crate::expression::{Dependency, EvaluationContext, Expr, Node};
@@ -339,12 +339,15 @@ impl ParsingContext {
 
     /// Check whether `t` is a subtype of `expected`, collecting an error if
     /// not.
-    pub(crate) fn check_type(&mut self, t: &Type) -> Option<String> {
-        let err = check_subtype(self.expected.as_ref()?, t);
-        if let Some(err) = &err {
-            self.error(err.clone());
+    pub(crate) fn check_type(&mut self, t: &Type) -> Result<(), TypeMismatch> {
+        let Some(expected) = &self.expected else {
+            return Ok(());
+        };
+        let checked = check_subtype(expected, t);
+        if let Err(mismatch) = &checked {
+            self.error(mismatch.to_string());
         }
-        err
+        checked
     }
 
     #[must_use]
@@ -446,8 +449,7 @@ impl ParsingContext {
                 expr = annotate(expr, expected, type_annotation_option.unwrap_or(TypeAnnotationOption::Coerce));
             } else {
                 let t = expr.ty();
-                self.check_type(&t);
-                if !self.errors.is_empty() {
+                if self.check_type(&t).is_err() || !self.errors.is_empty() {
                     return None;
                 }
             }

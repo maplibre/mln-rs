@@ -19,7 +19,7 @@ use crate::storage::constants::{ASSET_PROTOCOL, FILE_PROTOCOL};
 use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::offline_database::{DatabaseError, OfflineDatabase};
 use crate::storage::request::Responder;
-use crate::storage::resource::{LoadingMethod, Resource, StoragePolicy};
+use crate::storage::resource::{Resource, StoragePolicy};
 use crate::storage::response::{Reason, ResourceError, Response};
 
 /// How long cache hits' `accessed` timestamps wait, so that the reads of a
@@ -272,7 +272,7 @@ impl<E: 'static> FileSource for DatabaseFileSource<E> {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(LoadingMethod::CACHE)
+        resource.loading_method.allows_cache()
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }

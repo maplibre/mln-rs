@@ -9,7 +9,7 @@ use crate::color::Color;
 use crate::conversion::Convertible;
 use crate::expression::functions::{Eval, FunctionDef, Overload, Params, Role, decoding_overload};
 use crate::expression::parse::{ParseResult, ParsingContext};
-use crate::expression::type_::check_subtype;
+use crate::expression::type_::{TypeMismatch, check_subtype};
 use crate::expression::value::{Value, type_of};
 use crate::expression::{EvalResult, EvaluationContext, EvaluationError, EvaluationResult, Expr, Node, Output, type_};
 use crate::feature::Value as FeatureValue;
@@ -23,7 +23,8 @@ pub(crate) struct CompoundExpression {
 
 /// A compound expression crosses as its function's name, the overload's
 /// position among the name's and its arguments. Reading resolves the name
-/// against the functions in the reader's context.
+/// against the functions in the reader's context, and fails when the
+/// arguments don't fit the overload's parameters.
 impl mln_wire::Wire for CompoundExpression {
     fn write(&self, w: &mut mln_wire::Writer<'_>) {
         mln_wire::write_str(w, &self.overload.name);
@@ -39,7 +40,10 @@ impl mln_wire::Wire for CompoundExpression {
             Err(message) => return r.fail(message),
         };
         let args = Box::<[Expr]>::read(r)?;
-        Some(CompoundExpression { overload, args })
+        match CompoundExpression::checked(overload, args) {
+            Ok(compound) => Some(compound),
+            Err(_) => r.fail("arguments that don't match their function's overload"),
+        }
     }
 }
 
@@ -53,7 +57,45 @@ impl PartialEq for CompoundExpression {
     }
 }
 
+/// Why arguments don't fit an overload's parameters.
+enum ArgsMismatch {
+    /// A number of arguments other than the fixed parameters' number.
+    Count { expected: usize, found: usize },
+    /// The arguments whose types aren't subtypes of their parameters', by
+    /// position.
+    Types(Vec<(usize, TypeMismatch)>),
+}
+
+fn check_args(params: &Params, args: &[Expr]) -> Result<(), ArgsMismatch> {
+    if let Params::Fixed(params) = params
+        && params.len() != args.len()
+    {
+        return Err(ArgsMismatch::Count { expected: params.len(), found: args.len() });
+    }
+    let mismatches: Vec<_> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(i, arg)| {
+            let param = match params {
+                Params::Fixed(params) => params.get(i)?,
+                Params::Varargs(param) => param,
+            };
+            check_subtype(param, &arg.ty()).err().map(|mismatch| (i, mismatch))
+        })
+        .collect();
+    if mismatches.is_empty() { Ok(()) } else { Err(ArgsMismatch::Types(mismatches)) }
+}
+
 impl CompoundExpression {
+    /// The call of `overload` with `args`, if their number and types fit its
+    /// parameters, or why they don't with the arguments handed back.
+    fn checked(overload: Arc<Overload>, args: Box<[Expr]>) -> Result<Self, (ArgsMismatch, Box<[Expr]>)> {
+        match check_args(&overload.params, &args) {
+            Ok(()) => Ok(CompoundExpression { overload, args }),
+            Err(mismatch) => Err((mismatch, args)),
+        }
+    }
+
     /// The overload the arguments matched.
     #[must_use]
     pub(crate) fn overload(&self) -> &Overload {
@@ -108,7 +150,7 @@ impl CompoundExpression {
             Eval::Value(f) => f(&self.args, cx),
             Eval::Dynamic(evaluator) => {
                 let value = evaluator.evaluate(&self.args, cx)?;
-                if check_subtype(&self.overload.result, &type_of(&value)).is_some() {
+                if check_subtype(&self.overload.result, &type_of(&value)).is_err() {
                     return Err(EvaluationError::type_mismatch(&self.overload.result, &value));
                 }
                 Ok(value)
@@ -150,41 +192,27 @@ fn create_compound_expression_from(
     ctx: &mut ParsingContext,
 ) -> ParseResult {
     let mut signature_context = ctx.detached();
+    let mut args: Box<[Expr]> = args.into();
 
     for overload in overloads {
         signature_context.clear_errors();
 
-        match &overload.params {
-            Params::Fixed(params) => {
-                if params.len() != args.len() {
-                    signature_context.error(format!(
-                        "Expected {} arguments, but found {} instead.",
-                        params.len(),
-                        args.len()
-                    ));
-                    continue;
-                }
-
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(err) = check_subtype(&params[i], &arg.ty()) {
-                        signature_context.error_at(err, i + 1);
-                    }
+        let mismatch = match CompoundExpression::checked(Arc::clone(overload), args) {
+            Ok(compound) => return Some(Expr::new(Node::Compound(Box::new(compound)))),
+            Err((mismatch, returned)) => {
+                args = returned;
+                mismatch
+            }
+        };
+        match mismatch {
+            ArgsMismatch::Count { expected, found } => {
+                signature_context.error(format!("Expected {expected} arguments, but found {found} instead."));
+            }
+            ArgsMismatch::Types(mismatches) => {
+                for (i, mismatch) in mismatches {
+                    signature_context.error_at(mismatch.to_string(), i + 1);
                 }
             }
-            Params::Varargs(param_type) => {
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(err) = check_subtype(param_type, &arg.ty()) {
-                        signature_context.error_at(err, i + 1);
-                    }
-                }
-            }
-        }
-
-        if !signature_context.has_errors() {
-            return Some(Expr::new(Node::Compound(Box::new(CompoundExpression {
-                overload: Arc::clone(overload),
-                args: args.into(),
-            }))));
         }
     }
 

@@ -3,7 +3,7 @@
 use std::f64::consts::PI;
 use std::time::Duration;
 
-use mln_style::geo::{LatLngBounds, WrapMode};
+use mln_style::geo::WrapMode;
 use mln_style::interpolate::interpolate;
 
 use super::transition::{AlongFn, FrameFn, ImmediateTarget};
@@ -45,7 +45,7 @@ impl Transform {
 
         let duration = animation.duration.unwrap_or(Duration::ZERO);
         if !globe
-            && self.state.limits().bounds == LatLngBounds::default()
+            && self.state.limits().bounds.is_none()
             && !self.is_gesture_in_progress()
             && duration != Duration::ZERO
             && animation.easing.is_none()
@@ -77,7 +77,7 @@ impl Transform {
         // allows, or else the zoom it starts from; its last
         // frame is bounded by the zoom it ends on.
         let lat_lng_end = self.state.constrained_center(
-            &if self.state.limits().bounds == LatLngBounds::default() {
+            &if self.state.limits().bounds.is_none() {
                 self.view().world().wrap(unwrapped_lat_lng)
             } else {
                 // The ease heads for the copy the bounds keep, not one a
@@ -172,7 +172,7 @@ impl Transform {
             return;
         }
 
-        if self.state.limits().bounds == LatLngBounds::default() && self.view().world().wraps() {
+        if self.state.limits().bounds.is_none() && self.view().world().wraps() {
             if self.is_gesture_in_progress() {
                 // If gesture in progress, we transfer the wrap rounds from the
                 // end longitude into start, so the "scroll effect" of rounding

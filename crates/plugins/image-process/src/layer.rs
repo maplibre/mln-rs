@@ -6,7 +6,8 @@ use mln_plugin::{
     AttributeFormat, Color, ColorMode, CullFaceMode, DepthMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Host, LayerDesc, LayerInput, LayerInstance, LayerPlugin, Mesh, MeshDesc,
     PrepareCx, Program, ProjectionVariant, RenderPasses, Resources, Result, SamplerState, Target, TerrainMode, Texture,
-    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, TileOrder, Vec2, VertexAttribute, VertexBinding,
+    TextureChannelType, TextureFilter, TextureFormat, TextureSlot, TextureWrap, TileOrder, Vec2, VertexAttribute,
+    VertexBinding,
 };
 
 use crate::members::{
@@ -28,10 +29,7 @@ const MAIN_DRAW: DrawOptions =
 /// Layer plugin for `org.maplibre.image-process`.
 #[derive(Debug, Default)]
 pub struct ImageProcessPlugin {
-    program: Option<Program>,
-    image_slot: u32,
-    other_slot: u32,
-    original_slot: u32,
+    program: Option<(Program, PassInputs<TextureSlot>)>,
 }
 
 impl ImageProcessPlugin {
@@ -39,14 +37,34 @@ impl ImageProcessPlugin {
     /// register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None, image_slot: 0, other_slot: 0, original_slot: 0 }
+        Self { program: None }
     }
 }
 
-/// A pass's quad over what it draws into, with the textures it samples
-/// (`[image, other, original]`).
+/// The textures a pass samples, or their slots in the program.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PassInputs<T> {
+    /// The image the pass processes.
+    image: T,
+    /// The shared target its `combine` operations read.
+    other: T,
+    /// The pre-blur input its `sharpen` or `high-pass` reads.
+    original: T,
+}
+
+impl PassInputs<TextureSlot> {
+    fn of(program: &Program) -> Result<Self> {
+        Ok(PassInputs {
+            image: program.texture_slot("image")?,
+            other: program.texture_slot("other")?,
+            original: program.texture_slot("original")?,
+        })
+    }
+}
+
+/// A pass's quad over what it draws into, with the textures it samples.
 struct PassMesh {
-    textures: [Texture; 3],
+    textures: PassInputs<Texture>,
     /// Whether it blends over what it draws into, as the last pass does.
     blends: bool,
     mesh: Mesh,
@@ -58,9 +76,7 @@ struct PassMesh {
 /// targets of its passes but the last, and the meshes of the passes.
 pub struct ImageProcessInstance {
     program: Program,
-    image_slot: u32,
-    other_slot: u32,
-    original_slot: u32,
+    slots: PassInputs<TextureSlot>,
     source: Option<Arc<str>>,
     destination: Option<Arc<str>>,
     operations: Vec<EvaluatedOperation>,
@@ -89,21 +105,17 @@ impl LayerPlugin for ImageProcessPlugin {
 
     fn init(&mut self, host: &Host<'_>) -> Result<()> {
         let program = create_program(host)?;
-        self.image_slot = program.texture_slot("image")?;
-        self.other_slot = program.texture_slot("other")?;
-        self.original_slot = program.texture_slot("original")?;
-        self.program = Some(program);
+        let slots = PassInputs::of(&program)?;
+        self.program = Some((program, slots));
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let program =
+        let (program, slots) =
             self.program.clone().ok_or_else(|| Error::invalid_state("ImageProcessPlugin used before init()"))?;
         Ok(ImageProcessInstance {
             program,
-            image_slot: self.image_slot,
-            other_slot: self.other_slot,
-            original_slot: self.original_slot,
+            slots,
             source: None,
             destination: None,
             operations: Vec::new(),
@@ -317,8 +329,8 @@ impl LayerInstance for ImageProcessInstance {
                     }
                     None => input.clone(),
                 };
-                if self.ensure_mesh(&mut res, index, [input.clone(), other, original], index == scratch_count).is_err()
-                {
+                let textures = PassInputs { image: input.clone(), other, original };
+                if self.ensure_mesh(&mut res, index, textures, index == scratch_count).is_err() {
                     return;
                 }
                 if index < scratch_count {
@@ -396,7 +408,7 @@ impl ImageProcessInstance {
         &mut self,
         res: &mut Resources<'_>,
         index: usize,
-        textures: [Texture; 3],
+        textures: PassInputs<Texture>,
         blends: bool,
     ) -> Result<()> {
         if self.passes.get(index).is_some_and(|pass| pass.textures == textures && pass.blends == blends) {
@@ -413,11 +425,8 @@ impl ImageProcessInstance {
             first_vertex: 0,
             attributes: &attrs,
         }];
-        let max_slot = self.image_slot.max(self.other_slot).max(self.original_slot) as usize;
-        let mut bound: Vec<Option<&Texture>> = vec![None; max_slot + 1];
-        bound[self.image_slot as usize] = Some(&textures[0]);
-        bound[self.other_slot as usize] = Some(&textures[1]);
-        bound[self.original_slot as usize] = Some(&textures[2]);
+        let PassInputs { image, other, original } = &textures;
+        let bound = [(self.slots.image, image), (self.slots.other, other), (self.slots.original, original)];
         let color_mode = if blends { ColorMode::AlphaBlended } else { ColorMode::Unblended };
         let mesh = res.create_mesh(&MeshDesc {
             program: &self.program,

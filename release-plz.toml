@@ -61,6 +61,7 @@ changelog_include = [
   "mln-rs-location-puck",
   "mln-rs-mtl",
   "mln-rs-ngon",
+  "mln-rs-particles",
   "mln-rs-plugin",
   "mln-rs-runtime",
   "mln-rs-style",
