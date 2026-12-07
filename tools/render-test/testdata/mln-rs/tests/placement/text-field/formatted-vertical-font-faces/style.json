@@ -1,0 +1,104 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "description": "Formatted labels that a font face draws, laid out vertically, keep each section's text-color where the font face shapes their upright and sideways characters apart. Left: along a vertical line; right: with text-writing-mode vertical.",
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [
+    0,
+    0
+  ],
+  "zoom": 1,
+  "font-faces": {
+    "Noto Serif": "local://font/NotoSerifCJKjp-Regular.woff2"
+  },
+  "sources": {
+    "line": {
+      "type": "geojson",
+      "data": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -20,
+            40
+          ],
+          [
+            -20,
+            -40
+          ]
+        ]
+      }
+    },
+    "point": {
+      "type": "geojson",
+      "data": {
+        "type": "Point",
+        "coordinates": [
+          20,
+          0
+        ]
+      }
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "white"
+      }
+    },
+    {
+      "id": "line-label",
+      "type": "symbol",
+      "source": "line",
+      "layout": {
+        "symbol-placement": "line",
+        "text-field": [
+          "format",
+          "中abc",
+          {
+            "text-color": "red"
+          },
+          "東京",
+          {
+            "text-color": "blue"
+          }
+        ],
+        "text-font": [
+          "Noto Serif"
+        ],
+        "text-size": 24,
+        "symbol-spacing": 1000
+      }
+    },
+    {
+      "id": "point-label",
+      "type": "symbol",
+      "source": "point",
+      "layout": {
+        "text-writing-mode": [
+          "vertical"
+        ],
+        "text-field": [
+          "format",
+          "中abc",
+          {
+            "text-color": "red"
+          },
+          "東京",
+          {
+            "text-color": "blue"
+          }
+        ],
+        "text-font": [
+          "Noto Serif"
+        ],
+        "text-size": 24
+      }
+    }
+  ]
+}

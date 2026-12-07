@@ -384,16 +384,24 @@ fn run_is_upright(run: &[char]) -> bool {
 /// but whitespace and complex scripts does. Otherwise, as along a vertical
 /// line, those that stay upright in vertical writing do, with numbers, short
 /// uppercase codes such as "JR" or "A1", and punctuation between upright
-/// characters. `is_text` tells a character of text from an inline
-/// image's, which delimits runs and doesn't stand upright.
+/// characters. A variation selector stands as the character it follows, so
+/// that both shape together. `is_text` tells a character of text from an
+/// inline image's, which delimits runs and doesn't stand upright.
 #[must_use]
 pub fn upright_characters(text: &[char], allow_vertical_placement: bool, is_text: impl Fn(usize) -> bool) -> Vec<bool> {
-    if allow_vertical_placement {
-        return (0..text.len())
+    let mut upright = if allow_vertical_placement {
+        (0..text.len())
             .map(|i| is_text(i) && !i18n::is_whitespace(text[i]) && !i18n::is_char_in_complex_shaping_script(text[i]))
-            .collect();
+            .collect()
+    } else {
+        upright_runs(text, &is_text, |_| false)
+    };
+    for i in 1..text.len() {
+        if i18n::is_variation_selector(text[i]) {
+            upright[i] = upright[i - 1];
+        }
     }
-    upright_runs(text, &is_text, |_| false)
+    upright
 }
 
 /// The characters of `text` that stand upright along a vertical line, as
