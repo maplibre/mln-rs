@@ -12,9 +12,9 @@ use mln_plugin::{
     HitCx, Host, ImageAlpha, IndexBuffer, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor,
     LightInfo, LoadedResource, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant,
     PropertyDefault, PropertyDesc, RenderPasses, ResourceBuilder, ResourceDecodeCx, ResourceId, ResourceUse, Resources,
-    Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, Tile, TileBuildCx, TileCx, TileGeometry,
-    TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding, VertexBuffer, ViewInfo,
-    WeakResource,
+    Result, SamplerState, TILE_EXTENT, TerrainMode, Texture, TextureFormat, TextureSlot, Tile, TileBuildCx, TileCx,
+    TileGeometry, TileGeometryBuilder, TileOrder, TileTransform, VertexAttribute, VertexBinding, VertexBuffer,
+    ViewInfo, WeakResource,
 };
 
 use crate::glb;
@@ -68,15 +68,14 @@ const GLTF_PROPERTIES: &[PropertyDesc<'static>] = &[
 /// ABI with `mln_plugin_c::RegistryBuilder::register_layer(GltfPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct GltfPlugin {
-    program: Option<Program>,
-    base_color_slot: u32,
+    program: Option<(Program, TextureSlot)>,
 }
 
 impl GltfPlugin {
     /// Creates an uninitialized `org.maplibre.gltf` plugin ready to register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None, base_color_slot: 0 }
+        Self { program: None }
     }
 }
 
@@ -123,7 +122,7 @@ struct TileDraw {
 /// Per-layer render-thread instance for [`GltfPlugin`].
 pub struct GltfInstance {
     program: Program,
-    base_color_slot: u32,
+    base_color_slot: TextureSlot,
     white_texture: Option<Texture>,
     model_cache: BTreeMap<ResourceId, CachedModel>,
 }
@@ -270,7 +269,7 @@ impl GltfInstance {
                 } else {
                     &white
                 };
-                let textures = [Some(tex)];
+                let textures = [(self.base_color_slot, tex)];
                 let range = [DrawRange {
                     first_index: prim.first_index,
                     index_count: prim.index_count,
@@ -356,22 +355,17 @@ impl LayerPlugin for GltfPlugin {
 
     fn init(&mut self, host: &Host<'_>) -> Result<()> {
         let program = create_program(host)?;
-        self.base_color_slot = program.texture_slot("base_color")?;
-        self.program = Some(program);
+        let base_color_slot = program.texture_slot("base_color")?;
+        self.program = Some((program, base_color_slot));
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let program = self
+        let (program, base_color_slot) = self
             .program
             .clone()
             .ok_or_else(|| Error::invalid_state("GltfPlugin::init must run before create_instance"))?;
-        Ok(GltfInstance {
-            program,
-            base_color_slot: self.base_color_slot,
-            white_texture: None,
-            model_cache: BTreeMap::new(),
-        })
+        Ok(GltfInstance { program, base_color_slot, white_texture: None, model_cache: BTreeMap::new() })
     }
 
     fn decode_resource(&self, cx: &ResourceDecodeCx<'_>, out: &mut ResourceBuilder<'_>) -> Result<()> {

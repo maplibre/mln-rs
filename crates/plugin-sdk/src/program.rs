@@ -244,6 +244,33 @@ pub struct ProgramDesc<'a> {
     pub glsl_es: Option<GlslEsSource<'a>>,
 }
 
+/// The slot of one of a program's textures, from
+/// [`Program::texture_slot`], which a mesh of the program binds the texture
+/// at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureSlot(u32);
+
+impl TextureSlot {
+    /// The slot's number, as the host gave it.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// The id that a mesh of a program binds one of the program's buffers at,
+/// from [`Program::buffer_id`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferBinding(u32);
+
+impl BufferBinding {
+    /// The id's number, as the host gave it.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// Owned handle to a validated host shader program.
 #[derive(Clone, Debug)]
 pub struct Program {
@@ -265,13 +292,13 @@ impl Program {
         &*self.inner
     }
 
-    /// Resolves the binding slot ID of a named buffer declared by this program.
-    pub fn buffer_id(&self, name: &str) -> Result<u32> {
-        self.inner.buffer_id(name)
+    /// Resolves the binding id of a named buffer declared by this program.
+    pub fn buffer_id(&self, name: &str) -> Result<BufferBinding> {
+        self.inner.buffer_id(name).map(BufferBinding)
     }
 
-    /// Resolves the binding slot index of a named texture declared by this program.
-    pub fn texture_slot(&self, name: &str) -> Result<u32> {
-        self.inner.texture_slot(name)
+    /// Resolves the slot of a named texture declared by this program.
+    pub fn texture_slot(&self, name: &str) -> Result<TextureSlot> {
+        self.inner.texture_slot(name).map(TextureSlot)
     }
 }
