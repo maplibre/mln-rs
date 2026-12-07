@@ -20,6 +20,7 @@ pub mod browser_glyph_rasterizer;
 pub mod constants;
 mod face;
 pub mod font_face_engine;
+pub mod font_face_wire;
 #[cfg(any(feature = "system-fonts", target_family = "wasm"))]
 pub(crate) mod font_name;
 pub(crate) mod font_stack;

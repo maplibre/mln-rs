@@ -6,11 +6,11 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
+use mln_engine::text::ShapedText;
 use mln_engine::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
-use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID, GlyphMetrics};
-use mln_engine::text::{GlyphAdjust, ShapedText};
+use mln_engine::text::font_face_wire::{WireGlyph, WireMetrics};
+use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID};
 use mln_style::bitmap::AlphaImage;
-use mln_style::size::Size;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -192,9 +192,10 @@ impl FontFaceShaper for ShaperFace {
     fn shape(&self, text: &[char], rtl: bool, shaped: &mut ShapedText) {
         match self.face.shape(&text.iter().collect::<String>(), rtl) {
             Ok(glyphs) => {
-                for glyph in glyphs.as_chunks::<4>().0 {
-                    shaped.glyphs.push(GlyphID::with_type(glyph[0] as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust::new(glyph[1], glyph[2], glyph[3]));
+                for &record in WireGlyph::records(&glyphs) {
+                    let glyph = WireGlyph::decode(record);
+                    shaped.glyphs.push(GlyphID::with_type(glyph.code, self.font));
+                    shaped.adjusts.push(glyph.adjust);
                 }
             }
             Err(error) => {
@@ -224,25 +225,13 @@ impl FontFaceShaper for ShaperFace {
         };
         let metrics = parts.get(0).unchecked_into::<js_sys::Float64Array>().to_vec();
         let bitmap = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
-        let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = metrics[..] else {
+        let Some(WireMetrics { metrics, bitmap: size }) = WireMetrics::decode_one(&metrics) else {
             return empty;
         };
-        let size = Size::new(bitmap_width as u32, bitmap_height as u32);
         if bitmap.len() != (size.width as usize).saturating_mul(size.height as usize) {
             return empty;
         }
-        Glyph {
-            id: glyph,
-            bitmap: AlphaImage::from_vec(size, bitmap),
-            metrics: GlyphMetrics {
-                width: width as u32,
-                height: height as u32,
-                left: left as f32,
-                top: top as f32,
-                advance: advance as u32,
-                is_double_resolution: double_resolution != 0.0,
-            },
-        }
+        Glyph { id: glyph, bitmap: AlphaImage::from_vec(size, bitmap), metrics }
     }
 
     fn shape_batch(&self, runs: &[(&[char], bool)]) -> Vec<ShapedText> {
@@ -267,18 +256,19 @@ impl FontFaceShaper for ShaperFace {
         };
         let counts = parts.get(0).unchecked_into::<js_sys::Uint32Array>().to_vec();
         let glyphs = parts.get(1).unchecked_into::<js_sys::Float32Array>().to_vec();
-        let chunks = glyphs.as_chunks::<4>().0;
+        let records = WireGlyph::records(&glyphs);
         let mut offset = 0usize;
         let mut out = Vec::with_capacity(runs.len());
         for count in counts {
             let count = count as usize;
             let mut shaped = ShapedText::default();
-            if let Some(slice) = chunks.get(offset..offset + count) {
+            if let Some(slice) = records.get(offset..offset.saturating_add(count)) {
                 shaped.glyphs.reserve(count);
                 shaped.adjusts.reserve(count);
-                for g in slice {
-                    shaped.glyphs.push(GlyphID::with_type(g[0] as u16, self.font));
-                    shaped.adjusts.push(GlyphAdjust::new(g[1], g[2], g[3]));
+                for &record in slice {
+                    let glyph = WireGlyph::decode(record);
+                    shaped.glyphs.push(GlyphID::with_type(glyph.code, self.font));
+                    shaped.adjusts.push(glyph.adjust);
                 }
             }
             offset = offset.saturating_add(count);
@@ -304,9 +294,8 @@ impl FontFaceShaper for ShaperFace {
         let bitmaps = parts.get(1).unchecked_into::<js_sys::Uint8Array>().to_vec();
         let mut bitmap_offset = 0usize;
         let mut out = Vec::with_capacity(glyphs.len());
-        for (&glyph_id, m) in glyphs.iter().zip(metrics.as_chunks::<8>().0) {
-            let [width, height, left, top, advance, double_resolution, bitmap_width, bitmap_height] = *m;
-            let size = Size::new(bitmap_width as u32, bitmap_height as u32);
+        for (&glyph_id, &record) in glyphs.iter().zip(WireMetrics::records(&metrics)) {
+            let WireMetrics { metrics, bitmap: size } = WireMetrics::decode(record);
             let byte_len = (size.width as usize).saturating_mul(size.height as usize);
             let bitmap_end = bitmap_offset.saturating_add(byte_len);
             let bitmap = match bitmaps.get(bitmap_offset..bitmap_end) {
@@ -314,18 +303,7 @@ impl FontFaceShaper for ShaperFace {
                 None => AlphaImage::default(),
             };
             bitmap_offset = bitmap_end;
-            out.push(Glyph {
-                id: glyph_id,
-                bitmap,
-                metrics: GlyphMetrics {
-                    width: width as u32,
-                    height: height as u32,
-                    left: left as f32,
-                    top: top as f32,
-                    advance: advance as u32,
-                    is_double_resolution: double_resolution != 0.0,
-                },
-            });
+            out.push(Glyph { id: glyph_id, bitmap, metrics });
         }
         out
     }
