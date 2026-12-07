@@ -40,6 +40,21 @@ platform = 'cfg(target_os = "macos")'
 filter = "test(=devices::no_frame_renders_into_a_texture_that_the_host_holds)"
 threads-required = "num-test-threads"
 
+# Multi-layer shared-target ANGLE/Metal readbacks, IOSurface exported-ring
+# teardown, and abandon-at-exit Metal sessions trigger
+# kIOGPUCommandBufferCallbackErrorHang on Apple's paravirtualized macOS VM GPU
+# when run concurrently with other GPU tests.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = """
+test(=shared_targets::layers_of_several_types_drawn_into_a_target_and_read_back_draw_as_on_the_map)
+| (package(mln-rs-c) & (
+    test(=binding_support::tests::a_finalized_acquired_frame_is_discarded_before_or_after_its_session)
+    | test(=binding_support::tests::abandon_at_exit_keeps_a_rendered_sessions_graphics)
+))
+"""
+threads-required = "num-test-threads"
+
 # The tests that depend on the backend: the packages whose tests render with the one that
 # MLN_RENDER_BACKEND names, or make devices of each backend under its validation. CI's backend
 # jobs (`mise run ci:test --backend-only <backend>`) narrow this further to the selected
