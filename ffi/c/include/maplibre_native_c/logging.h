@@ -60,8 +60,14 @@ typedef enum mln_log_event : uint32_t {
   MLN_LOG_EVENT_TIMING = 16,
 } mln_log_event;
 
+/** The `code` of a log message that has none. */
+#define MLN_LOG_NO_CODE INT64_MIN
+
 /**
  * Receives a log message.
+ *
+ * `code` is the message's code, such as an SQLite result code, or
+ * MLN_LOG_NO_CODE when it has none.
  *
  * Threads:
  * Runs on the thread that logged the message, or on a background thread for the

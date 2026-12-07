@@ -372,8 +372,7 @@ static void dump_debug_logs(dump_probe* probe) {
     const dump_record* record = &probe->records[index];
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, record->severity);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, record->event);
-    // MapLibre's Log::Info carries no code, which it reports as -1.
-    TEST_ASSERT_EQUAL_INT64(-1, record->code);
+    TEST_ASSERT_EQUAL_INT64(MLN_LOG_NO_CODE, record->code);
     TEST_ASSERT_EQUAL_STRING(expected[index], record->message);
   }
 }
