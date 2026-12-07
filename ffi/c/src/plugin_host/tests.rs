@@ -64,6 +64,20 @@ use crate::style_expression::{
 
 const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
+#[test]
+fn render_pass_flags_read_back_as_passes_and_unknown_flags_are_rejected() {
+    use mln_engine::draw::{Pass, Passes};
+
+    use crate::plugin_host::{passes_from_flags, passes_to_flags};
+
+    for passes in [Passes::EMPTY, Passes::only(Pass::Opaque), Passes::only(Pass::Translucent), Passes::ALL] {
+        assert_eq!(passes_from_flags(passes_to_flags(passes)), Some(passes));
+    }
+    for flags in [1 << 2, u32::MAX] {
+        assert_eq!(passes_from_flags(flags), None, "{flags:#x}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Test harness helpers for talking the raw Plugin ABI directly
 // ---------------------------------------------------------------------------

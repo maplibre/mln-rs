@@ -34,10 +34,11 @@ impl ExprCapabilities {
     /// Mask of all capability bits defined by this SDK.
     pub const ALL: Self = Self(Self::CAMERA.0 | Self::HOST.0 | Self::TILE.0 | Self::FEATURE.0);
 
-    /// Creates a capability set from raw bitflags.
+    /// Creates a capability set from raw bitflags, or `None` if any bit is
+    /// outside [`ALL`](Self::ALL).
     #[must_use]
-    pub const fn from_bits(bits: u32) -> Self {
-        Self(bits)
+    pub const fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::ALL.0 == 0 { Some(Self(bits)) } else { None }
     }
 
     /// Returns the raw bitmask value.
@@ -69,7 +70,7 @@ impl BitOr for ExprCapabilities {
     type Output = Self;
 
     fn bitor(self, rhs: Self) -> Self {
-        Self(self.0 | rhs.0)
+        self.union(rhs)
     }
 }
 

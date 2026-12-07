@@ -7,7 +7,7 @@ use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, Frame, GroundHeights, Hit, HitCx, Host, LayerDesc, LayerInput,
     LayerInstance, LayerPlugin, MapMode, Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionUbo, PropertyDefault,
-    PropertyDesc, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx, TileGeometry,
+    PropertyDesc, RenderPass, RenderPasses, Result, TerrainMode, TextureSlot, TileBuildCx, TileCx, TileGeometry,
     TileGeometryBuilder, TileId, TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding,
 };
 
@@ -282,7 +282,7 @@ impl LayerInstance for NgonInstance {
         _previous: Option<&mut Self::TileResources>,
     ) -> Result<Option<Self::TileResources>> {
         let tile = cx.tile();
-        if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+        if !tile.has_data_for_pass(RenderPass::Translucent) {
             return Ok(None);
         }
         let Some(geometry) = tile.geometry() else {
@@ -341,7 +341,7 @@ impl LayerInstance for NgonInstance {
             let Some(tile) = cx.tile(idx) else {
                 continue;
             };
-            if !tile.has_data_for_pass(RenderPasses::TRANSLUCENT) {
+            if !tile.has_data_for_pass(RenderPass::Translucent) {
                 continue;
             }
             let Some(geometry) = tile.geometry() else {

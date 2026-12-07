@@ -11,7 +11,7 @@ use mln_engine::camera::{TileProjector, View};
 use mln_engine::draw::projection::{
     TileTransform, apply_volume_depth, camera_relative_projection, globe_extrude_scale, tile_projection,
 };
-use mln_engine::draw::{DrawRange, LayerFrame, RenderPass, RenderTile};
+use mln_engine::draw::{DrawRange, LayerFrame, Pass, RenderTile};
 use mln_engine::image::ImageStore;
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::dynamic::{
@@ -60,8 +60,8 @@ use crate::plugin_host::layer::PluginTileState;
 use crate::plugin_host::resources::{HostResources, from_channel_type};
 use crate::plugin_host::{
     BorrowedEntry, GLOBAL_HANDLES, HandleOwner, HostReply, ScratchBuf, abi_error, from_color, from_map_mode,
-    from_overscaled_tile_id, instant_to_ns, lookup_borrowed, next_handle, overscaled_tile_id, push_borrowed,
-    render_pass_to_flags, to_color, to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
+    from_overscaled_tile_id, instant_to_ns, lookup_borrowed, next_handle, overscaled_tile_id, passes_to_flags,
+    push_borrowed, to_color, to_translate_anchor_wire, unwrapped_tile_id, with_render_handles,
 };
 
 // ---------------------------------------------------------------------------
@@ -714,10 +714,10 @@ pub(crate) fn frame_collision_shapes(handle: u64) -> Result<HostReply, Error> {
 pub(crate) fn tile_info(handle: u64) -> Result<HostReply, Error> {
     let tile = borrow_tile(handle)?;
     let mut data_passes = 0u32;
-    if tile.inner.has_data_for_pass(RenderPass::OPAQUE) {
+    if tile.inner.has_data_for_pass(Pass::Opaque) {
         data_passes |= pod::RENDER_PASS_OPAQUE;
     }
-    if tile.inner.has_data_for_pass(RenderPass::TRANSLUCENT) {
+    if tile.inner.has_data_for_pass(Pass::Translucent) {
         data_passes |= pod::RENDER_PASS_TRANSLUCENT;
     }
     let (geometry_handle, placement_version) = match tile.inner.data() {
@@ -730,7 +730,7 @@ pub(crate) fn tile_info(handle: u64) -> Result<HostReply, Error> {
     HostReply::wire(&TileInfoReply {
         id: from_overscaled_tile_id(tile.inner.id()),
         draw_id: from_overscaled_tile_id(tile.inner.draw_id()),
-        render_passes: render_pass_to_flags(tile.inner.render_passes()),
+        render_passes: passes_to_flags(tile.inner.render_passes()),
         data_passes,
         geometry_handle,
         placement_version,

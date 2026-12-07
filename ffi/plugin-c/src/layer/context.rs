@@ -17,10 +17,10 @@ use mln_plugin::{
     Alignment, CollisionItem, CollisionShape, Color, CompiledExpr, Composite, DrawGroup, DrawOptions, DrawRange, Error,
     EvaluatedLayer, Frame, FrameInfo, GroundHeights, IndexBuffer, LatLng, LayoutResource, LendAt, LightInfo,
     LoadedFeatureInfo, LoadedResource, MAX_TEXTURES, MapMode, Mesh, MeshDesc, PaintAttributes, PlacementItemState,
-    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPasses, ResourceId, Resources,
-    Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType, TextureFormat,
-    TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding, VertexBuffer, View,
-    ViewInfo,
+    PointI16, Program, ProgramDesc, ProjectedPoint, ProjectionUbo, RasterTileInfo, RenderPass, RenderPasses,
+    ResourceId, Resources, Result, SamplerState, SharedTargetInfo, StyleImageInfo, Target, Texture, TextureChannelType,
+    TextureFormat, TextureSlot, Tile, TileChanges, TileGeometry, TileId, TileTransform, Vec2, VertexBinding,
+    VertexBuffer, View, ViewInfo,
 };
 use mln_plugin_abi::wire::{
     AddVerticesReq, BinderStatsReq, BoolReply, CameraRelativeProjectionReq, CompiledExprValue, CreateTargetReq,
@@ -618,6 +618,8 @@ pub(crate) struct AbiTile {
     host: HostClient,
     handle: u64,
     info: TileInfoReply,
+    render_passes: RenderPasses,
+    data_passes: RenderPasses,
     geometry: Option<AbiTileGeometry>,
     raster_info: OnceCell<Option<(RasterTileMeta, Vec<u8>)>>,
 }
@@ -635,8 +637,10 @@ impl AbiTile {
             },
             |(info, _)| info,
         );
+        let render_passes = RenderPasses::from_bits(info.render_passes).unwrap_or_default();
+        let data_passes = RenderPasses::from_bits(info.data_passes).unwrap_or_default();
         let geometry = (info.geometry_handle != 0).then(|| AbiTileGeometry::new(host, info.geometry_handle));
-        Self { host, handle, info, geometry, raster_info: OnceCell::new() }
+        Self { host, handle, info, render_passes, data_passes, geometry, raster_info: OnceCell::new() }
     }
 }
 
@@ -650,11 +654,11 @@ impl TileBackend for AbiTile {
     }
 
     fn render_passes(&self) -> RenderPasses {
-        RenderPasses::from_bits(self.info.render_passes)
+        self.render_passes
     }
 
-    fn has_data_for_pass(&self, pass: RenderPasses) -> bool {
-        (self.info.data_passes & pass.bits()) == pass.bits()
+    fn has_data_for_pass(&self, pass: RenderPass) -> bool {
+        self.data_passes.contains(pass.into())
     }
 
     fn geometry(&self) -> Option<TileGeometry<'_>> {
@@ -939,11 +943,11 @@ impl<T: 'static> PrepareCxMutBackend for AbiPrepareCxMut<'_, T> {
 
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges {
         let req = tile_id_to_wire(tile_id);
-        let bits = self
-            .host
+        self.host
             .call_wire::<_, U32Reply>(HostOp::PrepareCxTakeTileChanges, self.handle, &req, &[])
-            .map_or(0, |(reply, _)| reply.value);
-        TileChanges::from_bits(bits)
+            .ok()
+            .and_then(|(reply, _)| TileChanges::from_bits(reply.value))
+            .unwrap_or_default()
     }
 
     fn read_shared_target(&mut self, name: &str) -> Option<Texture> {

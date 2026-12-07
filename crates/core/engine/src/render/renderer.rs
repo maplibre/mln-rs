@@ -20,7 +20,7 @@ use crate::render::frame_projection;
 use crate::render::layer_composite::LayerComposite;
 use crate::render::orchestrator::RenderOrchestrator;
 use crate::render::paint_parameters::{OpenPass, PaintParameters};
-use crate::render::pass::RenderPass;
+use crate::render::pass::Pass;
 use crate::render::update_parameters::UpdateParameters;
 use crate::text::GlyphCache;
 use crate::text::local_fonts::LocalGlyphs;
@@ -792,7 +792,7 @@ fn draw(
 ) {
     // The ground's depth, which the layers that stand on terrain hide
     // behind, in a pass of its own.
-    parameters.pass = RenderPass::TRANSLUCENT;
+    parameters.pass = Pass::Translucent;
     parameters.depth_range_size = depth_range_size;
     orchestrator.terrain().render_ground(gpu, parameters);
 
@@ -824,7 +824,7 @@ fn draw(
 
     // The sky.
     if let Some(sky) = orchestrator.sky() {
-        parameters.pass = RenderPass::TRANSLUCENT;
+        parameters.pass = Pass::Translucent;
         parameters.depth_range_size = depth_range_size;
         parameters.current_layer = num_draw_groups as u32 + 1;
         sky.render(gpu, parameters);
@@ -832,7 +832,7 @@ fn draw(
 
     // The opaque pass: front to back with the depth buffer, except on the
     // globe, where 2D layers carry no depth and are painted bottom to top.
-    parameters.pass = RenderPass::OPAQUE;
+    parameters.pass = Pass::Opaque;
     parameters.depth_range_size = depth_range_size;
     if frame.transform.view.is_globe() {
         parameters.current_layer = (num_draw_groups as u32).wrapping_sub(1);
@@ -846,7 +846,7 @@ fn draw(
     // 3D geometry behind the horizon stays hidden. Over terrain, each stack
     // of draped layers draws its surface where its first layer draws, and
     // the surface's depth goes first where a 3D layer draws before that.
-    parameters.pass = RenderPass::TRANSLUCENT;
+    parameters.pass = Pass::Translucent;
     parameters.depth_range_size = depth_range_size;
     orchestrator.globe_depth().render(gpu, parameters);
     orchestrator.terrain().render_depth(gpu, parameters);
@@ -855,7 +855,7 @@ fn draw(
 
     // The atmosphere.
     if let Some(atmosphere) = orchestrator.atmosphere() {
-        parameters.pass = RenderPass::TRANSLUCENT;
+        parameters.pass = Pass::Translucent;
         parameters.depth_range_size = depth_range_size;
         parameters.current_layer = num_draw_groups as u32 + 1;
         atmosphere.render(gpu, parameters);

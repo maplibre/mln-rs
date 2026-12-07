@@ -44,7 +44,7 @@ use crate::placement::TestedShape;
 use crate::render::layer_composite::Composite;
 use crate::render::light::EvaluatedLight;
 use crate::render::paint_parameters::{Composited, PaintParameters, StencilClear, TransformParameters};
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::terrain::FrameGround;
 use crate::tile::{OverscaledTileID, UnwrappedTileID};
 
@@ -200,8 +200,8 @@ impl Draw {
     };
 
     /// The passes the draw draws in.
-    fn passes(self) -> RenderPass {
-        if self.opaque { RenderPass::OPAQUE | RenderPass::TRANSLUCENT } else { RenderPass::TRANSLUCENT }
+    fn passes(self) -> Passes {
+        if self.opaque { Passes::ALL } else { Passes::only(Pass::Translucent) }
     }
 }
 
@@ -225,7 +225,7 @@ struct GroupDraw {
     mesh: Mesh,
     /// The tile whose mask it clips to.
     tile: Option<OverscaledTileID>,
-    pass: RenderPass,
+    passes: Passes,
     depth: Depth,
     clip: bool,
     /// Whether this draw's `ProjectionUBO::depth_offset` carries its clip-space
@@ -563,7 +563,7 @@ impl Group {
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
             tile,
-            pass: draw.passes(),
+            passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
             clip_layer_depth: false,
@@ -656,7 +656,7 @@ impl Group {
         self.pending.push(Some(GroupDraw {
             mesh: mesh.clone(),
             tile,
-            pass: draw.passes(),
+            passes: draw.passes(),
             depth: draw.depth,
             clip: draw.clip,
             clip_layer_depth: false,
@@ -793,19 +793,15 @@ impl Group {
         // the opaque where its layer draws there, and the translucent
         // otherwise. Drawn in both, it would cover itself. Each pass decides
         // by the frame's pass, before a composite takes its place.
-        let both = RenderPass::OPAQUE | RenderPass::TRANSLUCENT;
-        let drawn_in =
-            if parameters.opaque_pass_enabled_for_layer() { RenderPass::OPAQUE } else { RenderPass::TRANSLUCENT };
-        let composited = (self.composite.is_some() && parameters.pass == RenderPass::TRANSLUCENT)
+        let drawn_in = if parameters.opaque_pass_enabled_for_layer() { Pass::Opaque } else { Pass::Translucent };
+        let composited = (self.composite.is_some() && parameters.pass == Pass::Translucent)
             .then(|| parameters.begin_composited(gpu, self.id))
             .flatten();
         let drawing = composited.as_ref().is_none_or(Composited::draws);
         let draws = if drawing { &self.draws[..] } else { &[] };
         let pass = parameters.pass;
-        let skip = if pass & both != RenderPass::NONE && pass != drawn_in { both } else { RenderPass::NONE };
-        let in_pass = |draw: &&GroupDraw| {
-            draw.pass & pass != RenderPass::NONE && (skip == RenderPass::NONE || draw.pass & skip != skip)
-        };
+        let in_pass =
+            |draw: &&GroupDraw| draw.passes.contains(pass) && (pass == drawn_in || draw.passes != Passes::ALL);
         let (volume, volume_clips) =
             draws.iter().filter(in_pass).fold((false, false), |(volume, clips), draw| match draw.depth {
                 Depth::Volume { .. } => (true, clips || draw.clip),

@@ -8,8 +8,8 @@ use glam::dcamera::rh::proj::opengl::orthographic;
 use mln_engine::draw::ground::StandingDraw;
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
 use mln_engine::draw::{
-    Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass, Target, Texture, Textures,
-    Uniforms, VertexBinding, VertexBuffer, refresh_paint_attributes,
+    Depth, Draw, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Target, Texture, Textures, Uniforms,
+    VertexBinding, VertexBuffer, refresh_paint_attributes,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -44,7 +44,7 @@ const IMAGE_SLOT: TextureSlot = programs::HEATMAP_TEXTURE.texture_slot("image");
 
 /// The pass the layer's draws draw in, onto the frame and into its render
 /// target.
-const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
+const RENDER_PASS: Pass = Pass::Translucent;
 
 pub(crate) struct RenderHeatmapLayer {
     color_ramp: Rc<PremultipliedImage>,

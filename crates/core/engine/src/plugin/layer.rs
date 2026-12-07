@@ -42,13 +42,14 @@ use mln_plugin::{
     LayoutResource as PluginLayoutResource, LendAt as PluginLendAt, LightAnchor, LightInfo, LoadedFeatureInfo,
     LoadedResource, MapMode as PluginMapMode, Mesh as PluginMesh, MeshDesc as PluginMeshDesc, OverlapMode,
     PaintAttributes as PluginPaintAttributes, PlacementItemState, PlacementParams, PointI16, PrepareCx, ProjectedPoint,
-    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, ResourceBuilder,
-    ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint,
-    SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
-    TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot, TextureWrap, Tile, TileBuildCx,
-    TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder,
-    TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding,
-    VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo, WeakResource,
+    ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPass, RenderPasses,
+    ResourceBuilder, ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState,
+    ScreenPoint, SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode,
+    Texture as PluginTexture, TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot,
+    TextureWrap, Tile, TileBuildCx, TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId,
+    TileOrder as PluginTileOrder, TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2,
+    VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo,
+    WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -102,7 +103,7 @@ use crate::plugin::program::{
 };
 use crate::query::feature_index::{Hit, QueryRegion};
 use crate::query::translate_query_geometry;
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::tile::RenderTile;
 use crate::source::render_source::TileOrder;
@@ -277,26 +278,22 @@ fn from_map_mode(m: MapMode) -> PluginMapMode {
     }
 }
 
-fn from_render_pass(pass: RenderPass) -> RenderPasses {
+fn from_passes(passes: Passes) -> RenderPasses {
     let mut out = RenderPasses::NONE;
-    if pass & RenderPass::OPAQUE != RenderPass::NONE {
-        out = out.union(RenderPasses::OPAQUE);
+    if passes.contains(Pass::Opaque) {
+        out |= RenderPasses::OPAQUE;
     }
-    if pass & RenderPass::TRANSLUCENT != RenderPass::NONE {
-        out = out.union(RenderPasses::TRANSLUCENT);
+    if passes.contains(Pass::Translucent) {
+        out |= RenderPasses::TRANSLUCENT;
     }
     out
 }
 
-fn to_render_pass(pass: RenderPasses) -> RenderPass {
-    let mut out = RenderPass::NONE;
-    if pass.contains(RenderPasses::OPAQUE) {
-        out |= RenderPass::OPAQUE;
+fn to_pass(pass: RenderPass) -> Pass {
+    match pass {
+        RenderPass::Opaque => Pass::Opaque,
+        RenderPass::Translucent => Pass::Translucent,
     }
-    if pass.contains(RenderPasses::TRANSLUCENT) {
-        out |= RenderPass::TRANSLUCENT;
-    }
-    out
 }
 
 fn to_color_mode(m: ColorMode) -> GfxColorMode {
@@ -1317,11 +1314,11 @@ impl TileBackend for EngineTile<'_> {
     }
 
     fn render_passes(&self) -> RenderPasses {
-        from_render_pass(self.inner.render_passes())
+        from_passes(self.inner.render_passes())
     }
 
-    fn has_data_for_pass(&self, pass: RenderPasses) -> bool {
-        self.inner.has_data_for_pass(to_render_pass(pass))
+    fn has_data_for_pass(&self, pass: RenderPass) -> bool {
+        self.inner.has_data_for_pass(to_pass(pass))
     }
 
     fn geometry(&self) -> Option<TileGeometry<'_>> {
@@ -1835,20 +1832,20 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
             return TileChanges::default();
         };
         let c = entry.take_changes();
-        let mut bits = 0u32;
+        let mut changes = TileChanges::NONE;
         if c.paint {
-            bits |= TileChanges::PAINT;
+            changes |= TileChanges::PAINT;
         }
         if c.opacity {
-            bits |= TileChanges::OPACITY;
+            changes |= TileChanges::OPACITY;
         }
         if c.dynamic {
-            bits |= TileChanges::DYNAMIC;
+            changes |= TileChanges::DYNAMIC;
         }
         if c.sort {
-            bits |= TileChanges::SORT;
+            changes |= TileChanges::SORT;
         }
-        TileChanges::from_bits(bits)
+        changes
     }
 
     fn read_shared_target(&mut self, name: &str) -> Option<PluginTexture> {

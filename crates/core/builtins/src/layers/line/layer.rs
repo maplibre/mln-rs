@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, RenderPass, Resources, Texture, Textures, VertexBinding,
-    refresh_paint_attributes,
+    Composite, Draw, Draws, Group, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Texture, Textures,
+    VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -66,7 +66,7 @@ pub(crate) struct LineTile {
     atlases: Option<AtlasBinding>,
     line_type: LineType,
     /// The passes the draw draws in.
-    pass: RenderPass,
+    passes: Passes,
     /// The ends of the dashes of the bucket, which pick its pattern in the
     /// layer's dash textures.
     dash_cap: LinePatternCap,
@@ -125,8 +125,8 @@ fn dash_pattern_cap(bucket: &LineBucket) -> LinePatternCap {
 
 /// The passes the layer of `values` draws its lines in: those of its values
 /// of the frame but the opaque one.
-fn render_pass(values: &LayerValues<Line>) -> RenderPass {
-    RenderPass(values.evaluated.render_passes & !RenderPass::OPAQUE.bits())
+fn render_passes(values: &LayerValues<Line>) -> Passes {
+    values.evaluated.render_passes.without(Pass::Opaque)
 }
 
 /// The most texels of a `step` ramp: as many as the line progress that a
@@ -285,7 +285,7 @@ impl Layer for RenderLineLayer {
     /// A tile's draw stays while it draws in the layer's passes and, of a
     /// gradient, reads the layer's color ramp.
     fn keeps(&self, values: &LayerValues<Line>, tile: &LineTile) -> bool {
-        tile.pass == render_pass(values)
+        tile.passes == render_passes(values)
             && !(matches!(tile.line_type, LineType::Gradient | LineType::GradientSdf)
                 && tile.color_ramp != self.color_ramp_texture)
     }
@@ -299,14 +299,14 @@ impl Layer for RenderLineLayer {
         _data: TileData<'_, RenderLineLayer>,
         _previous: Option<LineTile>,
     ) -> Option<LineTile> {
-        let render_pass = render_pass(cx.values);
-        let render_data = tile.data_for_pass(render_pass)?;
+        let passes = render_passes(cx.values);
+        let render_data = tile.data_for_any_pass(passes)?;
         let bucket = render_data.bucket;
         if bucket.triangles.is_empty() {
             return None;
         }
         let binders = bucket.paint_property_binders.get(&cx.base.style.base().id)?;
-        self.build_tile(cx, render_data, binders, &render_data.layer.paint, render_pass)
+        self.build_tile(cx, render_data, binders, &render_data.layer.paint, passes)
     }
 
     /// Pushes the frame's draws of the layer, those of each of its tiles.
@@ -320,7 +320,7 @@ impl Layer for RenderLineLayer {
         let paint = &cx.values.evaluated.paint;
         out.main().composite(Composite::of(*paint.line_layer_opacity.uniform(), *paint.line_layer_blend.uniform()));
 
-        let render_pass = render_pass(cx.values);
+        let passes = render_passes(cx.values);
         let tile_clip = cx.res.caps().shader_tile_clip
             && !cx.frame.is_drape()
             && !cx.frame.view.is_globe()
@@ -329,7 +329,7 @@ impl Layer for RenderLineLayer {
         for tile in render_tiles {
             let tile_id = tile.draw_id();
 
-            let Some(render_data) = tile.data_for_pass(render_pass) else {
+            let Some(render_data) = tile.data_for_any_pass(passes) else {
                 continue;
             };
             let bucket = render_data.bucket;
@@ -353,7 +353,7 @@ impl Layer for RenderLineLayer {
                 // The draws draw in the order their meshes were made.
                 let draw = Draw {
                     order: cached.mesh.seq(),
-                    opaque: cached.pass & RenderPass::OPAQUE != RenderPass::NONE,
+                    opaque: cached.passes.contains(Pass::Opaque),
                     clip: !tile_clip,
                     ..Draw::DEFAULT
                 };
@@ -461,14 +461,14 @@ struct LineUniformTile<'a> {
 
 impl RenderLineLayer {
     /// The draw of the tile's `bucket`, laid out with `evaluated`, in
-    /// `pass`, if the layer has what it draws with.
+    /// `passes`, if the layer has what it draws with.
     fn build_tile(
         &mut self,
         cx: &mut TileCx<'_, '_, Self>,
         tile_bucket: TileData<'_, RenderLineLayer>,
         binders: &LineBinders,
         evaluated: &LinePaintProperties<PossiblyEvaluated>,
-        pass: RenderPass,
+        passes: Passes,
     ) -> Option<LineTile> {
         let res = &mut cx.res;
         let (bucket, geometry) = (tile_bucket.bucket, tile_bucket.geometry());
@@ -525,7 +525,7 @@ impl RenderLineLayer {
         let vertices = [VertexBinding::of::<LineLayoutVertex>(&vertices)].into_iter().chain(paint.vertices).collect();
         let indexes = bucket_indexes(geometry, &bucket.triangles)?;
         let color_mode =
-            if pass == RenderPass::TRANSLUCENT { ColorMode::alpha_blended() } else { ColorMode::unblended() };
+            if passes == Passes::only(Pass::Translucent) { ColorMode::alpha_blended() } else { ColorMode::unblended() };
         let color_ramp = matches!(line_type, LineType::Gradient | LineType::GradientSdf)
             .then(|| textures[IMAGE_SLOT].clone())
             .flatten();
@@ -541,7 +541,7 @@ impl RenderLineLayer {
             ranges: bucket.segments.iter().map(SegmentBase::range).collect(),
             textures,
         });
-        Some(LineTile { mesh, atlases, line_type, pass, dash_cap: dash_pattern_cap(bucket), color_ramp })
+        Some(LineTile { mesh, atlases, line_type, passes, dash_cap: dash_pattern_cap(bucket), color_ramp })
     }
 
     /// The texture of the color ramp of `values`, which every gradient of

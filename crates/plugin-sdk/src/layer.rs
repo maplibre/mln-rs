@@ -20,9 +20,9 @@ use crate::program::{AttributeFormat, Program, ProgramDesc, TextureSlot};
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
     FeatureId, FeatureType, FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, LightInfo, MapMode,
-    PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderPasses,
-    SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType, TextureFormat,
-    TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
+    PlacementItemState, PlacementParams, PointI16, ProjectedPoint, ProjectionUbo, ProjectionVariant, RenderPass,
+    RenderPasses, SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TerrainMode, TextureChannelType,
+    TextureFormat, TileChanges, TileId, TileOrder, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -1292,7 +1292,7 @@ impl<'a> Tile<'a> {
     }
 
     #[must_use]
-    pub fn has_data_for_pass(&self, pass: RenderPasses) -> bool {
+    pub fn has_data_for_pass(&self, pass: RenderPass) -> bool {
         self.backend.has_data_for_pass(pass)
     }
 

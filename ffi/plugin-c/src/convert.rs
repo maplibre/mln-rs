@@ -1040,11 +1040,7 @@ pub(crate) fn expr_params_to_json(params: &ExprParams) -> mln_plugin::Result<Exp
     }
 }
 
-pub(crate) fn expr_capabilities_to_json(caps: ExprCapabilities) -> mln_plugin::Result<Vec<ExprCapabilityJson>> {
-    let unknown = caps.bits() & !ExprCapabilities::ALL.bits();
-    if unknown != 0 {
-        return Err(Error::invalid_argument(format!("unknown expression capability bits: {unknown:#x}")));
-    }
+pub(crate) fn expr_capabilities_to_json(caps: ExprCapabilities) -> Vec<ExprCapabilityJson> {
     let mut out = Vec::new();
     if caps.contains(ExprCapabilities::CAMERA) {
         out.push(ExprCapabilityJson::Camera);
@@ -1058,7 +1054,7 @@ pub(crate) fn expr_capabilities_to_json(caps: ExprCapabilities) -> mln_plugin::R
     if caps.contains(ExprCapabilities::FEATURE) {
         out.push(ExprCapabilityJson::Feature);
     }
-    Ok(out)
+    out
 }
 
 #[must_use]

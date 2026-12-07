@@ -20,9 +20,9 @@ use crate::program::{Program, ProgramDesc, TextureSlot};
 use crate::source::TileResponse;
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, DrawOptions, DrawRange, FrameInfo, GpuEnd, LatLng, LendAt,
-    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPasses, SamplerState,
-    ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges, TileId,
-    TileTransform, Vec2, ViewInfo,
+    LightInfo, MapMode, PlacementItemState, PointI16, ProjectedPoint, ProjectionUbo, RenderPass, RenderPasses,
+    SamplerState, ScreenPoint, SharedTargetInfo, StyleImageInfo, TextureChannelType, TextureFormat, TileChanges,
+    TileId, TileTransform, Vec2, ViewInfo,
 };
 
 // ---------------------------------------------------------------------------
@@ -210,7 +210,7 @@ pub trait TileBackend {
     fn id(&self) -> TileId;
     fn draw_id(&self) -> TileId;
     fn render_passes(&self) -> RenderPasses;
-    fn has_data_for_pass(&self, pass: RenderPasses) -> bool;
+    fn has_data_for_pass(&self, pass: RenderPass) -> bool;
     fn geometry(&self) -> Option<TileGeometry<'_>>;
     fn geometry_vertices(&self, stream_index: usize) -> Option<VertexBuffer>;
     fn geometry_indexes(&self, stream_index: usize) -> Option<IndexBuffer>;

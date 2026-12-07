@@ -98,7 +98,7 @@ pub(crate) fn register_expression<P: ExpressionPlugin>(host: HostClient, plugin:
         overloads.push(ExprOverloadDescJson {
             params: expr_params_to_json(&desc.params)?,
             result: expr_type_to_json(&desc.result)?,
-            capabilities: expr_capabilities_to_json(desc.capabilities)?,
+            capabilities: expr_capabilities_to_json(desc.capabilities),
         });
     }
     let desc = ExprFunctionDescJson { name: plugin.name().to_owned(), overloads };

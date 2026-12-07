@@ -39,7 +39,7 @@ use crate::layer::tile_input::{TileData, TileInput};
 use crate::placement::Overlap;
 use crate::query::feature_index::{Hit, QueryRegion};
 use crate::render::paint_parameters::PaintParameters;
-use crate::render::pass::RenderPass;
+use crate::render::pass::{Pass, Passes};
 use crate::render::shared_targets::SharedTargets;
 use crate::render::terrain::{SurfaceLight, TerrainElevation, TileGround};
 use crate::render::tile::{FoundTile, FrameTile, RenderTile, TILE_BOUNDS, TileContent, TileFade, TileStamp, overlaps};
@@ -243,7 +243,7 @@ pub struct RenderLayerBase {
     pub(crate) evaluated_properties: Arc<dyn ErasedEvaluatedLayer>,
     pub style: Arc<dyn ErasedLayerStyle>,
 
-    pub(crate) passes: RenderPass,
+    pub(crate) passes: Passes,
     /// What the layer's last evaluation said of how it draws.
     pub(crate) evaluation: Evaluation,
     pub(crate) style_dependencies: Dependency,
@@ -265,7 +265,7 @@ pub struct RenderLayerBase {
 impl RenderLayerBase {
     /// The passes the layer draws in, as its last evaluation said.
     #[must_use]
-    pub fn passes(&self) -> RenderPass {
+    pub fn passes(&self) -> Passes {
         self.passes
     }
 
@@ -284,7 +284,7 @@ impl RenderLayerBase {
         RenderLayerBase {
             evaluated_properties: properties,
             style,
-            passes: RenderPass::NONE,
+            passes: Passes::EMPTY,
             evaluation: Evaluation::NONE,
             style_dependencies: Dependency::NONE,
             is_renderable: false,
@@ -337,7 +337,7 @@ impl<T: StyleLayerType> LayerValues<T> {
 
     /// Makes `evaluated` the layer's values, drawing in `base`'s passes.
     pub(crate) fn set_evaluated(&mut self, base: &mut RenderLayerBase, mut evaluated: EvaluatedLayer<T>) {
-        evaluated.render_passes = base.passes.bits();
+        evaluated.render_passes = base.passes;
         self.evaluated = Arc::new(evaluated);
         base.evaluated_properties = Arc::<EvaluatedLayer<T>>::clone(&self.evaluated);
     }
@@ -430,11 +430,11 @@ impl Evaluation {
     pub const OPAQUE: Evaluation = Evaluation { opaque: true, ..Evaluation::TRANSLUCENT };
 
     /// The passes a layer of this evaluation draws in.
-    pub(crate) fn passes(self) -> RenderPass {
+    pub(crate) fn passes(self) -> Passes {
         match self {
-            Evaluation { draws: false, .. } => RenderPass::NONE,
-            Evaluation { opaque: true, .. } => RenderPass::OPAQUE | RenderPass::TRANSLUCENT,
-            Evaluation { opaque: false, .. } => RenderPass::TRANSLUCENT,
+            Evaluation { draws: false, .. } => Passes::EMPTY,
+            Evaluation { opaque: true, .. } => Passes::ALL,
+            Evaluation { opaque: false, .. } => Passes::only(Pass::Translucent),
         }
     }
 }
@@ -949,7 +949,7 @@ impl<L: Layer> Hosted<L> {
         tiles: &[FrameTile<'_, L>],
         into: DrawsFor<'_>,
     ) {
-        if self.values.evaluated.render_passes == RenderPass::NONE.bits() {
+        if self.values.evaluated.render_passes.is_empty() {
             match into {
                 DrawsFor::Map(_) => self.draws.begin(),
                 DrawsFor::Drape(draws, _) => draws.begin(),
@@ -1220,7 +1220,7 @@ pub trait RenderLayer {
 
     /// Whether the layer draws in a pass and is visible.
     fn needs_rendering(&self) -> bool {
-        self.base().passes != RenderPass::NONE && self.base().style.base().visibility != VisibilityType::None
+        !self.base().passes.is_empty() && self.base().style.base().visibility != VisibilityType::None
     }
 
     /// Whether the layer's last evaluation asked for another frame on the
@@ -1473,7 +1473,7 @@ impl<L: Layer> RenderLayer for Hosted<L> {
         if base.is_renderable && base.route.is_some() != routed {
             draws.skip(parameters, order);
         } else if base.is_renderable {
-            let lends = draws.lends(LendAt::Pass) && parameters.pass == RenderPass::TRANSLUCENT;
+            let lends = draws.lends(LendAt::Pass) && parameters.pass == Pass::Translucent;
             let mut lend_pass = |gpu: &mut dyn Gpu, parameters: &mut PaintParameters<'_>| {
                 lend(layer, gpu, parameters, LendAt::Pass);
             };

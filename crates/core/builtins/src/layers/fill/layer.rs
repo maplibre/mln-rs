@@ -1,6 +1,6 @@
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, RenderPass, Resources,
+    Composite, Depth, Draw, DrawRange, Draws, Group, IndexBuffer, LayerFrame, Mesh, MeshDesc, Pass, Resources,
     VertexAttribute, VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::binders::PaintBinders as _;
@@ -678,7 +678,7 @@ impl Layer for RenderFillLayer {
         _data: TileData<'_, RenderFillLayer>,
         _previous: Option<FillTile>,
     ) -> Option<FillTile> {
-        let render_data = tile.data_for_pass(RenderPass::TRANSLUCENT)?;
+        let render_data = tile.data_for_pass(Pass::Translucent)?;
         let binders = render_data.bucket.paint_property_binders.get(&cx.base.style.base().id)?;
         let pattern = !cx.values.transitioning.fill_pattern.is_undefined();
         let outlines = Outlines::of(&cx.res, pattern, render_data.bucket.rounds_corners);
@@ -730,7 +730,7 @@ impl Layer for RenderFillLayer {
             && crate::layers::tiles_are_disjoint(render_tiles.iter().map(|tile| tile.draw_id().to_unwrapped()));
         for &tile in render_tiles {
             let tile_id = tile.draw_id();
-            let Some(render_data) = tile.data_for_pass(RenderPass::TRANSLUCENT) else {
+            let Some(render_data) = tile.data_for_pass(Pass::Translucent) else {
                 continue;
             };
             let bucket = render_data.bucket;
@@ -855,7 +855,7 @@ impl Layer for RenderFillLayer {
 mod tests {
     use std::sync::Arc;
 
-    use mln_engine::draw::{DrawRange, RenderPass, Resources, Uniforms, VertexAttribute, VertexBinding};
+    use mln_engine::draw::{DrawRange, Pass, Resources, Uniforms, VertexAttribute, VertexBinding};
     use mln_engine::layer::EvaluatedLayer;
     use mln_gfx::AttributeDataType::{Float, Float2, Float4};
     use mln_gfx::projection_variant::ProjectionVariant;
@@ -887,8 +887,7 @@ mod tests {
     /// draw opaque.
     fn opaque(values: &EvaluatedLayer<Fill>) -> (bool, bool) {
         let pattern = !values.style.paint.fill_pattern.value.is_undefined();
-        let passes = RenderPass(values.render_passes);
-        (passes & RenderPass::OPAQUE != RenderPass::NONE, fills_opaque(pattern, &values.paint))
+        (values.render_passes.contains(Pass::Opaque), fills_opaque(pattern, &values.paint))
     }
 
     // Only a layer of one opaque color, drawn straight onto the frame, draws

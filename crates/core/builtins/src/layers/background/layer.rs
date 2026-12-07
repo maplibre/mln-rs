@@ -1,7 +1,7 @@
 use mln_engine::draw::globe::tile_mesh;
 use mln_engine::draw::projection::{TileTransform, tile_projection};
 use mln_engine::draw::{
-    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, RenderPass, Resources, Textures, Uniforms,
+    Depth, Draw, DrawRange, Draws, LayerFrame, Mesh, MeshDesc, Pass, Passes, Resources, Textures, Uniforms,
 };
 use mln_engine::layer::{
     EvaluateCx, Evaluation, FrameTile, Layer, LayerValues, NoTiles, OnTerrain, PrepareCx, UpdateCx,
@@ -30,7 +30,7 @@ use crate::layers::quads::{QUAD_RANGE, positions, quad_triangle_indices, tile_ve
 /// for and whether with a pattern.
 pub(crate) struct BackgroundTile {
     mesh: Mesh,
-    built_for: (RenderPass, bool),
+    built_for: (Passes, bool),
 }
 
 /// The block of a tile's draw, of the program with or without a pattern.
@@ -48,10 +48,10 @@ impl RenderBackgroundLayer {
     /// The passes a tile's draw draws in with the layer's `values`, and
     /// whether it draws a pattern: whenever `background-pattern` is set,
     /// even to a name that no image has, which draws nothing.
-    fn built_for(values: &LayerValues<Background>) -> (RenderPass, bool) {
+    fn built_for(values: &LayerValues<Background>) -> (Passes, bool) {
         let layer = &*values.evaluated;
         let has_pattern = !values.transitioning.background_pattern.is_undefined();
-        (RenderPass(layer.render_passes), has_pattern)
+        (layer.render_passes, has_pattern)
     }
 
     /// The mesh of the draw of the tile `tile_id`, with `shader` and
@@ -188,8 +188,11 @@ impl Layer for RenderBackgroundLayer {
         }
 
         let variant = base.projection_variant;
-        let color_mode =
-            if draw_passes == RenderPass::TRANSLUCENT { ColorMode::alpha_blended() } else { ColorMode::unblended() };
+        let color_mode = if draw_passes == Passes::only(Pass::Translucent) {
+            ColorMode::alpha_blended()
+        } else {
+            ColorMode::unblended()
+        };
         for &tile_id in *picked {
             let Some(entry) = tiles.entry(&tile_id) else { continue };
             let cached = entry.value.get_or_insert_with(|| BackgroundTile {
@@ -205,7 +208,7 @@ impl Layer for RenderBackgroundLayer {
             }
             let draw = Draw {
                 order: cached.mesh.seq(),
-                opaque: draw_passes & RenderPass::OPAQUE != RenderPass::NONE,
+                opaque: draw_passes.contains(Pass::Opaque),
                 depth: Depth::Layer { sub_layer: 0, mask: DepthMaskType::ReadWrite },
                 ..Draw::DEFAULT
             };

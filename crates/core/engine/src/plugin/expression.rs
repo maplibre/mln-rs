@@ -30,7 +30,7 @@ pub(crate) fn register_expression_plugin<P: ExpressionPlugin>(
             ExprParams::Varargs(item) => Params::Varargs(convert_type(&item)),
         };
         let result = convert_type(&desc.result);
-        let dependencies = convert_capabilities(desc.capabilities)?;
+        let dependencies = convert_capabilities(desc.capabilities);
         let eval = Arc::new(PluginEvaluator {
             plugin: Arc::clone(&plugin),
             overload_index: index,
@@ -57,11 +57,7 @@ fn convert_type(ty: &ExprType) -> Type {
     }
 }
 
-fn convert_capabilities(caps: ExprCapabilities) -> PluginResult<Dependency> {
-    let unknown = caps.bits() & !ExprCapabilities::ALL.bits();
-    if unknown != 0 {
-        return Err(PluginError::invalid_argument(format!("unknown expression capability bits: {unknown:#x}")));
-    }
+fn convert_capabilities(caps: ExprCapabilities) -> Dependency {
     let mut deps = Dependency::NONE;
     if caps.contains(ExprCapabilities::CAMERA) {
         deps |= Dependency::CAMERA;
@@ -75,7 +71,7 @@ fn convert_capabilities(caps: ExprCapabilities) -> PluginResult<Dependency> {
     if caps.contains(ExprCapabilities::FEATURE) {
         deps |= Dependency::FEATURE;
     }
-    Ok(deps)
+    deps
 }
 
 fn map_register_error(err: RegisterError) -> PluginError {
@@ -488,31 +484,12 @@ mod tests {
         assert!((color.straight_rgba()[3] - 0.5).abs() < 1e-5);
     }
 
-    struct BadCaps;
-    impl ExpressionPlugin for BadCaps {
-        fn name(&self) -> &'static str {
-            "acme:bad-caps"
-        }
-        fn overloads(&self) -> Vec<ExprOverloadDesc> {
-            vec![
-                ExprOverloadDesc::new(ExprParams::Fixed(vec![]), ExprType::Number)
-                    .with_capabilities(ExprCapabilities::from_bits(1 << 31)),
-            ]
-        }
-        fn evaluate(&self, _: usize, _: &[ExprArg<'_>], _: &ExprEvalCx<'_>) -> Result<ExprValue, String> {
-            Ok(ExprValue::Number(0.0))
-        }
-    }
-
     #[test]
-    fn duplicate_and_invalid_expression_plugins_return_typed_errors() {
+    fn duplicate_expression_plugins_return_typed_errors() {
         let mut builder = RegistryBuilder::new();
         builder.add_expression_plugin(ContextPlugin).unwrap();
         let dup = builder.add_expression_plugin(ContextPlugin).unwrap_err();
         assert_eq!(dup.status, Status::AlreadyExists);
-
-        let err = builder.add_expression_plugin(BadCaps).unwrap_err();
-        assert_eq!(err.status, Status::InvalidArgument);
     }
 
     struct NanColorPlugin;

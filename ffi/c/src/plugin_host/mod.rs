@@ -29,7 +29,7 @@ use std::sync::{Arc, LazyLock, Weak};
 use mln_engine::MapMode;
 use mln_engine::camera::View;
 use mln_engine::draw::ground::GroundHeights;
-use mln_engine::draw::{AfterGpu, IndexBuffer, Mesh, RenderPass, SendAfterGpu, Target, Texture, VertexBuffer};
+use mln_engine::draw::{AfterGpu, IndexBuffer, Mesh, Pass, Passes, SendAfterGpu, Target, Texture, VertexBuffer};
 use mln_engine::layer::binders::PaintAttributes;
 use mln_engine::layer::dynamic::{DynamicBucket, DynamicEvaluatedLayer};
 use mln_engine::layer::layer_resource::{LayerResource, ResourceDecodeBuilder};
@@ -1147,15 +1147,31 @@ pub(crate) fn from_map_mode(mode: MapMode) -> WireMapMode {
     }
 }
 
-pub(crate) fn render_pass_to_flags(pass: RenderPass) -> u32 {
+pub(crate) fn passes_to_flags(passes: Passes) -> u32 {
     let mut flags = 0u32;
-    if pass & RenderPass::OPAQUE != RenderPass::NONE {
+    if passes.contains(Pass::Opaque) {
         flags |= RENDER_PASS_OPAQUE;
     }
-    if pass & RenderPass::TRANSLUCENT != RenderPass::NONE {
+    if passes.contains(Pass::Translucent) {
         flags |= RENDER_PASS_TRANSLUCENT;
     }
     flags
+}
+
+/// The passes of the ABI's render pass `flags`, or `None` if any flag is
+/// unknown.
+pub(crate) fn passes_from_flags(flags: u32) -> Option<Passes> {
+    if flags & !(RENDER_PASS_OPAQUE | RENDER_PASS_TRANSLUCENT) != 0 {
+        return None;
+    }
+    let mut passes = Passes::EMPTY;
+    if flags & RENDER_PASS_OPAQUE != 0 {
+        passes |= Passes::only(Pass::Opaque);
+    }
+    if flags & RENDER_PASS_TRANSLUCENT != 0 {
+        passes |= Passes::only(Pass::Translucent);
+    }
+    Some(passes)
 }
 
 pub(crate) fn to_layer_input(input: mln_plugin_abi::json::LayerInputJson) -> (SourceKind, bool) {

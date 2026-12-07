@@ -25,6 +25,7 @@ use crate::layer::layout::{BuildCx, Layout, LayoutCx, LayoutParameters, layers_b
 use crate::layer::render_layer::{Hosted, Layer, RenderLayer};
 use crate::layer::tile_input::input::Find;
 use crate::layer::tile_layout::{Built, Resolved};
+use crate::render::pass::Passes;
 use crate::tile::TileLayers;
 use crate::tile_store::contents::GeometryContents;
 
@@ -34,8 +35,8 @@ pub struct EvaluatedLayer<T: StyleLayerType> {
     pub paint: <T::PaintProperties as PaintSet>::PossiblyEvaluated,
     /// The default for a type without cross-faded properties.
     pub crossfade: CrossfadeParameters,
-    /// The `RenderPass` bits the layer draws in.
-    pub render_passes: u8,
+    /// The passes the layer draws in.
+    pub render_passes: Passes,
     /// The layer type whose layer has the values.
     pub(crate) layer_type: &'static dyn ErasedLayerType,
 }
@@ -61,7 +62,13 @@ impl<T: StyleLayerType> EvaluatedLayer<T> {
         paint: <T::PaintProperties as PaintSet>::PossiblyEvaluated,
         layer_type: &'static dyn ErasedLayerType,
     ) -> Self {
-        EvaluatedLayer { style, paint, crossfade: CrossfadeParameters::default(), render_passes: 0, layer_type }
+        EvaluatedLayer {
+            style,
+            paint,
+            crossfade: CrossfadeParameters::default(),
+            render_passes: Passes::EMPTY,
+            layer_type,
+        }
     }
 }
 
@@ -402,7 +409,7 @@ mod tests {
         let style = Arc::new(LayerStyle::<Background>::new("background".to_owned(), String::new()));
         let crossfade = CrossfadeParameters { from_scale: 2.0, to_scale: 1.0, t: 0.25 };
         let layer_type = entry::<TestBackground>();
-        Arc::new(EvaluatedLayer { style, paint, crossfade, render_passes: 0, layer_type })
+        Arc::new(EvaluatedLayer { style, paint, crossfade, render_passes: Passes::EMPTY, layer_type })
     }
 
     #[test]

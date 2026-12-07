@@ -1,7 +1,7 @@
 use mln_engine::draw::ground::{FrameGround, StandingDraw};
 use mln_engine::draw::projection::{TileTransform, globe_extrude_scale, tile_projection};
 use mln_engine::draw::{
-    Draw, Draws, LayerFrame, MeshDesc, RenderPass, RenderTile, Textures, VertexBinding, refresh_paint_attributes,
+    Draw, Draws, LayerFrame, MeshDesc, Pass, RenderTile, Textures, VertexBinding, refresh_paint_attributes,
 };
 use mln_engine::layer::binders::PaintBinders as _;
 use mln_engine::layer::{
@@ -28,7 +28,7 @@ use crate::layers::segments::SegmentBase;
 const GROUND_DEPTH_SLOT: TextureSlot = programs::CIRCLE.texture_slot("ground_depth");
 
 /// The pass the layer's draws draw in.
-const RENDER_PASS: RenderPass = RenderPass::TRANSLUCENT;
+const RENDER_PASS: Pass = Pass::Translucent;
 
 // query
 /// Where `p`, in tile units, `elevation` meters up, shows in the view of
