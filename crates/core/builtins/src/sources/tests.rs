@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use mln_engine::query::FeatureExtensionValue;
 use mln_engine::source::{Described, Fetch, Load, SourceType};
 use mln_style::conversion::{Convertible, Error};
 use mln_style::feature::{Feature, Identifier, PropertyMap, Value};
@@ -266,4 +267,25 @@ fn geojson_filter_drops_features_before_they_take_ids() {
     assert_eq!([Identifier::Uint(0), Identifier::Uint(1)], *tile_ids(&geojson, options()));
     assert_eq!(Vec::<Identifier>::new(), tile_ids(&point(0), options()));
     assert_eq!([Identifier::Uint(0)], *tile_ids(&point(1), options()));
+}
+
+#[test]
+fn unclustered_geojson_answers_cluster_queries_with_null() {
+    let point = r#"{"type": "Feature", "properties": {}, "geometry": {"type": "Point", "coordinates": [0, 0]}}"#;
+    let feature = mln_engine::tile::feature::Feature {
+        properties: PropertyMap::from_iter([("cluster_id".to_owned(), Value::Uint(1))]),
+        ..Default::default()
+    };
+    for json in [
+        format!(r#"{{"type": "geojson", "data": {{"type": "FeatureCollection", "features": [{point}]}}}}"#),
+        format!(r#"{{"type": "geojson", "cluster": true, "data": {point}}}"#),
+        r#"{"type": "geojson", "cluster": true, "data": {"type": "FeatureCollection", "features": []}}"#.to_owned(),
+    ] {
+        let source = described_geojson(&converted_source(&json).unwrap(), None);
+        assert!(geojson_data(&source).expect("data").clusters().is_none(), "{json}");
+        for field in ["children", "leaves", "expansion-zoom"] {
+            let value = GeoJsonSource::query_feature_extension(&source, &feature, "supercluster", field, None);
+            assert_eq!(Ok(FeatureExtensionValue::default()), value, "{json} {field}");
+        }
+    }
 }

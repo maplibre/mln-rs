@@ -195,10 +195,24 @@ pub(crate) struct MvtKeyCodes {
     /// Raw MVT geometry type value per feature (`0` when absent).
     pub(crate) geom_types: Box<[u8]>,
     /// For each extracted key: `Some(codes)` when the key exists in the
-    /// layer's key table (each entry is the first tag's value-table index, or
-    /// `u32::MAX` when absent), or `None` when the layer does not contain the
-    /// key at all.
-    pub(crate) columns: HashMap<String, Option<Box<[u32]>>>,
+    /// layer's key table (each entry is the first tag's value-table index),
+    /// or `None` when the layer does not contain the key at all.
+    pub(crate) columns: HashMap<String, Option<Box<[ValueCode]>>>,
+}
+
+/// A feature's value-table index for one key: the index of the first tag
+/// with that key, or [`ValueCode::ABSENT`] for a feature without one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(transparent)]
+pub(crate) struct ValueCode(u32);
+
+impl ValueCode {
+    pub(crate) const ABSENT: ValueCode = ValueCode(u32::MAX);
+
+    /// The value-table index; `None` for [`ValueCode::ABSENT`].
+    pub(crate) fn get(self) -> Option<u32> {
+        (self != Self::ABSENT).then_some(self.0)
+    }
 }
 
 impl MvtLayer<'_> {
@@ -241,7 +255,6 @@ impl MvtLayer<'_> {
     /// `keys` not yet present in `target`, scanning the layer's features at
     /// most once. Returns `false` if any feature or tag is malformed.
     pub(crate) fn extract_key_codes(&self, keys: &[String], target: &mut MvtKeyCodes) -> bool {
-        const ABSENT: u32 = u32::MAX;
         let need_geom = target.geom_types.is_empty() && self.layer.feature_count() > 0;
         let mut missing_present: Vec<String> = Vec::new();
         let layer_keys = self.layer.keys();
@@ -263,7 +276,8 @@ impl MvtLayer<'_> {
         let slots: Vec<Option<usize>> =
             layer_keys.iter().map(|key| missing_present.iter().position(|k| k == key)).collect();
         let mut geom_types = if need_geom { vec![0u8; count] } else { Vec::new() };
-        let mut cols: Vec<Vec<u32>> = (0..missing_present.len()).map(|_| vec![ABSENT; count]).collect();
+        let mut cols: Vec<Vec<ValueCode>> =
+            (0..missing_present.len()).map(|_| vec![ValueCode::ABSENT; count]).collect();
         for (i, feature) in self.layer.features().enumerate() {
             let Ok(feature) = feature else { return false };
             if need_geom {
@@ -277,9 +291,9 @@ impl MvtLayer<'_> {
                     return false;
                 }
                 if let Some(slot) = slot
-                    && cols[slot][i] == ABSENT
+                    && cols[slot][i] == ValueCode::ABSENT
                 {
-                    cols[slot][i] = value;
+                    cols[slot][i] = ValueCode(value);
                 }
             }
         }
@@ -297,7 +311,7 @@ impl MvtLayer<'_> {
     /// Equal values at distinct indices only split a group. `None` for a
     /// malformed feature, leaving its error to `feature`.
     pub(crate) fn group_features(&self, keys: &[String]) -> Option<FeatureGroups> {
-        const ABSENT: u32 = u32::MAX;
+        const ABSENT: u32 = ValueCode::ABSENT.0;
         let count = self.layer.feature_count();
         // Grouping costs about as much as evaluating each feature once.
         let limit = count / 4 + 8;
@@ -346,7 +360,7 @@ impl MvtLayer<'_> {
 /// indices (`MvtKeyCodes`), without re-decoding any MVT protobufs.
 pub(crate) fn group_from_mvt_codes(codes: &MvtKeyCodes, keys: &[String], count: usize) -> Option<FeatureGroups> {
     let limit = count / 4 + 8;
-    let active_cols: Vec<&[u32]> = keys
+    let active_cols: Vec<&[ValueCode]> = keys
         .iter()
         .filter_map(|key| {
             let col = codes.columns.get(key)?;
@@ -360,7 +374,7 @@ pub(crate) fn group_from_mvt_codes(codes: &MvtKeyCodes, keys: &[String], count: 
     for i in 0..count {
         tuple[active_cols.len()] = u32::from(codes.geom_types[i]);
         for (slot, col) in tuple.iter_mut().zip(&active_cols) {
-            *slot = col[i];
+            *slot = col[i].0;
         }
         let group = if let Some(&group) = index.get(tuple.as_slice()) {
             group

@@ -750,7 +750,7 @@ impl RenderSession {
     ) -> Result<Completion<Vec<mln_style::feature::Feature<f64>>>, Error> {
         let source_id = source_id_of(source_id)?;
         self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |index, _| index.leaves(cluster_id, limit, offset))
+            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.leaves(cluster_id, limit, offset))
         })
     }
 
@@ -764,7 +764,7 @@ impl RenderSession {
     ) -> Result<Completion<u8>, Error> {
         let source_id = source_id_of(source_id)?;
         self.operation(move |worker, _| {
-            worker.cluster(&source_id, cluster_id, |index, _| index.cluster_expansion_zoom(cluster_id))
+            worker.cluster(&source_id, cluster_id, |clusters, _| clusters.expansion_zoom(cluster_id))
         })
     }
 
