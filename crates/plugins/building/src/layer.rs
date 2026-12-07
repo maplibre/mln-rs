@@ -567,7 +567,7 @@ impl LayerInstance for BuildingInstance {
             let draw_id = tile.draw_id();
             let changes = cx.take_tile_changes(tile_id);
 
-            let (Some(tile_res), mut res) = cx.tile_resources_and_allocator(tile_id) else {
+            let Ok((Some(tile_res), mut res)) = cx.tile_resources_and_allocator(tile_id) else {
                 continue;
             };
 
