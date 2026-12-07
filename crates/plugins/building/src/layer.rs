@@ -7,10 +7,10 @@ use glam::{DVec3, Mat3, Vec3};
 use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, Composite, CullFaceMode, CullFaceSide, CullFaceWinding, DepthMode,
     DrawMode, DrawOptions, DrawRange, Draws, Error, EvaluateCx, EvaluatedLayer, Evaluation, FeatureType, GroundHeights,
-    Hit, HitCx, Host, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor, LightInfo, Mesh,
-    MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPasses, Resources,
-    Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder,
-    TileTransform, Vec2, VertexAttribute, VertexBinding, ViewInfo,
+    Hit, HitCx, Host, LatLng, LayerBlend, LayerDesc, LayerInput, LayerInstance, LayerPlugin, LightAnchor, LightInfo,
+    Mesh, MeshDesc, PointI16, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPasses,
+    Resources, Result, TILE_EXTENT, TerrainMode, Tile, TileBuildCx, TileCx, TileGeometry, TileGeometryBuilder, TileId,
+    TileOrder, TileTransform, Vec2, VertexAttribute, VertexBinding, View, ViewInfo,
 };
 
 use crate::program::{BuildingDrawableUbo, BuildingPropsUbo, create_program};
@@ -235,12 +235,22 @@ impl TileMesh {
 
 const _: () = assert!(crate::roof::TILE_EXTENT == TILE_EXTENT);
 
-/// Ground meters per tile unit at the center latitude of `tile_id`.
-pub(crate) fn meters_per_tile_unit(tile_id: TileId) -> f64 {
+/// Ground meters per tile unit for `tile_id` under the active projection.
+pub(crate) fn meters_per_tile_unit(view: View<'_>, tile_id: TileId) -> f64 {
     let num_tiles = 2.0f64.powi(tile_id.canonical_z as i32);
-    let latitude = (PI * (1.0 - 2.0 * (f64::from(tile_id.canonical_y) + 0.5) / num_tiles)).sinh().atan();
-    let cos_lat = latitude.cos().max(1e-6);
-    cos_lat * TAU * EARTH_RADIUS_M / (f64::from(TILE_EXTENT) * num_tiles)
+    let tile_center = LatLng {
+        latitude: (PI * (1.0 - 2.0 * (f64::from(tile_id.canonical_y) + 0.5) / num_tiles)).sinh().atan().to_degrees(),
+        longitude: ((f64::from(tile_id.canonical_x) + 0.5) / num_tiles) * 360.0 - 180.0,
+    };
+    let mut meters_per_world = view.ground_meters_per_world_unit_at(tile_center);
+    if !meters_per_world.is_finite() || meters_per_world <= 0.0 {
+        meters_per_world = view.ground_meters_per_world_unit_at(view.info().center);
+    }
+    if !meters_per_world.is_finite() || meters_per_world <= 0.0 {
+        let cos_lat = tile_center.latitude.to_radians().cos().max(1e-6);
+        meters_per_world = cos_lat * TAU * EARTH_RADIUS_M;
+    }
+    meters_per_world / (f64::from(TILE_EXTENT) * num_tiles)
 }
 
 pub(crate) fn roof_spec_from_layout(shape_idx: u32, orientation_idx: u32, raw_direction: f32) -> RoofSpec {
@@ -627,7 +637,7 @@ impl LayerInstance for BuildingInstance {
             };
 
             let drawable = BuildingDrawableUbo {
-                meters_per_tile_unit: meters_per_tile_unit(draw_id) as f32,
+                meters_per_tile_unit: meters_per_tile_unit(frame.view(), draw_id) as f32,
                 height_t: geometry.binder_interpolation_factor(layer_id, SLOT_HEIGHT, zoom),
                 base_t: geometry.binder_interpolation_factor(layer_id, SLOT_BASE, zoom),
                 roof_height_t: geometry.binder_interpolation_factor(layer_id, SLOT_ROOF_HEIGHT, zoom),
@@ -704,4 +714,83 @@ fn build_props_ubo(
         roof_height: evaluated.paint_f32_constant_or(SLOT_ROOF_HEIGHT, 3.0)?,
         roof_angle: evaluated.paint_f32_constant_or(SLOT_ROOF_ANGLE, 0.0)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use mln_plugin::backend::ViewBackend;
+    use mln_plugin::{Alignment, LatLng, ProjectedPoint, Result, TILE_EXTENT, TileId, Vec2, View, ViewInfo};
+
+    use super::meters_per_tile_unit;
+
+    struct StubView {
+        center: LatLng,
+        scale_at: fn(LatLng) -> f64,
+    }
+
+    impl ViewBackend for StubView {
+        fn info(&self) -> ViewInfo {
+            ViewInfo {
+                width: 512,
+                height: 512,
+                zoom: 0.0,
+                integer_zoom: 0,
+                angle_rad: 0.0,
+                pitch_rad: 0.0,
+                camera_to_center_distance: 512.0,
+                is_globe: false,
+                world_wraps: false,
+                center: self.center,
+                roll_rad: 0.0,
+                fov_rad: 0.64,
+            }
+        }
+        fn eye_world(&self) -> [f64; 3] {
+            [0.5, 0.5, 1.0]
+        }
+        fn world_from_lat_lng(&self, _lat_lng: LatLng) -> Result<(f64, f64)> {
+            Ok((0.5, 0.5))
+        }
+        fn lat_lng_near_center(&self, lat_lng: LatLng) -> Result<LatLng> {
+            Ok(lat_lng)
+        }
+        fn ground_meters_per_world_unit_at(&self, lat_lng: LatLng) -> f64 {
+            (self.scale_at)(lat_lng)
+        }
+        fn world_copies(&self) -> Result<Vec<i16>> {
+            Ok(vec![0])
+        }
+        fn project_tile_point(&self, _tile_id: TileId, _x: f64, _y: f64, _elevation_m: f64) -> Result<ProjectedPoint> {
+            Ok(ProjectedPoint { clip_x: 0.0, clip_y: 0.0, signed_distance_from_camera: 1.0, occluded: false })
+        }
+        fn map_aligned_scale_at(&self, _tile_id: TileId, _x: f64, _y: f64) -> f64 {
+            1.0
+        }
+        fn globe_extrude_scale(&self, _tile_id: TileId) -> f32 {
+            1.0
+        }
+        fn tile_unit_translation(&self, _tile_id: TileId, _translate: Vec2, _anchor: Alignment) -> Result<Vec2> {
+            Ok(Vec2::default())
+        }
+    }
+
+    #[test]
+    fn meters_per_tile_unit_uses_projection_world_scale_and_center_fallback() {
+        let tile = TileId { canonical_z: 1, canonical_x: 0, canonical_y: 0, overscaled_z: 1, wrap: 0 };
+
+        // Planar 200 m world at zoom 1 -> 200 / (8192 * 2) m per tile unit.
+        let planar = StubView { center: LatLng { latitude: 0.0, longitude: 0.0 }, scale_at: |_| 200.0 };
+        let mtu = meters_per_tile_unit(View::from_backend(&planar), tile);
+        let expected = 200.0 / (f64::from(TILE_EXTENT) * 2.0);
+        assert!((mtu - expected).abs() < 1e-12, "got {mtu}, expected {expected}");
+
+        // Out-of-domain tile center falls back to view center scale (e.g. polar CRS).
+        let polar = StubView {
+            center: LatLng { latitude: 78.0, longitude: -40.0 },
+            scale_at: |ll| if ll.latitude > 70.0 { 10_000_000.0 } else { f64::NAN },
+        };
+        let polar_mtu = meters_per_tile_unit(View::from_backend(&polar), tile);
+        let polar_expected = 10_000_000.0 / (f64::from(TILE_EXTENT) * 2.0);
+        assert!((polar_mtu - polar_expected).abs() < 1e-9, "got {polar_mtu}, expected {polar_expected}");
+    }
 }

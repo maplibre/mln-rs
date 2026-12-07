@@ -1,11 +1,11 @@
 //! Registered showcases, one self-contained module per scene.
 
 mod city_flights;
-mod floor_plan;
 mod image_effects;
 mod landmarks;
 mod live_location;
 mod open_now;
+mod roof_gallery;
 mod street_names;
 mod true_width;
 
@@ -22,7 +22,7 @@ pub(crate) fn all_probes() -> Vec<Box<dyn Probe>> {
         Box::new(street_names::StreetNamesProbe::default()),
         Box::new(open_now::OpenNowProbe::default()),
         Box::new(city_flights::CityFlightsProbe::default()),
-        Box::new(floor_plan::FloorPlanProbe::default()),
+        Box::new(roof_gallery::RoofGalleryProbe::default()),
     ]
 }
 
@@ -78,8 +78,8 @@ mod tests {
         effects.look = "watercolor".to_owned();
         Style::from_json(style_reg, &effects.build_style_json()).expect("image-effects watercolor style parses");
 
-        let plan = floor_plan::FloorPlanProbe::default();
-        Style::from_json(style_reg, &plan.build_style_json()).expect("floor-plan style parses");
+        let gallery = roof_gallery::RoofGalleryProbe::default();
+        Style::from_json(style_reg, &gallery.build_style_json()).expect("roof-gallery style parses");
 
         let true_width = true_width::TrueWidthProbe::default();
         Style::from_json(style_reg, &true_width.build_style_json()).expect("true-width style parses");

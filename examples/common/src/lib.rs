@@ -8,6 +8,7 @@ pub mod theme;
 
 use std::sync::Arc;
 
+use mln_building::BuildingPlugin;
 use mln_camera_scale::CameraScalePlugin;
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
 use mln_gltf::GltfPlugin;
@@ -22,7 +23,7 @@ use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
 /// Wednesday, 2024-01-10 14:30:00 (a normal non-holiday weekday afternoon).
 pub const DEFAULT_OPENING_HOURS_UNIX_SECONDS: i64 = 1_704_897_000;
 
-/// Dimensions (in meters) of the registered `org.maplibre.planar` floor plan.
+/// Dimensions (in meters) of the registered `org.maplibre.planar` roof gallery.
 pub const PLANAR_WIDTH_METERS: f64 = 200.0;
 pub const PLANAR_HEIGHT_METERS: f64 = 100.0;
 
@@ -57,6 +58,7 @@ pub fn registry_with_clock(clock: OpeningHoursClock) -> Arc<Registry> {
     register_builtins(&mut builder).expect("built-ins register into an empty builder");
 
     // Layer plugins
+    builder.add_layer_plugin(BuildingPlugin::new()).expect("building registers once");
     builder.add_layer_plugin(CollisionBoxesPlugin::new()).expect("collision-boxes registers once");
     builder.add_layer_plugin(TileBoundariesPlugin::new()).expect("tile-boundaries registers once");
     builder.add_layer_plugin(LocationPuckPlugin::new()).expect("location-puck registers once");
@@ -107,6 +109,7 @@ mod tests {
     fn registry_registers_all_lab_plugins() {
         let (registry, handles) = registry_with_handles();
         let style = registry.style();
+        assert!(style.layer_type(mln_building::LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::COLLISION_BOXES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_debug_overlays::TILE_BOUNDARIES_LAYER_TYPE).is_some());
         assert!(style.layer_type(mln_location_puck::LAYER_TYPE).is_some());

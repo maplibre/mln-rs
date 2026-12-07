@@ -2933,6 +2933,7 @@ name = "mln-rs-example-common"
 version = "0.0.24"
 dependencies = [
  "geo-types",
+ "mln-rs-building",
  "mln-rs-camera-scale",
  "mln-rs-debug-overlays",
  "mln-rs-engine",

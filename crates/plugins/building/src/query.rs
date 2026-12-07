@@ -81,7 +81,7 @@ pub(crate) fn hit(cx: HitCx<'_>) -> Hit {
         return Hit::Miss;
     }
 
-    let mtu = meters_per_tile_unit(info.tile_id);
+    let mtu = meters_per_tile_unit(view, info.tile_id);
     let max_roof_height = (building_height - building_base).max(0.0);
     let angle_tan = if roof_angle_prop > 0.0 { roof_angle_prop.min(89.0).to_radians().tan() } else { 0.0 };
 

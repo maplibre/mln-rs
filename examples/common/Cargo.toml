@@ -16,6 +16,7 @@ name = "mln_example_common"
 
 [dependencies]
 geo-types.workspace = true
+mln_building.workspace = true
 mln_camera_scale.workspace = true
 mln_debug_overlays.workspace = true
 mln_engine.workspace = true

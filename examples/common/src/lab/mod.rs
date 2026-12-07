@@ -111,6 +111,10 @@ impl ProbeCx<'_> {
     pub(crate) fn edit_style(&self, edit: impl FnOnce(&mut mln_style::Style) -> Result<(), Error> + Send + 'static) {
         log_sent(self.map.with_core(move |map| map.edit_loaded_style(edit)));
     }
+
+    pub(crate) fn set_root_property(&self, property: &str, value_json: &str) {
+        log_sent(self.map.set_style_root_property(property, value_json));
+    }
 }
 
 pub(super) fn log_sent<T: Send + 'static>(result: Result<mln_runtime::Completion<T>, Error>) {
