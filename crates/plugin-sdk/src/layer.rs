@@ -4,6 +4,7 @@
 use core::any::Any;
 use core::marker::PhantomData;
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::backend::{
@@ -464,16 +465,18 @@ impl IndexBuffer {
 }
 
 /// Owned GPU texture handle.
-#[derive(Debug)]
+///
+/// Clones share one host handle, which is released when the last clone drops.
+#[derive(Clone, Debug)]
 pub struct Texture {
-    inner: Box<dyn TextureHandle>,
+    inner: Rc<dyn TextureHandle>,
 }
 
 impl Texture {
     #[doc(hidden)]
     #[must_use]
     pub fn from_handle(inner: Box<dyn TextureHandle>) -> Self {
-        Self { inner }
+        Self { inner: Rc::from(inner) }
     }
 
     #[doc(hidden)]
@@ -486,12 +489,6 @@ impl Texture {
     #[must_use]
     pub fn id(&self) -> u64 {
         self.inner.id()
-    }
-}
-
-impl Clone for Texture {
-    fn clone(&self) -> Self {
-        Self { inner: self.inner.clone_handle() }
     }
 }
 
@@ -952,8 +949,7 @@ impl LoadedResource {
     /// A handle that doesn't keep the resource alive, which tells a layer when
     /// no tile or layer holds the file anymore, so that it can drop what it
     /// cached for it (such as GPU meshes or textures).
-    #[must_use]
-    pub fn downgrade(&self) -> WeakResource {
+    pub fn downgrade(&self) -> Result<WeakResource> {
         self.inner.downgrade()
     }
 }
@@ -1180,15 +1176,13 @@ impl<'a, T: 'static> PrepareCx<'a, T> {
     }
 
     /// Mutably borrows the tile resources for `tile_id` together with [`Resources`].
-    #[must_use]
-    pub fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut T>, Resources<'_>) {
-        let (slot, res) = self.rw.tile_resources_and_allocator(tile_id);
-        (slot.and_then(<dyn Any>::downcast_mut::<T>), res)
+    pub fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> Result<(Option<&mut T>, Resources<'_>)> {
+        let (slot, res) = self.rw.tile_resources_and_allocator(tile_id)?;
+        Ok((slot.and_then(<dyn Any>::downcast_mut::<T>), res))
     }
 
-    #[must_use]
-    pub fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut T> {
-        self.rw.tile_resources_mut(tile_id).and_then(<dyn Any>::downcast_mut::<T>)
+    pub fn tile_resources_mut(&mut self, tile_id: TileId) -> Result<Option<&mut T>> {
+        Ok(self.rw.tile_resources_mut(tile_id)?.and_then(<dyn Any>::downcast_mut::<T>))
     }
 
     #[must_use]
@@ -1889,8 +1883,9 @@ impl<'a> DrawGroup<'a> {
 /// Owned handle to a render session's post-GPU cleanup queue.
 ///
 /// Clone from [`LendParameters::after_gpu`] to schedule GPU resource teardown
-/// from [`Drop`] after in-flight GPU work finishes.
-#[derive(Debug)]
+/// from [`Drop`] after in-flight GPU work finishes. Clones share one host
+/// handle, which is released when the last clone drops.
+#[derive(Clone, Debug)]
 pub struct AfterGpu {
     inner: Arc<dyn AfterGpuHandle>,
 }
@@ -1908,12 +1903,6 @@ impl AfterGpu {
         F: FnOnce(GpuEnd) + Send + 'static,
     {
         self.inner.push(Box::new(callback))
-    }
-}
-
-impl Clone for AfterGpu {
-    fn clone(&self) -> Self {
-        Self { inner: self.inner.clone_handle().unwrap_or_else(|_| Arc::clone(&self.inner)) }
     }
 }
 

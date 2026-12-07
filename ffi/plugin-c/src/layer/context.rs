@@ -3,6 +3,7 @@
 
 use core::any::Any;
 use core::cell::{OnceCell, UnsafeCell};
+use core::num::NonZeroU64;
 use std::borrow::Cow;
 #[expect(clippy::disallowed_types, reason = "mln-rs-plugin-c intentionally avoids mln-rs-style dependency")]
 use std::collections::HashMap;
@@ -904,9 +905,9 @@ impl<'a, T: 'static> AbiPrepareCxMut<'a, T> {
         Self { host, handle, resources: AbiResources { host, handle: resources_handle }, tile_resources }
     }
 
-    fn lookup_tile_resources_handle(&self, tile_id: TileId) -> u64 {
+    fn lookup_tile_resources_handle(&self, tile_id: TileId) -> Result<Option<NonZeroU64>> {
         let req = tile_id_to_wire(tile_id);
-        self.host.call_wire_u64(HostOp::PrepareCxTileResources, self.handle, &req, &[]).unwrap_or(0)
+        Ok(NonZeroU64::new(self.host.call_wire_u64(HostOp::PrepareCxTileResources, self.handle, &req, &[])?))
     }
 }
 
@@ -915,26 +916,22 @@ impl<T: 'static> PrepareCxMutBackend for AbiPrepareCxMut<'_, T> {
         Resources::from_backend(&mut self.resources)
     }
 
-    fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut dyn Any> {
-        let res_handle = self.lookup_tile_resources_handle(tile_id);
-        if res_handle == 0 {
-            return None;
-        }
-        let slot: &mut dyn Any = self.tile_resources.get_mut(&res_handle)?;
-        Some(slot)
+    fn tile_resources_mut(&mut self, tile_id: TileId) -> Result<Option<&mut dyn Any>> {
+        let res_handle = self.lookup_tile_resources_handle(tile_id)?;
+        Ok(res_handle.and_then(|handle| self.tile_resources.get_mut(&handle.get())).map(|v| {
+            let any: &mut dyn Any = v;
+            any
+        }))
     }
 
-    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, Resources<'_>) {
-        let res_handle = self.lookup_tile_resources_handle(tile_id);
-        let slot: Option<&mut dyn Any> = if res_handle == 0 {
-            None
-        } else {
-            self.tile_resources.get_mut(&res_handle).map(|v| {
+    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> Result<(Option<&mut dyn Any>, Resources<'_>)> {
+        let res_handle = self.lookup_tile_resources_handle(tile_id)?;
+        let slot: Option<&mut dyn Any> =
+            res_handle.and_then(|handle| self.tile_resources.get_mut(&handle.get())).map(|v| {
                 let any: &mut dyn Any = v;
                 any
-            })
-        };
-        (slot, Resources::from_backend(&mut self.resources))
+            });
+        Ok((slot, Resources::from_backend(&mut self.resources)))
     }
 
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges {

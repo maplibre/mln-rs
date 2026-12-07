@@ -546,10 +546,6 @@ impl TextureHandle for EngineTexture {
         self.inner.id()
     }
 
-    fn clone_handle(&self) -> Box<dyn TextureHandle> {
-        Box::new(EngineTexture { inner: self.inner.clone() })
-    }
-
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -662,8 +658,8 @@ impl LoadedResourceHandle for EngineLoadedResource {
         })
     }
 
-    fn downgrade(&self) -> WeakResource {
-        WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Weak::clone(&self.resource) }))
+    fn downgrade(&self) -> PluginResult<WeakResource> {
+        Ok(WeakResource::from_handle(self.id, Arc::new(EngineWeakResource { weak: Weak::clone(&self.resource) })))
     }
 }
 
@@ -1817,14 +1813,16 @@ impl PrepareCxMutBackend for EnginePrepareCxRw<'_, '_> {
         PluginResources::from_backend(&mut self.res)
     }
 
-    fn tile_resources_mut(&mut self, tile_id: TileId) -> Option<&mut dyn Any> {
-        let id = overscaled_tile_id(tile_id).ok()?;
-        self.tiles.get_mut(&id).map(Box::as_mut)
+    fn tile_resources_mut(&mut self, tile_id: TileId) -> PluginResult<Option<&mut dyn Any>> {
+        Ok(overscaled_tile_id(tile_id).ok().and_then(|id| self.tiles.get_mut(&id)).map(Box::as_mut))
     }
 
-    fn tile_resources_and_allocator(&mut self, tile_id: TileId) -> (Option<&mut dyn Any>, PluginResources<'_>) {
+    fn tile_resources_and_allocator(
+        &mut self,
+        tile_id: TileId,
+    ) -> PluginResult<(Option<&mut dyn Any>, PluginResources<'_>)> {
         let tile = overscaled_tile_id(tile_id).ok().and_then(|id| self.tiles.get_mut(&id)).map(Box::as_mut);
-        (tile, PluginResources::from_backend(&mut self.res))
+        Ok((tile, PluginResources::from_backend(&mut self.res)))
     }
 
     fn take_tile_changes(&mut self, tile_id: TileId) -> TileChanges {
