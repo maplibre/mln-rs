@@ -13,7 +13,7 @@ use crate::storage::chrono::{Timestamp, now};
 use crate::storage::constants::{ASSET_PROTOCOL, DEFAULT_MAX_CACHE_SIZE, FILE_PROTOCOL};
 use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::request::Responder;
-use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
+use crate::storage::resource::{Kind, Resource, StoragePolicy};
 use crate::storage::response::{Caching, Data, Reason, ResourceError, Response};
 
 /// Bytes counted per entry on top of its data, key and etag.
@@ -253,7 +253,7 @@ impl FileSource for MemoryCache {
     }
 
     fn can_request(&self, resource: &Resource) -> bool {
-        resource.has_loading_method(LoadingMethod::CACHE)
+        resource.loading_method.allows_cache()
             && !resource.url.starts_with(ASSET_PROTOCOL)
             && !resource.url.starts_with(FILE_PROTOCOL)
     }
@@ -262,11 +262,11 @@ impl FileSource for MemoryCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::resource::{TileData, TileFormat};
+    use crate::storage::resource::{LoadingMethod, TileData, TileFormat};
     use crate::storage::tests::{answer, pool};
 
     fn cache_only_request(url: &str) -> Resource {
-        Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CACHE)
+        Resource::with_tile_data(Kind::Unknown, url, None, LoadingMethod::CacheOnly)
     }
 
     fn response_with_data(data: &str) -> Response {
@@ -284,7 +284,7 @@ mod tests {
             z: 3,
             format: TileFormat::Mvt,
         };
-        Resource::with_tile_data(Kind::Tile, url, Some(tile), LoadingMethod::CACHE)
+        Resource::with_tile_data(Kind::Tile, url, Some(tile), LoadingMethod::CacheOnly)
     }
 
     fn range_request(url: &str, first: u64, last: u64) -> Resource {

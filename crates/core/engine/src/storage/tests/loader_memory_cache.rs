@@ -74,7 +74,7 @@ fn a_cache_only_request_fails_with_not_found_until_the_network_has_answered() {
         Loader::builder(&super::pool()).network(online).database(Arc::new(MemoryCache::new(&super::pool()))).build();
     let style = Resource::new(Kind::Style, "http://example.invalid/style.json");
     let cache_only =
-        Resource::with_tile_data(Kind::Style, "http://example.invalid/style.json", None, LoadingMethod::CACHE);
+        Resource::with_tile_data(Kind::Style, "http://example.invalid/style.json", None, LoadingMethod::CacheOnly);
 
     let before = answer(&loader, &cache_only);
     network.answers(&loader, &style, 1);

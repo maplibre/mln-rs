@@ -15,7 +15,7 @@ use mln_gfx::draw_mode::DrawMode as GfxDrawMode;
 use mln_gfx::gfx_types::DrawModeType;
 use mln_gfx::gpu::TextureFormat as GfxTextureFormat;
 use mln_gfx::projection_variant::ProjectionVariant as GfxProjectionVariant;
-use mln_gfx::shaders::bindings::{MAX_TEXTURES, TextureSlot};
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::Program as GfxProgram;
 use mln_gfx::texture2d::SamplerState as GfxSamplerState;
@@ -45,10 +45,10 @@ use mln_plugin::{
     ProjectionUbo, ProjectionVariant, PropertyDefault, PropertyScope, RasterTileInfo, RenderPasses, ResourceBuilder,
     ResourceDecodeCx, ResourceId, Resources as PluginResources, Result as PluginResult, SamplerState, ScreenPoint,
     SharedTargetInfo, Status, StyleImageInfo, Target as PluginTarget, TerrainMode, Texture as PluginTexture,
-    TextureChannelType, TextureFilter, TextureFormat, TextureWrap, Tile, TileBuildCx, TileChanges, TileCx,
-    TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder, TileTransform as PluginTileTransform,
-    UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding, VertexBuffer as PluginVertexBuffer,
-    View as PluginView, ViewInfo, WeakResource,
+    TextureChannelType, TextureFilter, TextureFormat, TextureSlot as PluginTextureSlot, TextureWrap, Tile, TileBuildCx,
+    TileChanges, TileCx, TileGeometry, TileGeometryBuilder, TileId, TileOrder as PluginTileOrder,
+    TileTransform as PluginTileTransform, UpdateCx, Vec2 as PluginVec2, VertexBinding as PluginVertexBinding,
+    VertexBuffer as PluginVertexBuffer, View as PluginView, ViewInfo, WeakResource,
 };
 use mln_style::PropertyEvaluationParameters;
 use mln_style::color::Color;
@@ -394,6 +394,10 @@ fn to_channel_type(c: TextureChannelType) -> TextureChannelDataType {
         TextureChannelType::HalfFloat => TextureChannelDataType::HalfFloat,
         TextureChannelType::Float => TextureChannelDataType::Float,
     }
+}
+
+fn to_texture_slot(slot: PluginTextureSlot) -> PluginResult<TextureSlot> {
+    TextureSlot::try_from(slot.get()).map_err(|error| PluginError::invalid_argument(error.to_string()))
 }
 
 fn to_sampler(s: SamplerState) -> GfxSamplerState {
@@ -1624,16 +1628,13 @@ impl ResourcesBackend for EngineResources<'_, '_> {
 
         let ranges: Vec<DrawRange> = desc.ranges.iter().copied().map(to_draw_range).collect();
 
-        if desc.textures.len() > MAX_TEXTURES {
-            return Err(PluginError::invalid_argument(format!(
-                "mesh_desc.textures length ({}) exceeds maximum ({MAX_TEXTURES})",
-                desc.textures.len()
-            )));
-        }
         let mut textures = Textures::default();
-        for (slot, tex_opt) in TextureSlot::all().zip(desc.textures) {
-            if let Some(tex) = tex_opt {
-                textures[slot] = Some(downcast_texture(tex)?.clone());
+        for &(slot, texture) in desc.textures {
+            if textures[to_texture_slot(slot)?].replace(downcast_texture(texture)?.clone()).is_some() {
+                return Err(PluginError::invalid_argument(format!(
+                    "mesh_desc.textures binds slot {} twice",
+                    slot.get()
+                )));
             }
         }
 
@@ -1652,16 +1653,26 @@ impl ResourcesBackend for EngineResources<'_, '_> {
         Ok(PluginMesh::from_handle(Box::new(EngineMesh { inner: mesh })))
     }
 
-    fn mesh_set_texture(&mut self, mesh: &PluginMesh, slot: u32, texture: Option<&PluginTexture>) -> PluginResult<()> {
-        let slot = TextureSlot::try_from(slot).map_err(|error| PluginError::invalid_argument(error.to_string()))?;
+    fn mesh_set_texture(
+        &mut self,
+        mesh: &PluginMesh,
+        slot: PluginTextureSlot,
+        texture: Option<&PluginTexture>,
+    ) -> PluginResult<()> {
+        let slot = to_texture_slot(slot)?;
         let mesh = downcast_mesh(mesh)?;
         let tex = texture.map(downcast_texture).transpose()?;
         mesh.set_texture(self.inner, slot, tex);
         Ok(())
     }
 
-    fn mesh_set_sampler(&mut self, mesh: &PluginMesh, slot: u32, sampler: SamplerState) -> PluginResult<()> {
-        let slot = TextureSlot::try_from(slot).map_err(|error| PluginError::invalid_argument(error.to_string()))?;
+    fn mesh_set_sampler(
+        &mut self,
+        mesh: &PluginMesh,
+        slot: PluginTextureSlot,
+        sampler: SamplerState,
+    ) -> PluginResult<()> {
+        let slot = to_texture_slot(slot)?;
         let mesh = downcast_mesh(mesh)?;
         mesh.set_sampler(self.inner, slot, Some(to_sampler(sampler)));
         Ok(())

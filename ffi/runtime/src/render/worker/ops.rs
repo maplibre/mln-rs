@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use mln_builtins::sources::GeoJSONData;
+use mln_builtins::sources::{ClusterQueries, GeoJSONData};
 use mln_engine::Renderer;
 use mln_gfx::{ConsumerSync, GpuSync, SyncKind};
 use mln_style::bitmap::PremultipliedImage;
@@ -386,13 +386,13 @@ impl Worker {
         gfx.target.read_image()
     }
 
-    /// Runs `read` on the data of the clustered GeoJSON source `source_id`
+    /// Runs `read` on the clusters of the clustered GeoJSON source `source_id`
     /// of the last render, with the children of its cluster `cluster_id`.
     pub(crate) fn cluster<T>(
         &mut self,
         source_id: &str,
         cluster_id: u32,
-        read: impl FnOnce(&dyn GeoJSONData, Vec<mln_style::feature::Feature<f64>>) -> Result<T, Error>,
+        read: impl FnOnce(&dyn ClusterQueries, Vec<mln_style::feature::Feature<f64>>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         // A cluster's ID holds its zoom plus one in its low five bits, so an
         // ID without them names no cluster, though it would find the points
@@ -410,13 +410,11 @@ impl Worker {
             return Err(Error::invalid_argument(format!("GeoJSON source {source_id} does not cluster")));
         }
         let data = geojson.description::<Arc<dyn GeoJSONData>>().cloned();
-        let children = data
-            .as_ref()
-            .filter(|_| cluster_id & ZOOM_BITS != 0)
-            .and_then(|data| data.children(cluster_id).ok())
-            .filter(|children| !children.is_empty());
-        match (data, children) {
-            (Some(data), Some(children)) => read(&*data, children),
+        let clusters = data.as_deref().and_then(|data| data.clusters()).filter(|_| cluster_id & ZOOM_BITS != 0);
+        let children =
+            clusters.and_then(|clusters| clusters.children(cluster_id).ok()).filter(|children| !children.is_empty());
+        match (clusters, children) {
+            (Some(clusters), Some(children)) => read(clusters, children),
             _ => Err(Error::not_found(format!("the source has no cluster with ID {cluster_id}"))),
         }
     }

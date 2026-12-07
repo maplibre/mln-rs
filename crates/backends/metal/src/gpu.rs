@@ -755,15 +755,7 @@ impl MetalGpu {
         if entry.table.is_some() {
             return Ok(());
         }
-        let layouts: Vec<VertexBufferLayout> = entry
-            .program
-            .locations()
-            .map(|(location, step, attribute)| VertexBufferLayout {
-                stride: attribute.format.stride() as u32,
-                step,
-                attributes: vec![GpuVertexAttribute { location: location as u32, format: attribute.format, offset: 0 }],
-            })
-            .collect();
+        let layouts = reflection_layouts(entry.program);
         let state = FixedState {
             primitive: DrawModeType::Triangles,
             cull: CullFaceMode::disabled(),
@@ -1008,6 +1000,22 @@ fn vertex_descriptor(
         buffer_indices.push(Some(buffer_index));
     }
     Ok((descriptor, buffer_indices))
+}
+
+/// The layouts of the pipeline that [`MetalGpu::reflect`] reflects: each
+/// attribute of `program` in a buffer of its own. A stride is a multiple of
+/// 4 bytes, which pre-`Apple5` GPUs (`Apple1`–`Apple4`, A7–A11) require of a
+/// pipeline: they reject the 2 bytes of a `Byte2` attribute, such as the
+/// line programs' `offset_normal`.
+fn reflection_layouts(program: &Program) -> Vec<VertexBufferLayout> {
+    program
+        .locations()
+        .map(|(location, step, attribute)| VertexBufferLayout {
+            stride: attribute.format.stride().next_multiple_of(4) as u32,
+            step,
+            attributes: vec![GpuVertexAttribute { location: location as u32, format: attribute.format, offset: 0 }],
+        })
+        .collect()
 }
 
 /// The attribute indexes that `function`, a vertex function, reads, by bit.

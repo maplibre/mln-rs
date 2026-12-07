@@ -19,6 +19,15 @@ fn the_backend_passes_the_conformance_checks() {
 }
 
 #[test]
+fn the_reflected_pipelines_buffers_have_strides_of_a_multiple_of_4_bytes() {
+    for program in mln_builtins::shaders::every_program() {
+        for layout in reflection_layouts(program) {
+            assert_eq!(layout.stride % 4, 0, "{}: {layout:?}", program.name);
+        }
+    }
+}
+
+#[test]
 fn a_backend_rejects_another_backends_ids() {
     let device = Device::new(None).expect("Metal device");
     foreign_ids(&mut MetalGpu::new(&device), &mut MetalGpu::new(&device)).expect("the valid calls");

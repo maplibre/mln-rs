@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::backend::ProgramHandle;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Which shader stages read a buffer, paint parameters, or texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +244,36 @@ pub struct ProgramDesc<'a> {
     pub glsl_es: Option<GlslEsSource<'a>>,
 }
 
+/// How many textures a program can sample: a [`TextureSlot`] is below it.
+pub const MAX_TEXTURES: usize = 3;
+
+/// The slot of one of a program's textures, from
+/// [`Program::texture_slot`], which a mesh of the program binds the texture
+/// at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TextureSlot(u32);
+
+impl TextureSlot {
+    /// The slot's number, as the host gave it.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// The id that a mesh of a program binds one of the program's buffers at,
+/// from [`Program::buffer_id`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferBinding(u32);
+
+impl BufferBinding {
+    /// The id's number, as the host gave it.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// Owned handle to a validated host shader program.
 #[derive(Clone, Debug)]
 pub struct Program {
@@ -265,13 +295,51 @@ impl Program {
         &*self.inner
     }
 
-    /// Resolves the binding slot ID of a named buffer declared by this program.
-    pub fn buffer_id(&self, name: &str) -> Result<u32> {
-        self.inner.buffer_id(name)
+    /// Resolves the binding id of a named buffer declared by this program.
+    pub fn buffer_id(&self, name: &str) -> Result<BufferBinding> {
+        self.inner.buffer_id(name).map(BufferBinding)
     }
 
-    /// Resolves the binding slot index of a named texture declared by this program.
-    pub fn texture_slot(&self, name: &str) -> Result<u32> {
-        self.inner.texture_slot(name)
+    /// Resolves the slot of a named texture declared by this program.
+    pub fn texture_slot(&self, name: &str) -> Result<TextureSlot> {
+        let slot = self.inner.texture_slot(name)?;
+        if slot as usize >= MAX_TEXTURES {
+            return Err(Error::invalid_argument(format!(
+                "the host gave texture '{name}' slot {slot}, past the maximum ({MAX_TEXTURES})"
+            )));
+        }
+        Ok(TextureSlot(slot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct Slots(u32);
+
+    impl ProgramHandle for Slots {
+        fn buffer_id(&self, _: &str) -> Result<u32> {
+            Ok(0)
+        }
+
+        fn texture_slot(&self, _: &str) -> Result<u32> {
+            Ok(self.0)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    #[test]
+    fn texture_slots_past_the_maximum_are_rejected() {
+        let slot = |host: u32| Program::from_handle(Arc::new(Slots(host))).texture_slot("image");
+        assert_eq!(slot(MAX_TEXTURES as u32 - 1).map(TextureSlot::get), Ok(MAX_TEXTURES as u32 - 1));
+        assert!(slot(MAX_TEXTURES as u32).is_err());
+        assert!(slot(u32::MAX).is_err());
     }
 }

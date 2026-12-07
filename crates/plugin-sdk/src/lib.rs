@@ -38,9 +38,9 @@ pub use layer::{
     TileGeometryBuilder, UpdateCx, VertexAttribute, VertexBinding, VertexBuffer, View, WeakResource,
 };
 pub use program::{
-    AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferDesc, BufferKind,
-    GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource, GlslPrecision, GlslSource, MslSource, Program,
-    ProgramDesc, ProjectionMode, ShaderStages, TextureDesc, TextureRead, Variants, WgslSource,
+    AttributeDesc, AttributeFormat, BlockDesc, BlockMember, BlockMemberType, BufferBinding, BufferDesc, BufferKind,
+    GlslEsAttributePrecision, GlslEsMemberPrecision, GlslEsSource, GlslPrecision, GlslSource, MAX_TEXTURES, MslSource,
+    Program, ProgramDesc, ProjectionMode, ShaderStages, TextureDesc, TextureRead, TextureSlot, Variants, WgslSource,
 };
 pub use projection::{
     CrsBounds, CrsPoint, DistanceMetric, MEAN_EARTH_RADIUS_M, ProjectionDesc, ProjectionPlugin, TileMatrixSet,

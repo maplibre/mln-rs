@@ -1,0 +1,48 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 12,
+  "pitch": 45,
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#4f46e5"
+      }
+    },
+    {
+      "id": "embers",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-layer-blend": "plus-lighter",
+        "particle-density": 10,
+        "particle-color": "#f97316",
+        "particle-size": 14,
+        "particle-blur": 0.6,
+        "particle-seed": 1,
+        "particle-time": 1.5
+      }
+    },
+    {
+      "id": "ash",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-layer-blend": "multiply",
+        "particle-density": 10,
+        "particle-color": "#334155",
+        "particle-size": 14,
+        "particle-blur": 0.3,
+        "particle-seed": 11,
+        "particle-time": 1.5
+      }
+    }
+  ]
+}

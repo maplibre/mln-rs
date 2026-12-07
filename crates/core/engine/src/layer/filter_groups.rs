@@ -426,8 +426,8 @@ impl FilterGroups {
                 let count = mvt.len();
                 match codes.columns.get(prop).and_then(|col| col.as_deref()) {
                     Some(col) => {
-                        for (i, &val_id) in col.iter().enumerate() {
-                            let value = if val_id == u32::MAX { None } else { mvt.value_at(val_id) };
+                        for (i, &code) in col.iter().enumerate() {
+                            let value = code.get().and_then(|index| mvt.value_at(index));
                             builder.push_ref(value, i as u32);
                         }
                     }

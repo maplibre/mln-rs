@@ -1018,7 +1018,7 @@ fn recentering_refuses_a_center_out_of_bounds() {
     let center = state.view().center(WrapMode::Unwrapped);
     let corner = |offset: f64| LatLng::new(center.latitude() + offset, center.longitude() + offset).unwrap();
     let bounds = LatLngBounds::hull(corner(-1e-3), corner(1e-3));
-    state.set_limits(CameraLimits { bounds, ..*state.limits() }).unwrap();
+    state.set_limits(CameraLimits { bounds: Some(bounds), ..*state.limits() }).unwrap();
     let before = state.clone();
     assert!(!state.recenter_on(&hit));
     assert_eq!(before, state);

@@ -16,7 +16,7 @@ use crate::backend::{
 };
 use crate::error::Result;
 use crate::extension::CompiledExpr;
-use crate::program::{AttributeFormat, Program, ProgramDesc};
+use crate::program::{AttributeFormat, Program, ProgramDesc, TextureSlot};
 use crate::types::{
     Alignment, CollisionItem, CollisionShape, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange,
     FeatureId, FeatureType, FrameInfo, GpuEnd, LatLng, LayerInput, LendAt, LendFrame, LendStage, LightInfo, MapMode,
@@ -588,12 +588,12 @@ impl Mesh {
     }
 
     /// Binds or clears a texture at `slot` on this mesh.
-    pub fn set_texture(&self, res: &mut Resources<'_>, slot: u32, texture: Option<&Texture>) -> Result<()> {
+    pub fn set_texture(&self, res: &mut Resources<'_>, slot: TextureSlot, texture: Option<&Texture>) -> Result<()> {
         res.backend.mesh_set_texture(self, slot, texture)
     }
 
     /// Overrides the sampler state at `slot` on this mesh.
-    pub fn set_sampler(&self, res: &mut Resources<'_>, slot: u32, sampler: SamplerState) -> Result<()> {
+    pub fn set_sampler(&self, res: &mut Resources<'_>, slot: TextureSlot, sampler: SamplerState) -> Result<()> {
         res.backend.mesh_set_sampler(self, slot, sampler)
     }
 
@@ -684,7 +684,8 @@ pub struct MeshDesc<'a> {
     pub instance_bindings: &'a [VertexBinding<'a>],
     pub indexes: &'a IndexBuffer,
     pub ranges: &'a [DrawRange],
-    pub textures: &'a [Option<&'a Texture>],
+    /// The textures the mesh binds, each at a slot of the program's.
+    pub textures: &'a [(TextureSlot, &'a Texture)],
 }
 
 // ---------------------------------------------------------------------------

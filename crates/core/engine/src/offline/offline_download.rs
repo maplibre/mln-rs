@@ -685,7 +685,7 @@ impl OfflineDownload {
             tile.z as i8,
             tileset.addressing,
             tileset.format,
-            LoadingMethod::ALL,
+            LoadingMethod::All,
         );
         if tileset.tiles.is_empty() {
             self.tiles_remaining.pop_front();

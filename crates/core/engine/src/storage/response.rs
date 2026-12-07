@@ -9,7 +9,6 @@ pub type Data = Arc<Vec<u8>>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Reason {
-    Success = 1,
     NotFound = 2,
     Server = 3,
     Connection = 4,

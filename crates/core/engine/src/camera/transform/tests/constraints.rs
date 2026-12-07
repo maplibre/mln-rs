@@ -156,14 +156,22 @@ fn bounds_are_refused_when_empty_and_hold_a_single_location() {
     let san_francisco = ll(37.7749, -122.4194);
     let mut transform = sized(1000, 1000);
     transform.jump_to(&CameraOptions { center: Some(san_francisco), zoom: Some(MAX_ZOOM), ..Default::default() });
-    assert_eq!(LatLngBounds::default(), transform.state().limits().bounds);
-    assert!(limit(&mut transform, |limits| limits.bounds = LatLngBounds::empty()).is_err());
-    assert_eq!(LatLngBounds::default(), transform.state().limits().bounds);
+    assert_eq!(None, transform.state().limits().bounds);
+    assert!(limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::empty())).is_err());
+    assert_eq!(None, transform.state().limits().bounds);
 
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::singleton(san_francisco)).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::singleton(san_francisco))).unwrap();
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 0.0)), ..Default::default() });
     assert_ulps_eq!(san_francisco.latitude(), center(&transform).latitude());
     assert_ulps_eq!(san_francisco.longitude(), center(&transform).longitude());
+}
+
+#[test]
+fn infinite_bounds_lift_the_bounds() {
+    let mut transform = sized(1000, 1000);
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0)))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::infinite())).unwrap();
+    assert_eq!(None, transform.state().limits().bounds);
 }
 
 /// Bounds keep the center inside them, from wherever a jump asks for it, on
@@ -209,7 +217,7 @@ fn bounds_keep_the_center_inside() {
     for ((southwest, northeast), start, requested, (latitude, longitude)) in cases {
         let mut transform = sized(1000, 1000);
         transform.jump_to(&CameraOptions { zoom: Some(MAX_ZOOM), ..Default::default() });
-        limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(southwest, northeast)).unwrap();
+        limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(southwest, northeast))).unwrap();
         transform.jump_to(&CameraOptions { center: Some(start), ..Default::default() });
         transform.jump_to(&CameraOptions { center: Some(requested), ..Default::default() });
         let case = format!("{requested:?} in {southwest:?} to {northeast:?}");
@@ -230,7 +238,7 @@ fn a_wrapped_center_inside_bounds_across_the_antimeridian_stays() {
         let start = || {
             let mut transform = sized(512, 512);
             transform.set_constrain_mode(mode);
-            limit(&mut transform, |limits| limits.bounds = bounds).unwrap();
+            limit(&mut transform, |limits| limits.bounds = Some(bounds)).unwrap();
             transform.jump_to(&CameraOptions { center: Some(ll(0.0, 185.0)), zoom: Some(4.0), ..Default::default() });
             transform
         };
@@ -267,7 +275,7 @@ fn a_wrapped_center_inside_bounds_across_the_antimeridian_stays() {
 fn a_pan_at_the_edge_of_the_bounds_stays_there() {
     let mut transform = sized(1000, 1000);
     transform.jump_to(&CameraOptions { zoom: Some(MAX_ZOOM), ..Default::default() });
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(0.0, 120.0), ll(90.0, 240.0))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(0.0, 120.0), ll(90.0, 240.0)))).unwrap();
     for (edge, offset, longitude) in [(119.0, -500.0, 120.0), (241.0, 500.0, -120.0)] {
         transform.jump_to(&CameraOptions { center: Some(ll(45.0, edge)), ..Default::default() });
         transform.move_by(&sc(offset, 0.0), &AnimationOptions::default()).unwrap();
@@ -291,7 +299,7 @@ fn a_pan_at_the_edge_of_the_bounds_stays_there() {
 fn screen_bounds_set_a_floor_under_the_zoom() {
     let mut transform = sized(500, 500);
     assert_eq!(None, transform.state().min_zoom_for_screen_bounds());
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0)))).unwrap();
     assert_eq!(None, transform.state().min_zoom_for_screen_bounds());
     transform.set_constrain_mode(ConstrainMode::Screen);
     for (size, floor) in [(Size::new(500, 500), 2.81378), (Size::new(500, 1000), 3.65750)] {
@@ -320,7 +328,8 @@ fn screen_bounds_keep_the_view_inside_them() {
         (ll(30.0, 11.0), None, (47.89217, 11.0)),
     ] {
         let mut transform = sized(500, 500);
-        limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0))).unwrap();
+        limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0))))
+            .unwrap();
         transform.set_constrain_mode(ConstrainMode::Screen);
         transform.jump_to(&CameraOptions { center: Some(ll(56.0, 11.0)), zoom: Some(4.0), ..Default::default() });
         transform.ease_to(
@@ -360,7 +369,7 @@ fn a_resize_refuses_an_empty_size_and_reports_a_change_once() {
 fn a_resize_under_screen_bounds_stops_the_transition() {
     let mut transform = sized(1000, 500);
     transform.jump_to(&CameraOptions { zoom: Some(7.0), ..Default::default() });
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(40.0, -10.0), ll(70.0, 40.0)))).unwrap();
     transform.set_constrain_mode(ConstrainMode::Screen);
     let start = start_clock(&mut transform);
     transform.ease_to(

@@ -2942,6 +2942,7 @@ dependencies = [
  "mln-rs-image-process",
  "mln-rs-location-puck",
  "mln-rs-opening-hours",
+ "mln-rs-particles",
  "mln-rs-plugin",
  "mln-rs-projections",
  "mln-rs-regex",
@@ -3119,6 +3120,21 @@ dependencies = [
  "opening-hours",
  "parking_lot",
  "serde_json",
+]
+
+[[package]]
+name = "mln-rs-particles"
+version = "0.0.24"
+dependencies = [
+ "approx",
+ "bytemuck",
+ "mln-rs-builtins",
+ "mln-rs-engine",
+ "mln-rs-plugin",
+ "mln-rs-render-test",
+ "mln-rs-runtime",
+ "mln-rs-style",
+ "parking_lot",
 ]
 
 [[package]]

@@ -577,7 +577,7 @@ fn transform_under_screen_bounds(ground: &Arc<dyn Elevation>) -> Transform {
         LatLng::new(start().latitude() - 1.0, start().longitude() - 1.0).unwrap(),
         LatLng::new(north.latitude(), start().longitude() + 1.0).unwrap(),
     );
-    transform.set_limits(CameraLimits { bounds, ..*transform.state().limits() }).unwrap();
+    transform.set_limits(CameraLimits { bounds: Some(bounds), ..*transform.state().limits() }).unwrap();
     transform.set_terrain(Some(TerrainGround { elevation: Some(Arc::clone(ground)), clamped: true }));
     crate::tests::hold_clock(&transform.frame_clock());
     transform.jump_to(&CameraOptions {

@@ -5,7 +5,7 @@ use mln_plugin::{
     Alignment, AttributeFormat, Color, ColorMode, CullFaceMode, DrawMode, DrawOptions, DrawRange, Draws, Error,
     EvaluateCx, EvaluatedLayer, Evaluation, FrameQueryCx, Host, LatLng, LayerDesc, LayerInput, LayerInstance,
     LayerPlugin, Mesh, MeshDesc, PrepareCx, Program, ProjectionVariant, PropertyDefault, PropertyDesc, RenderPasses,
-    Resources, Result, TerrainMode, TileId, TileOrder, TileTransform, VertexAttribute, VertexBinding,
+    Resources, Result, TerrainMode, TextureSlot, TileId, TileOrder, TileTransform, VertexAttribute, VertexBinding,
 };
 
 use crate::anchor::{anchors, to_screen};
@@ -71,8 +71,7 @@ const PUCK_PROPERTIES: &[PropertyDesc<'static>] = &[
 /// `mln_plugin_c::RegistryBuilder::register_layer(LocationPuckPlugin::new())`.
 #[derive(Debug, Default)]
 pub struct LocationPuckPlugin {
-    program: Option<Program>,
-    ground_depth_slot: u32,
+    program: Option<(Program, TextureSlot)>,
 }
 
 impl LocationPuckPlugin {
@@ -80,14 +79,14 @@ impl LocationPuckPlugin {
     /// register.
     #[must_use]
     pub const fn new() -> Self {
-        Self { program: None, ground_depth_slot: 0 }
+        Self { program: None }
     }
 }
 
 /// Per-layer render-thread instance for [`LocationPuckPlugin`].
 pub struct LocationPuckInstance {
     program: Program,
-    ground_depth_slot: u32,
+    ground_depth_slot: TextureSlot,
     quad: Option<(ProjectionVariant, Mesh)>,
 }
 
@@ -141,17 +140,17 @@ impl LayerPlugin for LocationPuckPlugin {
 
     fn init(&mut self, host: &Host<'_>) -> Result<()> {
         let program = create_program(host)?;
-        self.ground_depth_slot = program.texture_slot("ground_depth")?;
-        self.program = Some(program);
+        let ground_depth_slot = program.texture_slot("ground_depth")?;
+        self.program = Some((program, ground_depth_slot));
         Ok(())
     }
 
     fn create_instance(&self, _evaluated: EvaluatedLayer<'_>) -> Result<Self::Instance> {
-        let program = self
+        let (program, ground_depth_slot) = self
             .program
             .clone()
             .ok_or_else(|| Error::invalid_state("LocationPuckPlugin::init must run before create_instance"))?;
-        Ok(LocationPuckInstance { program, ground_depth_slot: self.ground_depth_slot, quad: None })
+        Ok(LocationPuckInstance { program, ground_depth_slot, quad: None })
     }
 }
 

@@ -77,7 +77,8 @@ fn the_copy_of_a_location_near_the_center_is_the_nearest() {
         );
     }
 
-    limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))).unwrap();
+    limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))))
+        .unwrap();
     transform.jump_to(&CameraOptions { center: Some(ll(0.0, 181.0)), ..Default::default() });
     assert_abs_diff_eq!(181.0, unwrapped_center(&transform).longitude(), epsilon = 1e-9);
     for (longitude, near) in [(179.0, 179.0), (-179.8, 180.2), (-10.0, 350.0)] {
@@ -140,7 +141,7 @@ fn a_zoom_around_a_point_across_the_antimeridian_wraps_the_center() {
     for (bounded, (west, east)) in [(false, (-180.0, -178.0)), (true, (180.0, 190.0))] {
         let mut transform = sized(256, 256);
         if bounded {
-            limit(&mut transform, |limits| limits.bounds = LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0)))
+            limit(&mut transform, |limits| limits.bounds = Some(LatLngBounds::hull(ll(-10.0, 170.0), ll(10.0, 190.0))))
                 .unwrap();
         }
         transform.jump_to(&CameraOptions { center: Some(ll(0.0, 179.9)), zoom: Some(5.0), ..Default::default() });

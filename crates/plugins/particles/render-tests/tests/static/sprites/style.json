@@ -1,0 +1,47 @@
+{
+  "version": 8,
+  "metadata": {
+    "test": {
+      "width": 256,
+      "height": 256
+    }
+  },
+  "center": [0, 0],
+  "zoom": 12,
+  "pitch": 45,
+  "sprite": "local://sprites/particles",
+  "sources": {},
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": {
+        "background-color": "#0f172a"
+      }
+    },
+    {
+      "id": "stars",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-density": 3,
+        "particle-color": "#fde047",
+        "particle-size": 20,
+        "particle-image": "star",
+        "particle-spin": 90,
+        "particle-time": 1.2
+      }
+    },
+    {
+      "id": "rings",
+      "type": "org.maplibre.particle-overlay",
+      "paint": {
+        "particle-density": 3,
+        "particle-color": "#38bdf8",
+        "particle-size": 20,
+        "particle-image": "ring-sdf",
+        "particle-seed": 7,
+        "particle-time": 1.2
+      }
+    }
+  ]
+}
