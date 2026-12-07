@@ -39,6 +39,7 @@ use crate::cull_face_mode::CullFaceMode;
 use crate::depth_mode::DepthMode;
 use crate::gfx_types::{AttributeDataType, DrawModeType};
 use crate::log_target;
+use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::shaders::program::{Attribute, Program, TERRAIN_DEFINE, Variants};
 use crate::size::Size;
 use crate::stencil_mode::{StencilMode, Test};
@@ -522,10 +523,10 @@ pub enum BindGroupEntry {
     /// `size` bytes of `buffer` from `offset`, at uniform or storage buffer
     /// id `id`. A shader reads a [`Vertex`](BufferUsage::Vertex) buffer as
     /// a storage buffer ([`Caps::binds_vertex_buffers`]).
-    Buffer { id: u32, buffer: BufferId, offset: u64, size: u64 },
+    Buffer { id: BufferBinding, buffer: BufferId, offset: u64, size: u64 },
     /// `texture`, sampled with `sampler`, at the program's texture slot
     /// `slot` ([`Program::texture_slot`]).
-    Texture { slot: u32, texture: TextureId, sampler: SamplerId },
+    Texture { slot: TextureSlot, texture: TextureId, sampler: SamplerId },
 }
 
 /// What [`Gpu::create_bindings`] makes bindings of.
@@ -543,7 +544,7 @@ pub struct BindingsDesc<'a> {
 impl BindingsDesc<'_> {
     /// The buffer bound at `id`: `(buffer, offset, size)`.
     #[must_use]
-    pub fn buffer(&self, id: u32) -> Option<(BufferId, u64, u64)> {
+    pub fn buffer(&self, id: BufferBinding) -> Option<(BufferId, u64, u64)> {
         self.entries.iter().find_map(|entry| match *entry {
             BindGroupEntry::Buffer { id: entry_id, buffer, offset, size } if entry_id == id => {
                 Some((buffer, offset, size))
@@ -554,7 +555,7 @@ impl BindingsDesc<'_> {
 
     /// The texture and sampler bound at `slot`.
     #[must_use]
-    pub fn texture(&self, slot: u32) -> Option<(TextureId, SamplerId)> {
+    pub fn texture(&self, slot: TextureSlot) -> Option<(TextureId, SamplerId)> {
         self.entries.iter().find_map(|entry| match *entry {
             BindGroupEntry::Texture { slot: entry_slot, texture, sampler } if entry_slot == slot => {
                 Some((texture, sampler))

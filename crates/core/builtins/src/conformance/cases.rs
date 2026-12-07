@@ -21,7 +21,7 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, StencilOpType, TextureFilterType};
 use mln_gfx::{Rgba, Size};
 
-use super::{EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, slot, tile_matrix, whole};
+use super::{EXTENT, SIZE, buffer, draw, dynamic, fixed, location, position_layout, quad, tile_matrix, whole};
 use crate::conformance::programs::VERTEX_TEXEL;
 use crate::layers::background::programs::BACKGROUND;
 use crate::layers::background::ubo::{BackgroundDrawableUnionUBO, BackgroundPropsUBO};
@@ -183,7 +183,7 @@ pub fn invalid_calls(gpu: &mut impl Gpu) -> Result<(), GpuError> {
     let unit = (size_of::<BackgroundPropsUBO>() as u64).next_multiple_of(alignment);
     let uniform = gpu.create_buffer(&BufferDesc { label: "uniform", usage: BufferUsage::Uniform, size: 2 * unit })?;
     let props = |buffer, offset, size| BindGroupEntry::Buffer {
-        id: const { BACKGROUND.buffer_id("props").index() } as u32,
+        id: const { BACKGROUND.buffer_id("props") },
         buffer,
         offset,
         size,
@@ -324,7 +324,7 @@ pub fn foreign_ids<G: Gpu>(first: &mut G, second: &mut G) -> Result<(), GpuError
     let unknown = |result: Result<(), GpuError>, what| matches!(result, Err(GpuError::UnknownId(kind)) if kind == what);
     assert!(unknown(second.write_buffer(theirs.quad, 0, &[0; 4]), "buffer"), "a write to their buffer");
     let entries = [BindGroupEntry::Buffer {
-        id: const { BACKGROUND.buffer_id("props").index() } as u32,
+        id: const { BACKGROUND.buffer_id("props") },
         buffer: theirs.quad,
         offset: 0,
         size: 4,
@@ -648,7 +648,7 @@ fn vertex_texels(gpu: &mut impl Gpu, texture: TextureId) -> Result<Vec<u8>, GpuE
         label: "vertex texels",
         shader,
         entries: &[
-            BindGroupEntry::Texture { slot: slot(&VERTEX_TEXEL, "image"), texture, sampler },
+            BindGroupEntry::Texture { slot: VERTEX_TEXEL.texture_slot("image"), texture, sampler },
             whole(PROJECTION_ID, projection_buffer, projection),
         ],
     })?;
@@ -905,8 +905,8 @@ fn raster_draw(
             whole(PROJECTION_ID, projection_buffer, projection),
             whole(const { RASTER.buffer_id("drawableVector") }, drawable_buffer, drawable),
             whole(const { RASTER.buffer_id("props") }, props_buffer, props),
-            BindGroupEntry::Texture { slot: slot(&RASTER, "image0"), texture, sampler },
-            BindGroupEntry::Texture { slot: slot(&RASTER, "image1"), texture, sampler },
+            BindGroupEntry::Texture { slot: RASTER.texture_slot("image0"), texture, sampler },
+            BindGroupEntry::Texture { slot: RASTER.texture_slot("image1"), texture, sampler },
         ],
     })?;
     // The tile's quad, each vertex its position, then the same as its
@@ -1394,8 +1394,8 @@ pub fn resources_in_use<G: Gpu>(gpu: &mut G) -> Result<(), GpuError> {
         whole(PAINT_PARAMS_ID, paint_buffer, paint),
         whole(const { HEATMAP_TEXTURE.buffer_id("ubo") }, props_buffer, props),
         whole(PROJECTION_ID, projection_buffer, projection),
-        BindGroupEntry::Texture { slot: slot(&HEATMAP_TEXTURE, "image"), texture: image, sampler },
-        BindGroupEntry::Texture { slot: slot(&HEATMAP_TEXTURE, "color_ramp"), texture: image, sampler },
+        BindGroupEntry::Texture { slot: HEATMAP_TEXTURE.texture_slot("image"), texture: image, sampler },
+        BindGroupEntry::Texture { slot: HEATMAP_TEXTURE.texture_slot("color_ramp"), texture: image, sampler },
     ];
     let first = gpu.create_bindings(&BindingsDesc { label: "heatmap", shader, entries: &entries })?;
     let second = gpu.create_bindings(&BindingsDesc { label: "heatmap again", shader, entries: &entries })?;
@@ -1571,7 +1571,7 @@ pub fn host_writes<G: Gpu + ?Sized>(
                 whole(PROJECTION_ID, projection_buffer, projection),
                 whole(const { BACKGROUND.buffer_id("drawableVector") }, drawable_buffer, drawable),
                 BindGroupEntry::Buffer {
-                    id: const { BACKGROUND.buffer_id("props").index() } as u32,
+                    id: const { BACKGROUND.buffer_id("props") },
                     buffer: props,
                     offset: 0,
                     size: props_size,

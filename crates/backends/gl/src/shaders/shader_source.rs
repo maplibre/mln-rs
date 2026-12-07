@@ -5,6 +5,7 @@
 // whose program has a block without a buffer, whether or not the shader
 // reads it. A program without a projection declares no projection block.
 
+use mln_gfx::shaders::bindings::{BlockBinding, BufferBinding};
 use mln_gfx::shaders::block::UniformBlock;
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{BufferKind, PROJECTION, Program, Projection};
@@ -137,8 +138,8 @@ pub(crate) fn compose(
 /// Where a uniform block of a program's GLSL binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct UniformBlockInfo {
-    /// The binding point: the id of the buffer the block reads.
-    pub(crate) id: usize,
+    /// The id of the buffer the block reads, which is its binding point.
+    pub(crate) id: BlockBinding,
     /// The name of the buffer the block reads.
     pub(crate) buffer: &'static str,
     /// The size of the block.
@@ -169,7 +170,8 @@ pub(crate) fn uniform_block(program: &Program, name: &str, alignment: usize, pac
         };
         (buffer, buffer.block()?, element_size)
     };
-    let (id, name) = (buffer.id.index(), buffer.name);
+    let BufferBinding::Block(id) = buffer.id else { return None };
+    let name = buffer.name;
     let Some(element_size) = element_size else {
         return Some(UniformBlockInfo { id, buffer: name, size: block.size, elements: None });
     };

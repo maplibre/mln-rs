@@ -22,6 +22,7 @@ use mln_gfx::gpu::{
     ResourceId, SamplerId, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp, TargetFormats,
     TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing,
 };
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
@@ -1321,7 +1322,7 @@ impl VulkanGpu {
         // infos).
         let mut descriptors = Vec::new();
         if kind == DescriptorSetType::DrawableImage {
-            for index in 0..IMAGE_TEXTURE_COUNT {
+            for index in TextureSlot::all() {
                 for (binding, descriptor_type) in [
                     (image_texture_binding(index), vk::DescriptorType::SAMPLED_IMAGE),
                     (image_sampler_binding(index), vk::DescriptorType::SAMPLER),

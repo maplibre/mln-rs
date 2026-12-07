@@ -511,14 +511,10 @@ impl LayerComposite {
                             None => continue,
                         },
                     };
-                    entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer: buffer.id(), offset, size });
+                    entries.push(BindGroupEntry::Buffer { id: id.into(), buffer: buffer.id(), offset, size });
                 }
                 for (slot, texture) in [(IMAGE_SLOT, image), (BACKDROP_SLOT, backdrop)] {
-                    entries.push(BindGroupEntry::Texture {
-                        slot: slot.index() as u32,
-                        texture: texture.id(),
-                        sampler: texture.sampler,
-                    });
+                    entries.push(BindGroupEntry::Texture { slot, texture: texture.id(), sampler: texture.sampler });
                 }
                 let bindings = gpu.create_bindings(&BindingsDesc {
                     label: "layer composite",

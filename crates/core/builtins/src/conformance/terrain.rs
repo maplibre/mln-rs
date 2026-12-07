@@ -18,7 +18,7 @@ use mln_gfx::texture2d::SamplerState;
 use mln_gfx::{Rgba, Size};
 use mln_style::tileset::RasterEncoding;
 
-use super::{EXTENT, buffer, draw, dynamic, fixed, location, slot, whole};
+use super::{EXTENT, buffer, draw, dynamic, fixed, location, whole};
 use crate::conformance::programs;
 
 /// The most probes a frame draws, one per texel of a one-row target, which
@@ -243,7 +243,7 @@ fn probe(
         label: "terrain probes",
         shader,
         entries: &[
-            BindGroupEntry::Texture { slot: slot(&programs::TERRAIN_PROBE, "ground_dem"), texture, sampler },
+            BindGroupEntry::Texture { slot: programs::TERRAIN_PROBE.texture_slot("ground_dem"), texture, sampler },
             whole(const { programs::TERRAIN_PROBE.buffer_id("terrain") }, props_buffer, props),
             whole(PROJECTION_ID, projection_buffer, projection),
         ],

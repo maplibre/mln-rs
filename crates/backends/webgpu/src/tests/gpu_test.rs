@@ -202,11 +202,7 @@ fn steady_state_draw_runs_cache_in_bundles_and_evict_on_destroy() {
         .create_bindings(&BindingsDesc {
             label: "palette",
             shader,
-            entries: &[BindGroupEntry::Texture {
-                slot: VERTEX_TEXEL.texture_slot("image").index() as u32,
-                texture: palette,
-                sampler,
-            }],
+            entries: &[BindGroupEntry::Texture { slot: VERTEX_TEXEL.texture_slot("image"), texture: palette, sampler }],
         })
         .expect("bindings");
 

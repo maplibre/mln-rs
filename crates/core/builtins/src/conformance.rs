@@ -135,17 +135,12 @@ fn buffer(gpu: &mut (impl Gpu + ?Sized), usage: BufferUsage, data: &[u8]) -> Res
 }
 
 fn whole(id: impl Into<BufferBinding>, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
-    BindGroupEntry::Buffer { id: id.into().index() as u32, buffer, offset: 0, size: data.len() as u64 }
+    BindGroupEntry::Buffer { id: id.into(), buffer, offset: 0, size: data.len() as u64 }
 }
 
 /// The location of `program`'s attribute `name`.
 fn location(program: &Program, name: &str) -> u32 {
     program.location(name) as u32
-}
-
-/// The slot of `program`'s texture `name`.
-fn slot(program: &Program, name: &str) -> u32 {
-    program.texture_slot(name).index() as u32
 }
 
 /// The layout of a buffer of `program`'s attribute `pos`, alone.

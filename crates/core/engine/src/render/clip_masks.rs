@@ -235,7 +235,7 @@ impl ClipMasks {
                     } else {
                         continue;
                     };
-                    entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer: buffer.id(), offset, size });
+                    entries.push(BindGroupEntry::Buffer { id: id.into(), buffer: buffer.id(), offset, size });
                 }
                 let bindings = gpu.create_bindings(&BindingsDesc {
                     label: "clipping mask",

@@ -82,7 +82,7 @@ fn buffer(gpu: &mut GlGpu, usage: BufferUsage, data: &[u8]) -> BufferId {
 }
 
 fn whole(id: BufferBinding, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
-    BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: data.len() as u64 }
+    BindGroupEntry::Buffer { id, buffer, offset: 0, size: data.len() as u64 }
 }
 
 /// The background shader's vertex buffer layout.

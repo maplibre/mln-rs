@@ -16,6 +16,7 @@ use super::{
     MAX_BASE_VERTEX, PassDesc, PipelineId, ResourceId, SamplerId, ShaderId, SlotMap, TargetFormats, TextureDesc,
     TextureFormat, TextureId, TextureRegion, TextureUsage, VertexBufferLayout, VertexStep,
 };
+use crate::shaders::bindings::{BufferBinding, TextureSlot};
 use crate::size::Size;
 use crate::util_hash::HashMap;
 
@@ -46,9 +47,9 @@ pub enum ShaderBinding {
     /// shader reads at least `min_size` bytes: of a storage buffer, the
     /// size of each of its elements, of which a draw reads the one at
     /// `globalIndex`. 0 where the backend can't tell.
-    Buffer { id: u32, min_size: u64 },
+    Buffer { id: BufferBinding, min_size: u64 },
     /// The texture at texture slot `slot`, and its sampler.
-    Texture { slot: u32 },
+    Texture { slot: TextureSlot },
 }
 
 impl ShaderBinding {
@@ -156,8 +157,8 @@ pub fn check_bindings(
     let mut elements = u32::MAX;
     for &binding in reads {
         let entry = desc.entries.iter().find(|entry| match (binding, entry) {
-            (ShaderBinding::Buffer { id, .. }, BindGroupEntry::Buffer { id: entry, .. })
-            | (ShaderBinding::Texture { slot: id }, BindGroupEntry::Texture { slot: entry, .. }) => id == *entry,
+            (ShaderBinding::Buffer { id, .. }, BindGroupEntry::Buffer { id: entry, .. }) => id == *entry,
+            (ShaderBinding::Texture { slot }, BindGroupEntry::Texture { slot: entry, .. }) => slot == *entry,
             _ => false,
         });
         let Some(&BindGroupEntry::Buffer { buffer, size, .. }) = entry else {
@@ -183,8 +184,8 @@ pub fn check_bindings(
 /// Whether two entries bind the same id.
 fn same_id(a: &BindGroupEntry, b: &BindGroupEntry) -> bool {
     match (a, b) {
-        (BindGroupEntry::Buffer { id: a, .. }, BindGroupEntry::Buffer { id: b, .. })
-        | (BindGroupEntry::Texture { slot: a, .. }, BindGroupEntry::Texture { slot: b, .. }) => a == b,
+        (BindGroupEntry::Buffer { id: a, .. }, BindGroupEntry::Buffer { id: b, .. }) => a == b,
+        (BindGroupEntry::Texture { slot: a, .. }, BindGroupEntry::Texture { slot: b, .. }) => a == b,
         _ => false,
     }
 }
@@ -610,6 +611,7 @@ mod tests {
     use super::*;
     use crate::gfx_types::AttributeDataType;
     use crate::gpu::{ColorAttachment, LoadOp, VertexAttribute as Attribute};
+    use crate::shaders::bindings::VERTEX_DRAW_ID;
 
     fn lookup(buffers: &SlotMap<BufferId, BufferInfo>) -> impl Fn(BufferId) -> Option<BufferInfo> + '_ {
         |id| buffers.get(id).copied()
@@ -632,7 +634,7 @@ mod tests {
             let lookup = Lookup { buffer: &buffer, texture: &|_| None, sampler: &|_| false };
             check_bindings(&BindingsDesc { label: "test", shader, entries }, reads, 256, true, &lookup)
         };
-        let entry = |buffer, offset, size| BindGroupEntry::Buffer { id: 2, buffer, offset, size };
+        let entry = |buffer, offset, size| BindGroupEntry::Buffer { id: VERTEX_DRAW_ID.into(), buffer, offset, size };
         assert_eq!(check(&buffers, &[entry(uniform, 256, 256)], &[]).ok(), Some(u32::MAX));
         assert!(matches!(check(&buffers, &[entry(uniform, 256, 257)], &[]), Err(GpuError::Invalid(_))), "past");
         assert!(matches!(check(&buffers, &[entry(uniform, 256, 0)], &[]), Err(GpuError::Invalid(_))), "empty");
@@ -642,13 +644,13 @@ mod tests {
         assert!(matches!(check(&buffers, &[entry(vertex, 0, 16)], &[]), Err(GpuError::Invalid(_))), "vertex");
         // A backend that binds vertex buffers: their elements bound no
         // global index.
-        let words = [ShaderBinding::Buffer { id: 2, min_size: 4 }];
+        let words = [ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 4 }];
         assert_eq!(check_vertex_buffers(&[entry(vertex, 0, 16)], &words).ok(), Some(u32::MAX));
         assert!(matches!(check_vertex_buffers(&[entry(vertex, 16, 16)], &words), Err(GpuError::Invalid(_))));
         let twice = [entry(uniform, 0, 16), entry(uniform, 256, 16)];
         assert!(matches!(check(&buffers, &twice, &[]), Err(GpuError::Invalid(_))), "one id twice");
 
-        let reads = [ShaderBinding::Buffer { id: 2, min_size: 64 }];
+        let reads = [ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 64 }];
         assert!(matches!(check(&buffers, &[], &reads), Err(GpuError::Invalid(_))), "unbound");
         assert!(matches!(check(&buffers, &[entry(uniform, 0, 32)], &reads), Err(GpuError::Invalid(_))), "short");
         assert_eq!(check(&buffers, &[entry(storage, 0, 512)], &reads).ok(), Some(8), "elements");
@@ -776,11 +778,17 @@ mod tests {
     #[test]
     fn shader_binding_merge_keeps_largest_buffer_size() {
         let mut reads = Vec::new();
-        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 32 }));
-        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 64 }));
-        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: 2, min_size: 16 }));
-        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: 1 }));
-        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: 1 }));
-        assert_eq!(reads, [ShaderBinding::Buffer { id: 2, min_size: 64 }, ShaderBinding::Texture { slot: 1 }]);
+        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 32 }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 64 }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 16 }));
+        assert!(ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: TextureSlot(1) }));
+        assert!(!ShaderBinding::merge(&mut reads, ShaderBinding::Texture { slot: TextureSlot(1) }));
+        assert_eq!(
+            reads,
+            [
+                ShaderBinding::Buffer { id: VERTEX_DRAW_ID.into(), min_size: 64 },
+                ShaderBinding::Texture { slot: TextureSlot(1) }
+            ]
+        );
     }
 }

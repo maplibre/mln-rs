@@ -2,11 +2,10 @@
 //! made of them, and the pools the sets are allocated from.
 
 use ash::vk;
-use mln_gfx::shaders::bindings::{FRAGMENT_DRAW_ID, VERTEX_DRAW_ID};
+use mln_gfx::shaders::bindings::{FRAGMENT_DRAW_ID, TextureSlot, VERTEX_DRAW_ID};
 use mln_glsl::layout::{
     BufferSetShape, DRAWABLE_UNIFORM_COUNT, DRAWABLE_VERTEX_COUNT, DescriptorSetType, GLOBAL_UNIFORM_COUNT,
-    IMAGE_TEXTURE_COUNT, LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, image_sampler_binding, image_texture_binding,
-    layer_storage_binding,
+    LAYER_STORAGE_COUNT, LAYER_UNIFORM_COUNT, image_sampler_binding, image_texture_binding, layer_storage_binding,
 };
 
 use crate::device::Device;
@@ -162,7 +161,7 @@ pub(crate) fn build_descriptor_set_layout(
     if kind == DescriptorSetType::DrawableImage {
         // A vertex stage fetches texels, without a sampler.
         let texture_stages = vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT;
-        for index in 0..IMAGE_TEXTURE_COUNT {
+        for index in TextureSlot::all() {
             for (binding, descriptor_type, stages) in [
                 (image_texture_binding(index), vk::DescriptorType::SAMPLED_IMAGE, texture_stages),
                 (image_sampler_binding(index), vk::DescriptorType::SAMPLER, vk::ShaderStageFlags::FRAGMENT),

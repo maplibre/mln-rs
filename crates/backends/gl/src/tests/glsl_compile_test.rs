@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use mln_builtins::shaders::{every_program, projection_variants, stands};
 use mln_gfx::RendererBackend as _;
 use mln_gfx::gpu::{Gpu as _, ShaderKey};
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::shaders::source::GlslEsSource;
@@ -259,7 +260,7 @@ fn every_program_links_and_matches_its_tables(backend: &mut RendererBackend) {
             // A variant that doesn't stand on terrain doesn't read the
             // ground's depth, whatever slot its program keeps for it, nor
             // does one read a texture outside the texture's variants.
-            let textures = program.textures.iter().enumerate();
+            let textures = TextureSlot::all().zip(program.textures);
             for (slot, texture) in textures.filter(|(_, texture)| !(flat && texture.name == "ground_depth")) {
                 if !texture.is_unused() && key.includes(texture.variants) {
                     assert!(compiled.textures.contains(&slot), "{what}: no sampler u_{}", texture.name);

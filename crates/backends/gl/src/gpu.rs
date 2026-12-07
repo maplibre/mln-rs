@@ -19,6 +19,7 @@ use mln_gfx::gpu::{
     SlotMap, StencilClearMethod, StencilState, StoreOp, TextureDesc, TextureFormat, TextureId, TextureRegion,
     TextureUsage, VertexBufferLayout, VertexStep,
 };
+use mln_gfx::shaders::bindings::{BlockBinding, TextureSlot};
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
 use mln_gfx::types::{DepthMaskType, TextureFilterType};
@@ -267,8 +268,9 @@ struct Sampler {
 
 /// A uniform block of a program.
 pub(crate) struct Block {
-    /// The block's binding point: its uniform or storage buffer id.
-    pub(crate) id: usize,
+    /// The uniform or storage buffer id it reads, which is its binding
+    /// point.
+    pub(crate) id: BlockBinding,
     /// `GL_UNIFORM_BLOCK_DATA_SIZE`
     pub(crate) size: usize,
     /// Where the block holds a window of a storage buffer's elements, its
@@ -297,7 +299,7 @@ pub(crate) struct Program {
     global_index: Option<IntUniform<u32>>,
     /// The slots of the textures it samples. A texture's sampler reads the
     /// texture unit of its slot.
-    pub(crate) textures: Vec<usize>,
+    pub(crate) textures: Vec<TextureSlot>,
     /// The GL location of each per-vertex attribute, by the program's
     /// location of it.
     pub(crate) vertex_locations: Vec<(u32, u32)>,
@@ -340,9 +342,9 @@ enum BlockRange {
     Element { elements: ElementsId, first: u64 },
 }
 
-struct BlockBinding {
+struct BoundBlock {
     /// The block's binding point.
-    id: usize,
+    id: BlockBinding,
     range: BlockRange,
     /// The size of the block.
     size: usize,
@@ -358,7 +360,7 @@ struct TextureBinding {
 
 /// What a program's draws bind: its uniform blocks and textures.
 struct Bindings {
-    blocks: Vec<BlockBinding>,
+    blocks: Vec<BoundBlock>,
     textures: Vec<TextureBinding>,
     /// Whether a block reads an element of a storage buffer, which the
     /// global index picks.
@@ -995,7 +997,7 @@ impl GlGpu {
                         GpuError::Invalid(format!("{name}'s uniform block {block_name} has no buffer"))
                     })?;
                     let size = gl.get_active_uniform_block_parameter_i32(object, index, glow::UNIFORM_BLOCK_DATA_SIZE);
-                    gl.uniform_block_binding(object, index, info.id as u32);
+                    gl.uniform_block_binding(object, index, info.id.index() as u32);
                     let elements = info.elements.map(|(size, windows)| {
                         let offset = windows
                             .is_window()
@@ -1010,13 +1012,14 @@ impl GlGpu {
                     packed.then(|| gl.get_uniform_location(object, GLOBAL_INDEX)).flatten().map(IntUniform::new);
 
                 state.use_program(gl, Some(object));
-                for (slot, texture) in declared.textures.iter().enumerate().filter(|(_, texture)| !texture.is_unused())
+                for (slot, texture) in
+                    TextureSlot::all().zip(declared.textures).filter(|(_, texture)| !texture.is_unused())
                 {
                     if let Some(location) = gl.get_uniform_location(object, &format!("u_{}", texture.name)) {
-                        if slot >= MAX_ACTIVE_TEXTURE_UNITS as usize {
+                        if slot.index() >= MAX_ACTIVE_TEXTURE_UNITS as usize {
                             return Err(GpuError::Unsupported(format!("{name} samples texture slot {slot}")));
                         }
-                        gl.uniform_1_i32(Some(&location), slot as i32);
+                        gl.uniform_1_i32(Some(&location), slot.index() as i32);
                         program.textures.push(slot);
                     }
                 }
@@ -1720,10 +1723,10 @@ impl Gpu for GlGpu {
         let program = self.shaders.require(desc.shader)?;
         // A block that reads a storage buffer reads one element of it.
         let blocks = program.blocks.iter().map(|block| ShaderBinding::Buffer {
-            id: block.id as u32,
+            id: block.id.into(),
             min_size: block.elements.as_ref().map_or(block.size, |elements| elements.size) as u64,
         });
-        let textures = program.textures.iter().map(|&slot| ShaderBinding::Texture { slot: slot as u32 });
+        let textures = program.textures.iter().map(|&slot| ShaderBinding::Texture { slot });
         let reads: Vec<ShaderBinding> = blocks.chain(textures).collect();
         let elements = {
             let (buffer, texture) = self.lookup();
@@ -1743,7 +1746,7 @@ impl Gpu for GlGpu {
         let mut blocks = Vec::with_capacity(program.blocks.len());
         for block in &program.blocks {
             let (buffer, offset, size) =
-                desc.buffer(block.id as u32).ok_or_else(|| invalid(block, "no entry binds it"))?;
+                desc.buffer(block.id.into()).ok_or_else(|| invalid(block, "no entry binds it"))?;
             let buffer = self.buffers.require(buffer)?;
             let range = match (buffer.object, &block.elements) {
                 (BufferObject::Elements(elements), Some(of)) => {
@@ -1760,17 +1763,17 @@ impl Gpu for GlGpu {
                     return Err(invalid(block, "a uniform buffer bound to a block of a storage buffer's elements"));
                 }
             };
-            blocks.push(BlockBinding { id: block.id, range, size: block.size });
+            blocks.push(BoundBlock { id: block.id, range, size: block.size });
         }
         let mut textures = Vec::with_capacity(program.textures.len());
         for &texture_slot in &program.textures {
-            let (texture, sampler) = desc.texture(texture_slot as u32).ok_or_else(|| {
+            let (texture, sampler) = desc.texture(texture_slot).ok_or_else(|| {
                 GpuError::Invalid(format!("{} samples texture {texture_slot}, which no entry binds", program.name))
             })?;
             let texture_entry = self.textures.require(texture)?;
             let sampler_entry = self.samplers.require(sampler)?;
             textures.push(TextureBinding {
-                unit: texture_slot as u32,
+                unit: texture_slot.index() as u32,
                 texture: texture_entry.object.name(),
                 sampler: if texture_entry.mipmapped {
                     sampler_entry.object

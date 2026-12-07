@@ -101,7 +101,11 @@ pub(crate) struct Entries {
 
 impl Entries {
     pub(crate) fn new() -> Entries {
-        let none = BindGroupEntry::Texture { slot: 0, texture: TextureId::default(), sampler: SamplerId::default() };
+        let none = BindGroupEntry::Texture {
+            slot: TextureSlot::default(),
+            texture: TextureId::default(),
+            sampler: SamplerId::default(),
+        };
         Entries { entries: [none; MAX_ENTRIES], len: 0 }
     }
 
@@ -274,7 +278,7 @@ impl DrawBuffers {
             let buffer = self.buffers.get(id).or_else(|| global.get(id));
             if let Some(buffer) = buffer {
                 entries.push(BindGroupEntry::Buffer {
-                    id: id.index() as u32,
+                    id: id.into(),
                     buffer: buffer.id(),
                     offset: 0,
                     size: buffer.size() as u64,
@@ -285,13 +289,13 @@ impl DrawBuffers {
         for (id, vertices, buffer) in &mesh.storage_vertices {
             let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
             if let Some(buffer) = buffer.filter(|_| size > 0) {
-                entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: size as u64 });
+                entries.push(BindGroupEntry::Buffer { id: (*id).into(), buffer, offset: 0, size: size as u64 });
                 held.push(vertices.held());
             }
         }
         for (slot, binding) in textures.iter() {
             if let &Some((texture, sampler)) = binding {
-                entries.push(BindGroupEntry::Texture { slot: slot.index() as u32, texture, sampler });
+                entries.push(BindGroupEntry::Texture { slot, texture, sampler });
             }
         }
         held.extend(

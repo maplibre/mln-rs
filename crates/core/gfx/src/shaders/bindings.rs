@@ -99,6 +99,11 @@ impl<T> PerBlock<T> {
     pub fn iter(&self) -> impl Iterator<Item = (BlockBinding, &T)> {
         BlockBinding::all().zip(&self.0)
     }
+
+    /// Each block id with its `T`, to change.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (BlockBinding, &mut T)> {
+        BlockBinding::all().zip(&mut self.0)
+    }
 }
 
 impl<T> Index<BlockBinding> for PerBlock<T> {
@@ -137,7 +142,7 @@ impl VerticesBinding {
 /// A program's texture slot: the index of a texture in its
 /// [`textures`](crate::shaders::program::Program::textures), below
 /// [`MAX_TEXTURES`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextureSlot(pub(crate) u8);
 
 impl TextureSlot {

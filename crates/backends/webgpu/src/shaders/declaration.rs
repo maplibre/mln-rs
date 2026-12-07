@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::gpu::{GpuError, ShaderKey};
-use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, ProgramBuffer, ProgramTexture, Stages, VertexWord};
@@ -20,10 +20,26 @@ const BUFFER_GROUP: u32 = 0;
 /// binding `2s` and the texture at `2s + 1`.
 const TEXTURE_GROUP: u32 = 1;
 
+/// The binding in the buffer group of the buffer `id`.
+fn buffer_binding(id: BufferBinding) -> u32 {
+    id.index() as u32
+}
+
+/// The buffer that binds at `binding` of the buffer group.
+pub(crate) fn buffer_id(binding: u32) -> Option<BufferBinding> {
+    BufferBinding::new(binding as usize)
+}
+
+/// The binding in the texture group of the sampler of the texture at `slot`;
+/// the texture's own is the next.
+fn sampler_binding(slot: TextureSlot) -> u32 {
+    2 * slot.index() as u32
+}
+
 /// The slot of the texture whose texture, or whose sampler, binds at
 /// `binding` of the texture group.
-pub(crate) fn texture_slot(binding: u32) -> usize {
-    binding as usize / 2
+pub(crate) fn texture_slot(binding: u32) -> Option<TextureSlot> {
+    TextureSlot::try_from(binding / 2).ok()
 }
 
 /// The struct of the draw's index, `globalIndex`, a `u32` padded to the
@@ -61,10 +77,8 @@ impl Declaration {
         let program = key.program();
         let buffers: Vec<ProgramBuffer> =
             program.all_buffers().filter(|buffer| key.includes(buffer.variants)).collect();
-        let textures: Vec<(usize, &ProgramTexture)> = program
-            .textures
-            .iter()
-            .enumerate()
+        let textures: Vec<(TextureSlot, &ProgramTexture)> = TextureSlot::all()
+            .zip(program.textures)
             .filter(|(_, texture)| !texture.is_unused() && key.includes(texture.variants))
             .collect();
 
@@ -92,7 +106,7 @@ impl Declaration {
                     (BindingType::ReadOnlyStorageBuffer, "storage, read", format!("array<{word}>"), 4)
                 }
             };
-            let binding = buffer.id.index() as u32;
+            let binding = buffer_binding(buffer.id);
             _ = writeln!(
                 declarations,
                 "@group({BUFFER_GROUP}) @binding({binding}) var<{space}> {}: {ty};",
@@ -108,7 +122,7 @@ impl Declaration {
         }
         for &(slot, texture) in &textures {
             let visibility = visibility(texture.stages);
-            let binding = 2 * slot as u32;
+            let binding = sampler_binding(slot);
             if texture.sampled() {
                 _ = writeln!(
                     declarations,

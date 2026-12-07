@@ -22,7 +22,7 @@ use crate::bundles::{self, BundleCache, BundleDraw, BundleFormats, MIN_BUNDLE_DR
 use crate::index_table::IndexTable;
 use crate::mipmaps::Mipmapper;
 use crate::shaders::declaration;
-use crate::shaders::shader_program::{self, BindingType, ShaderProgram, validated};
+use crate::shaders::shader_program::{self, BindingInfo, BindingType, ShaderProgram, validated};
 use crate::writes::Writes;
 use crate::{CustomLayerEncoder, CustomLayerPass, Device};
 
@@ -1119,7 +1119,15 @@ fn texture_format(format: TextureFormat) -> wgpu::TextureFormat {
 }
 
 /// What `shader` reads from its bindings, by the shaders' ids.
-fn shader_bindings(shader: &ShaderProgram) -> Vec<ShaderBinding> {
+fn shader_bindings(shader: &ShaderProgram) -> Result<Vec<ShaderBinding>, GpuError> {
+    let unknown = |info: &BindingInfo| {
+        GpuError::Invalid(format!(
+            "{} reads binding {} of group {}, which binds no buffer id or texture slot",
+            shader.name(),
+            info.binding,
+            info.group
+        ))
+    };
     let mut bindings = Vec::new();
     for &group in shader.bind_group_order() {
         if Some(group) == shader.index_group() {
@@ -1128,19 +1136,21 @@ fn shader_bindings(shader: &ShaderProgram) -> Vec<ShaderBinding> {
         for info in shader.binding_infos(group) {
             let binding = match info.kind {
                 BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
-                    ShaderBinding::Buffer { id: info.binding, min_size: info.min_size }
+                    let id = declaration::buffer_id(info.binding).ok_or_else(|| unknown(info))?;
+                    ShaderBinding::Buffer { id, min_size: info.min_size }
                 }
                 BindingType::Sampler
                 | BindingType::NonFilteringSampler
                 | BindingType::Texture
                 | BindingType::UnfilterableTexture => {
-                    ShaderBinding::Texture { slot: declaration::texture_slot(info.binding) as u32 }
+                    let slot = declaration::texture_slot(info.binding).ok_or_else(|| unknown(info))?;
+                    ShaderBinding::Texture { slot }
                 }
             };
             ShaderBinding::merge(&mut bindings, binding);
         }
     }
-    bindings
+    Ok(bindings)
 }
 
 /// The format of `format`, `None` for a format the interface has no name
@@ -1464,7 +1474,7 @@ impl Gpu for WebGpu {
         let source =
             declared.sources.wgsl.ok_or_else(|| GpuError::Unsupported(format!("{} has no WGSL", declared.name)))?;
         let program = shader_program::compile(self.device.device(), self.index_table.layout(), key, source)?;
-        let reads = shader_bindings(&program);
+        let reads = shader_bindings(&program)?;
         Ok(self.shaders.insert(Shader { program, reads }))
     }
 
@@ -1526,8 +1536,9 @@ impl Gpu for WebGpu {
                 };
                 let resource = match info.kind {
                     BindingType::UniformBuffer | BindingType::ReadOnlyStorageBuffer => {
-                        let (buffer, offset, size) = desc.buffer(info.binding).ok_or_else(missing)?;
-                        bound.push(BindGroupEntry::Buffer { id: info.binding, buffer, offset, size });
+                        let id = declaration::buffer_id(info.binding).ok_or_else(missing)?;
+                        let (buffer, offset, size) = desc.buffer(id).ok_or_else(missing)?;
+                        bound.push(BindGroupEntry::Buffer { id, buffer, offset, size });
                         let buffer = self.buffers.require(buffer)?;
                         wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                             buffer: &buffer.buffer,
@@ -1540,7 +1551,7 @@ impl Gpu for WebGpu {
                     | BindingType::Texture
                     | BindingType::UnfilterableTexture => {
                         let sampler = matches!(info.kind, BindingType::Sampler | BindingType::NonFilteringSampler);
-                        let texture_slot = declaration::texture_slot(info.binding) as u32;
+                        let texture_slot = declaration::texture_slot(info.binding).ok_or_else(missing)?;
                         let (texture, texture_sampler) = desc.texture(texture_slot).ok_or_else(missing)?;
                         bound.push(BindGroupEntry::Texture { slot: texture_slot, texture, sampler: texture_sampler });
                         if sampler {

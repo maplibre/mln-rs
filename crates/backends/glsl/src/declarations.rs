@@ -22,6 +22,7 @@
 use std::fmt::Write;
 
 use mln_gfx::gfx_types::AttributeDataType;
+use mln_gfx::shaders::bindings::TextureSlot;
 use mln_gfx::shaders::block::{Block, MemberType, UniformBlock};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::shaders::program::{
@@ -88,7 +89,7 @@ pub(crate) fn program(program: &Program, stage: Stage) -> Result<String, String>
         }
     }
     let image_set = DescriptorSetType::DrawableImage.set_index();
-    for (slot, texture) in program.textures.iter().enumerate() {
+    for (slot, texture) in TextureSlot::all().zip(program.textures) {
         if texture.is_unused() || !stage.reads(texture.stages) {
             continue;
         }

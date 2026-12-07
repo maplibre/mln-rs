@@ -16,8 +16,8 @@
 
 use mln_gfx::gpu::GpuError;
 use mln_gfx::shaders::bindings::{
-    BUFFER_IDS, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, GLOBAL_INDEX_ID, MAX_TEXTURES, VERTEX_DRAW_ID,
-    VERTICES_SLOTS,
+    BUFFER_IDS, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, GLOBAL_INDEX_ID, MAX_TEXTURES, TextureSlot,
+    VERTEX_DRAW_ID, VERTICES_SLOTS,
 };
 use mln_gfx::shaders::program::Program;
 
@@ -163,15 +163,15 @@ pub const fn drawable_vertex_binding(id: BufferBinding) -> Option<u32> {
 
 /// The binding in the image set of the program's texture at `slot`.
 #[must_use]
-pub const fn image_texture_binding(slot: usize) -> u32 {
-    slot as u32
+pub const fn image_texture_binding(slot: TextureSlot) -> u32 {
+    slot.index() as u32
 }
 
 /// The binding in the image set of the sampler of the program's texture at
 /// `slot`.
 #[must_use]
-pub const fn image_sampler_binding(slot: usize) -> u32 {
-    (IMAGE_SAMPLER_START + slot) as u32
+pub const fn image_sampler_binding(slot: TextureSlot) -> u32 {
+    (IMAGE_SAMPLER_START + slot.index()) as u32
 }
 
 /// The size of the push constants of the general pipeline layout: the
@@ -182,16 +182,17 @@ pub const UBO_INDEX_PUSH_CONSTANT_SIZE: u32 = size_of::<u32>() as u32;
 /// or a texture or its sampler by the texture's slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Resource {
-    Buffer(u32),
-    Texture(u32),
-    Sampler(u32),
+    Buffer(BufferBinding),
+    Texture(TextureSlot),
+    Sampler(TextureSlot),
 }
 
 /// The set and resource of `binding` in `set` of the shared layout: the
 /// inverse of the `*_binding` functions. `None` for an unknown set or a
 /// binding past its set's range.
 #[must_use]
-pub const fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Resource)> {
+pub fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Resource)> {
+    let buffer = |id: u32| BufferBinding::new(id as usize).map(Resource::Buffer);
     let start = VERTEX_DRAW_ID.index() as u32;
     let storage = LAYER_STORAGE_COUNT as u32;
     let set = match set {
@@ -202,20 +203,22 @@ pub const fn resource(set: u32, binding: u32) -> Option<(DescriptorSetType, Reso
         _ => return None,
     };
     let resource = match set {
-        DescriptorSetType::Global if (binding as usize) < GLOBAL_UNIFORM_COUNT => Resource::Buffer(binding),
-        DescriptorSetType::Layer if binding < storage => Resource::Buffer(binding + start),
+        DescriptorSetType::Global if (binding as usize) < GLOBAL_UNIFORM_COUNT => buffer(binding),
+        DescriptorSetType::Layer if binding < storage => buffer(binding + start),
         DescriptorSetType::Layer if (binding as usize) < LAYER_STORAGE_COUNT + LAYER_UNIFORM_COUNT => {
-            Resource::Buffer(binding - storage + FIRST_UNIFORM_ID.index() as u32)
+            buffer(binding - storage + FIRST_UNIFORM_ID.index() as u32)
         }
         DescriptorSetType::DrawableUniform if (binding as usize) < DRAWABLE_UNIFORM_COUNT + DRAWABLE_VERTEX_COUNT => {
-            Resource::Buffer(binding + start)
+            buffer(binding + start)
         }
-        DescriptorSetType::DrawableImage if (binding as usize) < IMAGE_TEXTURE_COUNT => Resource::Texture(binding),
+        DescriptorSetType::DrawableImage if (binding as usize) < IMAGE_TEXTURE_COUNT => {
+            TextureSlot::try_from(binding).ok().map(Resource::Texture)
+        }
         DescriptorSetType::DrawableImage if (binding as usize) < IMAGE_SAMPLER_START + IMAGE_TEXTURE_COUNT => {
-            Resource::Sampler(binding - IMAGE_SAMPLER_START as u32)
+            TextureSlot::try_from(binding - IMAGE_SAMPLER_START as u32).ok().map(Resource::Sampler)
         }
-        _ => return None,
-    };
+        _ => None,
+    }?;
     Some((set, resource))
 }
 
@@ -226,7 +229,7 @@ pub fn resource_for(program: &Program, set: u32, binding: u32) -> Result<(Descri
         return Err(GpuError::Invalid(format!("{}: no binding {binding} in descriptor set {set}", program.name)));
     };
     if let Resource::Texture(slot) | Resource::Sampler(slot) = resource {
-        match program.textures.get(slot as usize) {
+        match program.textures.get(slot.index()) {
             Some(texture) if !texture.is_unused() => {}
             _ => {
                 return Err(GpuError::Invalid(format!("{}: no texture at slot {slot} of set {set}", program.name)));

@@ -6,7 +6,7 @@ use mln_gfx::Rgba;
 use mln_gfx::color_mode::{ColorMode, Mask};
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
-use mln_gfx::shaders::bindings::BUFFER_IDS;
+use mln_gfx::shaders::bindings::{BlockBinding, PerBlock};
 use mln_gfx::stencil_mode::{StencilMode, Test};
 use mln_gfx::texture2d::MAX_ACTIVE_TEXTURE_UNITS;
 use mln_gfx::types::{
@@ -48,7 +48,7 @@ pub(crate) struct State {
     textures: [Cached<Option<TextureID>>; MAX_ACTIVE_TEXTURE_UNITS as usize],
     samplers: [Cached<Option<SamplerID>>; MAX_ACTIVE_TEXTURE_UNITS as usize],
     /// The buffer range bound to each uniform buffer binding point.
-    uniform_buffers: [Cached<(BufferID, i32, i32)>; BUFFER_IDS],
+    uniform_buffers: PerBlock<Cached<(BufferID, i32, i32)>>,
 
     depth_test: Cached<bool>,
     depth_func: Cached<CompareFunction>,
@@ -195,24 +195,21 @@ impl State {
     pub(crate) fn bind_uniform_buffer_range(
         &mut self,
         gl: &Gl,
-        index: usize,
+        id: BlockBinding,
         buffer: BufferID,
         offset: i32,
         size: i32,
     ) {
-        let Some(cached) = self.uniform_buffers.get_mut(index) else {
-            debug_assert!(false, "uniform buffer binding out of range");
-            return;
-        };
+        let cached = &mut self.uniform_buffers[id];
         if changed(cached, (buffer, offset, size)) {
             // SAFETY: the range is inside the buffer, which is alive.
-            unsafe { gl.bind_buffer_range(glow::UNIFORM_BUFFER, index as u32, Some(buffer), offset, size) };
+            unsafe { gl.bind_buffer_range(glow::UNIFORM_BUFFER, id.index() as u32, Some(buffer), offset, size) };
         }
     }
 
     /// Forgets `buffer`, which is being deleted or has new storage.
     pub(crate) fn forget_uniform_buffer(&mut self, buffer: BufferID) {
-        for cached in &mut self.uniform_buffers {
+        for (_, cached) in self.uniform_buffers.iter_mut() {
             if matches!(*cached, Cached::Known((bound, _, _)) if bound == buffer) {
                 *cached = Cached::Dirty;
             }

@@ -215,7 +215,7 @@ impl Scene {
         let drawable = buffer(gpu, BufferUsage::Storage, bytemuck::bytes_of(&BackgroundDrawableUnionUBO::zeroed()));
         let projection = buffer(gpu, BufferUsage::Storage, bytemuck::bytes_of(&ProjectionUBO::default()));
         let entry = |id: BufferBinding, buffer, size: usize| BindGroupEntry::Buffer {
-            id: id.index() as u32,
+            id,
             buffer,
             offset: 0,
             size: size as u64,

@@ -16,7 +16,7 @@ use mln_builtins::shaders::{every_program, projection_variants};
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
     BUFFER_IDS, BufferBinding, FIRST_UNIFORM_ID, FIRST_VERTICES_ID, FRAGMENT_DRAW_ID, MAX_ATTRIBUTES, PAINT_PARAMS_ID,
-    PROJECTION_ID, VERTEX_DRAW_ID,
+    PROJECTION_ID, TextureSlot, VERTEX_DRAW_ID,
 };
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{Attribute, BufferKind, PAINT_PARAMS, Program, Variants};
@@ -239,10 +239,8 @@ fn resources_are_in_the_descriptor_set_layouts() {
 
     let mut failures = Vec::new();
     for (program, source) in programs() {
-        let table: BTreeSet<u32> = program
-            .textures
-            .iter()
-            .enumerate()
+        let table: BTreeSet<u32> = TextureSlot::all()
+            .zip(program.textures)
             .filter(|(_, texture)| !texture.is_unused())
             .map(|(slot, _)| image_texture_binding(slot))
             .collect();
@@ -284,7 +282,7 @@ fn resources_are_in_the_descriptor_set_layouts() {
                 let sampled: BTreeSet<u32> = textures
                     .iter()
                     .filter(|&&binding| program.textures[binding as usize].sampled())
-                    .map(|&binding| image_sampler_binding(binding as usize))
+                    .map(|&binding| image_sampler_binding(TextureSlot::try_from(binding).unwrap()))
                     .collect();
                 if samplers != sampled {
                     fail(format!("samplers at {samplers:?}, not {sampled:?}"));
@@ -299,10 +297,8 @@ fn resources_are_in_the_descriptor_set_layouts() {
             // A variant reads the textures of its variants: one that doesn't
             // stand on terrain none of the ground's depth, and one without a
             // texture's define not that texture.
-            let expected: BTreeSet<u32> = program
-                .textures
-                .iter()
-                .enumerate()
+            let expected: BTreeSet<u32> = TextureSlot::all()
+                .zip(program.textures)
                 .filter(|(_, texture)| match texture.variants {
                     Variants::Standing => variant.projection.stands(),
                     Variants::Defined(define) => variant.defines.contains(&format!("#define {define}\n")),
@@ -630,53 +626,53 @@ fn bindings_follow_from_the_packed_ids() {
 
     // samplerBindingStartId.
     assert_eq!(IMAGE_SAMPLER_START, 3);
-    assert_eq!(image_texture_binding(0), 0);
-    assert_eq!(image_sampler_binding(0), 3);
+    assert_eq!(image_texture_binding(TextureSlot::default()), 0);
+    assert_eq!(image_sampler_binding(TextureSlot::default()), 3);
 
     // Inverse (set, binding) -> Resource round-trip for every valid slot.
     for id in ids(0..GLOBAL_UNIFORM_COUNT) {
         let binding = global_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Global.set_index(), binding),
-            Some((DescriptorSetType::Global, layout::Resource::Buffer(id.index() as u32)))
+            Some((DescriptorSetType::Global, layout::Resource::Buffer(id)))
         );
     }
     for id in ids(VERTEX_DRAW_ID.index()..VERTEX_DRAW_ID.index() + LAYER_STORAGE_COUNT) {
         let binding = layer_storage_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Layer.set_index(), binding),
-            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id.index() as u32)))
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id)))
         );
     }
     for id in ids(FIRST_UNIFORM_ID.index()..BUFFER_IDS) {
         let binding = layer_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::Layer.set_index(), binding),
-            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id.index() as u32)))
+            Some((DescriptorSetType::Layer, layout::Resource::Buffer(id)))
         );
     }
     for id in ids(VERTEX_DRAW_ID.index()..BUFFER_IDS) {
         let binding = drawable_uniform_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
-            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id.index() as u32)))
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id)))
         );
     }
     for id in ids(FIRST_VERTICES_ID.index()..FIRST_VERTICES_ID.index() + DRAWABLE_VERTEX_COUNT) {
         let binding = drawable_vertex_binding(id).unwrap();
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableUniform.set_index(), binding),
-            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id.index() as u32)))
+            Some((DescriptorSetType::DrawableUniform, layout::Resource::Buffer(id)))
         );
     }
-    for slot in 0..IMAGE_TEXTURE_COUNT {
+    for slot in TextureSlot::all() {
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableImage.set_index(), image_texture_binding(slot)),
-            Some((DescriptorSetType::DrawableImage, layout::Resource::Texture(slot as u32)))
+            Some((DescriptorSetType::DrawableImage, layout::Resource::Texture(slot)))
         );
         assert_eq!(
             layout::resource(DescriptorSetType::DrawableImage.set_index(), image_sampler_binding(slot)),
-            Some((DescriptorSetType::DrawableImage, layout::Resource::Sampler(slot as u32)))
+            Some((DescriptorSetType::DrawableImage, layout::Resource::Sampler(slot)))
         );
     }
     assert_eq!(layout::resource(4, 0), None);

@@ -17,6 +17,7 @@ use mln_gfx::gpu::{
     ResourceId, SamplerId, Scissor, ShaderId, ShaderKey, SlotMap, StagingPages, StencilClearMethod, StoreOp,
     TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage, VertexStep, WindowRing, destroy_unused,
 };
+use mln_gfx::shaders::bindings::{BufferBinding, TextureSlot};
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::util_hash::{HashMap, HashSet};
 use mln_glsl::layout;
@@ -106,10 +107,10 @@ struct Shader {
     program: Arc<CompiledProgram>,
     reads: Vec<ShaderBinding>,
     /// The buffers it reads, by id, with their root parameter and view.
-    buffers: Vec<(u32, u32, View)>,
+    buffers: Vec<(BufferBinding, u32, View)>,
     /// The slots of the textures it reads, which are their indices in the
     /// table.
-    textures: Vec<u32>,
+    textures: Vec<TextureSlot>,
 }
 
 struct Pipeline {
@@ -1233,12 +1234,11 @@ impl Gpu for D3d12Gpu {
                 &lookup,
             )?
         };
-        let missing = |what: &str, id: u32| {
-            GpuError::Invalid(format!("{} reads {what} {id}, which no entry binds", shader.program.name))
-        };
+        let missing =
+            |what: String| GpuError::Invalid(format!("{} reads {what}, which no entry binds", shader.program.name));
         let mut buffers = Vec::new();
         for &(id, parameter, view) in &shader.buffers {
-            let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing("buffer", id))?;
+            let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
             let buffer = self.buffers.require(buffer)?;
             let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
             buffers.push(BoundBuffer { parameter, view, address: buffer.memory.address() + offset, stride });
@@ -1249,12 +1249,12 @@ impl Gpu for D3d12Gpu {
             let mut views = [None; TABLE_SIZE as usize];
             let mut indices = [0; TABLE_SIZE as usize];
             for &slot in &shader.textures {
-                let (texture, sampler) = desc.texture(slot).ok_or_else(|| missing("texture", slot))?;
+                let (texture, sampler) = desc.texture(slot).ok_or_else(|| missing(format!("texture {slot}")))?;
                 let texture = self.textures.require(texture)?;
                 let srv =
                     texture.srv.ok_or_else(|| GpuError::Invalid("a texture that shaders can't sample".to_owned()))?;
-                views[slot as usize] = Some(srv.handle);
-                indices[slot as usize] = *self.samplers.require(sampler)?;
+                views[slot.index()] = Some(srv.handle);
+                indices[slot.index()] = *self.samplers.require(sampler)?;
             }
             let table = self.tables.allocate(self.device.device(), &views)?;
             match self.sampler_index_address(indices) {

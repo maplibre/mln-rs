@@ -21,7 +21,7 @@ use mln_gfx::gpu::{
     StoreOp, TargetFormats, TextureDesc, TextureFormat, TextureId, TextureRegion, TextureUsage,
     VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep, WindowRing,
 };
-use mln_gfx::shaders::bindings::GLOBAL_INDEX_ID;
+use mln_gfx::shaders::bindings::{BufferBinding, GLOBAL_INDEX_ID, TextureSlot};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
@@ -120,11 +120,11 @@ enum Resource {
     /// `globalIndex`, set with `setVertexBytes`.
     GlobalIndex,
     /// The buffer at a uniform or storage buffer id.
-    Buffer(u32),
+    Buffer(BufferBinding),
     /// The texture at a slot of the program.
-    Texture(u32),
+    Texture(TextureSlot),
     /// The sampler of the texture at a slot of the program.
-    Sampler(u32),
+    Sampler(TextureSlot),
 }
 
 /// A resource that a pipeline's shader reads at argument table index
@@ -1130,8 +1130,8 @@ fn shader_bindings(
         if !used {
             continue;
         }
-        let texture_id = || match program.textures.get(index) {
-            Some(texture) if !texture.is_unused() => Ok(index as u32),
+        let texture_id = || match (program.textures.get(index), TextureSlot::try_from(index as u32)) {
+            (Some(texture), Ok(slot)) if !texture.is_unused() => Ok(slot),
             _ => Err(GpuError::Invalid(format!("{name} reads texture {index}, which it doesn't declare"))),
         };
         let resource = match kind {
@@ -1143,7 +1143,10 @@ fn shader_bindings(
             }
             ReflectedKind::Buffer if vertex && vertex_buffer_indices.contains(&Some(index)) => continue,
             ReflectedKind::Buffer if index == GLOBAL_INDEX_ID.index() => Resource::GlobalIndex,
-            ReflectedKind::Buffer => Resource::Buffer(index as u32),
+            ReflectedKind::Buffer => Resource::Buffer(
+                BufferBinding::new(index)
+                    .ok_or_else(|| GpuError::Invalid(format!("{name} reads buffer {index}, which is no buffer id")))?,
+            ),
             ReflectedKind::Texture => Resource::Texture(texture_id()?),
             ReflectedKind::Sampler => Resource::Sampler(texture_id()?),
             ReflectedKind::Other => continue,
@@ -1625,8 +1628,7 @@ impl Gpu for MetalGpu {
                 &lookup,
             )?
         };
-        let missing =
-            |what: &str, id: u32| GpuError::Invalid(format!("{name} reads {what} {id}, which no entry binds"));
+        let missing = |what: String| GpuError::Invalid(format!("{name} reads {what}, which no entry binds"));
         let mut bindings = Bindings {
             buffers: Vec::new(),
             textures: Vec::new(),
@@ -1639,17 +1641,17 @@ impl Gpu for MetalGpu {
             match binding.resource {
                 Resource::GlobalIndex => bindings.global_index.push(slot),
                 Resource::Buffer(id) => {
-                    let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing("buffer", id))?;
+                    let (buffer, offset, _) = desc.buffer(id).ok_or_else(|| missing(format!("buffer {id}")))?;
                     let buffer = self.buffers.require(buffer)?;
                     let stride = buffer.windows.as_ref().map_or(0, BufferWindows::stride);
                     bindings.buffers.push((slot, buffer.buffer.clone(), offset as usize, stride as usize));
                 }
                 Resource::Texture(id) => {
-                    let (texture, _) = desc.texture(id).ok_or_else(|| missing("texture", id))?;
+                    let (texture, _) = desc.texture(id).ok_or_else(|| missing(format!("texture {id}")))?;
                     bindings.textures.push((slot, self.texture(texture)?.texture.clone()));
                 }
                 Resource::Sampler(id) => {
-                    let (_, sampler) = desc.texture(id).ok_or_else(|| missing("texture", id))?;
+                    let (_, sampler) = desc.texture(id).ok_or_else(|| missing(format!("texture {id}")))?;
                     let sampler = self.samplers.require(sampler)?;
                     bindings.samplers.push((slot, sampler.clone()));
                 }
