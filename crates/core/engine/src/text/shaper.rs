@@ -3,10 +3,8 @@
 // - the font's tables, including the AAT ones (morx, kerx, trak and the
 //   rest) and `kern`: some system fonts, like Apple's Tibetan font Kailasa,
 //   shape only through `morx`;
-// - user features `frac=0`, `numr=0`, `dnom=0`, so that no automatic
-//   fraction features apply;
-// - no glyph extents, which keeps HarfRust's fallback mark positioning from
-//   moving marks.
+// - the glyph extents of the face's outlines, which a font without mark
+//   positioning of its own stacks its marks around their bases with.
 // A variable font shapes at its weight (regular unless made
 // `Shaper::at_weight`), with its GSUB/GPOS feature variations.
 
@@ -14,10 +12,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use harfrust::{
-    Buffer, Direction, Feature, FontFuncs, GlyphExtents, GlyphId, Language, Script, ShapeOptions, ShapePlan,
-    ShaperFont, Tag,
-};
+use harfrust::{Buffer, Direction, Language, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 use smallvec::SmallVec;
@@ -124,24 +119,6 @@ pub struct Shaper {
     plans: Mutex<ShapePlans>,
 }
 
-/// The user features that turn off the fraction features.
-fn no_fraction_features() -> [Feature; 3] {
-    [
-        Feature::new(Tag::new(b"frac"), 0, ..),
-        Feature::new(Tag::new(b"numr"), 0, ..),
-        Feature::new(Tag::new(b"dnom"), 0, ..),
-    ]
-}
-
-/// The font's own glyph mapping and advances, without glyph extents.
-struct NoGlyphExtents;
-
-impl FontFuncs for NoGlyphExtents {
-    fn glyph_extents(&self, _font: &ShaperFont<'_, '_>, _glyph: GlyphId) -> Option<GlyphExtents> {
-        None
-    }
-}
-
 impl Shaper {
     /// A shaper for the font in `data`, whose glyphs are of `font`. It
     /// keeps `data` instead of copying it.
@@ -181,11 +158,10 @@ impl Shaper {
         script: [u8; 4],
         direction: ShapeDirection,
         language: &Language,
-        features: &[Feature],
     ) -> Arc<ShapePlan> {
         let mut plans = self.plans.lock();
         Arc::clone(plans.entry((script, direction)).or_insert_with(|| {
-            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), Some(language), features))
+            Arc::new(ShapePlan::new(font, to_direction(direction), Some(to_script(script)), Some(language), &[]))
         }))
     }
 
@@ -253,8 +229,7 @@ impl Shaper {
         let Some(language) = default_language() else {
             return;
         };
-        let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64).with_font_funcs(Some(&NoGlyphExtents));
-        let features = no_fraction_features();
+        let shaper_font = ShaperFont::new(font).with_scale(SDF_FONT_SIZE * 64);
 
         SHAPE_BUFFER.with(|cell| {
             let mut buffer = cell.take();
@@ -269,8 +244,8 @@ impl Shaper {
                     buffer.push(u32::from(c), cluster);
                 }
 
-                let plan = self.plan(font, text_part.script, direction, language, &features);
-                let options = ShapeOptions::new().plan(Some(&plan)).features(&features);
+                let plan = self.plan(font, text_part.script, direction, language);
+                let options = ShapeOptions::new().plan(Some(&plan));
                 // hb_shape cannot fail on a valid buffer; HarfRust only fails on
                 // plan/buffer mismatches, which cannot happen here.
                 if harfrust::shape(&shaper_font, &mut buffer, options).is_err() {
