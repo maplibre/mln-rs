@@ -174,7 +174,7 @@ fn background(gpu: &mut GlGpu, props: &BackgroundPropsUBO, projections: &[Projec
             label: "background layer",
             shader,
             entries: &[
-                whole(PROJECTION_ID, projection_buffer, projection),
+                whole(PROJECTION_ID.into(), projection_buffer, projection),
                 whole(const { BACKGROUND.buffer_id("drawableVector") }, drawable_buffer, drawable),
                 whole(const { BACKGROUND.buffer_id("props") }, props_buffer, bytemuck::bytes_of(props)),
             ],

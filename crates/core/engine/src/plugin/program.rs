@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
+    BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -367,7 +367,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
         let (id, kind) = match b.kind {
             PluginBufferKind::Uniform => {
                 let slot = b.slot as usize;
-                let Some(id) = BufferBinding::uniform(slot) else {
+                let Some(id) = BlockBinding::uniform(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "uniform buffer '{}' slot {slot} exceeds maximum ({UNIFORM_SLOTS})",
                         b.name
@@ -379,7 +379,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
                     })?,
                     b.name,
                 )?;
-                (id, ValidatedBufferKind::Uniform(block))
+                (id.into(), ValidatedBufferKind::Uniform(block))
             }
             PluginBufferKind::DrawUniform => {
                 let block = validate_block(
@@ -388,7 +388,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
                     })?,
                     b.name,
                 )?;
-                (stages.id(), ValidatedBufferKind::DrawUniform(block))
+                (stages.id().into(), ValidatedBufferKind::DrawUniform(block))
             }
             PluginBufferKind::Storage => {
                 let block = validate_block(
@@ -404,7 +404,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
                         b.name, block.size
                     )));
                 }
-                (stages.id(), ValidatedBufferKind::Storage { block, stride })
+                (stages.id().into(), ValidatedBufferKind::Storage { block, stride })
             }
             PluginBufferKind::VerticesUint | PluginBufferKind::VerticesFloat => {
                 let slot = b.slot as usize;
@@ -427,7 +427,7 @@ pub(crate) fn create_program(desc: &ProgramDesc<'_>) -> Result<PluginProgram> {
                     )));
                 }
                 let word = if b.kind == PluginBufferKind::VerticesUint { VertexWord::Uint } else { VertexWord::Float };
-                (id.binding(), ValidatedBufferKind::Vertices(word))
+                (id.into(), ValidatedBufferKind::Vertices(word))
             }
         };
 

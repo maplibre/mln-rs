@@ -46,5 +46,5 @@ pub(crate) fn first_vertex_buffer(program: &Program) -> Option<usize> {
         return None;
     }
     let buffers = program.buffers.iter().chain(program.projection_buffer());
-    Some(buffers.map(|buffer| buffer.id).fold(GLOBAL_INDEX_ID, BufferBinding::max).index() + 1)
+    Some(buffers.map(|buffer| buffer.id).fold(GLOBAL_INDEX_ID.into(), BufferBinding::max).index() + 1)
 }

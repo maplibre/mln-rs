@@ -134,8 +134,8 @@ fn buffer(gpu: &mut (impl Gpu + ?Sized), usage: BufferUsage, data: &[u8]) -> Res
     Ok(buffer)
 }
 
-fn whole(id: BufferBinding, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
-    BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: data.len() as u64 }
+fn whole(id: impl Into<BufferBinding>, buffer: BufferId, data: &[u8]) -> BindGroupEntry {
+    BindGroupEntry::Buffer { id: id.into().index() as u32, buffer, offset: 0, size: data.len() as u64 }
 }
 
 /// The location of `program`'s attribute `name`.

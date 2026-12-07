@@ -42,9 +42,9 @@ fn buffer_stages(kind: DescriptorSetType, binding: u32) -> vk::ShaderStageFlags 
     if binding as usize >= shape.storage + shape.uniform {
         stages = vk::ShaderStageFlags::VERTEX;
     } else if kind == DescriptorSetType::Layer {
-        if layer_storage_binding(VERTEX_DRAW_ID) == Some(binding) {
+        if layer_storage_binding(VERTEX_DRAW_ID.into()) == Some(binding) {
             stages = vk::ShaderStageFlags::VERTEX;
-        } else if layer_storage_binding(FRAGMENT_DRAW_ID) == Some(binding) {
+        } else if layer_storage_binding(FRAGMENT_DRAW_ID.into()) == Some(binding) {
             stages = vk::ShaderStageFlags::FRAGMENT;
         }
     }

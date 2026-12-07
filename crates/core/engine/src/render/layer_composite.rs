@@ -24,7 +24,7 @@ use mln_gfx::gpu::{
     VertexAttribute, VertexBufferLayout, VertexStep,
 };
 use mln_gfx::projection_variant::ProjectionVariant;
-use mln_gfx::shaders::bindings::{BufferBinding, PROJECTION_ID, TextureSlot};
+use mln_gfx::shaders::bindings::{BlockBinding, PROJECTION_ID, TextureSlot};
 use mln_gfx::shaders::layer_ubo::ProjectionUBO;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::ColorBlendFactorType;
@@ -44,7 +44,7 @@ use crate::shaders::programs;
 use crate::shaders::ubo::{LayerCompositeBlendMode, LayerCompositeUBO};
 
 /// The ids of the buffers that the draws bind.
-const PROPS_ID: BufferBinding = programs::LAYER_COMPOSITE.buffer_id("props");
+const PROPS_ID: BlockBinding = programs::LAYER_COMPOSITE.block_binding("props");
 
 /// The format of the texture a composited layer draws into: its colors are
 /// premultiplied, as the frame's are.
@@ -502,7 +502,7 @@ impl LayerComposite {
                     None => (layer, layer),
                 };
                 let mut entries = Entries::new();
-                for id in BufferBinding::blocks() {
+                for id in BlockBinding::all() {
                     let (buffer, offset, size) = match id {
                         PROPS_ID => (uniforms, (slot * stride) as u64, size as u64),
                         PROJECTION_ID => (projection, 0, projection.size() as u64),

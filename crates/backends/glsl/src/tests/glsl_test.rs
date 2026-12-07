@@ -264,7 +264,7 @@ fn resources_are_in_the_descriptor_set_layouts() {
                     if let Err(message) = check_layout(set, binding, resource) {
                         fail(message);
                     }
-                    if set == 0 && global_uniform_binding(PAINT_PARAMS_ID) != Some(binding) {
+                    if set == 0 && global_uniform_binding(PAINT_PARAMS_ID.into()) != Some(binding) {
                         fail(format!("set 0 binding {binding}: not the paint parameters"));
                     }
                 }
@@ -574,14 +574,14 @@ fn bindings_follow_from_the_packed_ids() {
     use mln_builtins::layers::symbol::programs::SYMBOL_SDF;
     use mln_engine::shaders::programs::{ATMOSPHERE, SKY};
 
-    assert_eq!(global_uniform_binding(PAINT_PARAMS_ID), Some(0));
+    assert_eq!(global_uniform_binding(PAINT_PARAMS_ID.into()), Some(0));
 
     // idDrawableReservedVertexOnlyUBO, idDrawableReservedFragmentOnlyUBO,
     // idProjectionUBO and drawableReservedUBOCount, from layerSSBOStartId.
-    assert_eq!(layer_storage_binding(VERTEX_DRAW_ID), Some(0));
-    assert_eq!(layer_storage_binding(FRAGMENT_DRAW_ID), Some(1));
-    assert_eq!(layer_storage_binding(PROJECTION_ID), Some(2));
-    assert_eq!(layer_storage_binding(FIRST_UNIFORM_ID), Some(3));
+    assert_eq!(layer_storage_binding(VERTEX_DRAW_ID.into()), Some(0));
+    assert_eq!(layer_storage_binding(FRAGMENT_DRAW_ID.into()), Some(1));
+    assert_eq!(layer_storage_binding(PROJECTION_ID.into()), Some(2));
+    assert_eq!(layer_storage_binding(FIRST_UNIFORM_ID.into()), Some(3));
     for id in [
         FILL_PATTERN.buffer_id("tilePropsVector"),
         FILL_EXTRUSION_PATTERN.buffer_id("tilePropsVector"),
@@ -617,7 +617,7 @@ fn bindings_follow_from_the_packed_ids() {
     }
 
     // drawableUBOStartId and its offsets.
-    assert_eq!(drawable_uniform_binding(PROJECTION_ID), Some(2));
+    assert_eq!(drawable_uniform_binding(PROJECTION_ID.into()), Some(2));
     assert_eq!(drawable_uniform_binding(HILLSHADE_PREPARE.buffer_id("drawable")), Some(0));
     assert_eq!(drawable_uniform_binding(HILLSHADE_PREPARE.buffer_id("tileProps")), Some(3));
     // The pulled shaders' vertex buffers, from drawableUBOStartId + 5.

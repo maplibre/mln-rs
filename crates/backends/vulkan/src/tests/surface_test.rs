@@ -223,7 +223,7 @@ impl Scene {
         let entries = [
             entry(const { BACKGROUND.buffer_id("props") }, props, size_of::<BackgroundPropsUBO>()),
             entry(const { BACKGROUND.buffer_id("drawableVector") }, drawable, size_of::<BackgroundDrawableUnionUBO>()),
-            entry(PROJECTION_ID, projection, size_of::<ProjectionUBO>()),
+            entry(PROJECTION_ID.into(), projection, size_of::<ProjectionUBO>()),
         ];
         let vertices = buffer(gpu, BufferUsage::Vertex, bytemuck::cast_slice(&tile_vertices));
         let indexes = buffer(gpu, BufferUsage::Index, bytemuck::cast_slice(&tile_indexes));

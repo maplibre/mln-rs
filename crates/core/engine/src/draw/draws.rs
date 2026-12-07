@@ -25,7 +25,7 @@ use std::rc::Rc;
 use mln_gfx::Size;
 use mln_gfx::depth_mode::DepthMode;
 use mln_gfx::gpu::Gpu;
-use mln_gfx::shaders::bindings::{BUFFER_IDS, PAINT_PARAMS_ID, PROJECTION_ID};
+use mln_gfx::shaders::bindings::{BufferBinding, PAINT_PARAMS_ID, PROJECTION_ID, PerBlock};
 use mln_gfx::shaders::block::{Block, DrawBlocks, UniformBlock};
 use mln_gfx::shaders::layer_ubo::{GlobalPaintParamsUBO, ProjectionUBO};
 use mln_gfx::shaders::program::{BufferKind, Program, Projection};
@@ -237,18 +237,20 @@ struct GroupDraw {
 /// with, by the ids of their buffers: each block with its offset.
 struct ProgramBlocks {
     program: &'static Program,
-    at: [Option<(usize, &'static Block)>; BUFFER_IDS],
+    at: PerBlock<Option<(usize, &'static Block)>>,
     /// Whether one of the draws whose buffers a write writes draws with it.
     drawn: bool,
 }
 
 impl ProgramBlocks {
     fn of(program: &'static Program) -> ProgramBlocks {
-        let mut at = [None; BUFFER_IDS];
+        let mut at = PerBlock::default();
         let mut offset = 0;
         for buffer in program.buffers {
-            if let BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block) = buffer.kind {
-                at[buffer.id.index()] = Some((offset, block));
+            if let (BufferBinding::Block(id), BufferKind::Storage { block, .. } | BufferKind::DrawUniform(block)) =
+                (buffer.id, buffer.kind)
+            {
+                at[id] = Some((offset, block));
                 offset += block.size;
             }
         }
@@ -401,7 +403,7 @@ impl Pushes {
         for &(_, index) in order {
             programs[pushed[index].program].drawn = true;
         }
-        let mut written = [false; BUFFER_IDS];
+        let mut written = PerBlock::<bool>::default();
         let (mut per_draw_projection, mut reads_paint_params) = (false, false);
         for of in programs.iter().filter(|of| of.drawn) {
             per_draw_projection |= of.program.projection == Projection::PerDraw;
@@ -421,9 +423,8 @@ impl Pushes {
         });
         for (of, buffer) in shared_first.chain(per_draw) {
             // A mesh binds its vertices read as storage buffers.
-            if matches!(buffer.kind, BufferKind::Vertices(_))
-                || std::mem::replace(&mut written[buffer.id.index()], true)
-            {
+            let BufferBinding::Block(id) = buffer.id else { continue };
+            if std::mem::replace(&mut written[id], true) {
                 continue;
             }
             match buffer.kind {
@@ -432,30 +433,31 @@ impl Pushes {
                         debug_assert!(false, "draws of {} without their uniform block {}", of.program.name, block.name);
                         continue;
                     };
-                    buffers.write_uniform(gpu, buffer.id, &shared_bytes[range.clone()], context.device());
+                    buffers.write_uniform(gpu, id, &shared_bytes[range.clone()], context.device());
                 }
                 BufferKind::Storage { stride, .. } => {
                     scratch.clear();
                     for &(_, index) in order {
                         let Pushed { program, blocks, .. } = pushed[index];
                         let end = scratch.len() + stride;
-                        if let Some((offset, block)) = programs[program].at[buffer.id.index()] {
+                        if let Some((offset, block)) = programs[program].at[id] {
                             let at = blocks + offset;
                             scratch.extend_from_slice(&bytes[at..at + block.size]);
                         }
                         scratch.resize(end, 0);
                     }
-                    buffers.write_storage(gpu, buffer.id, scratch, context.device());
+                    buffers.write_storage(gpu, id, scratch, context.device());
                 }
                 BufferKind::DrawUniform(block) => {
-                    let mut own = order.iter().map(|&(_, index)| &pushed[index]).filter(|draw| {
-                        programs[draw.program].at[buffer.id.index()].is_some_and(|(_, of)| same_block(of, block))
-                    });
+                    let mut own = order
+                        .iter()
+                        .map(|&(_, index)| &pushed[index])
+                        .filter(|draw| programs[draw.program].at[id].is_some_and(|(_, of)| same_block(of, block)));
                     let Some(&Pushed { program, blocks, .. }) = own.next() else { continue };
                     debug_assert!(own.next().is_none(), "two draws of a block of {}'s own", block.name);
-                    if let Some((offset, _)) = programs[program].at[buffer.id.index()] {
+                    if let Some((offset, _)) = programs[program].at[id] {
                         let at = blocks + offset;
-                        buffers.write_uniform(gpu, buffer.id, &bytes[at..at + block.size], context.device());
+                        buffers.write_uniform(gpu, id, &bytes[at..at + block.size], context.device());
                     }
                 }
                 BufferKind::Vertices(_) => {}

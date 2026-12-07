@@ -187,7 +187,7 @@ mod tests {
     use core::mem::offset_of;
 
     use mln_gfx::gfx_types::AttributeDataType;
-    use mln_gfx::shaders::bindings::BufferBinding;
+    use mln_gfx::shaders::bindings::{BlockBinding, BufferBinding};
     use mln_gfx::shaders::block::{Block, Member, MemberType};
     use mln_gfx::shaders::program::{
         Attribute, BufferKind as GfxBufferKind, Program as GfxProgram, ProgramBuffer, ProgramTexture, Projection,
@@ -250,14 +250,14 @@ mod tests {
             name: "GltfShader",
             buffers: &[
                 ProgramBuffer {
-                    id: Stages::Both.id(),
+                    id: BufferBinding::Block(Stages::Both.id()),
                     name: "drawableVector",
                     kind: GfxBufferKind::Storage { block: &DRAWABLE_BLOCK, stride: size_of::<GltfDrawableUbo>() },
                     stages: Stages::Both,
                     variants: GfxVariants::All,
                 },
                 ProgramBuffer {
-                    id: BufferBinding::uniform(1).unwrap(),
+                    id: BufferBinding::Block(BlockBinding::uniform(1).unwrap()),
                     name: "props",
                     kind: GfxBufferKind::Uniform(&PROPS_BLOCK),
                     stages: Stages::Both,

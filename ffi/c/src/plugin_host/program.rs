@@ -2,7 +2,7 @@
 
 use mln_gfx::gfx_types::AttributeDataType;
 use mln_gfx::shaders::bindings::{
-    BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
+    BlockBinding, BufferBinding, MAX_ATTRIBUTES, MAX_TEXTURES, UNIFORM_SLOTS, VERTICES_SLOTS, VerticesBinding,
 };
 use mln_gfx::shaders::block::{Block, Member, MemberType};
 use mln_gfx::shaders::program::{
@@ -399,18 +399,18 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
         let (id, kind) = match b.kind {
             BufferKindJson::Uniform => {
                 let slot = b.slot as usize;
-                let Some(id) = BufferBinding::uniform(slot) else {
+                let Some(id) = BlockBinding::uniform(slot) else {
                     return Err(Error::invalid_argument(format!(
                         "uniform buffer '{}' slot {slot} exceeds maximum ({UNIFORM_SLOTS})",
                         b.name
                     )));
                 };
                 let block = validate_block(b.block, &b.name)?;
-                (id, ValidatedBufferKind::Uniform(block))
+                (id.into(), ValidatedBufferKind::Uniform(block))
             }
             BufferKindJson::DrawUniform => {
                 let block = validate_block(b.block, &b.name)?;
-                (stages.id(), ValidatedBufferKind::DrawUniform(block))
+                (stages.id().into(), ValidatedBufferKind::DrawUniform(block))
             }
             BufferKindJson::Storage => {
                 let block = validate_block(b.block, &b.name)?;
@@ -421,7 +421,7 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
                         b.name, block.size
                     )));
                 }
-                (stages.id(), ValidatedBufferKind::Storage { block, stride })
+                (stages.id().into(), ValidatedBufferKind::Storage { block, stride })
             }
             BufferKindJson::VerticesUint | BufferKindJson::VerticesFloat => {
                 let slot = b.slot as usize;
@@ -444,7 +444,7 @@ fn validate_program(desc: ProgramDescJson) -> Result<ValidatedProgram, Error> {
                     )));
                 }
                 let word = if b.kind == BufferKindJson::VerticesUint { VertexWord::Uint } else { VertexWord::Float };
-                (id.binding(), ValidatedBufferKind::Vertices(word))
+                (id.into(), ValidatedBufferKind::Vertices(word))
             }
         };
 

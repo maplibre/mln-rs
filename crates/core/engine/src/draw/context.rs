@@ -18,7 +18,7 @@ use mln_gfx::gpu::{
 };
 use mln_gfx::projection_variant::ProjectionVariant;
 use mln_gfx::rendering_stats::RenderingStats;
-use mln_gfx::shaders::bindings::BufferBinding;
+use mln_gfx::shaders::bindings::BlockBinding;
 use mln_gfx::shaders::program::Program;
 use mln_gfx::shaders::program_parameters::ProgramParameters;
 use mln_gfx::texture2d::SamplerState;
@@ -542,7 +542,7 @@ impl Context {
     pub(crate) fn write_global_uniform_buffer<T: bytemuck::Pod>(
         &mut self,
         gpu: &mut dyn Gpu,
-        id: BufferBinding,
+        id: BlockBinding,
         value: &T,
     ) {
         let replaced = self.global_uniform_buffers.write_pod(gpu, id, value, &mut self.device);

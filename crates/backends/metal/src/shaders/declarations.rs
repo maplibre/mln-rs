@@ -114,7 +114,7 @@ pub(crate) fn parameters(program: &Program, stage: Stage) -> String {
     let mut out = String::new();
     let mut index = buffers.iter().any(|buffer| matches!(buffer.kind, BufferKind::Storage { .. }));
     for buffer in &buffers {
-        if index && buffer.id > GLOBAL_INDEX_ID {
+        if index && buffer.id > GLOBAL_INDEX_ID.into() {
             let _ = writeln!(out, ", device const uint32_t& uboIndex [[buffer({GLOBAL_INDEX_ID})]]");
             index = false;
         }

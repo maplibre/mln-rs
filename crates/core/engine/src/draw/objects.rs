@@ -13,8 +13,6 @@
 //! buffers (`Caps::binds_vertex_buffers`), as a storage buffer that it
 //! indexes itself (`Mesh::read_as_storage`).
 
-use std::ops::{Index, IndexMut};
-
 use mln_gfx::color_mode::ColorMode;
 use mln_gfx::cull_face_mode::CullFaceMode;
 use mln_gfx::depth_mode::DepthMode;
@@ -25,7 +23,7 @@ use mln_gfx::gpu::{
     GeometryId, Gpu, GpuError, MAX_BASE_VERTEX, PipelineId, PipelineKey, SamplerId, Scissor, ShaderId, ShaderKey,
     StencilState, TargetFormats, TextureId, VertexAttribute as GpuVertexAttribute, VertexBufferLayout, VertexStep,
 };
-use mln_gfx::shaders::bindings::{BUFFER_IDS, BufferBinding, MAX_TEXTURES, TextureSlot, VerticesBinding};
+use mln_gfx::shaders::bindings::{BUFFER_IDS, BlockBinding, MAX_TEXTURES, PerTexture, TextureSlot, VerticesBinding};
 use mln_gfx::shaders::program::Program;
 use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::SamplerState;
@@ -48,22 +46,7 @@ use crate::log_target;
 use crate::render::paint_parameters::{DrawTarget, PaintParameters};
 
 /// The textures a draw binds, by the slots of its program's textures.
-#[derive(Clone, Default, PartialEq)]
-pub struct Textures([Option<Texture>; MAX_TEXTURES]);
-
-impl Index<TextureSlot> for Textures {
-    type Output = Option<Texture>;
-
-    fn index(&self, slot: TextureSlot) -> &Option<Texture> {
-        &self.0[slot.index()]
-    }
-}
-
-impl IndexMut<TextureSlot> for Textures {
-    fn index_mut(&mut self, slot: TextureSlot) -> &mut Option<Texture> {
-        &mut self.0[slot.index()]
-    }
-}
+pub type Textures = PerTexture<Option<Texture>>;
 
 /// The most vertex buffers a draw binds, WebGPU's default limit.
 const MAX_VERTEX_BUFFERS: usize = 8;
@@ -193,7 +176,7 @@ struct VertexSlot {
 struct BindingsStamp {
     global: u64,
     storage: u64,
-    textures: [Option<(TextureId, SamplerId)>; MAX_TEXTURES],
+    textures: PerTexture<Option<(TextureId, SamplerId)>>,
 }
 
 /// The bindings a frame made of a mesh, while the mesh lasts.
@@ -221,7 +204,7 @@ impl DrawBuffers {
     pub(crate) fn write_pod<T: bytemuck::Pod>(
         &mut self,
         gpu: &mut dyn Gpu,
-        id: BufferBinding,
+        id: BlockBinding,
         value: &T,
         device: &mut Device,
     ) {
@@ -232,7 +215,7 @@ impl DrawBuffers {
 
     /// Writes `data`, the bytes of a block, to the uniform buffer `id`, as
     /// [`UniformBufferArray::write_uniform`] does.
-    pub(crate) fn write_uniform(&mut self, gpu: &mut dyn Gpu, id: BufferBinding, data: &[u8], device: &mut Device) {
+    pub(crate) fn write_uniform(&mut self, gpu: &mut dyn Gpu, id: BlockBinding, data: &[u8], device: &mut Device) {
         let epoch = self.buffers.epoch();
         let _replaced = self.buffers.write_uniform(gpu, id, data, device);
         self.made(epoch);
@@ -240,7 +223,7 @@ impl DrawBuffers {
 
     /// Writes `data` to the storage buffer `id`, as
     /// [`UniformBufferArray::write_storage`] does.
-    pub(crate) fn write_storage(&mut self, gpu: &mut dyn Gpu, id: BufferBinding, data: &[u8], device: &mut Device) {
+    pub(crate) fn write_storage(&mut self, gpu: &mut dyn Gpu, id: BlockBinding, data: &[u8], device: &mut Device) {
         let epoch = self.buffers.epoch();
         let _replaced = self.buffers.write_storage(gpu, id, data, device);
         self.made(epoch);
@@ -271,10 +254,10 @@ impl DrawBuffers {
         shader_id: ShaderId,
     ) -> Result<BindingsId, GpuError> {
         let program = mesh.shader.program();
-        let mut textures = [None; MAX_TEXTURES];
+        let mut textures = PerTexture::default();
         for slot in sampled_slots(program) {
             if let Some(texture) = mesh.textures[slot].as_ref() {
-                textures[slot.index()] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot.index()])?);
+                textures[slot] = Some(context.texture_binding(gpu, texture, mesh.samplers[slot])?);
             }
         }
         let global = context.global_uniform_buffers();
@@ -286,7 +269,7 @@ impl DrawBuffers {
         }
         self.bindings.remove(&mesh.id);
         let mut entries = Entries::new();
-        for id in BufferBinding::blocks() {
+        for id in BlockBinding::all() {
             // The frame's buffer wins over the global one.
             let buffer = self.buffers.get(id).or_else(|| global.get(id));
             if let Some(buffer) = buffer {
@@ -302,17 +285,12 @@ impl DrawBuffers {
         for (id, vertices, buffer) in &mesh.storage_vertices {
             let size = context.vertices(vertices).map_or(0, |stored| stored.count() * stored.vertex_size());
             if let Some(buffer) = buffer.filter(|_| size > 0) {
-                entries.push(BindGroupEntry::Buffer {
-                    id: id.binding().index() as u32,
-                    buffer,
-                    offset: 0,
-                    size: size as u64,
-                });
+                entries.push(BindGroupEntry::Buffer { id: id.index() as u32, buffer, offset: 0, size: size as u64 });
                 held.push(vertices.held());
             }
         }
-        for (slot, binding) in TextureSlot::all().zip(textures) {
-            if let Some((texture, sampler)) = binding {
+        for (slot, binding) in textures.iter() {
+            if let &Some((texture, sampler)) = binding {
                 entries.push(BindGroupEntry::Texture { slot: slot.index() as u32, texture, sampler });
             }
         }
@@ -389,7 +367,7 @@ pub(crate) struct DrawObjects {
     textures: Textures,
     /// The states it samples them with, by slot, in place of the textures'
     /// own.
-    samplers: [Option<SamplerState>; MAX_TEXTURES],
+    samplers: PerTexture<Option<SamplerState>>,
     /// The vertices the shader reads as storage buffers, each with the
     /// buffer id it binds at and its buffer as of the last upload.
     storage_vertices: Vec<(VerticesBinding, VertexBuffer, Option<BufferId>)>,
@@ -445,7 +423,7 @@ impl DrawObjects {
             vertex_slots_of: AttributeSlots::default(),
             instance_slots_of: AttributeSlots::default(),
             textures,
-            samplers: [None; MAX_TEXTURES],
+            samplers: PerTexture::default(),
             storage_vertices: Vec::new(),
             storage_epoch: 0,
             color_mode,
@@ -542,7 +520,7 @@ impl DrawObjects {
             }
         }
 
-        for texture in self.textures.0.iter().flatten() {
+        for texture in self.textures.iter().filter_map(|(_, texture)| texture.as_ref()) {
             if let Err(error) = context.upload_texture(gpu, texture) {
                 context.fail(format!("Uploading a texture failed: {error}"));
             }
@@ -768,7 +746,7 @@ impl DrawObjects {
     /// Samples the texture at its program's texture slot `slot` with
     /// `state`, or with the texture's own state with `None`.
     pub(crate) fn set_sampler(&mut self, slot: TextureSlot, state: Option<SamplerState>) {
-        self.samplers[slot.index()] = state;
+        self.samplers[slot] = state;
     }
 
     /// Replaces the indexes and the ranges drawn of them.
