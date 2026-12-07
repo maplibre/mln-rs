@@ -45,7 +45,7 @@ pub fn runtime(
 /// Tests that run at once on threads of one process refresh only their own
 /// pacers.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
-pub struct DisplayRefreshes(crate::frame_pacer::apple::display_link::Refreshes);
+pub struct DisplayRefreshes(crate::frame_pacer::Refreshes);
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 impl DisplayRefreshes {
@@ -54,7 +54,7 @@ impl DisplayRefreshes {
     #[must_use]
     #[expect(clippy::new_without_default, reason = "it counts the schedules from its making")]
     pub fn new() -> Self {
-        DisplayRefreshes(crate::frame_pacer::apple::display_link::Refreshes::new())
+        DisplayRefreshes(crate::frame_pacer::Refreshes::new())
     }
 
     /// Waits until one of this thread's pacers schedules a refresh since the

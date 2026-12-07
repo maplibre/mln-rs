@@ -18,10 +18,11 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use mln_engine::exec::pool::Pool;
-use mln_engine::exec::queue::Queue;
 use mln_style::time::Instant;
 use wasm_bindgen::prelude::*;
+
+use crate::exec::pool::Pool;
+use crate::exec::queue::Queue;
 
 const SLICE: Duration = Duration::from_millis(8);
 const POOL_SLICE: Duration = Duration::from_millis(4);
@@ -222,7 +223,8 @@ pub fn add(mut step: impl FnMut() -> bool + 'static) -> Step {
 }
 
 /// A step that shares its slice's deadline with the other steps.
-pub(crate) fn add_timed(step: impl FnMut(Instant) -> bool + 'static) -> Step {
+#[doc(hidden)]
+pub fn add_timed(step: impl FnMut(Instant) -> bool + 'static) -> Step {
     #[expect(clippy::disallowed_types, reason = "single-threaded wasm32 pump step closure")]
     let entry = Rc::new(Entry { run: std::cell::RefCell::new(Box::new(step)), live: Cell::new(true) });
     PUMP.with(|pump| {
@@ -232,7 +234,8 @@ pub(crate) fn add_timed(step: impl FnMut(Instant) -> bool + 'static) -> Step {
     Step { entry: Some(entry) }
 }
 
-pub(crate) fn run_queue<S>(queue: &Queue<S>, state: &mut S, deadline: Instant) {
+#[doc(hidden)]
+pub fn run_queue<S>(queue: &Queue<S>, state: &mut S, deadline: Instant) {
     queue.run_for(state, deadline.saturating_duration_since(Instant::now()));
 }
 

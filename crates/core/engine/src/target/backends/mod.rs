@@ -1,4 +1,4 @@
-//! Per-backend glue for [`super::target`] and [`super::local`]. Each
+//! Per-backend glue for [`super::device`] and [`super::local`]. Each
 //! submodule is compiled only when its backend is enabled for the target.
 
 // The matches over the backends' enums list a variant per backend that the
@@ -27,12 +27,12 @@ pub(super) mod webgpu;
 /// that name no GPU by UUID or LUID.
 #[cfg(any(has_native_webgpu, has_metal, has_gl_device))]
 pub(super) fn adapter_index(
-    backend: super::target::BackendType,
-    adapter: Option<super::target::Adapter>,
+    backend: super::device::BackendType,
+    adapter: Option<super::device::Adapter>,
 ) -> Result<Option<usize>, mln_style::error::Error> {
     match adapter {
         None => Ok(None),
-        Some(super::target::Adapter::Index(index)) => Ok(Some(index)),
+        Some(super::device::Adapter::Index(index)) => Ok(Some(index)),
         Some(_) => Err(mln_style::error::Error::unsupported(format!("{backend:?} names no GPU by UUID or LUID"))),
     }
 }

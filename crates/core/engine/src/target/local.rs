@@ -1,8 +1,5 @@
-//! A render target built on the thread that renders: a [`RenderTarget`]'s
-//! device and surface made into the backend's objects, which belong to that
-//! thread.
-//!
-//! [`RenderTarget`]: super::RenderTarget
+//! A render target built on the thread that renders: a device and surface
+//! made into the backend's objects, which belong to that thread.
 
 // The matches over the backends' enums list a variant per backend that the
 // build's features and target have, so whether their `_` arm is unreachable,
@@ -17,30 +14,34 @@
 
 use std::sync::Arc;
 
-use mln_engine::{Renderer, UpdateParameters};
 use mln_gfx::gpu::Gpu;
-#[cfg(any(not(target_family = "wasm"), has_webgl))]
+#[cfg(all(has_any_backend, any(not(target_family = "wasm"), has_webgl)))]
 use mln_gfx::offscreen_target::OffscreenTarget;
 use mln_gfx::rendering_stats::RenderingStats;
+#[cfg(has_any_backend)]
 use mln_gfx::ring::{self, Exporter, RingBackend};
-use mln_gfx::{
-    ConsumerSync, ExportKind, ExportedFrame, ExportedRing, FrameImage, FrameTarget, GpuSync, Handoff, RendererBackend,
-    SyncKind, Window,
-};
+use mln_gfx::{ConsumerSync, ExportKind, ExportedFrame, ExportedRing, FrameImage, GpuSync, Handoff, SyncKind, Window};
+#[cfg(has_any_backend)]
+use mln_gfx::{FrameTarget, RendererBackend};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
 use mln_style::size::Size;
 
-use super::target::{
-    BorrowedRing, Device, DeviceOptions, FrameTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay,
-};
-use super::{backends, gfx_error, gfx_size};
+#[cfg(has_any_backend)]
+use super::device::RingKind;
+use super::device::{BorrowedRing, Device, DeviceOptions, FrameTexture, Surface, SurfaceKind, SurfaceOverlay};
+use super::gfx_size;
+#[cfg(has_any_backend)]
+use super::{backends, gfx_error};
+use crate::{Renderer, UpdateParameters};
 
 /// A target of the backend `B` that a session draws into.
+#[cfg(has_any_backend)]
 pub(super) type Target<B> = Box<dyn FrameTarget<Gpu = <B as RendererBackend>::Gpu>>;
 
 /// Frames given back to the host: a ring of its textures, on the backend
 /// `B`.
+#[cfg(has_any_backend)]
 pub(super) trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
@@ -56,6 +57,7 @@ pub(super) trait Borrowed<B: LocalBackend>: FrameTarget<Gpu = B::Gpu> {
 
 /// Frames queued for the host: a ring of the target's own images, which it
 /// exports, on the backend `B`.
+#[cfg(has_any_backend)]
 pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn select(&mut self, slot: usize);
     fn release(&mut self, gpu: &mut B::Gpu, slot: usize, consumer: ConsumerSync) -> Result<(), mln_gfx::Error>;
@@ -67,6 +69,7 @@ pub(super) trait Exported<B: RendererBackend>: FrameTarget<Gpu = B::Gpu> {
     fn image(&self, slot: usize) -> Option<ExportedFrame>;
 }
 
+#[cfg(has_any_backend)]
 impl<R: RingBackend + 'static> Borrowed<R::Renderer> for ring::BorrowedTarget<R>
 where
     R::Renderer: LocalBackend<RingTextures = R::Textures>,
@@ -88,6 +91,7 @@ where
     }
 }
 
+#[cfg(has_any_backend)]
 impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::ExportedTarget<E> {
     fn select(&mut self, slot: usize) {
         ring::ExportedTarget::select(self, slot);
@@ -130,6 +134,7 @@ impl<E: Exporter> Exported<<E::Ring as RingBackend>::Renderer> for ring::Exporte
 }
 
 /// What a [`BackendGfx`] draws into, which it makes on its backend.
+#[cfg(has_any_backend)]
 pub(super) enum FramesInit<'a> {
     Offscreen(mln_gfx::Size),
     Borrowed(BorrowedRing, SyncKind),
@@ -137,16 +142,19 @@ pub(super) enum FramesInit<'a> {
     Surface(Surface, Option<SurfaceOverlay>, mln_gfx::Size),
 }
 
+#[cfg(has_any_backend)]
 fn no_ring() -> Error {
     Error::unsupported("the session's backend renders into no ring of this kind")
 }
 
+#[cfg(has_any_backend)]
 pub(super) fn no_surface() -> Error {
     Error::unsupported("the session's backend presents to no surface of this kind")
 }
 
 /// A backend of the build, and the targets that the session makes on it.
 /// A kind of target that a backend has none of fails with `Unsupported`.
+#[cfg(has_any_backend)]
 pub(super) trait LocalBackend: RendererBackend + Sized {
     /// The host's textures of a ring that the backend renders into.
     type RingTextures;
@@ -231,7 +239,10 @@ pub(super) trait Gfx {
 pub(super) enum FramesKind {
     Offscreen,
     Presenting,
-    Borrowed { released: bool },
+    Borrowed {
+        released: bool,
+    },
+    #[cfg_attr(not(has_any_backend), expect(dead_code, reason = "constructed only by a backend"))]
     Exported,
 }
 
@@ -240,6 +251,7 @@ pub(super) enum FramesKind {
 /// one. Each call that reaches the backend's `Gpu` lends it, for its scope,
 /// to the renderer and the target. Dropping it tears the renderer and the
 /// target down on the `Gpu`, and drops the target before the backend.
+#[cfg(has_any_backend)]
 struct BackendGfx<B: LocalBackend> {
     // Fields drop in order: the target's native objects, such as a swap
     // chain, go while the backend's device and `Gpu` live.
@@ -249,6 +261,7 @@ struct BackendGfx<B: LocalBackend> {
 }
 
 /// What a [`BackendGfx`] draws into.
+#[cfg(has_any_backend)]
 enum Frames<B: LocalBackend> {
     /// Offscreen FBO target for pixel readback (unsupported on browser WebGPU).
     #[cfg(any(not(target_family = "wasm"), has_webgl))]
@@ -265,6 +278,7 @@ enum Frames<B: LocalBackend> {
     Exported(Box<dyn Exported<B>>),
 }
 
+#[cfg(has_any_backend)]
 impl<B: LocalBackend> Frames<B> {
     /// The target to draw into, or `None` while there is no surface or ring.
     fn target(&mut self) -> Option<&mut dyn FrameTarget<Gpu = B::Gpu>> {
@@ -289,6 +303,7 @@ impl<B: LocalBackend> Frames<B> {
 }
 
 /// `backend`, and what `init` says it draws into, made on it.
+#[cfg(has_any_backend)]
 pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
     let frames = match init {
         #[cfg(any(not(target_family = "wasm"), has_webgl))]
@@ -313,6 +328,7 @@ pub(super) fn gfx<B: LocalBackend>(mut backend: B, init: FramesInit<'_>) -> Resu
 }
 
 /// `backend`, presenting with `target`.
+#[cfg(has_any_backend)]
 #[cfg_attr(
     not(any(feature = "gl", has_vulkan)),
     expect(dead_code, reason = "only Vulkan and OpenGL make backends of a surface's own")
@@ -324,6 +340,7 @@ pub(super) fn presenting<B: LocalBackend>(
     Box::new(BackendGfx { backend, frames: Frames::Presenting(Some(Box::new(target))), renderer: None })
 }
 
+#[cfg(has_any_backend)]
 impl<B: LocalBackend> Gfx for BackendGfx<B> {
     fn backend(&self) -> BackendRef<'_> {
         self.backend.by_type()
@@ -519,6 +536,7 @@ impl<B: LocalBackend> Gfx for BackendGfx<B> {
     }
 }
 
+#[cfg(has_any_backend)]
 impl<B: LocalBackend> Drop for BackendGfx<B> {
     fn drop(&mut self) {
         let mut gpu = self.backend.gpu();
@@ -535,6 +553,7 @@ impl<B: LocalBackend> Drop for BackendGfx<B> {
 }
 
 /// A backend on `device`, and what `init` says it draws into.
+#[cfg(has_any_backend)]
 fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error> {
     match device {
         #[cfg(feature = "webgpu")]
@@ -552,8 +571,51 @@ fn new_gfx(device: &Device, init: FramesInit<'_>) -> Result<Box<dyn Gfx>, Error>
     }
 }
 
+#[cfg(has_any_backend)]
+fn make_offscreen(device: &Device, size: mln_gfx::Size) -> Result<Box<dyn Gfx>, Error> {
+    new_gfx(device, FramesInit::Offscreen(size))
+}
+
+#[cfg(not(has_any_backend))]
+fn make_offscreen(device: &Device, _size: mln_gfx::Size) -> Result<Box<dyn Gfx>, Error> {
+    match *device {}
+}
+
+#[cfg(has_any_backend)]
+fn make_borrowed(device: &Device, ring: BorrowedRing, producer: SyncKind) -> Result<Box<dyn Gfx>, Error> {
+    new_gfx(device, FramesInit::Borrowed(ring, producer))
+}
+
+#[cfg(not(has_any_backend))]
+fn make_borrowed(device: &Device, _ring: BorrowedRing, _producer: SyncKind) -> Result<Box<dyn Gfx>, Error> {
+    match *device {}
+}
+
+#[cfg(has_any_backend)]
+fn make_exported(
+    device: &Device,
+    ring: &ExportedRing,
+    kind: ExportKind,
+    size: mln_gfx::Size,
+    producer: SyncKind,
+) -> Result<Box<dyn Gfx>, Error> {
+    new_gfx(device, FramesInit::Exported { device, ring, kind, size, producer })
+}
+
+#[cfg(not(has_any_backend))]
+fn make_exported(
+    device: &Device,
+    _ring: &ExportedRing,
+    _kind: ExportKind,
+    _size: mln_gfx::Size,
+    _producer: SyncKind,
+) -> Result<Box<dyn Gfx>, Error> {
+    match *device {}
+}
+
 /// The overlay of the backend that `own` picks out of `overlay`. Fails with
 /// `Unsupported` for another backend's.
+#[cfg(has_any_backend)]
 #[cfg_attr(
     not(any(feature = "webgpu", has_metal, has_vulkan, has_d3d12, has_gl_window)),
     expect(dead_code, reason = "a build without a backend that takes overlays uses none")
@@ -573,6 +635,7 @@ pub(super) fn overlay_of<T>(
 /// context or device is made for the window: Vulkan's, whose instance and
 /// device take the window's surface extensions, and OpenGL ES's, whose
 /// context is of the window's display.
+#[cfg(has_any_backend)]
 fn surface_backend(
     device: &Device,
     surface: Surface,
@@ -605,6 +668,16 @@ fn surface_backend(
     }
 }
 
+#[cfg(not(has_any_backend))]
+fn surface_backend(
+    device: &Device,
+    _surface: Surface,
+    _overlay: Option<SurfaceOverlay>,
+    _size: mln_gfx::Size,
+) -> Result<Box<dyn Gfx>, Error> {
+    match *device {}
+}
+
 /// A target's backend, by its type, for a host that reads what the backend
 /// tells of its device.
 #[non_exhaustive]
@@ -619,6 +692,9 @@ pub enum BackendRef<'a> {
     D3d12(&'a mln_d3d12::RendererBackend),
     #[cfg(feature = "gl")]
     Gl(&'a mln_gl::RendererBackend),
+    #[cfg(not(has_any_backend))]
+    #[doc(hidden)]
+    _None(core::marker::PhantomData<&'a ()>, core::convert::Infallible),
 }
 
 /// A render target built on this thread: the backend, on the target's
@@ -645,14 +721,13 @@ impl LocalTarget {
             #[cfg(not(has_webgl))]
             None => Device::new(DeviceOptions::default())?,
         };
-        let gfx = new_gfx(&device, FramesInit::Offscreen(gfx_size(size)))?;
+        let gfx = make_offscreen(&device, gfx_size(size))?;
         Ok(LocalTarget { device, gfx, window: None })
     }
 
     /// A target of `size` pixels that presents to `surface`, with `overlay`
     /// drawn over its frames, on `device` or, when that is `None`, on the
-    /// device the surface's kind takes
-    /// ([`RenderTarget::Surface`](super::RenderTarget::Surface)).
+    /// device the surface's kind takes.
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) for a
     /// surface that the host made without the host's device, with
@@ -684,7 +759,7 @@ impl LocalTarget {
     /// device can't render into the ring with `producer`, and with the
     /// backend's error.
     pub fn borrowed(device: Device, ring: BorrowedRing, producer: SyncKind) -> Result<LocalTarget, Error> {
-        let gfx = new_gfx(&device, FramesInit::Borrowed(ring, producer))?;
+        let gfx = make_borrowed(&device, ring, producer)?;
         Ok(LocalTarget { device, gfx, window: None })
     }
 
@@ -703,8 +778,7 @@ impl LocalTarget {
         size: Size,
         producer: SyncKind,
     ) -> Result<LocalTarget, Error> {
-        let gfx =
-            new_gfx(&device, FramesInit::Exported { device: &device, ring, kind, size: gfx_size(size), producer })?;
+        let gfx = make_exported(&device, ring, kind, gfx_size(size), producer)?;
         Ok(LocalTarget { device, gfx, window: None })
     }
 
@@ -884,7 +958,7 @@ impl LocalTarget {
     /// Fails with [`ErrorKind::Unsupported`](mln_style::error::ErrorKind) for a
     /// target that isn't a ring, or a ring of another format, and with the
     /// backend's error. The target then keeps its textures.
-    pub(crate) fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error> {
+    pub fn set_ring(&mut self, ring: BorrowedRing) -> Result<GpuSync, Error> {
         self.gfx.set_ring(ring)
     }
 
@@ -910,7 +984,7 @@ impl LocalTarget {
     ///
     /// Fails with [`ErrorKind::Failed`](mln_style::error::ErrorKind) when a ring
     /// can't submit its work on the textures, which it keeps then.
-    pub(crate) fn release_surface(&mut self) -> Result<Option<GpuSync>, Error> {
+    pub fn release_surface(&mut self) -> Result<Option<GpuSync>, Error> {
         let sync = self.gfx.release_surface()?;
         if self.is_presenting() {
             self.window = None;
@@ -963,7 +1037,7 @@ fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
     match surface.kind {
         SurfaceKind::Window(_) => Device::new(DeviceOptions::default()),
         #[cfg(has_metal)]
-        SurfaceKind::MetalLayer(_) => Device::with_backend(super::target::BackendType::Metal, DeviceOptions::default()),
+        SurfaceKind::MetalLayer(_) => Device::with_backend(super::device::BackendType::Metal, DeviceOptions::default()),
         #[cfg(has_native_webgpu)]
         SurfaceKind::Wgpu(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
         #[cfg(has_vulkan)]
@@ -972,7 +1046,7 @@ fn default_surface_device(surface: &Surface) -> Result<Device, Error> {
         SurfaceKind::Gl(_) => Err(Error::invalid_argument("a surface that the host made needs the host's device")),
         #[cfg(has_d3d12)]
         SurfaceKind::D3d12Composition { .. } => {
-            Device::with_backend(super::target::BackendType::D3D12, DeviceOptions::default())
+            Device::with_backend(super::device::BackendType::D3D12, DeviceOptions::default())
         }
         // A WebGPU build asked the browser for a device before the build.
         #[cfg(has_webgl)]

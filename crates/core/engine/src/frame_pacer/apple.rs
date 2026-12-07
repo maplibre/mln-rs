@@ -468,7 +468,7 @@ pub(crate) mod display_link {
     /// that run at once on threads of one process refresh only their own
     /// pacers' links.
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) struct Refreshes {
+    pub struct Refreshes {
         /// The test's thread.
         maker: ThreadId,
         /// The resumes of its pacers' links that the last refresh answered.
@@ -479,7 +479,9 @@ pub(crate) mod display_link {
     impl Refreshes {
         /// Refreshes that answer the links of this thread's pacers that
         /// resume from now on.
-        pub(crate) fn new() -> Self {
+        #[must_use]
+        #[expect(clippy::new_without_default, reason = "it counts the schedules from its making")]
+        pub fn new() -> Self {
             let maker = thread::current().id();
             Refreshes { maker, answered: LINKS.lock().resumes(maker) }
         }
@@ -488,7 +490,7 @@ pub(crate) mod display_link {
         /// refresh, as when its pacer schedules a refresh, then refreshes
         /// each of them that waits for one at `time`, on the link thread, as
         /// the display would.
-        pub(crate) fn refresh_when_scheduled(&mut self, time: Duration) -> Result<(), Error> {
+        pub fn refresh_when_scheduled(&mut self, time: Duration) -> Result<(), Error> {
             let thread = LinkThread::get()?;
             let links = {
                 let mut links = LINKS.lock();

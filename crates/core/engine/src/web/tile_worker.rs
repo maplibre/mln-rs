@@ -14,13 +14,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use mln_engine::Registry;
-use mln_engine::worker::worker_codec::{Encoded, TileWorkerHost};
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
 
 use super::{frames, pump};
-use crate::log_target;
+use crate::worker::worker_codec::{Encoded, TileWorkerHost};
+use crate::{Registry, log_target};
 
 /// The tile workers of one port.
 struct Connection {

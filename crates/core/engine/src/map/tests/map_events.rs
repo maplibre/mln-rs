@@ -140,6 +140,8 @@ fn each_change_to_the_style_projection_reaches_the_transform() {
     map.process_events();
     run_loop.run_once(&mut ());
     map.process_events();
+    map.style_loader().wait_jobs();
+    map.process_events();
     assert!(map.style_document_loaded());
     assert_abs_diff_eq!(lowest_jump(&mut map), -0.5, epsilon = 1e-9);
     let globe_below_3 = (**map.style().projection()).clone();

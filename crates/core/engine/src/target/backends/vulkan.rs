@@ -6,13 +6,13 @@ use std::sync::Arc;
 use mln_gfx::{ExportKind, ExportPlan, ExportedRing, RendererBackend as _, SyncKind, SyncPlan, Window};
 use mln_style::error::Error;
 
-use crate::render::gfx_error;
-use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of, presenting,
-};
-use crate::render::target::{
+use crate::target::device::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
     RingKind, Surface, SurfaceKind, SurfaceOverlay, SurfaceType,
+};
+use crate::target::gfx_error;
+use crate::target::local::{
+    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of, presenting,
 };
 
 impl BorrowedRing {

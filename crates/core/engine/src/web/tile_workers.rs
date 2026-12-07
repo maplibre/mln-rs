@@ -15,11 +15,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use mln_engine::Registry;
-use mln_engine::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
 use mln_style::hash::HashMap;
 use parking_lot::Mutex;
 use wasm_bindgen::prelude::*;
+
+use crate::Registry;
+use crate::worker::worker_codec::{Encoded, RemoteWorkers, ReplySink, WorkerInstances};
 
 /// A standalone WebAssembly plugin to instantiate in each tile worker Web
 /// Worker connected by a runtime.
@@ -56,7 +57,7 @@ pub enum WebWorkerRegistryPlan {
 }
 
 #[derive(Clone)]
-pub(crate) enum StoredWebRegistryPlan {
+pub(super) enum StoredWebRegistryPlan {
     DefaultBuiltins,
     ReplaySteps(Rc<[WebWorkerRegistryStep]>),
     LocalOnly,
@@ -93,13 +94,16 @@ impl Drop for WebPluginsEntry {
 /// this single-threaded wasm32 instance. `entry == None` represents
 /// [`WebWorkerRegistryPlan::DefaultBuiltins`]. Dropping the last clone removes
 /// its entry.
+#[doc(hidden)]
 #[derive(Clone, Default)]
-pub(crate) struct WebPluginsHandle {
+pub struct WebPluginsHandle {
     entry: Option<Arc<WebPluginsEntry>>,
 }
 
 impl WebPluginsHandle {
-    pub(crate) fn from_plan(plan: WebWorkerRegistryPlan) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_plan(plan: WebWorkerRegistryPlan) -> Self {
         let stored = match plan {
             WebWorkerRegistryPlan::DefaultBuiltins => return Self::default(),
             WebWorkerRegistryPlan::ReplaySteps(steps) => {
@@ -119,7 +123,7 @@ impl WebPluginsHandle {
         Self { entry }
     }
 
-    pub(crate) fn get(&self) -> StoredWebRegistryPlan {
+    pub(super) fn get(&self) -> StoredWebRegistryPlan {
         let Some(entry) = self.entry.as_ref() else {
             return StoredWebRegistryPlan::DefaultBuiltins;
         };
@@ -474,7 +478,7 @@ fn port_to(
 
 /// Connects a new map side to the configured Web Worker pool, starting a pool
 /// generation on the first connection after [`configure`].
-pub(crate) fn connect_workers(
+pub(super) fn connect_workers(
     registry: Arc<Registry>,
     registry_steps: Option<Rc<[WebWorkerRegistryStep]>>,
     on_fatal: impl Fn(usize, JsValue) + 'static,

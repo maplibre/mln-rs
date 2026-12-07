@@ -5,16 +5,16 @@ use mln_style::error::Error;
 
 #[cfg(has_native_webgpu)]
 use super::adapter_index;
-use crate::render::gfx_error;
-use crate::render::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, Target, gfx, overlay_of};
 #[cfg(has_native_webgpu)]
-use crate::render::target::{Adapter, BackendType};
-use crate::render::target::{
+use crate::target::device::{Adapter, BackendType};
+use crate::target::device::{
     BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
     PowerPreference, RingKind, Surface, SurfaceKind, SurfaceOverlay,
 };
 #[cfg(has_wasm_webgpu)]
-use crate::render::target::{CanvasFormat, DeviceOptions};
+use crate::target::device::{CanvasFormat, DeviceOptions};
+use crate::target::gfx_error;
+use crate::target::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, Target, gfx, overlay_of};
 
 impl BorrowedRing {
     /// A ring of the host's WebGPU textures, of the WebGPU device that

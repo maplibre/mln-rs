@@ -40,7 +40,6 @@ mod camera;
 mod completion;
 mod event;
 mod feature_state;
-pub mod frame_pacer;
 mod gestures;
 mod map;
 #[cfg(has_cache_database)]
@@ -50,7 +49,6 @@ mod offline;
 mod offline;
 pub mod registry;
 mod render;
-mod resources;
 mod runtime;
 mod style;
 #[cfg(all(feature = "testing", not(target_family = "wasm")))]
@@ -65,9 +63,6 @@ mod log_target {
     pub(crate) const GENERAL: &str = "mln_runtime::general";
     pub(crate) const CRASH: &str = "mln_runtime::crash";
     pub(crate) const RENDER: &str = "mln_runtime::render";
-    pub(crate) const HTTP_REQUEST: &str = "mln_runtime::http_request";
-    #[cfg(target_family = "wasm")]
-    pub(crate) const GLYPH: &str = "mln_runtime::glyph";
 }
 
 pub use camera::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions};
@@ -76,8 +71,10 @@ pub use event::{EventHandler, EventMask, EventSource, EventType, RuntimeEvent, R
 pub use feature_state::{FeatureState, FeatureStateSelector};
 pub use map::{Applied, CameraQuery, CommandGroup, Map, MapId, MapOptions};
 pub use mln_engine::camera::{CameraFitOptions, ClipDepthRange, FrameProjection, LogicalExtent};
+pub use mln_engine::frame_pacer;
 pub use mln_engine::map::MapSnapshot;
 pub use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
+pub use mln_engine::resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest, is_managed_http_header};
 pub use mln_engine::storage::network_status::{
     NetworkController, NetworkGuard, NetworkMode, NetworkStatus, Status as NetworkReachability,
 };
@@ -112,6 +109,5 @@ pub use render::{
     RenderSessionState, RenderTarget, RenderedQueryGeometry, ServiceOutcome, Surface, SurfaceOverlay, SurfaceType,
     SyncKind, SyncKinds, SyncPlan, Wake,
 };
-pub use resources::{CacheDatabaseOperation, ResourceProvider, ResourceRequest, is_managed_http_header};
 pub use runtime::{Runtime, RuntimeOptions};
 pub use style::{GeoJsonSourceOptions, LayerInfo, SourceInfo, SourceTiles};

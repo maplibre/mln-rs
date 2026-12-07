@@ -293,7 +293,7 @@ fn a_platform_without_a_display_source_makes_no_pacer() {
 #[test]
 fn a_display_link_calls_back_at_the_refresh_after_each_request() {
     for limit in [None, Limit::new(30)] {
-        let mut refreshes = apple::display_link::Refreshes::new();
+        let mut refreshes = Refreshes::new();
         let pacer = FramePacer::new(limit).unwrap();
         let (sender, called) = std::sync::mpsc::channel();
         let waiter: Arc<dyn RefreshWaiter> = Arc::new(move |time| {

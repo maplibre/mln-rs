@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use mln_engine::target::FrameResult;
 use mln_style::error::Error;
 
 use super::shared::{Published, SessionShared, with_unlocked_wakes};
 use super::{RenderSessionState, ThreadEnd};
-use crate::render::frame::FrameResult;
 use crate::render::target::{ConsumerSync, FrameTexture, GpuSync, SyncKind};
 use crate::render::worker;
 

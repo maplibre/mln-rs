@@ -1,8 +1,9 @@
-//! The feature queries of a render session.
+//! The screen geometry of a rendered feature query.
 
-use mln_engine::geo::ScreenCoordinate;
 use mln_style::error::Error;
 use mln_style::size::Size;
+
+use crate::geo::ScreenCoordinate;
 
 /// The screen area that a rendered feature query covers, in logical pixels
 /// from the top left corner.
@@ -23,7 +24,8 @@ impl RenderedQueryGeometry {
     /// outside, and one wholly outside covers nothing. The renderer's tile
     /// geometry saturates a few tiles past a tile's bounds, so a box that
     /// reached far past the target would find nothing.
-    pub(crate) fn within(self, size: Size) -> Option<RenderedQueryGeometry> {
+    #[must_use]
+    pub fn within(self, size: Size) -> Option<RenderedQueryGeometry> {
         let RenderedQueryGeometry::Box { min, max } = self else { return Some(self) };
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         let (min_x, max_x) = (min.x.min(max.x), min.x.max(max.x));
@@ -38,7 +40,7 @@ impl RenderedQueryGeometry {
     }
 
     /// The geometry's points, or why the query can't use it.
-    pub(crate) fn points(&self) -> Result<Vec<ScreenCoordinate>, Error> {
+    pub fn points(&self) -> Result<Vec<ScreenCoordinate>, Error> {
         let points = match self {
             RenderedQueryGeometry::Point(point) => vec![*point],
             RenderedQueryGeometry::Box { min, max } => {

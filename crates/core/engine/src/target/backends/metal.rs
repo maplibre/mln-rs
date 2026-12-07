@@ -5,13 +5,13 @@ use mln_style::error::Error;
 use objc2::rc::Retained;
 
 use super::adapter_index;
-use crate::render::gfx_error;
-use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
-};
-use crate::render::target::{
+use crate::target::device::{
     Adapter, BackendType, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind,
     NativeTexture, RingKind, Surface, SurfaceKind, SurfaceOverlay,
+};
+use crate::target::gfx_error;
+use crate::target::local::{
+    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
 };
 
 impl BorrowedRing {

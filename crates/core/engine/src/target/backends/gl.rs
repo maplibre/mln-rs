@@ -12,19 +12,19 @@ use mln_style::error::Error;
 
 #[cfg(has_gl_device)]
 use super::adapter_index;
-use crate::render::gfx_error;
-#[cfg(has_gl_exported)]
-use crate::render::local::Exported;
-#[cfg(has_gl_window)]
-use crate::render::local::overlay_of;
-use crate::render::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, gfx, presenting};
 #[cfg(any(has_gl_device, has_webgl, has_gl_exported))]
-use crate::render::target::Device;
+use crate::target::device::Device;
 #[cfg(has_gl_device)]
-use crate::render::target::{BackendType, DeviceOptions, GlApi};
-use crate::render::target::{BorrowedRing, FrameTexture, FrameTextureKind, RingKind};
+use crate::target::device::{BackendType, DeviceOptions, GlApi};
+use crate::target::device::{BorrowedRing, FrameTexture, FrameTextureKind, RingKind};
 #[cfg(has_native_gl)]
-use crate::render::target::{FrameDepth, NativeTexture, Surface, SurfaceKind, SurfaceOverlay};
+use crate::target::device::{FrameDepth, NativeTexture, Surface, SurfaceKind, SurfaceOverlay};
+use crate::target::gfx_error;
+#[cfg(has_gl_exported)]
+use crate::target::local::Exported;
+#[cfg(has_gl_window)]
+use crate::target::local::overlay_of;
+use crate::target::local::{BackendRef, Borrowed, FramesInit, Gfx, LocalBackend, gfx, presenting};
 
 impl BorrowedRing {
     /// A ring of the host's OpenGL or WebGL2 textures, on a device that wraps
@@ -56,7 +56,7 @@ impl Device {
     /// In the browser, a WebGL device for the host's
     /// `WebGL2RenderingContext`. Its sessions render into borrowed
     /// `WebGLTexture` rings in that context, or present to the context's own
-    /// canvas ([`Surface::web_canvas`](crate::Surface::web_canvas)).
+    /// canvas ([`Surface::web_canvas`](crate::target::Surface::web_canvas)).
     ///
     /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind) when
     /// `context` isn't a `WebGL2RenderingContext`.

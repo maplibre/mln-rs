@@ -21,9 +21,13 @@ mod android;
     any(target_os = "macos", target_os = "ios", target_os = "tvos"),
     expect(unsafe_code, reason = "the display link through objc2 is the FFI here")
 )]
-pub(crate) mod apple;
+mod apple;
 #[cfg_attr(target_env = "ohos", expect(unsafe_code, reason = "the native VSync is the FFI here"))]
 mod ohos;
+
+#[cfg(all(any(test, feature = "testing"), any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
+#[doc(hidden)]
+pub use apple::display_link::Refreshes;
 
 // MARK: - Limit
 
@@ -327,7 +331,7 @@ impl VsyncSource for Unsupported {
     target_env = "ohos"
 ))]
 pub(super) fn catch_callback<R>(fallback: R, body: impl FnOnce() -> R) -> R {
-    match mln_engine::exec::panic::catch(body) {
+    match crate::exec::panic::catch(body) {
         Ok(value) => value,
         Err(message) => {
             tracing::error!(

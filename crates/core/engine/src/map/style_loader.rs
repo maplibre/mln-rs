@@ -1,7 +1,7 @@
 //! The map's style loader: it fetches a style document, the sprites the
 //! document names and the descriptions of the style's sources, and parses
-//! the sprites and the descriptions that need it, and decodes image sources'
-//! images, on the thread pool.
+//! the style document, the sprites and the descriptions that need it, and
+//! decodes image sources' images, on the thread pool.
 //!
 //! Requests and jobs answer into one inbox of [`Reply`]s, from whichever
 //! thread sends the response or finishes the job. The map drains it in
@@ -42,6 +42,9 @@ use crate::text::glyph::{FontFaces, style_font_faces};
 pub(crate) enum Reply {
     /// A response to the style document's request.
     Style { load: u64, response: Response },
+    /// A style document parsed on the pool, for the `parsing`th response to
+    /// the load, or why it didn't.
+    StyleParsed { load: u64, parsing: u64, result: Result<Arc<Style>, Error> },
     /// A response to a sprite's index or image request.
     Sprite { id: String, load: u64, part: SpritePart, response: Response },
     /// A sprite parsed, or why it didn't.
@@ -162,6 +165,9 @@ pub(crate) struct StyleLoader {
     loads: u64,
     /// The load that the document request answers.
     style_load: u64,
+    /// Counts the responses to the document request whose data went to parse,
+    /// so that an older parse finishing late doesn't replace a newer one.
+    style_parsing: u64,
     /// Whether a response to the document request brought a style, which a
     /// later response without content or not modified confirms.
     delivered: bool,
@@ -184,8 +190,8 @@ pub(crate) struct StyleLoader {
 }
 
 impl StyleLoader {
-    /// A loader that requests from `file_source` and parses sprites and
-    /// describes sources in a group of its own on `pool`, for
+    /// A loader that requests from `file_source` and parses style documents
+    /// and sprites and describes sources in a group of its own on `pool`, for
     /// `pixel_ratio`.
     pub(crate) fn new(file_source: Option<Arc<dyn FileSource>>, pool: &Pool, pixel_ratio: f32) -> Self {
         StyleLoader {
@@ -196,6 +202,7 @@ impl StyleLoader {
             request: None,
             loads: 0,
             style_load: 0,
+            style_parsing: 0,
             delivered: false,
             failing: false,
             sprite_list: Vec::new(),
@@ -236,7 +243,8 @@ impl StyleLoader {
         self.request = None;
         self.style_load = self.next_load();
         self.url = None;
-        self.parse(registry, json, &mut events);
+        let result = Style::from_json(registry, json).map(Arc::new);
+        self.apply_parsed(result, &mut events);
         events
     }
 
@@ -272,6 +280,12 @@ impl StyleLoader {
         match reply {
             Reply::Style { load, response } => {
                 self.on_document_response(style.registry(), load, &response, &mut events);
+            }
+            Reply::StyleParsed { load, parsing, result } => {
+                if load != self.style_load || parsing != self.style_parsing || (self.edited && self.document_loaded) {
+                    return events;
+                }
+                self.apply_parsed(result, &mut events);
             }
             Reply::Sprite { id, load, part, response } => {
                 self.on_sprite_response(&id, load, part, response, &mut events);
@@ -484,14 +498,22 @@ impl StyleLoader {
         }
         if !empty && let Some(data) = &res.data {
             self.delivered = true;
-            let json = String::from_utf8_lossy(data);
-            self.parse(registry, &json, events);
+            self.style_parsing += 1;
+            let parsing = self.style_parsing;
+            let data = Arc::clone(data);
+            let registry = Arc::clone(registry);
+            let replies = self.replies.clone();
+            self.jobs.spawn(move || {
+                let json = String::from_utf8_lossy(&data);
+                let result = Style::from_json(&registry, &json).map(Arc::new);
+                replies.push(Reply::StyleParsed { load, parsing, result });
+            });
         }
     }
 
-    /// Parses `json` against `registry` and requests its sprites.
-    fn parse(&mut self, registry: &Arc<StyleRegistry>, json: &str, events: &mut Vec<LoadEvent>) {
-        let parsed = match Style::from_json(registry, json) {
+    /// Applies the result of parsing a style document and requests its sprites.
+    fn apply_parsed(&mut self, result: Result<Arc<Style>, Error>, events: &mut Vec<LoadEvent>) {
+        let parsed = match result {
             Ok(parsed) => parsed,
             Err(error) => {
                 let message = format!("Failed to parse style: {error}");
@@ -528,7 +550,7 @@ impl StyleLoader {
         // stand.
         let font_faces =
             style_font_faces(parsed.font_faces().map(|faces| &**faces), self.fallback_font_faces.as_deref());
-        events.push(LoadEvent::Parsed(Arc::new(parsed), font_faces));
+        events.push(LoadEvent::Parsed(parsed, font_faces));
         events.extend(sprite_events);
         events.push(LoadEvent::Loaded);
     }
@@ -682,6 +704,18 @@ impl StyleLoader {
     #[cfg(test)]
     pub(crate) fn push_style_response(&self, response: Response) {
         self.replies.push(Reply::Style { load: self.style_load, response });
+    }
+
+    /// Queues `reply` into the loader's inbox.
+    #[cfg(test)]
+    pub(crate) fn push_reply(&self, reply: Reply) {
+        self.replies.push(reply);
+    }
+
+    /// Waits for every background job of the loader to finish.
+    #[cfg(test)]
+    pub(crate) fn wait_jobs(&self) {
+        self.jobs.wait();
     }
 }
 

@@ -3,13 +3,13 @@
 use mln_gfx::{ExportKind, ExportPlan, ExportedRing, RendererBackend as _, SyncKind, SyncPlan};
 use mln_style::error::Error;
 
-use crate::render::gfx_error;
-use crate::render::local::{
-    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
-};
-use crate::render::target::{
+use crate::target::device::{
     Adapter, BorrowedRing, DepthStencilFormat, Device, FrameDepth, FrameTexture, FrameTextureKind, NativeTexture,
     RingKind, Surface, SurfaceKind, SurfaceOverlay,
+};
+use crate::target::gfx_error;
+use crate::target::local::{
+    BackendRef, Borrowed, Exported, FramesInit, Gfx, LocalBackend, Target, gfx, no_surface, overlay_of,
 };
 
 impl BorrowedRing {
@@ -31,8 +31,7 @@ impl Surface {
     /// display's scale factor.
     ///
     /// A `SwapChainPanel` takes its swap chain only on its UI thread: make
-    /// the surface there, and attach it with
-    /// [`Driver::CallerThread`](crate::Driver::CallerThread),
+    /// the surface there, and attach it with `Driver::CallerThread`,
     /// serviced on that thread. A session that makes its swap chain on
     /// another thread fails with
     /// [`ErrorKind::Unsupported`](mln_style::error::ErrorKind).

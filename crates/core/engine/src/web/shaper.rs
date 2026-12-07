@@ -6,15 +6,15 @@
 //! instance beside it. Once it is loaded, calls go to it synchronously,
 //! through JavaScript.
 
-use mln_engine::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
-use mln_engine::text::glyph::{FontData, Glyph, GlyphFont, GlyphID, GlyphMetrics};
-use mln_engine::text::{GlyphAdjust, ShapeDirection, ShapedText};
 use mln_style::bitmap::AlphaImage;
 use mln_style::size::Size;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::log_target;
+use crate::text::font_face_engine::{FontFaceEngine, FontFaceShaper};
+use crate::text::glyph::{FontData, Glyph, GlyphFont, GlyphID, GlyphMetrics};
+use crate::text::{GlyphAdjust, ShapeDirection, ShapedText};
 
 // A panic in the shaper traps its instance, and the trap is a JavaScript
 // exception here. Each call catches it, as an error: thrown through this

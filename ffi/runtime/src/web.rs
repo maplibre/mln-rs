@@ -30,41 +30,20 @@
 //! canvases that a session's attach and surface changes hand its worker in
 //! the session's side here, until the worker takes them.
 
-mod frames;
-pub mod pump;
-pub mod shaper;
-pub mod tile_worker;
-pub mod tile_workers;
-
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use mln_engine::Registry;
 use mln_engine::exec::pool::Pool;
-use mln_engine::storage::OnlineFileSource;
-use mln_engine::storage::network_status::NetworkStatus;
-use mln_engine::worker::worker_codec::RemoteWorkers;
+pub(crate) use mln_engine::web::online;
+pub use mln_engine::web::{
+    WebWorkerPlugin, WebWorkerRegistryPlan, WebWorkerRegistryStep, pump, set_panic_hook, shaper, tile_worker,
+    tile_workers,
+};
 use mln_style::hash::HashMap;
 use mln_style::time::Instant;
-pub use tile_workers::{WebWorkerPlugin, WebWorkerRegistryPlan, WebWorkerRegistryStep};
 
-use crate::log_target;
 use crate::render::{SessionId, SessionQueue};
 use crate::runtime::{CoreQueue, RuntimeCore};
-
-/// Logs a panic's message to the console, and leaves it in the global
-/// `mlnPanic`, for the JavaScript that runs the instance: wasm32-unknown-unknown
-/// aborts on a panic, which traps the instance, and nothing may call into it
-/// after that.
-#[wasm_bindgen::prelude::wasm_bindgen(js_name = mlnWebSetPanicHook)]
-pub fn set_panic_hook() {
-    std::panic::set_hook(Box::new(|info| {
-        let message = wasm_bindgen::JsValue::from_str(&info.to_string());
-        web_sys::console::error_1(&message);
-        let _ = js_sys::Reflect::set(&js_sys::global(), &wasm_bindgen::JsValue::from_str("mlnPanic"), &message);
-    }));
-}
 
 /// Runs a runtime's `queue` with its `core` in the pump's slices until the
 /// queue stops, and with it its `pool`'s tasks.
@@ -80,43 +59,11 @@ pub(crate) fn drive(pool: &Pool, queue: CoreQueue, mut core: Option<RuntimeCore>
             drop(core.take());
             drop(tasks.take());
         } else {
-            wake_for_timed(&queue);
+            mln_engine::web::wake_for_timed(&queue);
         }
         !stopped
     })
     .detach();
-}
-
-/// Asks the pump for a slice once `queue`'s earliest timed task is due.
-fn wake_for_timed<S>(queue: &mln_engine::exec::queue::Queue<S>) {
-    if let Some(deadline) = queue.next_deadline() {
-        pump::wake_at(deadline);
-    }
-}
-
-/// The runtime's own network loading, which looks for the host's responses
-/// fetched ahead with `fetch_preloads` first. Its core's queue runs in the
-/// pump's slices until the source drops, and in a slice of its own once a
-/// retry or revalidation is due.
-pub(crate) fn online(network: Arc<NetworkStatus>, fetch_preloads: Option<js_sys::Function>) -> OnlineFileSource {
-    let (online, queue, mut core) = OnlineFileSource::local(network);
-    core.set_fetch_preloads(fetch_preloads);
-    queue.set_waker(Some(pump::waker()));
-    let mut core = Some(core);
-    pump::add_timed(move |deadline| {
-        let Some(state) = &mut core else { return false };
-        pump::run_queue(&queue, state, deadline);
-        let stopped = queue.is_stopped() && !queue.has_pending();
-        if stopped {
-            queue.close();
-            drop(core.take());
-        } else {
-            wake_for_timed(&queue);
-        }
-        !stopped
-    })
-    .detach();
-    online
 }
 
 /// How a core worker session's queue runs on this thread.
@@ -223,7 +170,7 @@ pub(crate) fn drive_session(id: SessionId, queue: SessionQueue, run: impl Fn(Opt
                 sessions.prune(id);
             });
         } else {
-            wake_for_timed(&queue);
+            mln_engine::web::wake_for_timed(&queue);
         }
         !stopped
     })
@@ -249,41 +196,4 @@ pub(crate) fn run_session_now(id: SessionId) {
     if let Some(session) = session {
         run_session(&session, None);
     }
-}
-
-/// Tile workers for a renderer, in the instance's tile worker Web Workers,
-/// whose jobs name `registry`'s registrations, or `None` where none start,
-/// which leaves the tiles' jobs on the runtime's pool, in the pump's slices.
-/// A Web Worker that panics is replaced by a new one.
-pub(crate) fn tile_workers(
-    registry: &Arc<Registry>,
-    plugins: &tile_workers::WebPluginsHandle,
-) -> Option<RemoteWorkers> {
-    let steps = match plugins.get() {
-        tile_workers::StoredWebRegistryPlan::DefaultBuiltins => None,
-        tile_workers::StoredWebRegistryPlan::ReplaySteps(steps) => Some(steps),
-        tile_workers::StoredWebRegistryPlan::LocalOnly => {
-            tracing::info!(
-                target: log_target::GENERAL,
-                "The registry contains in-process plugins that stock tile workers cannot replay; laying out tiles on this thread"
-            );
-            return None;
-        }
-    };
-    let fatal = |instance: usize, message: wasm_bindgen::JsValue| {
-        let message = message.as_string().unwrap_or_else(|| format!("{message:?}"));
-        tracing::error!(target: log_target::GENERAL, instance, error = message, "A tile worker failed");
-    };
-    let on_respawn_error = |instance: usize, error: String| {
-        tracing::error!(target: log_target::GENERAL, instance, error = %error, "No tile worker took a lost one's place");
-    };
-    tile_workers::connect_workers(Arc::clone(registry), steps, fatal, on_respawn_error)
-        .inspect_err(|error| {
-            tracing::warn!(
-                target: log_target::GENERAL,
-                error = %error,
-                "The tile workers didn't start, so tiles load on this thread"
-            );
-        })
-        .ok()
 }

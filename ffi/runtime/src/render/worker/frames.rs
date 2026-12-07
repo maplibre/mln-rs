@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use mln_engine::target::{DemandMode, DemandOrigin, FrameDisposition, FrameResult};
 use mln_engine::{RenderMode, Renderer, RendererEvent, Update};
 use mln_gfx::Handoff;
 use mln_style::error::Error;
 
 use super::init::Gfx;
 use super::{Task, Worker, post};
-use crate::render::frame::{DemandMode, DemandOrigin, FrameDisposition, FrameResult};
 use crate::render::session::{DemandGuard, Published, RenderSessionState};
 use crate::runtime::Outbox;
 

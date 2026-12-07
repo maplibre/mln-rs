@@ -18,6 +18,9 @@ use mln_engine::exec::queue::{Queue, TimedTask};
 use mln_engine::exec::thread::Joined;
 #[cfg(has_cache_database)]
 use mln_engine::offline::RegionDatabase;
+use mln_engine::resources::{
+    CacheDatabaseOperation, ProviderFileSource, ResourceHooks, ResourceProvider, sanitize_headers,
+};
 use mln_engine::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use mln_engine::storage::network_status::{NetworkController, NetworkGuard, NetworkStatus};
 use mln_engine::storage::resource::Kind;
@@ -34,7 +37,6 @@ use crate::event::{EventHandler, RuntimeEvent};
 use crate::log_target;
 use crate::map::{Applied, Map, MapEntry, MapId, MapOptions, MapShared, Published};
 use crate::offline::Offline;
-use crate::resources::{CacheDatabaseOperation, ProviderFileSource, ResourceHooks, ResourceProvider};
 
 /// Where a runtime keeps its assets and its cache, and the network status
 /// its requests follow.
@@ -1161,7 +1163,7 @@ impl Runtime {
         transform: impl Fn(Kind, &str) -> HttpHeaders + Send + Sync + 'static,
     ) -> Result<Completion<()>, Error> {
         let transform = HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
-            crate::resources::sanitize_headers(transform(kind, url))
+            sanitize_headers(transform(kind, url))
         })));
         self.apply(move |core| {
             core.online().set_http_header_transform(transform);

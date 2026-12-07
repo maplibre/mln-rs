@@ -7,6 +7,7 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use mln_engine::exec::thread::Joined;
+use mln_engine::target::{DemandMode, DemandOrigin, FrameResult};
 use mln_style::error::Error;
 use mln_style::size::Size;
 use parking_lot::Mutex;
@@ -16,7 +17,6 @@ use crate::completion::{Completion, Home, Resolver};
 use crate::frame_pacer::{FramePacer, RefreshWaiter};
 use crate::log_target;
 use crate::map::Map;
-use crate::render::frame::{DemandMode, DemandOrigin, FrameResult};
 use crate::render::target::{DeviceLease, Driver, FrameTexture, GpuSync, Wake};
 use crate::render::worker::{self, SessionQueue, Worker};
 #[cfg(not(target_family = "wasm"))]

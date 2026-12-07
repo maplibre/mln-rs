@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use mln_engine::exec::queue::Queue;
+use mln_engine::target::{DemandOrigin, FrameDisposition, FrameResult, LocalTarget};
 use mln_engine::{RendererEvent, RendererEvents, Update, UpdateReader};
 use mln_style::error::Error;
 
@@ -19,8 +20,6 @@ use self::init::Gfx;
 #[cfg(target_family = "wasm")]
 pub(crate) use self::init::prepare;
 pub(crate) use self::init::{Init, TargetInit, build};
-use super::frame::{DemandOrigin, FrameDisposition, FrameResult};
-use super::local::LocalTarget;
 use super::session::{RedrawAction, RenderSessionState, SessionShared, WorkId};
 use super::target::{BorrowedRing, Driver, SurfaceOverlay};
 use crate::completion::Resolver;

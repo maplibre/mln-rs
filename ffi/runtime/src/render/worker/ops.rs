@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use mln_builtins::sources::{ClusterQueries, GeoJSONData};
 use mln_engine::Renderer;
+use mln_engine::target::FrameDisposition;
 use mln_gfx::{ConsumerSync, GpuSync, SyncKind};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
@@ -11,7 +12,6 @@ use mln_style::sources::GeoJsonSourceType;
 
 use super::frames::RingPick;
 use super::{Worker, post, target_lost};
-use crate::render::frame::FrameDisposition;
 use crate::render::session::{Published, RenderSessionState, physical_size};
 use crate::render::target::{BorrowedRing, Surface};
 use crate::runtime::Outbox;

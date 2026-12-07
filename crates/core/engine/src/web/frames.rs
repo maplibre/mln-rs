@@ -10,11 +10,12 @@
 //! a bitmap twice, which would give the bitmap two owners, is rejected
 //! whole, and the bitmaps in it are closed.
 
-use mln_engine::worker::worker_codec::Encoded;
 use mln_wire::host_bitmap::HostBitmap;
 use mln_wire::host_bytes::HostBytes;
 use mln_wire::payload::Payload;
 use wasm_bindgen::prelude::*;
+
+use crate::worker::worker_codec::Encoded;
 
 /// The frames of `message`: an array of frames if `batch`, and otherwise
 /// one frame. `None` for a message of another shape, whose bitmaps it

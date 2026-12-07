@@ -1,7 +1,7 @@
 //! Frame demands and the results that they finish with.
 
-use mln_engine::RenderMode;
-use mln_engine::camera::{FrameProjection, MapView};
+use crate::RenderMode;
+use crate::camera::{FrameProjection, MapView};
 
 /// When a demand draws a frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -37,13 +37,9 @@ impl FrameDemand {
 pub enum DemandOrigin {
     /// The host's demand, with its [`FrameDemand::token`].
     Host(u64),
-    /// The session's frame pacer, as
-    /// [`RenderSession::set_frame_pacer`](crate::RenderSession::set_frame_pacer)
-    /// sets it.
+    /// A frame pacer's display-synchronized demand.
     Paced,
-    /// The session's demand of a still image that
-    /// [`Map::request_still_image`](crate::Map::request_still_image) asked
-    /// for.
+    /// The demand for a still-image request.
     StillImage,
 }
 
@@ -68,9 +64,7 @@ pub struct FrameResult {
     /// The demand that the result finishes.
     pub origin: DemandOrigin,
     /// The map update that a rendered frame shows, or the latest one for a
-    /// demand that rendered nothing. The frame includes a command's change
-    /// when this is at least the command's
-    /// [`render_update_generation`](crate::Applied::render_update_generation).
+    /// demand that rendered nothing.
     pub map_update_generation: u64,
     /// The session's generation when it rendered the frame: it grows when the
     /// session resizes. Zero for a demand that rendered nothing.
@@ -92,7 +86,8 @@ pub struct FrameResult {
 
 impl FrameResult {
     /// The result of a demand that rendered nothing.
-    pub(crate) fn unrendered(origin: DemandOrigin, disposition: FrameDisposition, map_update_generation: u64) -> Self {
+    #[must_use]
+    pub fn unrendered(origin: DemandOrigin, disposition: FrameDisposition, map_update_generation: u64) -> Self {
         FrameResult {
             disposition,
             origin,

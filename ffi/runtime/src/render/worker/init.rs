@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use mln_engine::exec::event_queue::Waker;
 use mln_engine::exec::pool::Pool;
+use mln_engine::target::LocalTarget;
 use mln_engine::text::GlyphCache;
 use mln_engine::text::font_face_engine::FontFaceEngine;
 use mln_engine::text::local_fonts::LocalGlyphs;
@@ -12,7 +13,6 @@ use mln_style::error::Error;
 use mln_style::size::Size;
 
 use super::Worker;
-use crate::render::local::LocalTarget;
 use crate::render::session::{SessionShared, physical_size};
 use crate::render::target::{BorrowedRing, Device, DeviceLease, ExportKind, ExportedRing, SentSurface, SurfaceOverlay};
 use crate::runtime::Outbox;

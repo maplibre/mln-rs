@@ -10,7 +10,8 @@ use std::sync::atomic::Ordering;
 
 use mln_engine::camera::LogicalExtent;
 use mln_engine::exec::thread::Joined;
-use mln_engine::query::{RenderedQueryOptions, SourceQueryOptions};
+use mln_engine::query::{RenderedQueryGeometry, RenderedQueryOptions, SourceQueryOptions};
+use mln_engine::target::{DemandOrigin, FrameDemand, FrameResult};
 use mln_engine::tile::feature::Feature;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::error::Error;
@@ -21,8 +22,6 @@ pub(crate) use self::attach::attach;
 pub(crate) use self::shared::{Abandoner, Published, RedrawAction, SessionId, SessionShared, WorkId};
 use self::shared::{Pacing, check_usable, released, with_unlocked_wakes};
 use super::driver::DriverWork;
-use super::frame::{DemandOrigin, FrameDemand, FrameResult};
-use super::query::RenderedQueryGeometry;
 use super::target::{
     BorrowedRing, Driver, ExportKind, ExportedRing, GpuSync, SentSurface, Surface, SyncKind, SyncKinds,
 };

@@ -4,12 +4,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mln_engine::storage::http_header_transform::HttpHeaders;
-use mln_engine::storage::resource::Kind;
-use mln_engine::storage::response::Reason;
-use mln_engine::storage::{FileSource, OnlineFileSource, Resource, ResourceError, Responder, Response};
 use mln_style::error::Error;
 use parking_lot::{Mutex, RwLock};
+
+use crate::storage::http_header_transform::HttpHeaders;
+use crate::storage::resource::Kind;
+use crate::storage::response::Reason;
+use crate::storage::{FileSource, OnlineFileSource, Resource, ResourceError, Responder, Response};
 
 /// Serves a runtime's network requests in place of the library.
 ///
@@ -58,8 +59,9 @@ pub enum CacheDatabaseOperation {
 }
 
 /// The runtime's hooks that its network file source reads on each request.
+#[doc(hidden)]
 #[derive(Default)]
-pub(crate) struct ResourceHooks {
+pub struct ResourceHooks {
     /// A request reads the provider for as long as it routes to it and calls
     /// it, so that a replacement, which writes it, comes after any call to
     /// the provider it replaces, and drops that provider itself.
@@ -72,21 +74,21 @@ pub(crate) struct ResourceHooks {
 impl ResourceHooks {
     /// Replaces the provider, once no request is calling the one before,
     /// and gives that one back.
-    pub(crate) fn set_provider(
-        &self,
-        provider: Option<Box<dyn ResourceProvider>>,
-    ) -> Option<Box<dyn ResourceProvider>> {
+    #[doc(hidden)]
+    pub fn set_provider(&self, provider: Option<Box<dyn ResourceProvider>>) -> Option<Box<dyn ResourceProvider>> {
         std::mem::replace(&mut *self.provider.write(), provider)
     }
 
-    pub(crate) fn set_transform_set(&self, set: bool) {
+    #[doc(hidden)]
+    pub fn set_transform_set(&self, set: bool) {
         self.transform_set.store(set, Ordering::Release);
     }
 }
 
 /// The runtime's network file source: the library's online file source,
 /// behind the host's resource provider.
-pub(crate) struct ProviderFileSource {
+#[doc(hidden)]
+pub struct ProviderFileSource {
     online: Arc<OnlineFileSource>,
     hooks: Arc<ResourceHooks>,
 }
@@ -101,7 +103,9 @@ enum Route<'a> {
 }
 
 impl ProviderFileSource {
-    pub(crate) fn new(online: Arc<OnlineFileSource>, hooks: Arc<ResourceHooks>) -> Self {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new(online: Arc<OnlineFileSource>, hooks: Arc<ResourceHooks>) -> Self {
         ProviderFileSource { online, hooks }
     }
 
@@ -424,7 +428,9 @@ pub fn is_managed_http_header(name: &str) -> bool {
 
 /// `headers` without the ones the library manages, and with each name once:
 /// a later value replaces an earlier one, whatever the letter case.
-pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
+#[doc(hidden)]
+#[must_use]
+pub fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
     let mut sanitized: HttpHeaders = Vec::with_capacity(headers.len());
     for (name, value) in headers {
         if is_managed_http_header(&name) {
@@ -445,10 +451,9 @@ pub(crate) fn sanitize_headers(headers: HttpHeaders) -> HttpHeaders {
 
 #[cfg(test)]
 mod tests {
-    use mln_engine::storage::Request;
-    use mln_engine::storage::network_status::NetworkStatus;
-
     use super::*;
+    use crate::storage::Request;
+    use crate::storage::network_status::NetworkStatus;
 
     /// A host that answers inside its provider's call, then records
     /// something, finds the record there once the requester has the answer.
