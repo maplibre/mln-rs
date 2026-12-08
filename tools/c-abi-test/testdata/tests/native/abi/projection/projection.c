@@ -641,8 +641,9 @@ static double projection_meters_per_pixel(
   mln_map_projection projection, double latitude
 ) {
   double meters = 0.0;
-  MLN_TEST_OK(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, latitude, &meters, NULL
+  MLN_TEST_OK(mln_map_projection_get_meters_per_pixel(
+    projection, (mln_lat_lng){.latitude = latitude, .longitude = 0.0}, &meters,
+    NULL
   ));
   return meters;
 }
@@ -697,16 +698,20 @@ static void meters_per_pixel_follows_the_projection_camera(void) {
   );
 
   double untouched = -1.0;
-  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, 90.5, &untouched, NULL
-  ));
-  MLN_TEST_INVALID(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, NAN, &untouched, NULL
-  ));
+  const mln_lat_lng invalid[] = {
+    {.latitude = 90.5, .longitude = 0.0},
+    {.latitude = NAN, .longitude = 0.0},
+    {.latitude = 0.0, .longitude = NAN},
+  };
+  for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+    MLN_TEST_INVALID(mln_map_projection_get_meters_per_pixel(
+      projection, invalid[i], &untouched, NULL
+    ));
+  }
   TEST_ASSERT_EQUAL_DOUBLE(-1.0, untouched);
-  MLN_TEST_INVALID(
-    mln_map_projection_meters_per_pixel_at_latitude(projection, 0.0, NULL, NULL)
-  );
+  MLN_TEST_INVALID(mln_map_projection_get_meters_per_pixel(
+    projection, (mln_lat_lng){0}, NULL, NULL
+  ));
 
   mln_map_projection_release(projection);
   mln_test_destroy_map(map);

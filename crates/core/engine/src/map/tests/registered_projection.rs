@@ -420,7 +420,6 @@ fn meters_per_pixel_are_the_projections() {
     let mercator = MapProjection::new(&mercator);
     for latitude in [0.0, 40.0, -70.0] {
         let scale = Projection::meters_per_pixel_at_latitude(latitude, 3.5);
-        assert_eq!(scale, mercator.meters_per_pixel_at_latitude(latitude));
         assert_eq!(scale, mercator.meters_per_pixel_at(&ll(latitude, 20.0)));
     }
 
@@ -448,8 +447,6 @@ fn meters_per_pixel_are_the_projections() {
     let (center, zoom, location, meters) = cameras[0];
     map.jump_to(&camera(center, zoom, 0.0, 45.0));
     assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at(&location));
-    // At the latitude, on the center's meridian.
-    assert_meters(meters, MapProjection::new(&map).meters_per_pixel_at_latitude(location.latitude()));
 }
 
 /// In the identity projection, a degree of longitude spans less ground than
