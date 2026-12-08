@@ -207,6 +207,7 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
     let mut date = None;
     let mut age = None;
     let mut content_type = None;
+    let mut content_range_total = None;
     for (name, value) in &transfer.headers {
         let (name, value) = (name.as_str(), value.as_str());
         if let Some(value) = header_value(name, "last-modified", value) {
@@ -237,6 +238,8 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
             x_rate_limit_reset = Some(value.to_owned());
         } else if let Some(value) = header_value(name, "content-type", value) {
             content_type = Some(value);
+        } else if let Some(value) = header_value(name, "content-range", value) {
+            content_range_total = parse_content_range_total(value);
         }
     }
     if matches!(transfer.status, 200 | 206)
@@ -273,6 +276,12 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
 
     let response_code = transfer.status;
     if response_code == 200 || response_code == 206 {
+        // A 200 is the whole resource, even to a request for a range of it.
+        response.total_size = if response_code == 200 {
+            transfer.body.as_ref().ok().map(|whole| whole.len() as u64)
+        } else {
+            content_range_total
+        };
         let body = match resource.data_range {
             Some(range) if response_code == 200 => {
                 transfer.body.and_then(|whole| range_of_whole(resource, whole, range))
@@ -329,6 +338,13 @@ fn range_of_whole(resource: &Resource, whole: Vec<u8>, range: (u64, u64)) -> Res
     );
     read_range(std::io::Cursor::new(whole), Some(range))
         .map_err(|error| Box::new(ResourceError::new(Reason::Other, error.to_string())))
+}
+
+/// The resource's total size in a `Content-Range` header's value, as in
+/// `bytes 0-99/1234`; `None` for an unknown total (`*`) or another unit.
+fn parse_content_range_total(value: &str) -> Option<u64> {
+    let range = value.trim().strip_prefix("bytes")?.trim_start();
+    range.rsplit_once('/')?.1.trim().parse().ok()
 }
 
 /// The `Range` request header for a resource's data range, for transports
@@ -570,6 +586,19 @@ mod tests {
             stale: false,
         };
         build_response(resource, Ok(transfer))
+    }
+
+    #[test]
+    fn content_range_gives_the_total_size() {
+        let cases = [
+            ("bytes 0-99/1234", Some(1234)),
+            (" bytes 3-6/7 ", Some(7)),
+            ("bytes 0-99/*", None),
+            ("items 0-99/1234", None),
+        ];
+        for (value, total) in cases {
+            assert_eq!(total, parse_content_range_total(value), "{value}");
+        }
     }
 
     #[test]

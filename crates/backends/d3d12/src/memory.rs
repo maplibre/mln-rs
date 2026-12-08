@@ -11,6 +11,7 @@ use gpu_allocator::d3d12::{
 };
 use gpu_allocator::{AllocationSizes, AllocatorDebugSettings, MemoryLocation};
 use mln_gfx::gpu::GpuError;
+use mln_gfx::video::FrameKeepAlive;
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, D3D12_RANGE, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_NONE,
@@ -126,12 +127,22 @@ pub(crate) struct TextureMemory {
     pub(crate) resource: ID3D12Resource,
     /// gpu-allocator's resource, `None` for the host's.
     owner: Option<Owner>,
+    /// What the resource's producer lent with it, such as the video frame
+    /// it holds, which drops with the memory.
+    #[expect(dead_code, reason = "held, not read")]
+    keep_alive: Option<FrameKeepAlive>,
 }
 
 impl TextureMemory {
     /// The resource of a texture the host made, which stays the host's.
     pub(crate) fn imported(resource: ID3D12Resource) -> TextureMemory {
-        TextureMemory { resource, owner: None }
+        TextureMemory { resource, owner: None, keep_alive: None }
+    }
+
+    /// The resource of a video frame, which holds `keep_alive` until the
+    /// memory is freed.
+    pub(crate) fn of_frame(resource: ID3D12Resource, keep_alive: FrameKeepAlive) -> TextureMemory {
+        TextureMemory { resource, owner: None, keep_alive: Some(keep_alive) }
     }
 }
 
@@ -279,7 +290,11 @@ impl Memory {
             }
         }
         let resource = self.place("texture", MemoryLocation::GpuOnly, &desc, state)?;
-        Ok(TextureMemory { resource: resource.resource().clone(), owner: Some(Owner::Resource(resource)) })
+        Ok(TextureMemory {
+            resource: resource.resource().clone(),
+            owner: Some(Owner::Resource(resource)),
+            keep_alive: None,
+        })
     }
 
     /// How many pages the slabs of every location and size have.

@@ -25,6 +25,7 @@ import {
   type WebLabHostEffect,
 } from "./protocol.ts";
 import { type Style, type StyleCamera, sameStyle, styleFor } from "./styles.ts";
+import { serveVideos } from "./video.ts";
 import { wheelDelta } from "./wheel.ts";
 import { startTileWorker, tileWorker } from "./workers.ts";
 
@@ -143,6 +144,9 @@ const toMap = (message: ToMap, transfer: Transferable[] = []) => {
   sendInputs();
   map.postMessage(message, transfer);
 };
+// The videos of the map's video sources, which the map's Web Worker can't
+// play itself.
+const videos = serveVideos(toMap);
 
 function cameraFromHash(hash: string): Camera | null {
   const parts = hash.slice(1).split("/").map(Number);
@@ -321,6 +325,7 @@ function stop(message: string) {
   const error = new Error(message);
   fatal = error;
   console.error(`the map stopped: ${message}`);
+  videos.closeAll();
   showBanner(`The map stopped: ${message}`);
   failLoaded(error);
   markFatal(error);
@@ -737,6 +742,11 @@ map.onmessage = ({ data }: MessageEvent<FromMap>) => {
       break;
     case "stats":
       bridge.setStats(data.stats);
+      break;
+    case "videoOpen":
+    case "videoControl":
+    case "videoSeek":
+      videos.handle(data);
       break;
     case "labSnapshot":
       applyLabSnapshot(data.snapshot);

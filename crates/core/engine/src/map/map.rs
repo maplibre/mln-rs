@@ -39,6 +39,8 @@ use crate::storage::FileSource;
 use crate::storage::{Loader, ResourceOptions};
 use crate::text::glyph::{FontFace, FontFaces};
 use crate::tile_store::TileLodMode;
+use crate::video::videos::Videos;
+use crate::video::{VideoControl, VideoPlayers};
 use crate::{
     Registry, RendererEvent, RendererEvents, RenderingStats, UpdateParameters, UpdateReader, UpdateSlot, log_target,
 };
@@ -154,6 +156,8 @@ pub struct Map {
     /// The ends of the camera commands, for its owner.
     command_ends: Vec<CommandEnd>,
 
+    /// The players of the style's video sources.
+    videos: Videos,
     /// Declared after `style`, so the style and its requests go first.
     file_source: Option<Arc<dyn FileSource>>,
     /// What the style parses against and its sources load through.
@@ -243,6 +247,7 @@ impl Map {
             renderer_events,
             events,
             command_ends: Vec::new(),
+            videos: Videos::default(),
             file_source: Some(file_source),
             registry,
             pool: pool.clone(),
@@ -499,22 +504,37 @@ impl Map {
     /// Loads the descriptions of the sources whose loads the loader hasn't
     /// seen, and gives the style the ones their types know without a fetch,
     /// before the version is published.
+    /// The style's video sources play from the moment the version that adds
+    /// them is published.
     fn watch_sources(&mut self) {
         let edits = self.loader.watch_sources(&self.registry, &self.style);
-        if edits.is_empty() {
-            return;
+        if !edits.is_empty() {
+            let style = Arc::make_mut(&mut self.style);
+            for edit in edits {
+                // A description that the loader found for the version can't
+                // fail.
+                let _ = style.apply(edit);
+            }
         }
-        let style = Arc::make_mut(&mut self.style);
-        for edit in edits {
-            // A description that the loader found for the version can't fail.
-            let _ = style.apply(edit);
+        self.videos.sync(&self.style, self.file_source.as_ref(), &self.renderer_events);
+    }
+
+    /// Reports the failures of the style's videos that it hasn't reported:
+    /// each fails a still image that waits, as a resource's error does.
+    fn report_video_failures(&mut self) {
+        for failure in self.videos.take_failures() {
+            tracing::warn!(target: log_target::STYLE, message = %failure.message, "A video source's video failed");
+            self.on_resource_error(failure);
         }
     }
 
     fn handle_renderer_event(&mut self, event: RendererEvent) {
         let continuous = self.mode == MapMode::Continuous;
         match event {
-            RendererEvent::Invalidate => self.on_update(),
+            RendererEvent::Invalidate => {
+                self.report_video_failures();
+                self.on_update();
+            }
             RendererEvent::ResourceError(error) => self.on_resource_error(error),
             RendererEvent::RenderFrameStarted => {
                 if continuous {
@@ -823,6 +843,9 @@ impl Map {
         if let Some(error) = self.loader.last_error() {
             return Err(error.clone());
         }
+        if let Some(error) = self.videos.failure() {
+            return Err(error);
+        }
         self.still_image = StillImage::Pending;
         self.still_image_request_id += 1;
         self.ground_moves = 0;
@@ -1021,6 +1044,24 @@ impl Map {
     }
 
     // MARK: - Sources
+
+    /// Opens the players of the style's video sources with `players` from
+    /// now on: the platform's, an app's or a test's. Without any, each video
+    /// source fails to play. Videos playing already open again with the new
+    /// players.
+    pub fn set_video_players(&mut self, players: Option<Arc<dyn VideoPlayers>>) {
+        self.videos.set_players(players);
+        self.videos.sync(&self.style, self.file_source.as_ref(), &self.renderer_events);
+        self.on_update();
+    }
+
+    /// Plays, pauses or seeks the video of the video source `source_id`.
+    ///
+    /// Fails with [`ErrorKind::InvalidArgument`](mln_style::error::ErrorKind)
+    /// when the style has no video source `source_id` playing.
+    pub fn control_video(&mut self, source_id: &str, control: VideoControl) -> Result<(), Error> {
+        self.videos.control(source_id, control)
+    }
 
     /// Adds `source` to the style, last, and starts loading its description.
     /// Fails with [`ErrorKind::AlreadyExists`](mln_style::error::ErrorKind) if the

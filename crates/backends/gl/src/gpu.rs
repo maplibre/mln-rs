@@ -2,6 +2,8 @@
 
 use std::any::Any;
 use std::ops::{Deref, DerefMut, Range, RangeInclusive};
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+use std::rc::Rc;
 use std::sync::{Arc, Once};
 
 use glow::HasContext;
@@ -24,6 +26,12 @@ use mln_gfx::stencil_mode::StencilMode;
 use mln_gfx::texture2d::{MAX_ACTIVE_TEXTURE_UNITS, SamplerState};
 use mln_gfx::types::{DepthMaskType, TextureFilterType};
 use mln_gfx::util_hash::HashMap;
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+use mln_gfx::video::DmaBufPlane;
+#[cfg(any(target_os = "android", target_env = "ohos"))]
+use mln_gfx::video::YuvColor;
+#[cfg(all(unix, not(target_vendor = "apple")))]
+use mln_gfx::video::{FrameKeepAlive, GpuFrame, ImportedFrame, PlaneLayout};
 
 use crate::bytes::Bytes;
 use crate::custom_layer::{CustomLayerEncoder, CustomLayerPass, lend_context};
@@ -38,6 +46,11 @@ use crate::types::FenceID;
 use crate::types::{
     BufferID, FramebufferID, Gl, ProgramID, SamplerID, ShaderID, TextureID, UniformLocationID, VertexArrayID,
 };
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+use crate::video_import::{DmaBufImages, DmaBufPlaneImage};
+
+#[cfg(target_family = "wasm")]
+mod web_video;
 
 /// `GL_TEXTURE_MAX_ANISOTROPY_EXT` (`EXT_texture_filter_anisotropic`).
 const TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
@@ -227,6 +240,12 @@ enum Object {
     /// An attachment of a framebuffer made elsewhere, `None` for the
     /// default framebuffer, which passes draw into as it is.
     Framebuffer(Option<FramebufferID>),
+    /// A texture over a plane of a video frame that the backend imported,
+    /// a `GL_TEXTURE_EXTERNAL_OES` one if `external`, which the backend
+    /// deletes, and then lets go of what it reads (`_held`), such as the
+    /// frame's `EGLImage` and the frame.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    Video { name: TextureID, external: bool, _held: Box<dyn Any> },
 }
 
 impl Object {
@@ -238,6 +257,8 @@ impl Object {
             #[cfg(target_family = "wasm")]
             Object::WebTexture(_) => None,
             Object::Framebuffer(_) => None,
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            Object::Video { name, .. } => Some(name),
         }
     }
 
@@ -245,7 +266,18 @@ impl Object {
     fn owned(&self) -> Option<TextureID> {
         match *self {
             Object::Texture { name, owned: true } => Some(name),
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            Object::Video { name, .. } => Some(name),
             _ => None,
+        }
+    }
+
+    /// Whether it is a `GL_TEXTURE_EXTERNAL_OES` texture.
+    fn external(&self) -> bool {
+        match *self {
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            Object::Video { external, .. } => external,
+            _ => false,
         }
     }
 }
@@ -355,6 +387,8 @@ struct TextureBinding {
     unit: u32,
     /// The GL texture, `None` for a framebuffer's attachment.
     texture: Option<TextureID>,
+    /// Whether the texture is a `GL_TEXTURE_EXTERNAL_OES` one.
+    external: bool,
     sampler: SamplerID,
 }
 
@@ -406,7 +440,10 @@ impl Bindings {
         }
         if textures {
             for binding in &self.textures {
-                state.bind_texture(gl, binding.unit, binding.texture);
+                match binding.texture {
+                    Some(texture) if binding.external => state.bind_external_texture(gl, binding.unit, texture),
+                    texture => state.bind_texture(gl, binding.unit, texture),
+                }
                 state.bind_sampler(gl, binding.unit, Some(binding.sampler));
             }
         }
@@ -489,6 +526,7 @@ struct OpenPass {
 fn texture_format(format: TextureFormat, desktop: bool) -> Option<(u32, u32, u32)> {
     Some(match format {
         TextureFormat::R8Unorm => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
+        TextureFormat::Rg8Unorm => (glow::RG8, glow::RG, glow::UNSIGNED_BYTE),
         TextureFormat::A8Unorm if desktop => (glow::R8, glow::RED, glow::UNSIGNED_BYTE),
         TextureFormat::A8Unorm => (glow::ALPHA, glow::ALPHA, glow::UNSIGNED_BYTE),
         TextureFormat::R16Float => (glow::R16F, glow::RED, glow::HALF_FLOAT),
@@ -604,6 +642,10 @@ pub struct GlGpu {
     /// The time queries of each pass, where the context has them.
     #[cfg(feature = "bench")]
     timer: Option<crate::bench::Timer>,
+    /// The current display's dmabuf imports, loaded by the first video
+    /// frame in a dmabuf: `None` where the display imports none.
+    #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+    dma_buf_images: std::cell::OnceCell<Option<Rc<DmaBufImages>>>,
 }
 
 impl GlGpu {
@@ -699,6 +741,8 @@ impl GlGpu {
             packed_storage_windows: cfg!(target_family = "wasm"),
             #[cfg(feature = "bench")]
             timer,
+            #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+            dma_buf_images: std::cell::OnceCell::new(),
         }
     }
 
@@ -779,6 +823,109 @@ impl GlGpu {
                 }
             }
         });
+    }
+
+    /// The textures of a dmabuf video frame's planes, each over an
+    /// `EGLImage` of a one- or two-channel DRM format that a
+    /// `GL_TEXTURE_2D` texture samples, which hold `keep_alive` while they
+    /// live.
+    #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+    fn import_dma_buf(
+        &mut self,
+        fourcc: u32,
+        modifier: u64,
+        size: Size,
+        planes: &[DmaBufPlane],
+        keep_alive: &FrameKeepAlive,
+    ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
+        let (layout, formats) = crate::video_import::plane_formats(fourcc)
+            .ok_or_else(|| GpuError::Unsupported(format!("dmabufs of the fourcc {fourcc:#x}")))?;
+        if planes.len() < formats.len() {
+            return Err(GpuError::Invalid(format!("a dmabuf of {} planes for {fourcc:#x}", planes.len())));
+        }
+        if self.dma_buf_images.get().is_none() {
+            let loaded = self.current(|_| DmaBufImages::load().map(Rc::new));
+            let _ = self.dma_buf_images.set(loaded);
+        }
+        let images = (self.dma_buf_images.get().cloned().flatten())
+            .ok_or_else(|| GpuError::Unsupported("dmabufs on this EGL display".to_owned()))?;
+        let mut textures = Vec::with_capacity(formats.len());
+        for (index, (plane, &(format, divisor))) in planes.iter().zip(&formats).enumerate() {
+            let plane_size = Size::new(size.width.div_ceil(divisor), size.height.div_ceil(divisor));
+            let texture_format = match (layout, index) {
+                (PlaneLayout::Nv12, 0) => TextureFormat::R8Unorm,
+                (PlaneLayout::Nv12, _) => TextureFormat::Rg8Unorm,
+                _ => TextureFormat::Rgba8Unorm,
+            };
+            let imported = images.create(plane, format, modifier, plane_size).and_then(|image| {
+                let held = DmaBufPlaneImage { image, images: Rc::clone(&images), _keep_alive: Arc::clone(keep_alive) };
+                self.import_dma_buf_plane(held, plane_size, texture_format)
+            });
+            match imported {
+                Ok(texture) => textures.push(texture),
+                Err(error) => {
+                    for texture in textures {
+                        let _ = self.destroy(ResourceId::Texture(texture));
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok((layout, textures))
+    }
+
+    /// A texture of `size` and `format` over `plane`'s image.
+    #[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+    fn import_dma_buf_plane(
+        &mut self,
+        plane: DmaBufPlaneImage,
+        size: Size,
+        format: TextureFormat,
+    ) -> Result<TextureId, GpuError> {
+        let name = self.current(|gpu| {
+            let (gl, state) = gpu.context.parts();
+            // SAFETY: the context is current, the texture is new and bound,
+            // and the image is of the current display.
+            unsafe {
+                let texture = gl.create_texture().map_err(GpuError::Invalid)?;
+                state.activate_texture(gl, 0, Some(texture));
+                plane.images.bind(plane.image);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAX_LEVEL, 0);
+                let error = gl.get_error();
+                if error != glow::NO_ERROR {
+                    state.forget_texture(texture);
+                    gl.delete_texture(texture);
+                    return Err(GpuError::Unsupported(format!(
+                        "sampling a dmabuf plane as {format:?}: OpenGL error {error:#x}"
+                    )));
+                }
+                Ok(texture)
+            }
+        })?;
+        let object = Object::Video { name, external: false, _held: Box::new(plane) };
+        let usage = TextureUsage { sampled: true, ..TextureUsage::default() };
+        Ok(self.textures.insert(Texture { object, size, format, usage, mipmapped: false }))
+    }
+
+    /// A video frame of `buffer`, an Android hardware buffer or an
+    /// `OpenHarmony` native buffer, as an external texture that samples it
+    /// as RGB, which holds `keep_alive` while it lives. OpenGL ES only.
+    #[cfg(any(target_os = "android", target_env = "ohos"))]
+    fn import_external(
+        &mut self,
+        buffer: *mut std::ffi::c_void,
+        color: YuvColor,
+        keep_alive: FrameKeepAlive,
+    ) -> Result<ImportedFrame, GpuError> {
+        if self.desktop {
+            return Err(GpuError::Unsupported("importing video frames on desktop OpenGL".to_owned()));
+        }
+        let (name, image, size) = self.current(|gpu| crate::video_frame::import(gpu.context.gl(), buffer))?;
+        let object = Object::Video { name, external: true, _held: Box::new((image, keep_alive)) };
+        let usage = TextureUsage { sampled: true, ..TextureUsage::default() };
+        let format = TextureFormat::Rgba8Unorm;
+        let texture = self.textures.insert(Texture { object, size, format, usage, mipmapped: false });
+        Ok(ImportedFrame { layout: PlaneLayout::Rgba, planes: vec![texture], color, external: true })
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -927,9 +1074,8 @@ impl GlGpu {
         let packed = self.packed_storage_windows;
         let (gl, state) = self.context.parts();
         let shader = |stage, stage_defines| {
-            let text =
-                compose(source, declared, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
-                    .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
+            let text = compose(source, key, stage, &[version, &defines, stage_defines].concat(), alignment, packed)
+                .map_err(|error| GpuError::Invalid(format!("{name}: {error}")))?;
             let stage = match stage {
                 Stage::Vertex => glow::VERTEX_SHADER,
                 Stage::Fragment => glow::FRAGMENT_SHADER,
@@ -1056,6 +1202,8 @@ impl GlGpu {
             Object::Texture { .. } => None,
             #[cfg(target_family = "wasm")]
             Object::WebTexture(_) => None,
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            Object::Video { .. } => None,
         };
         match (imported(color), imported(depth_stencil)) {
             (None, None) => {}
@@ -1101,6 +1249,10 @@ impl GlGpu {
                 );
             }
             Object::Framebuffer(_) => {}
+            // A video frame's plane is only sampled, so no pass or readback
+            // attaches it.
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            Object::Video { .. } => {}
         };
         // SAFETY: the framebuffer is new, the textures are alive, and the
         // framebuffer is deleted if GL can't draw into them.
@@ -1394,6 +1546,26 @@ impl Gpu for GlGpu {
         &self.caps
     }
 
+    /// Imports dmabufs on Linux, the BSDs and `OpenHarmony`, a texture for
+    /// each plane, and on OpenGL ES Android's hardware buffers and
+    /// `OpenHarmony`'s native buffers, as external textures that sample them
+    /// as RGB.
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    fn import_video_frame(&mut self, frame: &GpuFrame, keep_alive: FrameKeepAlive) -> Result<ImportedFrame, GpuError> {
+        match frame {
+            #[cfg(not(target_os = "android"))]
+            GpuFrame::DmaBuf { fourcc, modifier, size, planes, color, .. } => {
+                let (layout, planes) = self.import_dma_buf(*fourcc, *modifier, *size, planes, &keep_alive)?;
+                Ok(ImportedFrame { layout, planes, color: *color, external: false })
+            }
+            #[cfg(target_os = "android")]
+            GpuFrame::AndroidHardwareBuffer { buffer, color, .. } => self.import_external(*buffer, *color, keep_alive),
+            #[cfg(target_env = "ohos")]
+            GpuFrame::OhosNativeBuffer { buffer, color, .. } => self.import_external(*buffer, *color, keep_alive),
+            frame => Err(GpuError::Unsupported(format!("importing {} video frames", frame.kind()))),
+        }
+    }
+
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
         let size = desc.size.next_multiple_of(4);
         let unsupported = || GpuError::Unsupported(format!("{size} bytes"));
@@ -1542,6 +1714,10 @@ impl Gpu for GlGpu {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.usage.sampled {
             return Err(GpuError::Invalid("a write to a texture that isn't sampled".to_owned()));
+        }
+        #[cfg(all(unix, not(target_vendor = "apple")))]
+        if let Object::Video { .. } = entry.object {
+            return Err(GpuError::Invalid("a write to a video frame's plane".to_owned()));
         }
         region.write_bytes_per_row(entry.size, entry.format, data)?;
         let object = entry.object.name().ok_or_else(|| GpuError::Invalid("a write to a framebuffer".to_owned()))?;
@@ -1772,6 +1948,7 @@ impl Gpu for GlGpu {
             textures.push(TextureBinding {
                 unit: texture_slot.index() as u32,
                 texture: texture_entry.object.name(),
+                external: texture_entry.object.external(),
                 sampler: if texture_entry.mipmapped {
                     sampler_entry.object
                 } else {
@@ -1818,6 +1995,17 @@ impl Gpu for GlGpu {
                 tags,
             },
         ))
+    }
+
+    /// Uploads a browser image (`GpuFrame::Web`) to a texture (`web_video`).
+    #[cfg(target_family = "wasm")]
+    fn import_video_frame(
+        &mut self,
+        frame: &mln_gfx::video::GpuFrame,
+        keep_alive: mln_gfx::video::FrameKeepAlive,
+    ) -> Result<mln_gfx::video::ImportedFrame, GpuError> {
+        drop(keep_alive);
+        self.import_web_video_frame(frame)
     }
 
     /// Deletes the GL objects of `resource`, which GL keeps until the

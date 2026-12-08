@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use mln_builtins::sources::video::{VideoHost, WebPlayers};
 use mln_engine::camera::{
     AnimationOptions, BoundOptions, CameraFitOptions, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
 };
@@ -222,7 +223,9 @@ impl WebMap {
     /// glyphs with the browser's fonts rather than downloading them, as GL
     /// JS's `localIdeographFontFamily`. `on_frame()` runs in the task
     /// that rendered a frame of this map, while the canvas still has it, and
-    /// must call `drain_frames`.
+    /// must call `drain_frames`. `video_host` plays the videos of the style's
+    /// video sources, on the page's thread (`WebPlayers`); without one, each
+    /// video fails to open.
     ///
     /// In the `webgl` build, the maps made on one canvas draw with its one
     /// WebGL2 context, each a whole frame at a time, which its `on_frame`
@@ -245,6 +248,7 @@ impl WebMap {
         local_ideographs: bool,
         on_frame: js_sys::Function,
         cap_drape_memory: Option<bool>,
+        video_host: Option<VideoHost>,
     ) -> Result<WebMap, JsValue> {
         shaper::set_loader(load_shaper);
         let options = RuntimeOptions {
@@ -274,7 +278,7 @@ impl WebMap {
                 192 << 20
             }
         });
-        let options = MapOptions {
+        let mut options = MapOptions {
             map: mln_engine::map::MapOptions {
                 size,
                 pixel_ratio: pixel_ratio as f32,
@@ -291,6 +295,9 @@ impl WebMap {
             local_ideographs,
             ..Default::default()
         };
+        if let Some(host) = video_host {
+            options.video_players = Some(Arc::new(WebPlayers::new(host)));
+        }
         let (map, created) = runtime.create_map(options).map_err(js_error)?;
         // Past the map's default of 60°, to look across terrain.
         sent(map.set_bounds(BoundOptions { max_pitch: Some(MAX_PITCH), ..Default::default() }));

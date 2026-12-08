@@ -5,10 +5,11 @@
 // texture has mips whatever the layer's resampling, which only a linear
 // sampler reads, so that a change of resampling keeps it. An image source's
 // has none: its render tests expect the sharpness of its full-size texels,
-// which mips blur. While a tile fades with its parent's image, its value
-// also keeps a draw of the same geometry that binds that image as the
-// second. A texture keeps whether every texel of its image is opaque, which
-// lets a draw of it at full opacity draw in the opaque pass.
+// which mips blur. A video source's tile binds the texture that the engine
+// writes each of its frames into. While a tile fades with its parent's
+// image, its value also keeps a draw of the same geometry that binds that
+// image as the second. A texture keeps whether every texel of its image is
+// opaque, which lets a draw of it at full opacity draw in the opaque pass.
 
 use std::time::Duration;
 
@@ -77,7 +78,8 @@ pub(crate) struct ImageDraw {
 
 impl RenderRasterLayer {
     /// The texture of `data`'s image, with mips if `mipmapped`, and with
-    /// `sampler`: `previous`'s, if that is of the same image, or a new one.
+    /// `sampler`: the one the engine keeps of it, `previous`'s, if that is of
+    /// the same image, or a new one.
     fn texture(
         previous: Option<ImageDraw>,
         sampler: SamplerState,
@@ -85,6 +87,11 @@ impl RenderRasterLayer {
         res: &mut Resources<'_>,
         data: RasterTile<'_>,
     ) -> ImageTexture {
+        if let Some(texture) = data.texture() {
+            res.set_sampler(texture, sampler);
+            // A video's frames may have alpha.
+            return ImageTexture { texture: texture.clone(), opaque: false };
+        }
         match previous {
             Some(previous) if previous.image == data.id() => {
                 res.set_sampler(&previous.texture.texture, sampler);
@@ -342,9 +349,13 @@ impl Layer for RenderRasterLayer {
         let raster_shader = res.shader_key(&programs::RASTER, Uniforms::default(), cx.base.projection_variant);
         let tile_id = tile.draw_id();
         let draw_geometry = match data {
-            // An image source's image draws on its mesh, once it has one.
+            // An image source's image draws on its mesh, once it has one,
+            // and a video's once its texture holds a frame.
             RasterTile::Image(image) => {
                 let mesh = image.mesh()?;
+                if data.image().size().is_empty() && data.texture().is_none() {
+                    return None;
+                }
                 TileGeometry {
                     vertices: mesh.vertices.clone(),
                     vertex_count: mesh.vertices.count(),

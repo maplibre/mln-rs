@@ -225,7 +225,7 @@ pub(crate) fn origin_of(source: &mln_style::Source) -> Box<dyn crate::source::er
     let source_type = registry.source_type(source.info().name).expect("a source type of the tests");
     match source_type.supply(source) {
         crate::source::Supplied::Tiles(origin) => origin,
-        crate::source::Supplied::Image(_) => panic!("a source with tiles"),
+        crate::source::Supplied::Image(_) | crate::source::Supplied::Video(_) => panic!("a source with tiles"),
     }
 }
 
@@ -236,7 +236,7 @@ pub(crate) fn image_of(source: &mln_style::Source) -> crate::source::ImageOf {
     let source_type = registry.source_type(source.info().name).expect("a source type of the tests");
     match source_type.supply(source) {
         crate::source::Supplied::Image(image_of) => image_of,
-        crate::source::Supplied::Tiles(_) => panic!("an image source"),
+        crate::source::Supplied::Tiles(_) | crate::source::Supplied::Video(_) => panic!("an image source"),
     }
 }
 

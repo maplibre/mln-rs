@@ -14,6 +14,7 @@ use mln_style::bitmap::PremultipliedImage;
 use mln_style::layer::{SourceKind, StyleLayerType};
 
 use crate::draw::identity::SimpleIdentity;
+use crate::draw::store::Texture;
 use crate::draw::tile_render_data::TileAtlasTextures;
 use crate::layer::bucket::Bucket;
 use crate::layer::bucket_geometry::BucketGeometry;
@@ -168,7 +169,8 @@ impl<'a> RasterTile<'a> {
         })
     }
 
-    /// The tile's image, which a texture uploads.
+    /// The tile's image, which a texture uploads, and which is empty for a
+    /// video's tile: its frames are in its [`texture`](Self::texture).
     #[must_use]
     pub fn image(self) -> RasterImage {
         match self {
@@ -185,6 +187,18 @@ impl<'a> RasterTile<'a> {
         match self {
             RasterTile::Tile(raster) => raster.image.pixels(),
             RasterTile::Image(image) => Some(&image.image),
+        }
+    }
+
+    /// The texture that the engine keeps the tile's image in, which a layer
+    /// binds rather than make one of [`image`](Self::image): a video's,
+    /// which holds its newest frame, without mips, once one came. The tile's
+    /// identity stays while each frame overwrites the texture.
+    #[must_use]
+    pub fn texture(self) -> Option<&'a Texture> {
+        match self {
+            RasterTile::Tile(_) => None,
+            RasterTile::Image(image) => image.texture(),
         }
     }
 

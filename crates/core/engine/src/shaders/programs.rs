@@ -3,7 +3,7 @@
 use mln_gfx::shaders::program::{Program, ProgramBuffer, ProgramTexture, Projection, Stages};
 use mln_gfx::shaders::source::Sources;
 
-use super::ubo::{AtmospherePropsUBO, LayerCompositeUBO, SkyPropsUBO};
+use super::ubo::{AtmospherePropsUBO, LayerCompositeUBO, SkyPropsUBO, VideoFramePropsUBO};
 use super::{glsl, msl, wgsl};
 use crate::draw::POS;
 
@@ -90,4 +90,29 @@ pub static LAYER_COMPOSITE: Program = Program {
         .msl(&msl::LAYER_COMPOSITE)
         .glsl(&glsl::LAYER_COMPOSITE)
         .glsl_es(&glsl::LAYER_COMPOSITE_ES),
+};
+
+/// A video frame's planes, in memory or imported from the GPU, drawn into
+/// an RGBA texture of the frame's size, texel for texel: the variants
+/// `VIDEO_NV12` and `VIDEO_RGBA` read those layouts' planes, and the
+/// program without either reads I420's three.
+pub static VIDEO_FRAME: Program = Program {
+    name: "VideoFrameShader",
+    buffers: &[ProgramBuffer::uniform::<VideoFramePropsUBO>("props", 0, Stages::Fragment)],
+    paint_params: None,
+    projection: Projection::None,
+    clip_layer_depth: false,
+    attributes: &[POS],
+    instance_attributes: &[],
+    textures: &[
+        ProgramTexture::new("plane0", Stages::Fragment),
+        ProgramTexture::new("plane1", Stages::Fragment),
+        ProgramTexture::new("plane2", Stages::Fragment),
+    ],
+    properties: &[],
+    sources: Sources::NONE
+        .wgsl(&wgsl::VIDEO_FRAME)
+        .msl(&msl::VIDEO_FRAME)
+        .glsl(&glsl::VIDEO_FRAME)
+        .glsl_es(&glsl::VIDEO_FRAME_ES),
 };

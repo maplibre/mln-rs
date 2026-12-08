@@ -191,7 +191,7 @@ impl RenderSource for RenderTileSource {
         self.order_by_y = Vec::new();
     }
 
-    fn upload(&mut self, store: &mut TileStore, context: &mut Context) {
+    fn upload(&mut self, store: &mut TileStore, _gpu: &mut dyn mln_gfx::gpu::Gpu, context: &mut Context) {
         store.upload(self.key, &self.render_tiles, context);
     }
 

@@ -28,9 +28,9 @@ fn builtins_register_the_identity_projection() {
 }
 
 #[test]
-fn builtins_register_five_source_types() {
+fn builtins_register_the_specifications_source_types() {
     let names: Vec<_> = registry().style().source_types().map(|source_type| source_type.info().name).collect();
-    assert_eq!(names, ["geojson", "image", "raster", "raster-dem", "vector"]);
+    assert_eq!(names, ["geojson", "image", "raster", "raster-dem", "vector", "video"]);
 }
 
 #[test]

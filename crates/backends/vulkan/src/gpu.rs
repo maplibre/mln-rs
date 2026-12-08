@@ -27,6 +27,9 @@ use mln_gfx::shaders::program::Program;
 use mln_gfx::texture2d::SamplerState;
 use mln_gfx::types::{CompareFunction, TextureFilterType, TextureWrapType};
 use mln_gfx::util_hash::HashMap;
+#[cfg(unix)]
+use mln_gfx::video::{DmaBufPlane, PlaneLayout};
+use mln_gfx::video::{FrameKeepAlive, GpuFrame, ImportedFrame};
 use mln_glsl::layout::{
     self, DescriptorSetType, IMAGE_TEXTURE_COUNT, UBO_INDEX_PUSH_CONSTANT_SIZE, image_sampler_binding,
     image_texture_binding,
@@ -71,11 +74,21 @@ fn copy_mapped(allocation: &BufferAllocation, offset: usize, bytes: &[u8]) {
     }
 }
 
-/// A texture's image: one this backend made, or one it imported, which
-/// stays the caller's.
+/// A texture's image: one this backend made, one it imported, which stays
+/// the caller's, or a plane of a video frame that it imported.
 enum Image {
     Owned(ImageAllocation),
-    Imported { image: vk::Image, view: vk::ImageView },
+    Imported {
+        image: vk::Image,
+        view: vk::ImageView,
+    },
+    /// A plane of a video frame in a dmabuf, which this backend destroys,
+    /// and what keeps the frame alive until then.
+    #[cfg(unix)]
+    Video {
+        plane: crate::video_import::Plane,
+        keep_alive: FrameKeepAlive,
+    },
 }
 
 impl Image {
@@ -83,6 +96,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.image(),
             Image::Imported { image, .. } => *image,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.image,
         }
     }
 
@@ -90,6 +105,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.image_view(),
             Image::Imported { view, .. } => *view,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.view,
         }
     }
 
@@ -98,6 +115,8 @@ impl Image {
         match self {
             Image::Owned(allocation) => allocation.level_view(),
             Image::Imported { view, .. } => *view,
+            #[cfg(unix)]
+            Image::Video { plane, .. } => plane.view,
         }
     }
 }
@@ -676,6 +695,121 @@ impl VulkanGpu {
         }))
     }
 
+    /// The textures of a dmabuf video frame's planes, which hold
+    /// `keep_alive` while they live, and which the next submit acquires
+    /// from the decoder after the decoder's writes.
+    #[cfg(unix)]
+    fn import_dma_buf(
+        &mut self,
+        fourcc: u32,
+        modifier: u64,
+        size: Size,
+        planes: &[DmaBufPlane],
+        keep_alive: &FrameKeepAlive,
+    ) -> Result<(PlaneLayout, Vec<TextureId>), GpuError> {
+        let (layout, imported) = crate::video_import::import(&self.device, fourcc, modifier, size, planes)?;
+        let mut textures = Vec::with_capacity(imported.len());
+        for plane in imported {
+            let (format, vk_format, plane_size) = (plane.format, plane.vk_format, plane.size);
+            let image = Image::Video { plane, keep_alive: std::sync::Arc::clone(keep_alive) };
+            textures.push(self.textures.insert(Texture {
+                image,
+                format,
+                vk_format,
+                size: plane_size,
+                usage: TextureUsage { sampled: true, ..TextureUsage::default() },
+                aspect: vk::ImageAspectFlags::COLOR,
+                mipmapped: false,
+                mip_levels: 1,
+                layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                release_to: None,
+                released: false,
+                waits: Vec::new(),
+            }));
+        }
+        if let Err(error) = self.acquire_video_planes(&textures, planes.first()) {
+            for texture in textures {
+                let _ = self.destroy(ResourceId::Texture(texture));
+            }
+            return Err(error);
+        }
+        Ok((layout, textures))
+    }
+
+    /// Acquires the images of `textures` from the decoder's queue family in
+    /// the next submit, after the work that writes `plane`'s dmabuf, from
+    /// the `GENERAL` layout that a foreign queue leaves them in.
+    #[cfg(unix)]
+    fn acquire_video_planes(&mut self, textures: &[TextureId], plane: Option<&DmaBufPlane>) -> Result<(), GpuError> {
+        let features = self.device.features();
+        let sync_file = plane.and_then(crate::video_import::writes_sync_file);
+        if let (true, Some(loader), Some(sync_file)) =
+            (features.import_sync_fd, self.device.shared.semaphore_fd(), sync_file)
+        {
+            // SAFETY: the create info is valid for the device.
+            let semaphore = unsafe { self.vk().create_semaphore(&vk::SemaphoreCreateInfo::default(), None) }
+                .map_err(vk_error("the video frame's semaphore"))?;
+            let import = vk::ImportSemaphoreFdInfoKHR::default()
+                .semaphore(semaphore)
+                .flags(vk::SemaphoreImportFlags::TEMPORARY)
+                .handle_type(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD)
+                .fd(std::os::fd::AsRawFd::as_raw_fd(&sync_file));
+            // SAFETY: the semaphore is new and unsignaled, and the import
+            // takes the sync file when it succeeds.
+            match unsafe { loader.import_semaphore_fd(&import) } {
+                Ok(()) => {
+                    let _ = std::os::fd::IntoRawFd::into_raw_fd(sync_file);
+                    self.waits.push((semaphore, 0, vk::PipelineStageFlags::ALL_COMMANDS));
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        target: crate::log_target::RENDER,
+                        error = %error,
+                        "Waiting for a video frame's decoder failed"
+                    );
+                }
+            }
+            self.destroy_later(move |device| {
+                // SAFETY: the submits that waited for it have finished.
+                unsafe { device.destroy_semaphore(semaphore, None) };
+            });
+        }
+        let source =
+            if features.foreign_queue_family { vk::QUEUE_FAMILY_FOREIGN_EXT } else { vk::QUEUE_FAMILY_EXTERNAL };
+        let queue = self.device.shared.queue_family_index();
+        let images: Vec<vk::Image> =
+            textures.iter().filter_map(|&texture| self.textures.get(texture)).map(|t| t.image.image()).collect();
+        let uploads = self.uploads()?;
+        let barriers: Vec<vk::ImageMemoryBarrier<'_>> = images
+            .into_iter()
+            .map(|image| {
+                vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .old_layout(vk::ImageLayout::GENERAL)
+                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .src_access_mask(vk::AccessFlags::empty())
+                    .dst_access_mask(vk::AccessFlags::SHADER_READ)
+                    .src_queue_family_index(source)
+                    .dst_queue_family_index(queue)
+                    .subresource_range(levels(vk::ImageAspectFlags::COLOR, 0, 1))
+            })
+            .collect();
+        // SAFETY: the uploads record outside a render pass, and the images
+        // are new, in the layout that the foreign queue leaves them in.
+        unsafe {
+            self.vk().cmd_pipeline_barrier(
+                uploads,
+                vk::PipelineStageFlags::TOP_OF_PIPE,
+                vk::PipelineStageFlags::FRAGMENT_SHADER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &barriers,
+            );
+        }
+        Ok(())
+    }
+
     /// `texture`, as an import of its image would describe it.
     #[cfg(test)]
     pub(crate) fn as_imported(&self, texture: TextureId) -> Option<ImportedImage> {
@@ -839,6 +973,7 @@ impl VulkanGpu {
     fn vk_format(&self, format: TextureFormat) -> vk::Format {
         match format {
             TextureFormat::R8Unorm | TextureFormat::A8Unorm => vk::Format::R8_UNORM,
+            TextureFormat::Rg8Unorm => vk::Format::R8G8_UNORM,
             TextureFormat::R16Float => vk::Format::R16_SFLOAT,
             TextureFormat::R32Float => vk::Format::R32_SFLOAT,
             TextureFormat::Rgba8Unorm => vk::Format::R8G8B8A8_UNORM,
@@ -1866,6 +2001,20 @@ impl Gpu for VulkanGpu {
         &self.caps
     }
 
+    /// Imports dmabufs, with `VK_EXT_external_memory_dma_buf` and
+    /// `VK_EXT_image_drm_format_modifier`, an image for each plane.
+    #[cfg_attr(not(unix), expect(unused_variables, reason = "only dmabufs, on Unix, keep their frames alive"))]
+    fn import_video_frame(&mut self, frame: &GpuFrame, keep_alive: FrameKeepAlive) -> Result<ImportedFrame, GpuError> {
+        match frame {
+            #[cfg(unix)]
+            GpuFrame::DmaBuf { fourcc, modifier, size, planes, color, .. } => {
+                let (layout, planes) = self.import_dma_buf(*fourcc, *modifier, *size, planes, &keep_alive)?;
+                Ok(ImportedFrame { layout, planes, color: *color, external: false })
+            }
+            frame => Err(GpuError::Unsupported(format!("importing {} video frames", frame.kind()))),
+        }
+    }
+
     fn create_buffer(&mut self, desc: &BufferDesc<'_>) -> Result<BufferId, GpuError> {
         let usage = match desc.usage {
             // A shader may read a vertex buffer as a storage buffer.
@@ -2083,6 +2232,10 @@ impl Gpu for VulkanGpu {
         let entry = self.textures.get(texture).ok_or(GpuError::UnknownId("texture"))?;
         if !entry.usage.sampled {
             return Err(GpuError::Invalid("a write to a texture that isn't sampled".to_owned()));
+        }
+        #[cfg(unix)]
+        if let Image::Video { .. } = entry.image {
+            return Err(GpuError::Invalid("a write to a video frame's plane".to_owned()));
         }
         region.write_bytes_per_row(entry.size, entry.format, data)?;
         let size = region.size;
@@ -2353,8 +2506,16 @@ impl Gpu for VulkanGpu {
                 for framebuffer in framebuffers {
                     self.discard(Garbage::Framebuffer(framebuffer));
                 }
-                if let Image::Owned(image) = texture.image {
-                    self.discard(Garbage::Image(image));
+                match texture.image {
+                    Image::Owned(image) => self.discard(Garbage::Image(image)),
+                    Image::Imported { .. } => {}
+                    #[cfg(unix)]
+                    Image::Video { plane, keep_alive } => self.destroy_later(move |device| {
+                        // SAFETY: the submits that used the plane have
+                        // finished.
+                        unsafe { plane.destroy(device) };
+                        drop(keep_alive);
+                    }),
                 }
             }
             ResourceId::Sampler(id) => {
@@ -2720,8 +2881,12 @@ impl Drop for VulkanGpu {
             buffer.allocation.destroy(device, allocator);
         }
         for (_, texture) in self.textures.drain() {
-            if let Image::Owned(image) = texture.image {
-                image.destroy(device, allocator);
+            match texture.image {
+                Image::Owned(image) => image.destroy(device, allocator),
+                Image::Imported { .. } => {}
+                // SAFETY: the device is idle.
+                #[cfg(unix)]
+                Image::Video { plane, .. } => unsafe { plane.destroy(device) },
             }
         }
         for (_, Readback { staging, .. }) in self.readbacks.drain() {

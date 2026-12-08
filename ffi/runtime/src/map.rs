@@ -15,6 +15,7 @@ use mln_engine::map::{MapEvent, MapMode, MapSnapshot};
 use mln_engine::text::GlyphCache;
 use mln_engine::text::font_face_engine::FontFaceEngine;
 use mln_engine::text::local_fonts::LocalGlyphs;
+use mln_engine::video::VideoPlayers;
 use mln_engine::{Registry, UpdateReader};
 use mln_style::error::{Error, ErrorKind};
 use mln_style::geo::LatLngBounds;
@@ -74,6 +75,10 @@ pub struct MapOptions {
     /// Whether the map's render sessions keep tiles in memory after they
     /// leave the view, so they show again without loading. On by default.
     pub tile_cache_enabled: bool,
+    /// The players of the style's video sources: by default the platform's
+    /// ([`mln_builtins::sources::video::platform_players`]). Without any,
+    /// video sources fail to play and draw nothing.
+    pub video_players: Option<Arc<dyn VideoPlayers>>,
 }
 
 impl Default for MapOptions {
@@ -86,6 +91,7 @@ impl Default for MapOptions {
             local_ideographs: true,
             text_language: None,
             tile_cache_enabled: true,
+            video_players: Some(mln_builtins::sources::video::platform_players()),
         }
     }
 }
@@ -1682,6 +1688,7 @@ pub(crate) fn create(
     } else if options.system_fonts {
         map.set_fallback_font_face_list(mln_engine::text::system_fonts::font_face().into_iter().collect());
     }
+    map.set_video_players(options.video_players.clone().map(|players| core.video_players(players)));
     let _ = published.updates.set(map.update_reader());
     let _ = published.frame_clock.set(map.frame_clock());
     let flush_pending = FlushFlag::default();

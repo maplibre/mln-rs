@@ -302,7 +302,28 @@ export type ToMap =
   | { type: "labDismissStyleProbe"; nextCamera?: Camera }
   | { type: "labControl"; id: string; value: LabControlValue }
   | { type: "labTool"; id: string; on: boolean }
-  | { type: "labClearPopup" };
+  | { type: "labClearPopup" }
+  // A frame of the video that a VideoRequest opened, its size in pixels and
+  // its time in seconds, or why the video doesn't play (video.ts).
+  | {
+      type: "videoFrame";
+      id: number;
+      frame: ImageBitmap;
+      width: number;
+      height: number;
+      time: number;
+    }
+  | { type: "videoError"; id: number; message: string };
+
+/**
+ * What the map's video players ask of the page, which plays their videos
+ * (video.ts): a video to open, by an id of the map's Web Worker, and its
+ * controls.
+ */
+export type VideoRequest =
+  | { type: "videoOpen"; id: number; urls: string[] }
+  | { type: "videoControl"; id: number; control: "play" | "pause" | "close" }
+  | { type: "videoSeek"; id: number; seconds: number };
 
 export interface Loaded {
   loadedMs: number;
@@ -384,7 +405,8 @@ export type FromMap =
   // The map didn't start: the browser's API couldn't draw it.
   | { type: "unsupported"; message: string }
   // The map lost its device, as when the browser's GPU process restarts.
-  | { type: "lost"; message: string };
+  | { type: "lost"; message: string }
+  | VideoRequest;
 
 /** A style's preview in the style picker (picker.ts). */
 export interface Preview {

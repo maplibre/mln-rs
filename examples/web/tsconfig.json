@@ -25,6 +25,7 @@
     "web/workers.ts",
     "web/styles.ts",
     "web/protocol.ts",
+    "web/video.ts",
     "web/wheel.ts",
     "web/ui/**/*.ts",
     "web/ui/**/*.tsx",
