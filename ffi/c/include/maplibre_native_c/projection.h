@@ -1,6 +1,6 @@
 /**
  * @file maplibre_native_c/projection.h
- * Convert between coordinates, screen points, and projected meters.
+ * Convert between coordinates and screen points.
  */
 
 #ifndef MAPLIBRE_NATIVE_C_PROJECTION_H

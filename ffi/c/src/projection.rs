@@ -1,5 +1,5 @@
-//! `projection.h`: conversions between coordinates, screen points and
-//! projected meters, for one view of a map or for none.
+//! `projection.h`: conversions between coordinates and screen points, for one
+//! view of a map or for none.
 
 use std::sync::Arc;
 

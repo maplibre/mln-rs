@@ -66,26 +66,3 @@ fn meters_per_pixel_follow_the_latitude_and_the_zoom() {
         assert_ulps_eq!(at(0.0, clamped), at(0.0, zoom));
     }
 }
-
-/// Projected meters convert a location both ways, clamped to the world's
-/// edges, and refuse NaN.
-#[test]
-fn projected_meters_convert_within_the_world() {
-    let origin = Projection::projected_meters_for_lat_lng(&ll(0.0, 0.0));
-    assert_eq!(origin.northing(), origin.easting());
-    assert_eq!(ll(0.0, 0.0), Projection::lat_lng_for_projected_meters(&origin));
-
-    for sign in [-1.0, 1.0] {
-        let corner = Projection::projected_meters_for_lat_lng(&ll(sign * LATITUDE_MAX, sign * LONGITUDE_MAX));
-        assert_ulps_eq!(sign * 20_037_508.342_789_274, corner.northing());
-        assert_ulps_eq!(sign * 20_037_508.342_789_244, corner.easting());
-
-        let extreme = ProjectedMeters::new(sign * f64::MAX, sign * f64::MAX).unwrap();
-        let clamped = Projection::lat_lng_for_projected_meters(&extreme);
-        assert_eq!(sign * LATITUDE_MAX, clamped.latitude());
-        assert_eq!(sign * LONGITUDE_MAX, clamped.longitude());
-    }
-
-    assert_eq!(ProjectedMeters::new(f64::NAN, 0.0).unwrap_err(), Error::invalid_argument("northing must not be NaN"));
-    assert_eq!(ProjectedMeters::new(0.0, f64::NAN).unwrap_err(), Error::invalid_argument("easting must not be NaN"));
-}
