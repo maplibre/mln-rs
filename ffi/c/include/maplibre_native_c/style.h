@@ -369,9 +369,8 @@ MLN_API mln_status mln_map_remove_style_source(
  * source, except for data given through the API: the object's `data` is a
  * GeoJSON source's URL or the GeoJSON that its JSON gave, and an empty
  * feature collection once mln_map_set_geo_json_source_data() replaces them
- * with JSON text. An
- * image source's object has no `url` once mln_map_update_image_source() gives
- * it an image.
+ * with JSON text. An image source's object has no `url` once
+ * mln_map_update_image_source() gives it an image.
  *
  * The object holds the settings that mln_map_set_style_source_options()
  * changed. A tile source's `attribution` is its TileJSON's once that loads,
