@@ -1210,18 +1210,22 @@ fn slerp_vec3(a: DVec3, b: DVec3, t: f64) -> DVec3 {
 }
 
 /// The center and bearing of an orientation, the longitude unwrapped around
-/// `center`.
+/// `center`. Over a pole the orientation fixes only the longitude and the
+/// bearing together, and the longitude stays `center`'s.
 fn center_and_bearing(orientation: DQuat, center: &LatLng) -> CenterAndBearing {
     let o = orientation_to_lat_lng_bearing(orientation);
-    CenterAndBearing {
-        center: LatLng::saturating(
-            o.latitude,
-            center.longitude()
-                + VerticalPerspectiveProjection::difference_of_angles_degrees(center.longitude(), o.longitude),
-            WrapMode::Unwrapped,
-        ),
-        bearing: o.bearing,
-    }
+    let longitude = if mln_style::math::deg2rad(o.latitude).cos() < 1e-9 {
+        center.longitude()
+    } else {
+        center.longitude()
+            + VerticalPerspectiveProjection::difference_of_angles_degrees(center.longitude(), o.longitude)
+    };
+    let center = LatLng::saturating(o.latitude, longitude, WrapMode::Unwrapped);
+    // The bearing is what the orientation turns beyond that center, so the
+    // pair makes the orientation even where the longitude alone is unsure.
+    let rest = orientation * orientation_from_lat_lng_bearing(&center, 0.0).inverse();
+    let bearing = mln_style::math::wrap(mln_style::math::rad2deg(2.0 * rest.z.atan2(rest.w)), -180.0, 180.0);
+    CenterAndBearing { center, bearing }
 }
 
 /// `zoom_around_point` with the bearing free. The exact part is the rotation

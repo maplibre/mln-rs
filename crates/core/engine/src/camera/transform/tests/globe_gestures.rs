@@ -751,7 +751,7 @@ fn polyline(corners: &[ScreenCoordinate], step: f64) -> Vec<ScreenCoordinate> {
 
 // With a free bearing, a drag that comes back to where it started brings the
 // camera back to where it was, bearing and all, around the middle of the
-// planet, over a pole and pitched; the location it grabbed stays under the
+// planet, over a pole, from one and pitched; the location it grabbed stays under the
 // cursor all the way.
 #[test]
 fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
@@ -781,6 +781,13 @@ fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
             ),
         },
         Loop {
+            name: "from the pole",
+            center: ll(90.0, 45.0),
+            zoom: 1.5,
+            pitch: 0.0,
+            path: circles(sc(480.0, 300.0), 80.0, 2.0, 6.0),
+        },
+        Loop {
             name: "pitched",
             center: ll(40.0, 30.0),
             zoom: 2.5,
@@ -791,6 +798,8 @@ fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
         let mut transform = globe(drag.center, drag.zoom, 0.0, drag.pitch);
         transform.set_globe_free_bearing(true);
         let grabbed = transform.screen_coordinate_to_lat_lng(&drag.path[0], WrapMode::Wrapped).unwrap();
+        let point = sc(330.0, 240.0);
+        let at_point = transform.screen_coordinate_to_lat_lng(&point, WrapMode::Wrapped).unwrap();
         let mut latitudes = (90.0f64, -90.0f64);
         for pair in drag.path.windows(2) {
             let offset = sc(pair[1].x - pair[0].x, pair[1].y - pair[0].y);
@@ -805,14 +814,15 @@ fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
         if name == "over the pole" {
             assert!(latitudes.1 > 89.0, "{name}: {latitudes:?}");
         }
-        let center = transform.view().center(WrapMode::Wrapped);
-        assert_abs_diff_eq!(drag.center.latitude(), center.latitude(), epsilon = 1e-6);
+        // The view is as it was: what was under a point is there again.
+        // (Over a pole only the longitude and bearing together say so.)
+        let back = transform.lat_lng_to_screen_coordinate(&at_point);
+        assert!((back.x - point.x).hypot(back.y - point.y) < 1e-6, "{name}: {back:?}");
         assert_abs_diff_eq!(
-            0.0,
-            VerticalPerspectiveProjection::difference_of_angles_degrees(drag.center.longitude(), center.longitude()),
+            drag.center.latitude(),
+            transform.view().center(WrapMode::Wrapped).latitude(),
             epsilon = 1e-6
         );
-        assert_abs_diff_eq!(0.0, mln_style::math::rad2deg(transform.view().angle()), epsilon = 1e-6);
         assert_abs_diff_eq!(drag.zoom, transform.view().zoom(), epsilon = 1e-6);
     }
 }
