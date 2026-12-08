@@ -727,8 +727,8 @@ pub struct mln_http_header {
 
  The request waits until you answer with
  mln_resource_transform_request_complete() or
- mln_resource_transform_request_fail(). Releasing `request` without an answer
- fails the request. You can answer now or later, from any thread.
+ mln_resource_transform_request_fail(). Disposing of `request` without an
+ answer fails the request. You can answer now or later, from any thread.
 
  The library calls the transform before every attempt to send a request: the
  first, each retry, and each check of a cached copy with its server. `url` is
@@ -874,7 +874,7 @@ pub struct mln_resource_response {
 
  Answer with mln_resource_request_complete(), or hand the request back to the
  library with mln_resource_request_pass_through(). Either can come now or
- later, from any thread. A request released without an answer fails.
+ later, from any thread. A request disposed of without an answer fails.
 
  Lifetimes:
  `request` and the data it points to stay valid until the callback returns.
@@ -2093,8 +2093,8 @@ pub struct mln_delivery_queue_options {
     /** Tells the caller when the empty queue gains calls. Dispatch the queue after
  each wake.*/
     pub wake: mln_wake,
-    /** Runs in place of a registration's release function when the queue is
- released before that function can run. Null leaves that user data
+    /** Runs in place of a registration's release function when you dispose of
+ the queue before that function can run. Null leaves that user data
  unreleased.*/
     pub release_abandoned_user_data: mln_user_data_release,
 }
@@ -3911,7 +3911,7 @@ pub struct mln_gpu_device_capabilities {
 /** The Vulkan device and queue that a render session uses.
 
  Keep these objects alive until every session on the device detaches or is
- released, or is abandoned, and you release the device.*/
+ released, or is abandoned, and you dispose of the device.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_vulkan_context_descriptor {
@@ -4395,8 +4395,8 @@ pub struct mln_plugin_tile_cancel_info {
 /** Asks a plugin source to load a tile.
 
  Answer `request` now or later from any thread with
- mln_tile_request_deliver(). Releasing `request` without an answer fails the
- tile load.
+ mln_tile_request_deliver(). Disposing of `request` without an answer fails
+ the tile load.
 
  Lifetimes:
  `info` and the views it holds stay valid until the callback returns. The

@@ -129,7 +129,7 @@ typedef struct mln_gpu_device_capabilities {
  * The Vulkan device and queue that a render session uses.
  *
  * Keep these objects alive until every session on the device detaches or is
- * released, or is abandoned, and you release the device.
+ * released, or is abandoned, and you dispose of the device.
  */
 typedef struct mln_vulkan_context_descriptor {
   /** A `VkInstance`. */
@@ -405,7 +405,7 @@ MLN_API mln_status mln_gpu_device_get_capabilities(
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with Vulkan.
  *
  * Lifetimes:
- * The objects that `out_result` names stay valid until you release the
+ * The objects that `out_result` names stay valid until you dispose of the
  * device.
  */
 MLN_BINDING("platforms=android,freebsd,linux,macos,ohos,windows")
@@ -426,7 +426,7 @@ MLN_API mln_status mln_gpu_device_get_vulkan_context(
  * - MLN_STATUS_UNSUPPORTED when the device doesn't render with D3D12.
  *
  * Lifetimes:
- * The objects that `out_result` names stay valid until you release the
+ * The objects that `out_result` names stay valid until you dispose of the
  * device. Add a reference of your own to keep one longer.
  */
 MLN_BINDING("platforms=windows")

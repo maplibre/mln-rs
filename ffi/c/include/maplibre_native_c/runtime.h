@@ -698,8 +698,8 @@ typedef struct mln_http_header {
  *
  * The request waits until you answer with
  * mln_resource_transform_request_complete() or
- * mln_resource_transform_request_fail(). Releasing `request` without an answer
- * fails the request. You can answer now or later, from any thread.
+ * mln_resource_transform_request_fail(). Disposing of `request` without an
+ * answer fails the request. You can answer now or later, from any thread.
  *
  * The library calls the transform before every attempt to send a request: the
  * first, each retry, and each check of a cached copy with its server. `url` is
@@ -873,7 +873,7 @@ typedef struct mln_resource_response {
  *
  * Answer with mln_resource_request_complete(), or hand the request back to the
  * library with mln_resource_request_pass_through(). Either can come now or
- * later, from any thread. A request released without an answer fails.
+ * later, from any thread. A request disposed of without an answer fails.
  *
  * Lifetimes:
  * `request` and the data it points to stay valid until the callback returns.

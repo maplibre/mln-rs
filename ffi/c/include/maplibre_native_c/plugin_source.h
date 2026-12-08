@@ -235,8 +235,8 @@ typedef struct mln_plugin_tile_cancel_info {
  * Asks a plugin source to load a tile.
  *
  * Answer `request` now or later from any thread with
- * mln_tile_request_deliver(). Releasing `request` without an answer fails the
- * tile load.
+ * mln_tile_request_deliver(). Disposing of `request` without an answer fails
+ * the tile load.
  *
  * Lifetimes:
  * `info` and the views it holds stay valid until the callback returns. The
@@ -295,7 +295,7 @@ typedef struct mln_plugin_source_handler {
  * and the library never calls `handler->release_user_data`. Otherwise the
  * library calls `release_user_data` once after the builder (if unbuilt) or
  * every registry, runtime, source, and pending request using this source type
- * has been released.
+ * has been released or disposed of.
  */
 MLN_API mln_status mln_registry_builder_register_source_type(
   mln_registry_builder builder, const mln_plugin_source_type_options* options,
