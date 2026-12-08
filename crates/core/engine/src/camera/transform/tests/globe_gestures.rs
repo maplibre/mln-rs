@@ -898,6 +898,7 @@ fn free_bearing_glide_carries_on_over_the_pole() {
     assert!(center.latitude() < 80.0, "{center:?}");
     assert_abs_diff_eq!(80.0, center.longitude(), epsilon = 1e-6);
     assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), epsilon = 1e-6);
+}
 
 /// How a turn or tilt around an anchor reaches the camera: one anchored
 /// command per step, or a momentum that takes a step a frame.
