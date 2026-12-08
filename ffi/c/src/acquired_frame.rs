@@ -1,5 +1,5 @@
-//! The frames of a borrowed ring that the host acquires (`render_session.h`),
-//! and their textures (`texture.h`).
+//! The frames of a borrowed or exported ring that the host acquires
+//! (`render_target.h`), and their textures (`texture.h`).
 
 use core::ffi::c_void;
 use std::sync::Arc;
@@ -16,12 +16,11 @@ use crate::error::Error;
 use crate::generated::types::{
     mln_acquired_frame, mln_acquired_frame_info, mln_android_hardware_buffer_frame, mln_d3d12_texture_frame,
     mln_diagnostic, mln_dma_buf_frame, mln_dma_buf_plane, mln_dxgi_shared_texture_frame, mln_gpu_sync,
-    mln_io_surface_frame, mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame,
-    mln_render_frame_result, mln_render_session, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame,
-    mln_web_gpu_texture_frame,
+    mln_io_surface_frame, mln_map, mln_metal_texture_frame, mln_opaque_fd_frame, mln_open_gl_texture_frame,
+    mln_render_frame_result, mln_status, mln_vulkan_texture_frame, mln_web_gl_texture_frame, mln_web_gpu_texture_frame,
 };
 use crate::handles::{self, HandleKind, HandleTable};
-use crate::{abi, render_session};
+use crate::{abi, map, render_session};
 
 /// An acquired frame, until the host releases or discards it.
 struct FrameObject {
@@ -107,22 +106,22 @@ fn with_live_frame<R>(
     })
 }
 
-/// `mln_render_session_acquire_frame()`.
+/// `mln_map_acquire_frame()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
-    session: mln_render_session,
+pub(crate) unsafe extern "C" fn mln_map_acquire_frame(
+    map: mln_map,
     out_frame: *mut mln_acquired_frame,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
         // SAFETY: the caller's contract.
         let out_frame = unsafe { handles::out_handle(out_frame, "out_frame") }?;
-        let object = render_session::resolve(session)?;
-        let Some(frame) = object.session.acquire_frame()? else {
+        let map = map::resolve(map)?;
+        let Some(frame) = map.map.acquire_frame()? else {
             return Ok(());
         };
         let dma_buf_planes = match frame.texture().map(|texture| &texture.kind) {
@@ -143,7 +142,7 @@ pub(crate) unsafe extern "C" fn mln_render_session_acquire_frame(
         let frame = FrameObject {
             frame: Mutex::new(Held { frame: Some(frame), discarded: None }),
             views: AtomicU32::new(0),
-            initial_scale_factor: object.initial_scale_factor,
+            initial_scale_factor: map.scale_factor,
             dma_buf_planes,
             #[cfg(all(target_family = "wasm", feature = "gl"))]
             web_gl_textures,
@@ -198,7 +197,7 @@ pub(crate) unsafe extern "C" fn mln_acquired_frame_get_info(
         let info = with_frame(frame, |object, acquired| {
             let texture = frame_texture(acquired)?;
             let scale_factor = acquired.result().view.as_ref().map_or(object.initial_scale_factor, |view| {
-                crate::map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
+                map::exact_scale_factor(object.initial_scale_factor, view.extent.scale_factor)
             });
             Ok(mln_acquired_frame_info {
                 size: size_of::<mln_acquired_frame_info>() as u32,
@@ -848,14 +847,14 @@ mod windows_tests {
         MLN_GPU_EXPORT_KIND_FLAG_DXGI_SHARED_HANDLE, MLN_GPU_EXPORT_KIND_FLAG_OPAQUE_FD, MLN_GPU_SYNC_CPU_COMPLETE,
         MLN_RENDER_BACKEND_VULKAN, MLN_RENDER_RESULT_RENDERED, MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_OK,
         MLN_STATUS_UNSUPPORTED, mln_exported_ring_target, mln_gpu_device_capabilities, mln_gpu_device_options,
-        mln_logical_size, mln_render_session_capabilities, mln_render_target, mln_render_target_data,
+        mln_logical_size, mln_render_capabilities, mln_render_target, mln_render_target_data,
     };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::map::mln_map_set_style_json;
     use crate::map::tests::{create_map, options, release_map, view};
-    use crate::render_session::mln_render_session_get_capabilities;
-    use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
-    use crate::render_target::mln_map_attach;
+    use crate::render_session::mln_map_get_render_capabilities;
+    use crate::render_session::tests::{attach_options, demand, sized, wait_for_result};
+    use crate::render_target::mln_map_attach_target;
     use crate::runtime::tests::{Waiter, create, release};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
@@ -903,35 +902,31 @@ mod windows_tests {
             data: mln_render_target_data { exported_ring: ring },
             ..sized()
         };
-        let (mut session, attached, attach) = (0, Waiter::new(), attach_options());
+        let (attached, attach) = (Waiter::new(), attach_options());
         // SAFETY: local arguments.
         let status = unsafe {
-            mln_map_attach(
+            mln_map_attach_target(
                 map,
                 &raw const target,
                 device,
                 &raw const attach,
-                &raw mut session,
                 &raw const attached.descriptor,
                 NO_DIAGNOSTIC,
             )
         };
         mln_gpu_device_release(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        let mut session_capabilities = sized::<mln_render_session_capabilities>();
+        let mut render_capabilities = sized::<mln_render_capabilities>();
         // SAFETY: local arguments.
-        unsafe { mln_render_session_get_capabilities(session, &raw mut session_capabilities, NO_DIAGNOSTIC) };
-        assert_eq!(MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, session_capabilities.export_kind);
+        unsafe { mln_map_get_render_capabilities(map, &raw mut render_capabilities, NO_DIAGNOSTIC) };
+        assert_eq!(MLN_GPU_EXPORT_KIND_DXGI_SHARED_HANDLE, render_capabilities.export_kind);
 
         for token in 1..=4 {
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
             let mut frame = 0;
             // SAFETY: local outputs.
-            assert_eq!(
-                unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) },
-                MLN_STATUS_OK
-            );
+            assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
             let mut texture = sized::<mln_dxgi_shared_texture_frame>();
             // SAFETY: local outputs.
             let status = unsafe { mln_acquired_frame_get_dxgi_shared_texture(frame, &raw mut texture, NO_DIAGNOSTIC) };
@@ -950,7 +945,6 @@ mod windows_tests {
             // SAFETY: the live frame, and a local sync.
             assert_eq!(unsafe { mln_acquired_frame_release(frame, &raw const done, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         }
-        release_session(session);
         release_map(map);
         release(runtime);
     }

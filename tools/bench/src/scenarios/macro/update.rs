@@ -6,7 +6,7 @@
 //! and the features it hovers) is generated from a fixed seed.
 
 use mln_engine::map::MapMode;
-use mln_runtime::FeatureState;
+use mln_rs::FeatureState;
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::feature::Value;
 use mln_style::geo::LatLngBounds;

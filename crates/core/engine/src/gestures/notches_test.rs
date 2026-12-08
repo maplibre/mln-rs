@@ -8,7 +8,15 @@ struct Probe {
 }
 
 impl Probe {
+    /// A watch whose gesture drives `axis`.
     fn new(axis: Axis, notches: &[Notch], start: f64) -> Probe {
+        let mut probe = Probe::undriven(axis, notches, start);
+        probe.drive();
+        probe
+    }
+
+    /// A watch whose gesture hasn't moved `axis` yet.
+    fn undriven(axis: Axis, notches: &[Notch], start: f64) -> Probe {
         let mut options = GestureOptions::default();
         for axis in AXES {
             options.axis_mut(axis).notches.clear();
@@ -16,6 +24,10 @@ impl Probe {
         options.axis_mut(axis).notches = notches.to_vec();
         let watch = NotchWatch::new(&camera(axis, start), &options);
         Probe { options, axis, watch }
+    }
+
+    fn drive(&mut self) {
+        self.watch.drive(self.axis == Axis::Zoom, self.axis == Axis::Bearing, self.axis == Axis::Pitch);
     }
 
     /// The notch, and its kind, that moving to `to` at `now` reports.
@@ -53,11 +65,11 @@ fn camera(axis: Axis, value: f64) -> CameraOptions {
     camera
 }
 
-const NORTH: [Notch; 1] = [Notch::NORTH];
+const ZERO: [Notch; 1] = [Notch::BEARING];
 
 #[test]
 fn starting_at_a_notch_is_silent_and_jitter_requires_leaving_before_reentry() {
-    let mut probe = Probe::new(Axis::Bearing, &NORTH, 0.0);
+    let mut probe = Probe::new(Axis::Bearing, &ZERO, 0.0);
     assert_eq!(probe.to(0.5, 0.0), None);
     assert_eq!(probe.to(-0.5, 100.0), None);
     assert_eq!(probe.to(-3.0, 200.0), None);
@@ -68,7 +80,7 @@ fn starting_at_a_notch_is_silent_and_jitter_requires_leaving_before_reentry() {
 
 #[test]
 fn crossings_between_samples_report_in_both_directions_across_north() {
-    let mut probe = Probe::new(Axis::Bearing, &NORTH, 355.0);
+    let mut probe = Probe::new(Axis::Bearing, &ZERO, 355.0);
     assert_eq!(probe.to(5.0, 0.0), Some((0.0, 0)));
     assert_eq!(probe.to(355.0, 100.0), Some((0.0, 0)));
     // Bearings past a turn are the same notches.
@@ -90,7 +102,7 @@ fn offsets_and_layered_notches_report_the_first_listed_kind() {
 
 #[test]
 fn fast_moves_coalesce_crossings_without_replaying_suppressed_ones() {
-    let mut probe = Probe::new(Axis::Bearing, &NORTH, -5.0);
+    let mut probe = Probe::new(Axis::Bearing, &ZERO, -5.0);
     assert_eq!(probe.to(5.0, 0.0), Some((0.0, 0)));
     assert_eq!(probe.to(0.5, 10.0), None);
     assert_eq!(probe.to(-0.5, 100.0), None);
@@ -143,9 +155,23 @@ fn tiny_spacings_stay_bounded() {
 
 #[test]
 fn a_disabled_axis_or_one_without_notches_reports_nothing() {
-    let mut probe = Probe::new(Axis::Bearing, &NORTH, 355.0);
+    let mut probe = Probe::new(Axis::Bearing, &ZERO, 355.0);
     probe.options.axes.bearing.enabled = false;
     assert_eq!(probe.to(5.0, 0.0), None);
     let mut probe = Probe::new(Axis::Zoom, &[], 10.5);
     assert_eq!(probe.to(11.5, 0.0), None);
+}
+
+#[test]
+fn an_axis_is_silent_until_the_gesture_drives_it() {
+    // The camera carries the bearing across north and leaves it there.
+    let mut probe = Probe::undriven(Axis::Bearing, &ZERO, 355.0);
+    assert_eq!(probe.to(5.0, 0.0), None);
+    assert_eq!(probe.to(0.5, 100.0), None);
+    // Driven from there, it starts at the notch: silent until it leaves and
+    // comes back.
+    probe.drive();
+    assert_eq!(probe.to(-0.5, 200.0), None);
+    assert_eq!(probe.to(-5.0, 300.0), None);
+    assert_eq!(probe.to(0.5, 400.0), Some((0.0, 0)));
 }

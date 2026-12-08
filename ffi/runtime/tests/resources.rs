@@ -1,4 +1,4 @@
-// Resource providers, URL and header transforms, the cache database and
+// Resource providers, the resource transform, the cache database and
 // offline regions.
 
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use std::sync::mpsc::channel;
 use httpmock::MockServer;
 use mln_engine::storage::offline::{OfflineRegionDownloadState, OfflineTilePyramidRegionDefinition};
 use mln_engine::storage::resource::Kind;
+use mln_engine::storage::resource_transform::Transformed;
 use mln_engine::storage::response::Caching;
 use mln_engine::storage::{ResourceError, Response};
 use mln_runtime::{
@@ -217,10 +218,10 @@ fn a_cancelled_request_calls_back_and_takes_no_answer() {
 }
 
 #[test]
-fn a_resource_transform_rewrites_or_fails_requests() {
+fn a_resource_transform_rewrites_adds_headers_or_fails_requests() {
     let server = MockServer::start();
-    server.mock(|when, then| {
-        when.method("GET").path("/style.json");
+    let style = server.mock(|when, then| {
+        when.method("GET").path("/style.json").header("x-token", "secret").header("user-agent", "CustomApp/1.0");
         then.status(200).body(EMPTY_STYLE);
     });
     let runtime = runtime();
@@ -230,40 +231,25 @@ fn a_resource_transform_rewrites_or_fails_requests() {
             done(Err(ResourceError::new(mln_engine::storage::response::Reason::Other, "blocked by the transform")));
         } else {
             assert_eq!(Kind::Style, kind);
-            done(Ok(url.replace("http://nowhere.invalid", &base)));
+            done(Ok(Transformed {
+                url: Some(url.replace("http://nowhere.invalid", &base)),
+                headers: vec![
+                    ("X-Token".to_owned(), "secret".to_owned()),
+                    ("User-Agent".to_owned(), "CustomApp/1.0".to_owned()),
+                    ("Range".to_owned(), "bytes=0-1".to_owned()),
+                ],
+            }));
         }
     }));
     let map = map(&runtime);
     wait(map.set_style_url("http://nowhere.invalid/style.json"));
+    assert_eq!(1, style.calls());
     let error = wait_err(map.set_style_url("http://nowhere.invalid/blocked.json"));
     assert!(error.message.contains("blocked by the transform"), "{}", error.message);
 
     wait(runtime.clear_resource_transform());
     assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url("http://nowhere.invalid/style.json?2")).kind);
-}
-
-#[test]
-fn a_header_transform_adds_headers() {
-    let server = MockServer::start();
-    let style = server.mock(|when, then| {
-        when.method("GET").path("/style.json").header("x-token", "secret").header("user-agent", "CustomApp/1.0");
-        then.status(200).body(EMPTY_STYLE);
-    });
-    let runtime = runtime();
-    wait(runtime.set_http_header_transform(|kind, _url| {
-        assert_eq!(Kind::Style, kind);
-        vec![
-            ("X-Token".to_owned(), "secret".to_owned()),
-            ("User-Agent".to_owned(), "CustomApp/1.0".to_owned()),
-            ("Range".to_owned(), "bytes=0-1".to_owned()),
-        ]
-    }));
-    let map = map(&runtime);
-    wait(map.set_style_url(server.url("/style.json")));
-    assert_eq!(1, style.calls());
-
-    wait(runtime.clear_http_header_transform());
-    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/style.json?2"))).kind);
+    assert_eq!(ErrorKind::Failed, wait_err(map.set_style_url(server.url("/style.json?3"))).kind);
 }
 
 #[test]
@@ -290,7 +276,9 @@ fn runtime_user_agent_is_validated_and_sent() {
     wait(map.set_style_url(server.url("/default.json")));
     assert_eq!(1, default_req.calls());
 
-    wait(runtime.set_http_header_transform(|_, _| vec![("User-Agent".to_owned(), "PerHost/2.0".to_owned())]));
+    wait(runtime.set_resource_transform(|_, _, done| {
+        done(Ok(Transformed { url: None, headers: vec![("User-Agent".to_owned(), "PerHost/2.0".to_owned())] }));
+    }));
     wait(map.set_style_url(server.url("/override.json")));
     assert_eq!(1, override_req.calls());
 }

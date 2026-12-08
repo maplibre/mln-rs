@@ -46,6 +46,9 @@ use crate::generated::types::{
 /// module's lock.
 const REENTRY: &str = "the C API cannot be called from a log callback, wake, or release";
 
+/// The code a host receives for a record without a code.
+const NO_CODE: i64 = i64::MIN;
+
 type Callback = unsafe extern "C" fn(*mut core::ffi::c_void, mln_log_severity, mln_log_event, i64, mln_buffer_view);
 
 struct Handler {
@@ -90,7 +93,7 @@ const EVENTS: [(&str, mln_log_event, &str); 14] = [
 struct Record {
     severity: mln_log_severity,
     event: mln_log_event,
-    code: i64,
+    code: Option<i64>,
     message: String,
 }
 
@@ -119,6 +122,7 @@ fn deliver(record: &Record) {
     let previous = IN_CALLBACK.replace(true);
     let message = LentText::new(&record.message);
     let Record { severity, event, code, .. } = *record;
+    let code = code.unwrap_or(NO_CODE);
     // A record that the handler's released queue refuses is dropped.
     let _ = handler.registration.deliver(move |user_data| {
         // SAFETY: the host's callback, with its user data and a message that
@@ -156,7 +160,7 @@ fn deliver_later(record: Record) -> Result<(), Record> {
 
 /// Hands a record to the host's handler, if there is one, now or on the log
 /// thread. Returns whether the record stays out of the platform's log.
-fn forward(severity: mln_log_severity, event: mln_log_event, code: i64, message: &str) -> bool {
+fn forward(severity: mln_log_severity, event: mln_log_event, code: Option<i64>, message: &str) -> bool {
     if IN_CALLBACK.get() {
         return false;
     }
@@ -180,12 +184,12 @@ fn forward(severity: mln_log_severity, event: mln_log_event, code: i64, message:
 
 /// Writes a record to the platform's log, stderr.
 #[cfg_attr(not(test), expect(clippy::print_stderr, reason = "the platform log fallback writes to stderr"))]
-fn platform_record(level: Level, event: &str, code: i64, message: &str) {
+fn platform_record(level: Level, event: &str, code: Option<i64>, message: &str) {
     eprintln!("{}", platform_line(level, event, code, message));
 }
 
 /// A record's line in the platform's log.
-fn platform_line(level: Level, event: &str, code: i64, message: &str) -> String {
+fn platform_line(level: Level, event: &str, code: Option<i64>, message: &str) -> String {
     let severity = match level {
         Level::ERROR => "ERROR",
         Level::WARN => "WARNING",
@@ -194,7 +198,7 @@ fn platform_line(level: Level, event: &str, code: i64, message: &str) -> String 
     };
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or_default();
-    let code = if code >= 0 { format!("({code})") } else { String::new() };
+    let code = code.map(|code| format!("({code})")).unwrap_or_default();
     let separator = if message.is_empty() { "" } else { ": " };
     format!("[{severity}] {{{thread}}}[{event}]{code}{separator}{message}")
 }
@@ -254,27 +258,23 @@ impl Subscriber for Bridge {
 }
 
 /// An event's message, which is the event's message and then each other field
-/// as ` name=value`, and its `code` field.
+/// as ` name=value`, and its `code` field. A code of `i64::MIN`, which is
+/// [`NO_CODE`], becomes `i64::MIN + 1`.
 ///
 /// The fields `tracing-log` adds to a `log` record's event, which are named
 /// `log.`, are the record's metadata, and are left out.
+#[derive(Default)]
 struct EventFields {
     message: String,
-    code: i64,
+    code: Option<i64>,
     /// The ` name=value` text of the fields other than the message and the
     /// code, in the order the event lists them.
     fields: String,
 }
 
-impl Default for EventFields {
-    fn default() -> Self {
-        EventFields { message: String::new(), code: -1, fields: String::new() }
-    }
-}
-
 impl EventFields {
     /// The text that goes to the host's callback and the platform's log.
-    fn text(mut self) -> (i64, String) {
+    fn text(mut self) -> (Option<i64>, String) {
         self.message.push_str(&self.fields);
         (self.code, self.message)
     }
@@ -292,7 +292,7 @@ impl EventFields {
 impl Visit for EventFields {
     fn record_i64(&mut self, field: &Field, value: i64) {
         if field.name() == "code" {
-            self.code = value;
+            self.code = Some(value.max(NO_CODE + 1));
         } else {
             self.push(field, value);
         }
@@ -300,7 +300,7 @@ impl Visit for EventFields {
 
     fn record_u64(&mut self, field: &Field, value: u64) {
         if field.name() == "code" {
-            self.code = i64::try_from(value).unwrap_or(i64::MAX);
+            self.code = Some(i64::try_from(value).unwrap_or(i64::MAX));
         } else {
             self.push(field, value);
         }
@@ -558,7 +558,7 @@ pub(crate) mod tests {
         let platform = MLN_LOG_SEVERITY_FLAG_ERROR | MLN_LOG_SEVERITY_FLAG_INFO;
         assert_eq!(set(&mln_log_handler { platform_severities: platform, ..handler(&probe) }), MLN_STATUS_OK);
         // The bridge prints the records that `forward` doesn't keep out.
-        let kept_out = |severity| forward(severity, MLN_LOG_EVENT_GENERAL, -1, "platform");
+        let kept_out = |severity| forward(severity, MLN_LOG_EVENT_GENERAL, None, "platform");
         assert!(!kept_out(MLN_LOG_SEVERITY_INFO));
         assert!(kept_out(MLN_LOG_SEVERITY_WARNING));
         assert!(!kept_out(MLN_LOG_SEVERITY_ERROR));
@@ -577,6 +577,7 @@ pub(crate) mod tests {
         tracing::error!(target: "mln_gl::graphics_backend", kind = "backend", "bridge");
         tracing::warn!(target: "mln_style::parse_style", "bridge: style");
         tracing::error!(target: "mln_engine::database", code = 11, "bridge: database");
+        tracing::warn!(target: "mln_engine::general", code = -5, "bridge: negative");
         tracing::info!(target: "mln_gl::gpu", "bridge: general");
         tracing_log::log::warn!(target: "wgpu_hal::vulkan::instance", "bridge: wgpu");
         tracing_log::log::info!(target: "wgpu_core::device", "bridge: wgpu info");
@@ -591,20 +592,24 @@ pub(crate) mod tests {
         assert_eq!(
             records,
             [
-                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, -1, "bridge: render".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge kind=backend".to_owned()),
-                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_PARSE_STYLE, -1, "bridge: style".to_owned()),
+                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, NO_CODE, "bridge: render".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GRAPHICS_BACKEND, NO_CODE, "bridge kind=backend".to_owned()),
+                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_PARSE_STYLE, NO_CODE, "bridge: style".to_owned()),
                 (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_DATABASE, 11, "bridge: database".to_owned()),
-                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_GENERAL, -1, "bridge: general".to_owned()),
-                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GRAPHICS_BACKEND, -1, "bridge: wgpu".to_owned()),
-                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GENERAL, -1, "bridge: other".to_owned()),
+                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GENERAL, -5, "bridge: negative".to_owned()),
+                (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_GENERAL, NO_CODE, "bridge: general".to_owned()),
+                (MLN_LOG_SEVERITY_WARNING, MLN_LOG_EVENT_GRAPHICS_BACKEND, NO_CODE, "bridge: wgpu".to_owned()),
+                (MLN_LOG_SEVERITY_ERROR, MLN_LOG_EVENT_GENERAL, NO_CODE, "bridge: other".to_owned()),
             ]
         );
     }
 
+    /// The code and text that the bridge renders for one event.
+    type Line = (Option<i64>, String);
+
     /// The code and text that the bridge would send for each event that `log`
     /// emits under a subscriber of this kind.
-    struct Rendered(Arc<Mutex<Vec<(i64, String)>>>);
+    struct Rendered(Arc<Mutex<Vec<Line>>>);
 
     impl Subscriber for Rendered {
         fn enabled(&self, _: &Metadata<'_>) -> bool {
@@ -631,7 +636,7 @@ pub(crate) mod tests {
     }
 
     /// What the bridge renders for the events that `emit` logs.
-    fn rendered(emit: impl FnOnce()) -> Vec<(i64, String)> {
+    fn rendered(emit: impl FnOnce()) -> Vec<Line> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         tracing::subscriber::with_default(Rendered(Arc::clone(&seen)), emit);
         seen.lock().clone()
@@ -677,11 +682,19 @@ pub(crate) mod tests {
         let lines = rendered(|| {
             tracing::error!(code = 11, path = "a.db", "open failed");
             tracing::error!(code = 5_u64, "busy");
+            tracing::error!(code = -5, "negative");
+            tracing::error!(code = i64::MIN, "reserved");
             tracing::error!("no code");
         });
         assert_eq!(
             lines,
-            [(11, "open failed path=a.db".to_owned()), (5, "busy".to_owned()), (-1, "no code".to_owned())]
+            [
+                (Some(11), "open failed path=a.db".to_owned()),
+                (Some(5), "busy".to_owned()),
+                (Some(-5), "negative".to_owned()),
+                (Some(NO_CODE + 1), "reserved".to_owned()),
+                (None, "no code".to_owned()),
+            ]
         );
     }
 
@@ -698,7 +711,7 @@ pub(crate) mod tests {
                 .build();
             tracing_log::format_trace(&record).unwrap();
         });
-        assert_eq!(lines, [(-1, "adapter lost".to_owned())]);
+        assert_eq!(lines, [(None, "adapter lost".to_owned())]);
     }
 
     #[test]
@@ -707,14 +720,22 @@ pub(crate) mod tests {
             .name("logger".to_owned())
             .spawn(|| {
                 [
-                    platform_line(Level::ERROR, "Database", 11, "Can't open"),
-                    platform_line(Level::WARN, "General", -1, ""),
+                    platform_line(Level::ERROR, "Database", Some(11), "Can't open"),
+                    platform_line(Level::WARN, "General", Some(-5), "Failed"),
+                    platform_line(Level::WARN, "General", None, ""),
                 ]
             })
             .unwrap()
             .join()
             .unwrap();
-        assert_eq!(line, ["[ERROR] {logger}[Database](11): Can't open", "[WARNING] {logger}[General]"]);
+        assert_eq!(
+            line,
+            [
+                "[ERROR] {logger}[Database](11): Can't open",
+                "[WARNING] {logger}[General](-5): Failed",
+                "[WARNING] {logger}[General]"
+            ]
+        );
     }
 
     #[test]
@@ -745,7 +766,7 @@ pub(crate) mod tests {
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(
             (records[0].severity, records[0].event, records[0].code),
-            (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, -1)
+            (MLN_LOG_SEVERITY_INFO, MLN_LOG_EVENT_RENDER, NO_CODE)
         );
     }
 }

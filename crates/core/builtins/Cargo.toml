@@ -62,7 +62,7 @@ mln_engine = { workspace = true, features = ["bench", "mlt"] }
 # Cross-backend shader define-parity tests inspect all four target sources.
 mln_gfx = { workspace = true, features = ["wgsl", "msl", "glsl", "glsl-es"] }
 mln_webgpu.workspace = true
-mlt-core.workspace = true
+mlt-core = { workspace = true, features = ["full-encoding"] }
 tracing-subscriber.workspace = true
 
 [lints]

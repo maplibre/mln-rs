@@ -11,9 +11,7 @@ use mln_gfx::types::{CompareFunction, StencilOpType};
 use mln_gfx::{DepthMaskType, DepthMode, Size, StencilMode};
 use mln_style::collections::VecMap;
 use mln_style::constants::EXTENT;
-use mln_style::tile_id::CanonicalTileID;
 use mln_style::time::Instant;
-use smallvec::SmallVec;
 
 use crate::camera::{ProjectionData, View};
 use crate::draw::context::Context;
@@ -27,10 +25,6 @@ use crate::render::layer_composite::LayerComposite;
 use crate::render::pass::Pass;
 use crate::render::terrain::FrameGround;
 use crate::tile::UnwrappedTileID;
-
-/// The tiles whose masks clear the stencil buffer: one per world copy in
-/// view, so usually one, and held inline, since every frame makes them.
-pub(crate) type StencilClear = SmallVec<[UnwrappedTileID; 2]>;
 
 /// A draw group drawing into the layer composite's texture, from
 /// [`PaintParameters::begin_composited`] to
@@ -249,10 +243,6 @@ pub struct PaintParameters<'a> {
     /// adds ([`SurfaceLight`](crate::render::terrain::SurfaceLight)): a hillshade
     /// draws its slopes there, unlit.
     pub(crate) drape_lit: bool,
-    /// The tiles whose masks `clear_stencil` draws zero with in the frame,
-    /// from [`stencil_clear_tiles`](Self::stencil_clear_tiles); a drape
-    /// draws its own tile's.
-    pub(crate) stencil_clear: StencilClear,
 
     pub(crate) current_layer: u32,
     pub(crate) depth_range_size: f32,
@@ -329,7 +319,6 @@ impl<'a> PaintParameters<'a> {
             drape_tile: None,
             shared_target_size: None,
             drape_lit: false,
-            stencil_clear: StencilClear::new(),
             // The renderer sets these before use.
             current_layer: 0,
             depth_range_size: 1.0,
@@ -388,7 +377,6 @@ impl<'a> PaintParameters<'a> {
             drape_tile: Some(tile),
             shared_target_size: None,
             drape_lit: false,
-            stencil_clear: StencilClear::new(),
             current_layer: 0,
             depth_range_size: 1.0,
             terrain: false,
@@ -717,38 +705,12 @@ impl<'a> PaintParameters<'a> {
                 }
             }
             StencilClearMethod::Draw => {
-                let masks: SmallVec<[_; 2]> = match self.drape_tile {
-                    Some(tile) => SmallVec::from_elem((tile, 0), 1),
-                    None => self.stencil_clear.iter().map(|tile| (*tile, 0)).collect(),
-                };
-                self.draw_clip_masks(gpu, &masks);
+                if let Some(target) = self.draw_target() {
+                    self.clip_masks.clear(gpu, target, self.context);
+                }
             }
         }
         self.context.rendering_stats().stencil_clears += 1;
-    }
-
-    /// The tiles whose masks `clear_stencil` draws zero with, where it
-    /// clears the stencil by drawing ([`StencilClearMethod::Draw`]), when the
-    /// draws clip to the masks of `clip_tiles`: those that cover every mask,
-    /// the drape's own tile in a drape and the world in each world copy of
-    /// `clip_tiles` in the frame.
-    #[must_use]
-    pub(crate) fn stencil_clear_tiles(&self, clip_tiles: &[UnwrappedTileID]) -> StencilClear {
-        let mut tiles = StencilClear::new();
-        if self.context.caps().stencil_clear != StencilClearMethod::Draw || clip_tiles.is_empty() {
-            return tiles;
-        }
-        if let Some(tile) = self.drape_tile {
-            tiles.push(tile);
-            return tiles;
-        }
-        for tile in clip_tiles {
-            if !tiles.iter().any(|world| world.wrap == tile.wrap) {
-                tiles.push(UnwrappedTileID::with_wrap(tile.wrap, CanonicalTileID::new(0, 0, 0)));
-            }
-        }
-        tiles.sort_unstable();
-        tiles
     }
 
     fn draw_clip_masks(&mut self, gpu: &mut dyn Gpu, masks: &[(UnwrappedTileID, i32)]) {

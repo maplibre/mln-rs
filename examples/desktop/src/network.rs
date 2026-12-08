@@ -1,15 +1,16 @@
 // The network the app loads over: as it is, offline, or slowed to a mobile
 // link like browsers' developer tools' throttling presets. Each is a
-// resource provider of the runtime's, and choosing one replaces the last.
+// resource provider on the context, and choosing one replaces the last.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
+use mln_engine::Context;
+use mln_engine::resources::ResourceRequest;
 use mln_engine::storage::network_status::{NetworkController, NetworkGuard};
 use mln_engine::storage::response::Reason;
 use mln_engine::storage::{FileSource, OnlineFileSource, Request, ResourceError, Response};
-use mln_runtime::{Completion, ResourceRequest, Runtime};
 use mln_style::error::Error;
 use parking_lot::Mutex;
 
@@ -75,19 +76,26 @@ impl Network {
         }
     }
 
-    /// Makes `runtime` load over this network.
-    pub(crate) fn apply(self, runtime: &Runtime) -> Result<Completion<()>, Error> {
+    /// Makes `context` load over this network.
+    pub(crate) fn apply(self, context: &Context) -> Result<(), Error> {
         if self == Network::Offline {
-            return runtime.set_resource_provider(|request: ResourceRequest| {
+            context.set_resource_provider(|request: ResourceRequest| {
                 let mut response = Response::new();
                 response.error = Some(Box::new(ResourceError::new(Reason::Connection, "The application is offline")));
                 let _ = request.respond(response);
             });
+            return Ok(());
         }
         match self.link().map(Throttle::new) {
-            Some(Ok(throttle)) => runtime.set_resource_provider(move |request| throttle.load(request)),
+            Some(Ok(throttle)) => {
+                context.set_resource_provider(move |request| throttle.load(request));
+                Ok(())
+            }
             Some(Err(e)) => Err(e),
-            None => runtime.clear_resource_provider(),
+            None => {
+                context.clear_resource_provider();
+                Ok(())
+            }
         }
     }
 }

@@ -231,7 +231,7 @@ fn a_minimized_window_takes_no_session_and_no_frames_on_each_backend() {
         let (minimized, shown) = (TestWindow::new(), TestWindow::new());
         minimized.set_minimized(true);
         let target = RenderTarget::Surface { size: SIZE, surface: surface(&minimized), device: Some(device.clone()) };
-        let refused = map.attach(target, AttachOptions::default()).unwrap_err();
+        let refused = map.attach_target(target, AttachOptions::default()).unwrap_err();
         assert_eq!(ErrorKind::InvalidState, refused.kind, "{backend:?}: {refused:?}");
 
         let target = RenderTarget::Surface { size: SIZE, surface: surface(&shown), device: Some(device) };
@@ -239,6 +239,7 @@ fn a_minimized_window_takes_no_session_and_no_frames_on_each_backend() {
         if let Err(error) = attached.wait() {
             if error.kind == ErrorKind::Unsupported || is_headless_session(&error.message) {
                 eprintln!("skipped: {backend:?} cannot present to a Win32 HWND in this session: {error}");
+                wait(map.detach_target());
                 continue;
             }
             panic!("{backend:?}: attach failed: {error}");
@@ -258,7 +259,7 @@ fn a_minimized_window_takes_no_session_and_no_frames_on_each_backend() {
         } else {
             eprintln!("skipped: {backend:?}'s frames, which this session shows in no window");
         }
-        session.release().unwrap().wait().unwrap();
+        session.detach_target().unwrap().wait().unwrap();
     }
 }
 
@@ -409,7 +410,7 @@ fn a_d3d12_session_presents_to_a_direct_composition_visual() {
     unsafe { composition.Commit() }.unwrap();
     assert_eq!(FrameDisposition::Rendered, frame(&session, 1).disposition);
     assert_eq!(FrameDisposition::Rendered, frame(&session, 2).disposition);
-    session.release().unwrap().wait().unwrap();
+    session.detach_target().unwrap().wait().unwrap();
     // Without a device, the session makes a D3D12 one.
     // SAFETY: as above.
     let surface = Surface::d3d12_composition(unsafe { mln_d3d12::Composition::from_visual(visual.as_raw()) }.unwrap());
@@ -417,5 +418,5 @@ fn a_d3d12_session_presents_to_a_direct_composition_visual() {
     let (session, attached) = Session::attach(&map, target, AttachOptions::default()).unwrap();
     attached.wait().unwrap();
     assert_eq!(FrameDisposition::Rendered, frame(&session, 3).disposition);
-    session.release().unwrap().wait().unwrap();
+    session.detach_target().unwrap().wait().unwrap();
 }

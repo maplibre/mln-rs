@@ -99,7 +99,7 @@ static void a_rings_depth_images_hold_the_frames_depth(void) {
   // The readback needs the session idle.
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_barrier(fixture.session, &completion.descriptor, NULL)
+    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
   );
 
   static float depths[side * side];
@@ -200,34 +200,32 @@ static void an_attach_rejects_depth_that_the_ring_cannot_take(void) {
     .depth_format = depth_info.format,
     .depth_final_layout = depth_info.vulkan_final_layout,
   };
-  const mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options),
+  const mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options),
     .driver = MLN_RENDER_DRIVER_CORE_WORKER,
   };
   const mln_completion discard = mln_test_discard_completion();
-  mln_render_session session = MLN_HANDLE_NULL;
   // Two images, but one depth image.
   target.data.vulkan_borrowed_textures.texture_count = 2;
   TEST_ASSERT_EQUAL_INT32(
     MLN_STATUS_INVALID_ARGUMENT,
-    mln_map_attach(map, &target, device, &options, &session, &discard, NULL)
+    mln_map_attach_target(map, &target, device, &options, &discard, NULL)
   );
   // A depth format that is no depth and stencil format.
   target.data.vulkan_borrowed_textures.texture_count = 1;
   target.data.vulkan_borrowed_textures.depth_format = VK_FORMAT_D16_UNORM;
   TEST_ASSERT_EQUAL_INT32(
     MLN_STATUS_UNSUPPORTED,
-    mln_map_attach(map, &target, device, &options, &session, &discard, NULL)
+    mln_map_attach_target(map, &target, device, &options, &discard, NULL)
   );
   // A borrowed ring keeps depth in the host's images only.
   target.data.vulkan_borrowed_textures.depth_format = depth_info.format;
-  mln_render_session_attach_options keeping = options;
+  mln_render_attach_options keeping = options;
   keeping.keep_depth = true;
   TEST_ASSERT_EQUAL_INT32(
     MLN_STATUS_UNSUPPORTED,
-    mln_map_attach(map, &target, device, &keeping, &session, &discard, NULL)
+    mln_map_attach_target(map, &target, device, &keeping, &discard, NULL)
   );
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, session);
 
   mln_gpu_device_release(device);
   mln_test_graphics_texture_destroy(depth);

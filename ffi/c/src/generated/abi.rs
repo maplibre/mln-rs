@@ -132,20 +132,6 @@ const _: () = assert!(core::mem::offset_of!(mln_gpu_sync, size) == 0);
 unsafe impl crate::abi::Versioned for mln_gpu_sync {
     const NAME: &'static str = "mln_gpu_sync";
 }
-const _: () = assert!(core::mem::offset_of!(mln_http_header_rule, size) == 0);
-unsafe impl crate::abi::Versioned for mln_http_header_rule {
-    const NAME: &'static str = "mln_http_header_rule";
-}
-const _: () = assert!(core::mem::offset_of!(mln_http_header_transform, size) == 0);
-unsafe impl crate::abi::Versioned for mln_http_header_transform {
-    const NAME: &'static str = "mln_http_header_transform";
-}
-const _: () = assert!(
-    core::mem::offset_of!(mln_http_header_transform_response, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_http_header_transform_response {
-    const NAME: &'static str = "mln_http_header_transform_response";
-}
 const _: () = assert!(core::mem::offset_of!(mln_io_surface_frame, size) == 0);
 unsafe impl crate::abi::Versioned for mln_io_surface_frame {
     const NAME: &'static str = "mln_io_surface_frame";
@@ -238,6 +224,14 @@ const _: () = assert!(core::mem::offset_of!(mln_render_abandon_result, size) == 
 unsafe impl crate::abi::Versioned for mln_render_abandon_result {
     const NAME: &'static str = "mln_render_abandon_result";
 }
+const _: () = assert!(core::mem::offset_of!(mln_render_attach_options, size) == 0);
+unsafe impl crate::abi::Versioned for mln_render_attach_options {
+    const NAME: &'static str = "mln_render_attach_options";
+}
+const _: () = assert!(core::mem::offset_of!(mln_render_capabilities, size) == 0);
+unsafe impl crate::abi::Versioned for mln_render_capabilities {
+    const NAME: &'static str = "mln_render_capabilities";
+}
 const _: () = assert!(core::mem::offset_of!(mln_render_frame_batch_view, size) == 0);
 unsafe impl crate::abi::Versioned for mln_render_frame_batch_view {
     const NAME: &'static str = "mln_render_frame_batch_view";
@@ -246,19 +240,9 @@ const _: () = assert!(core::mem::offset_of!(mln_render_frame_result, size) == 0)
 unsafe impl crate::abi::Versioned for mln_render_frame_result {
     const NAME: &'static str = "mln_render_frame_result";
 }
-const _: () = assert!(
-    core::mem::offset_of!(mln_render_session_attach_options, size) == 0
-);
-unsafe impl crate::abi::Versioned for mln_render_session_attach_options {
-    const NAME: &'static str = "mln_render_session_attach_options";
-}
-const _: () = assert!(core::mem::offset_of!(mln_render_session_capabilities, size) == 0);
-unsafe impl crate::abi::Versioned for mln_render_session_capabilities {
-    const NAME: &'static str = "mln_render_session_capabilities";
-}
-const _: () = assert!(core::mem::offset_of!(mln_render_session_snapshot, size) == 0);
-unsafe impl crate::abi::Versioned for mln_render_session_snapshot {
-    const NAME: &'static str = "mln_render_session_snapshot";
+const _: () = assert!(core::mem::offset_of!(mln_render_snapshot, size) == 0);
+unsafe impl crate::abi::Versioned for mln_render_snapshot {
+    const NAME: &'static str = "mln_render_snapshot";
 }
 const _: () = assert!(core::mem::offset_of!(mln_render_target, size) == 0);
 unsafe impl crate::abi::Versioned for mln_render_target {
@@ -304,9 +288,9 @@ const _: () = assert!(core::mem::offset_of!(mln_resource_transform_error, size) 
 unsafe impl crate::abi::Versioned for mln_resource_transform_error {
     const NAME: &'static str = "mln_resource_transform_error";
 }
-const _: () = assert!(core::mem::offset_of!(mln_resource_transform_rule, size) == 0);
-unsafe impl crate::abi::Versioned for mln_resource_transform_rule {
-    const NAME: &'static str = "mln_resource_transform_rule";
+const _: () = assert!(core::mem::offset_of!(mln_resource_transform_response, size) == 0);
+unsafe impl crate::abi::Versioned for mln_resource_transform_response {
+    const NAME: &'static str = "mln_resource_transform_response";
 }
 const _: () = assert!(core::mem::offset_of!(mln_runtime_event_handler, size) == 0);
 unsafe impl crate::abi::Versioned for mln_runtime_event_handler {
@@ -476,9 +460,8 @@ pub const KNOWN_PROJECTION_MODE_OPTION_FIELDS: mln_projection_mode_option_fields
 pub const KNOWN_RENDER_BACKEND_FLAGS: mln_render_backend_flags = MLN_RENDER_BACKEND_FLAG_METAL
     | MLN_RENDER_BACKEND_FLAG_VULKAN | MLN_RENDER_BACKEND_FLAG_OPEN_GL
     | MLN_RENDER_BACKEND_FLAG_WEB_GPU | MLN_RENDER_BACKEND_FLAG_D3D12;
-pub const KNOWN_RENDER_SESSION_CAPABILITY_FLAGS: mln_render_session_capability_flags = MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION
-    | MLN_RENDER_SESSION_CAPABILITY_READBACK
-    | MLN_RENDER_SESSION_CAPABILITY_PRESENTATION;
+pub const KNOWN_RENDER_CAPABILITY_FLAGS: mln_render_capability_flags = MLN_RENDER_CAPABILITY_FRAME_ACQUISITION
+    | MLN_RENDER_CAPABILITY_READBACK | MLN_RENDER_CAPABILITY_PRESENTATION;
 pub const KNOWN_RENDER_TARGET_KIND_FLAGS: mln_render_target_kind_flags = MLN_RENDER_TARGET_KIND_FLAG_OFFSCREEN
     | MLN_RENDER_TARGET_KIND_FLAG_METAL_LAYER | MLN_RENDER_TARGET_KIND_FLAG_WIN32_WINDOW
     | MLN_RENDER_TARGET_KIND_FLAG_XLIB_WINDOW
@@ -551,4 +534,3 @@ pub const KNOWN_STYLE_TRANSITION_OPTION_FIELDS: mln_style_transition_option_fiel
     | MLN_STYLE_TRANSITION_OPTION_DELAY
     | MLN_STYLE_TRANSITION_OPTION_ENABLE_PLACEMENT_TRANSITIONS
     | MLN_STYLE_TRANSITION_OPTION_EASING;
-pub const KNOWN_URL_MATCH_FLAGS: mln_url_match_flags = MLN_URL_MATCH_GLOB;

@@ -167,7 +167,7 @@ impl TrueWidthProbe {
         .to_string()
     }
 
-    fn sync_widths(&self, cx: &ProbeCx<'_>) {
+    fn sync_widths(&self, cx: &mut ProbeCx<'_>) {
         for road in ROAD_CLASSES {
             cx.set_layer_property(road.layer_id, "line-width", &self.width_expr(road).to_string());
         }

@@ -120,9 +120,9 @@ fn settled_session(map: &Map) -> Session {
     result_of(attached).unwrap();
     // The redraw that the new session's map asks for comes before the
     // barrier, so the demand after answers it.
-    wait(session.barrier());
+    wait(session.render_barrier());
     session.demand_frame(FrameDemand::new(DemandMode::Force, 9)).unwrap();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), [DemandOrigin::Host(9)]);
     session
 }
@@ -155,13 +155,13 @@ fn a_paced_session_draws_each_change_at_the_next_refresh() {
     let display = Arc::new(FakeDisplay::default());
     let session = settled_session(&map);
     session.set_frame_pacer(Some(display.pacer())).unwrap();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(display.scheduled(), 0, "the session had nothing new to draw");
 
     for color in ["red", "blue"] {
         let generation = paint(&map, color);
         display.refresh_when_scheduled();
-        wait(session.barrier());
+        wait(session.render_barrier());
         let results = drain(&session);
         assert_eq!(results.len(), 1, "{results:?}");
         assert_eq!((results[0].origin, results[0].disposition), (DemandOrigin::Paced, FrameDisposition::Rendered));
@@ -208,7 +208,7 @@ fn a_paced_session_goes_idle_after_unused_refreshes_without_spurious_results() {
     // requesting refreshes.
     display.refresh_when_scheduled();
     display.refresh_when_scheduled();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(display.scheduled(), 0, "the idle pacer should stop scheduling refreshes");
     assert_eq!(origins(&drain(&session)), []);
 
@@ -269,25 +269,25 @@ fn stopping_pacing_or_demanding_a_frame_clears_refresh_credit_silently() {
     display.refresh_when_scheduled();
     session.set_frame_pacer(None).unwrap();
     assert!(display.refresh());
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(display.scheduled(), 0);
     assert_eq!(origins(&drain(&session)), []);
     paint(&map, "blue");
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), []);
 
     // A host demand while a refresh credit is active clears it silently.
     session.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     let second = paint(&map, "green");
-    wait(session.barrier());
+    wait(session.render_barrier());
     display.refresh_when_scheduled();
     poll_for_paced_frame(&session, second, || {});
     display.refresh_when_scheduled();
     session.demand_frame(FrameDemand::new(DemandMode::Force, 7)).unwrap();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), [DemandOrigin::Host(7)]);
     assert!(display.refresh());
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(display.scheduled(), 0);
     assert_eq!(origins(&drain(&session)), []);
 
@@ -297,10 +297,10 @@ fn stopping_pacing_or_demanding_a_frame_clears_refresh_credit_silently() {
     display.refresh_when_scheduled();
     poll_for_paced_frame(&session, third, || {});
     display.refresh_when_scheduled();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), []);
     let fourth = paint(&map, "purple");
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), []);
     display.refresh_when_scheduled();
     poll_for_paced_frame(&session, fourth, || {});
@@ -313,7 +313,7 @@ fn a_new_pacer_draws_what_the_session_had_to_draw() {
     let display = Arc::new(FakeDisplay::default());
     let session = settled_session(&map);
     let generation = paint(&map, "red");
-    wait(session.barrier());
+    wait(session.render_barrier());
     session.set_frame_pacer(Some(display.pacer())).unwrap();
     assert_eq!(display.scheduled(), 1);
     assert!(display.refresh());
@@ -330,11 +330,11 @@ fn a_demand_answers_what_the_session_had_to_draw() {
     paint(&map, "red");
     display.wait_until_scheduled();
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 5)).unwrap();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), [DemandOrigin::Host(5)]);
     // The host's demand answered the redraw, so the refresh demands nothing.
     assert!(display.refresh());
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), []);
 }
 
@@ -348,13 +348,13 @@ fn a_hosts_demand_with_token_0_is_told_apart_from_the_pacers() {
     paint(&map, "red");
     display.wait_until_scheduled();
     session.demand_frame(FrameDemand::new(DemandMode::IfChanged, 0)).unwrap();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), [DemandOrigin::Host(0)]);
     assert!(display.refresh());
-    wait(session.barrier());
+    wait(session.render_barrier());
     paint(&map, "blue");
     display.refresh_when_scheduled();
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), [DemandOrigin::Paced]);
 }
 
@@ -372,7 +372,7 @@ fn a_refresh_that_an_earlier_pacer_asked_for_demands_nothing() {
     session.set_frame_pacer(Some(second.pacer())).unwrap();
     assert_eq!(second.scheduled(), 1);
     assert!(first.refresh());
-    wait(session.barrier());
+    wait(session.render_barrier());
     assert_eq!(origins(&drain(&session)), []);
     assert!(second.refresh());
     poll_for_paced_frame(&session, generation, || {});
@@ -388,15 +388,15 @@ fn one_pacer_serves_many_sessions_and_none_stops_one() {
     stopped.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     paced.set_frame_pacer(Some(Arc::clone(&pacer))).unwrap();
     let generations = [paint(&stopped_map, "red"), paint(&paced_map, "red")];
-    wait(stopped.barrier());
-    wait(paced.barrier());
+    wait(stopped.render_barrier());
+    wait(paced.render_barrier());
     assert_eq!(display.scheduled(), 1);
     assert!(display.refresh());
     poll_for_paced_frame(&stopped, generations[0], || {});
     poll_for_paced_frame(&paced, generations[1], || {});
 
     stopped.set_frame_pacer(None).unwrap();
-    wait(stopped.barrier());
+    wait(stopped.render_barrier());
     drain(&stopped);
     paint(&stopped_map, "blue");
     let generation = paint(&paced_map, "blue");
@@ -407,7 +407,7 @@ fn one_pacer_serves_many_sessions_and_none_stops_one() {
     poll_for_paced_frame(&paced, generation, || {
         display.refresh();
     });
-    wait(stopped.barrier());
+    wait(stopped.render_barrier());
     assert_eq!(origins(&drain(&stopped)), []);
 }
 
@@ -430,11 +430,11 @@ fn a_session_with_a_redraw_wake_takes_no_pacer() {
     let runtime = runtime();
     let map = map(&runtime);
     let options = AttachOptions { redraw_wake: Some(Arc::new(|| {})), ..AttachOptions::default() };
-    let (session, attached) = map.attach(RenderTarget::Offscreen { size: SIZE, device: None }, options).unwrap();
+    let attached = map.attach_target(RenderTarget::Offscreen { size: SIZE, device: None }, options).unwrap();
     result_of(attached).unwrap();
     let pacer = Arc::new(FakeDisplay::default()).pacer();
-    assert_eq!(session.set_frame_pacer(Some(pacer)).unwrap_err().kind, ErrorKind::InvalidState);
-    assert_eq!(session.set_frame_pacer(None).unwrap_err().kind, ErrorKind::InvalidState);
+    assert_eq!(map.set_frame_pacer(Some(pacer)).unwrap_err().kind, ErrorKind::InvalidState);
+    assert_eq!(map.set_frame_pacer(None).unwrap_err().kind, ErrorKind::InvalidState);
 }
 
 /// The platform's display paces a session, where it has a pacer. On Apple's
@@ -449,7 +449,7 @@ fn the_platforms_display_paces_a_session() {
     session.set_frame_pacer(Some(FramePacer::new(Limit::new(30)).unwrap())).unwrap();
     // The session had nothing new to draw, so the refreshes answer the
     // paints' schedules.
-    wait(session.barrier());
+    wait(session.render_barrier());
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     let mut refreshes = mln_runtime::testing::DisplayRefreshes::new();
     for (second, color) in [(1, "red"), (2, "blue")] {

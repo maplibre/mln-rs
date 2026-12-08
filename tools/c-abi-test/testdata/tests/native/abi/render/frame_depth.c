@@ -134,7 +134,7 @@ static void a_frame_projection_places_points_where_the_frame_drew_them(void) {
     );
     mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
     MLN_TEST_OK(
-      mln_render_session_demand_frame(fixture.session, &demand, NULL)
+      mln_map_demand_frame(fixture.map, &demand, NULL)
     );
     batch = mln_test_render_wait_for_results(&fixture);
     unchanged = mln_test_render_batch_result(batch, 0);
@@ -186,20 +186,18 @@ static void only_an_exported_ring_keeps_depth(void) {
     .kind = MLN_RENDER_TARGET_KIND_OFFSCREEN,
     .data = {.offscreen = {.logical_size = {.width = side, .height = side}}},
   };
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options),
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options),
     .driver = MLN_RENDER_DRIVER_CORE_WORKER,
     .keep_depth = true,
   };
   const mln_completion discard = mln_test_discard_completion();
-  mln_render_session session = MLN_HANDLE_NULL;
   TEST_ASSERT_EQUAL_INT32(
-    MLN_STATUS_UNSUPPORTED, mln_map_attach(
-                              map, &target, MLN_HANDLE_NULL, &options, &session,
+    MLN_STATUS_UNSUPPORTED, mln_map_attach_target(
+                              map, &target, MLN_HANDLE_NULL, &options,
                               &discard, MLN_TEST_DIAGNOSTIC
                             )
   );
-  TEST_ASSERT_EQUAL_UINT64(MLN_HANDLE_NULL, session);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
 }

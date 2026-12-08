@@ -1,4 +1,5 @@
-//! The offline regions in a runtime's cache database.
+//! The offline regions in a runtime's cache database, delegated to
+//! [`mln_engine::Context::offline`].
 
 use std::path::Path;
 
@@ -146,8 +147,9 @@ impl<'a> Offline<'a> {
     }
 }
 
-/// Checks that `path` names an existing file that opens for reading. SQLite would otherwise take an empty path, `:memory:` or a
-/// `file:` URI for an in-memory database, and create a missing file.
+/// Checks that `path` names an existing file that opens for reading. SQLite
+/// would otherwise take an empty path, `:memory:` or a `file:` URI for an
+/// in-memory database, and create a missing file.
 fn check_side_database(path: &str) -> Result<(), Error> {
     let unreadable = || Error::invalid_argument("side database path must name an existing readable database file");
     if path.is_empty() || path.starts_with(':') || path.starts_with("file:") || !Path::new(path).is_file() {

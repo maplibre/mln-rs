@@ -144,7 +144,9 @@ mln_style_expression_release(expression);
 
 Most handles are freed right away, so they have one teardown function,
 `void _release(handle)`. Some handles can't be freed until other work finishes,
-such as a runtime that has to wait for its maps to retire. These have two:
+such as a runtime that has to wait for its maps to retire, or a map that owns an
+attached render target (`mln_map_attach_target` / `mln_map_detach_target`).
+These have two:
 
 - `_release(handle, completion)` is for an orderly shutdown. It rejects a handle
   that isn't ready, such as a runtime that still has maps, and the completion
@@ -299,8 +301,10 @@ mln_status mln_log_set_callback(
   callback.
 - A registration struct stays a struct even when it holds a single callback, so
   it can gain members without breaking callers.
-- A callback accepts a delivery queue unless the library needs the callback's
-  result before it can continue.
+- Every callback accepts a delivery queue. A callback that the library needs an
+  answer from receives a request handle, which the caller answers now or later
+  from any thread, as `mln_resource_transform_callback` does. The library never
+  waits for a callback to return.
 
 ### Platform-specific APIs
 
@@ -373,20 +377,16 @@ MLN_API mln_status mln_map_remove_style_source(
 ) MLN_NOEXCEPT;
 
 /**
- * Sets the headers of an HTTP request before the library sends it.
+ * Reports that the library no longer needs a resource request.
  *
- * `url` is the request's URL after any resource transform. The request waits
- * for the callback, so return quickly.
- *
- * Threads:
- * Runs on a library thread.
+ * The request no longer accepts an answer, so stop working on it and release
+ * it.
  *
  * Lifetimes:
- * `url` and `out_response` stay valid until the callback returns.
+ * The callback borrows `handle` from its owner.
  */
-MLN_BINDING("failure=MLN_STATUS_NATIVE_ERROR")
-typedef mln_status (*mln_http_header_transform_callback)(
-  void* user_data, mln_resource_kind kind, mln_buffer_view url,
-  mln_http_header_transform_response* out_response MLN_BINDING("direction=out")
+MLN_BINDING("borrowed_owner=handle")
+typedef void (*mln_resource_request_cancel_callback)(
+  void* user_data, mln_resource_request handle
 );
 ```

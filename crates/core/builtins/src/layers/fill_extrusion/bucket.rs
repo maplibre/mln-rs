@@ -296,7 +296,13 @@ impl FillExtrusionBucket {
         if let Some(roof) = roof {
             let roof_first = vertices.len();
             vertices.extend(roof.vertices.iter().map(|&p| roof_vertex(p)));
-            triangles.add(vertices, roof_first, roof.triangles.iter().copied());
+            // The roof's mesh starts at the outline when both fit in a
+            // segment, so that the next polygon's roof, after its own
+            // outline, continues the segment rather than starting one: a
+            // segment is a draw.
+            let mesh_first = if vertices.len() - first <= MAX_SEGMENT_VERTICES { first } else { roof_first };
+            let skip = (roof_first - mesh_first) as u32;
+            triangles.add(vertices, mesh_first, roof.triangles.iter().map(|triangle| triangle.map(|i| i + skip)));
         } else {
             // A roof too large for a segment copies the vertices it
             // spreads over several, and copies of the outline's would

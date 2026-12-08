@@ -83,8 +83,8 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_render_prepare_map(map);
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake = (mln_wake){
     .callback = count_call,
@@ -105,7 +105,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   mln_test_render_demand_forced(&fixture, 1);
   wait_for_queue_wakes(&fixture, &queue, 1);
   mln_render_frame_batch batch = MLN_HANDLE_NULL;
-  MLN_TEST_OK(mln_test_drain_frame_results(fixture.session, &batch, NULL));
+  MLN_TEST_OK(mln_test_drain_frame_results(fixture.map, &batch, NULL));
   TEST_ASSERT_NOT_EQUAL_UINT64(MLN_HANDLE_NULL, batch);
   mln_render_frame_batch_release(batch);
   MLN_TEST_OK(mln_delivery_queue_dispatch(queue.handle, NULL));
@@ -118,7 +118,7 @@ static void a_queued_frame_wake_runs_only_while_its_results_wait(void) {
   TEST_ASSERT_EQUAL_INT(1, wake.calls);
   mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
 
-  MLN_TEST_OK(mln_test_render_session_release(fixture.session));
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   release_wait wait = {
     .queue = queue.handle, .wake = &wake, .failure = MLN_STATUS_OK
   };
@@ -159,8 +159,8 @@ static void releasing_the_queue_reports_an_abandoned_wake(void) {
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
   mln_test_render_prepare_map(map);
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake = (mln_wake){
     .callback = count_call,
@@ -180,7 +180,7 @@ static void releasing_the_queue_reports_an_abandoned_wake(void) {
   mln_test_delivery_queue_release(&queue);
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&abandoned_wakes));
 
-  MLN_TEST_OK(mln_test_render_session_release(fixture.session));
+  MLN_TEST_OK(mln_test_map_detach_target(fixture.map));
   mln_test_render_fixture_destroy(&fixture);
   mln_test_destroy_map(map);
   mln_test_destroy_runtime(runtime);
@@ -196,8 +196,8 @@ static void attach_checks_a_wake_queue(void) {
   mln_test_delivery_queue_create(&queue);
   mln_runtime runtime = mln_test_create_runtime();
   mln_map map = mln_test_create_map(runtime);
-  mln_render_session_attach_options options = {
-    .size = sizeof(mln_render_session_attach_options)
+  mln_render_attach_options options = {
+    .size = sizeof(mln_render_attach_options)
   };
   options.frame_wake.queue = queue.handle;
   mln_test_completion attach = mln_test_completion_default(0);

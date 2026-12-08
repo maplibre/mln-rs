@@ -47,7 +47,7 @@ thread_local! {
 /// Whether the current thread was started by [`spawn`].
 #[cfg(not(target_family = "wasm"))]
 #[must_use]
-pub(crate) fn is_library_thread() -> bool {
+pub fn is_library_thread() -> bool {
     LIBRARY.try_with(Cell::get).unwrap_or(false)
 }
 

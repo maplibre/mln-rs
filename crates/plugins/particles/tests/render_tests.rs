@@ -1,20 +1,15 @@
 //! Render-test suite and runtime integration tests for
 //! `org.maplibre.particle-overlay` (`mln-rs-particles`).
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use mln_engine::RegistryBuilder;
 use mln_engine::map::MapMode;
-use mln_runtime::{
-    AttachOptions, DemandMode, DemandOrigin, FrameDemand, FrameDisposition, Map, MapOptions, RenderSession,
-    RenderTarget, Runtime, RuntimeOptions,
-};
+use mln_engine::target::{DemandMode, FrameDisposition};
+use mln_engine::{Context, ContextOptions, Map, MapOptions, MapTarget, RegistryBuilder};
 use mln_style::bitmap::PremultipliedImage;
 use mln_style::image::StyleImage;
 use mln_style::size::Size;
 use mln_style::time::Instant;
-use parking_lot::{Condvar, Mutex};
 
 #[test]
 fn render_tests() {
@@ -28,12 +23,8 @@ fn render_tests() {
 }
 
 struct OffscreenHarness {
-    _runtime: Runtime,
     map: Map,
-    session: RenderSession,
-    frame_wake: Arc<(Mutex<bool>, Condvar)>,
     start: Instant,
-    next_token: u64,
 }
 
 impl OffscreenHarness {
@@ -43,65 +34,31 @@ impl OffscreenHarness {
         mln_particles::register(&mut builder).unwrap();
         let registry = builder.build();
 
-        let runtime = Runtime::with_registry(&RuntimeOptions::default(), registry).unwrap();
-        let options = MapOptions {
-            map: mln_engine::map::MapOptions {
-                map_mode: MapMode::Continuous,
-                size,
-                pixel_ratio: 1.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let (map, created) = runtime.create_map(options).unwrap();
-        created.wait().unwrap();
-        mln_runtime::testing::hold_frame_clock(&map, start);
-        let frame_wake = Arc::new((Mutex::new(false), Condvar::new()));
-        let wake_signal = Arc::clone(&frame_wake);
-        let target = RenderTarget::Offscreen { size, device: Some(render_test::harness_device().unwrap()) };
-        let attach_options = AttachOptions {
-            frame_wake: Some(Arc::new(move || {
-                let (lock, cvar) = &*wake_signal;
-                *lock.lock() = true;
-                cvar.notify_all();
-            })),
-            ..Default::default()
-        };
-        let (session, attached) = map.attach(target, attach_options).unwrap();
-        attached.wait().unwrap();
-        map.set_style_json(style).unwrap().wait().unwrap();
+        let context = Context::with_registry(&ContextOptions::default(), registry).unwrap();
+        let options = MapOptions { map_mode: MapMode::Continuous, size, pixel_ratio: 1.0, ..Default::default() };
+        let mut map = context.create_map(options).unwrap();
+        map.hold_frame_clock(start);
+        let target = MapTarget::Offscreen { size, device: Some(render_test::harness_device().unwrap()) };
+        map.set_target(target).unwrap();
+        map.set_style_json(style).unwrap();
 
-        Self { _runtime: runtime, map, session, frame_wake, start, next_token: 1 }
+        Self { map, start }
     }
 
-    fn add_image(&self, image: StyleImage) {
-        self.map.set_style_image(image).unwrap().wait().unwrap();
+    fn add_image(&mut self, image: StyleImage) {
+        self.map.set_style_image(image).unwrap();
     }
 
-    fn set_layer_property(&self, layer_id: &str, name: &str, json: &str) {
-        self.map.set_style_layer_property(layer_id, name, json).unwrap().wait().unwrap();
+    fn set_layer_property(&mut self, layer_id: &str, name: &str, json: &str) {
+        self.map.set_style_layer_property(layer_id, name, json).unwrap();
     }
 
     fn render_at(&mut self, offset: Duration) -> PremultipliedImage {
-        let token = self.next_token;
-        self.next_token += 1;
-        mln_runtime::testing::hold_frame_clock(&self.map, self.start + offset);
-        self.map.request_repaint().unwrap().wait().unwrap();
-        self.session.demand_frame(FrameDemand::new(DemandMode::Force, token)).unwrap();
-        let (lock, cvar) = &*self.frame_wake;
-        loop {
-            let results = self.session.drain_frame_results().unwrap();
-            if let Some(frame) = results.into_iter().find(|r| r.origin == DemandOrigin::Host(token)) {
-                assert_eq!(frame.disposition, FrameDisposition::Rendered);
-                break;
-            }
-            let mut ready = lock.lock();
-            while !*ready {
-                cvar.wait(&mut ready);
-            }
-            *ready = false;
-        }
-        self.session.read_texture().unwrap().wait().unwrap()
+        self.map.hold_frame_clock(self.start + offset);
+        self.map.request_repaint().unwrap();
+        let frame = self.map.render(DemandMode::Force).unwrap();
+        assert_eq!(frame.disposition, FrameDisposition::Rendered);
+        self.map.read_pixels().unwrap()
     }
 }
 

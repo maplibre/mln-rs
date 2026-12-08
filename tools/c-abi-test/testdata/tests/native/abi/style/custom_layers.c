@@ -715,7 +715,7 @@ static void an_abandoned_session_loses_its_layers_context(void) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_render_session_abandon(fixture.session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(fixture.map, &abandoned, NULL));
   TEST_ASSERT_EQUAL_INT(1, atomic_load(&host.context_losses));
   TEST_ASSERT_EQUAL_INT(0, atomic_load(&host.deinitializations));
   mln_test_render_fixture_destroy(&fixture);

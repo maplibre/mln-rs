@@ -1146,15 +1146,14 @@ checksum = "4f551b382f601850b4f57052d064d1c60dca971aeee4ccb40ac103b87f766640"
 
 [[package]]
 name = "fastpfor"
-version = "0.9.1"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2434ebf43a2a3513a89c26990d3d5f3e3799d6c83ebc7a76ee2a5d814828d8c"
+checksum = "eb508e388f7f6b090ffd635b835c9f72247f1e698787166e80dec9836976feb3"
 dependencies = [
  "bytemuck",
- "bytes",
  "num-traits",
  "thiserror 2.0.21",
- "wide 0.7.33",
+ "wide",
 ]
 
 [[package]]
@@ -2606,7 +2605,6 @@ dependencies = [
  "mln-rs-gl",
  "mln-rs-mtl",
  "mln-rs-plugin",
- "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
@@ -2618,6 +2616,7 @@ version = "0.0.24"
 dependencies = [
  "approx",
  "libc",
+ "mln-rs",
  "mln-rs-bench-workload",
  "mln-rs-builtins",
  "mln-rs-c",
@@ -2633,7 +2632,6 @@ dependencies = [
  "mln-rs-plugin-c",
  "mln-rs-projections",
  "mln-rs-regex",
- "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
@@ -2846,7 +2844,6 @@ dependencies = [
  "mln-rs-gfx",
  "mln-rs-gl",
  "mln-rs-mtl",
- "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
@@ -2891,9 +2888,14 @@ dependencies = [
  "libc",
  "libloading",
  "memmap2",
+ "mln-rs-d3d12",
  "mln-rs-gfx",
+ "mln-rs-gl",
+ "mln-rs-mtl",
  "mln-rs-plugin",
  "mln-rs-style",
+ "mln-rs-vulkan",
+ "mln-rs-webgpu",
  "mln-rs-wire",
  "mlt-core",
  "objc2 0.6.5",
@@ -2901,6 +2903,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-core-text",
  "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "parking_lot",
  "percent-encoding",
  "pmtiles",
@@ -2923,6 +2926,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
  "windows",
  "windows-core",
  "windows-sys 0.61.2",
@@ -2936,6 +2940,7 @@ version = "0.0.24"
 dependencies = [
  "geo-types",
  "mln-rs-building",
+ "mln-rs-builtins",
  "mln-rs-camera-scale",
  "mln-rs-debug-overlays",
  "mln-rs-engine",
@@ -2947,7 +2952,6 @@ dependencies = [
  "mln-rs-plugin",
  "mln-rs-projections",
  "mln-rs-regex",
- "mln-rs-runtime",
  "mln-rs-style",
  "serde",
  "serde_json",
@@ -3056,7 +3060,6 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
  "mln-rs-render-test",
- "mln-rs-runtime",
  "mln-rs-style",
  "parking_lot",
  "serde_json",
@@ -3075,7 +3078,6 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
  "mln-rs-render-test",
- "mln-rs-runtime",
  "mln-rs-style",
  "serde_json",
 ]
@@ -3133,9 +3135,7 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-plugin",
  "mln-rs-render-test",
- "mln-rs-runtime",
  "mln-rs-style",
- "parking_lot",
 ]
 
 [[package]]
@@ -3207,7 +3207,6 @@ dependencies = [
  "mln-rs-engine",
  "mln-rs-gfx",
  "mln-rs-image-diff",
- "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-wire",
  "parking_lot",
@@ -3245,12 +3244,8 @@ dependencies = [
  "mln-rs-style",
  "mln-rs-vulkan",
  "mln-rs-webgpu",
- "mln-rs-wire",
  "naga",
- "objc2 0.6.5",
- "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
  "parking_lot",
  "pollster",
  "serde_json",
@@ -3258,7 +3253,6 @@ dependencies = [
  "tracing-subscriber",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "web-sys",
  "wgpu",
  "windows",
  "winit",
@@ -3360,10 +3354,8 @@ dependencies = [
  "mln-rs-example-common",
  "mln-rs-gfx",
  "mln-rs-gl",
- "mln-rs-runtime",
  "mln-rs-style",
  "mln-rs-webgpu",
- "parking_lot",
  "serde",
  "serde_json",
  "tracing",
@@ -3426,9 +3418,9 @@ dependencies = [
 
 [[package]]
 name = "mlt-core"
-version = "0.25.1"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f4466fe508040d90df081c1fbfe1a216cd1d4cf258b49ca4fd97c54a38affa1"
+checksum = "7661cb09e0b13515017c4379abe73f37d18348aaf40389e4744aa9cb8b2f9ac7"
 dependencies = [
  "bitvec",
  "bytemuck",
@@ -3454,7 +3446,7 @@ dependencies = [
  "thiserror 2.0.21",
  "union-find",
  "usize_cast",
- "wide 1.7.1",
+ "wide",
  "xxhash-rust",
  "zigzag",
 ]
@@ -4944,15 +4936,6 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "safe_arch"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
-dependencies = [
- "bytemuck",
-]
-
-[[package]]
-name = "safe_arch"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42c6efa15875e6ecb39ca61fb0b0c1a40b84fac5a5ffe71eef7d1000c8eb3f5f"
@@ -6422,22 +6405,12 @@ dependencies = [
 
 [[package]]
 name = "wide"
-version = "0.7.33"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
-dependencies = [
- "bytemuck",
- "safe_arch 0.7.4",
-]
-
-[[package]]
-name = "wide"
 version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d920ac99c3c8edce110cb8d07dbb324d6d026011dce85b1e9355b70f0adacc4f"
 dependencies = [
  "bytemuck",
- "safe_arch 1.2.0",
+ "safe_arch",
 ]
 
 [[package]]

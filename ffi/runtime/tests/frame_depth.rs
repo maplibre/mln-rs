@@ -198,7 +198,7 @@ fn check_frame_depth(
     let depth = read(&frame);
     check_depth(target_name, &projection, terrain, |x, y| depth[(y * SIZE.width + x) as usize]);
     drop(frame);
-    wait(session.detach());
+    wait(session.detach_target());
 }
 
 #[cfg(has_vulkan)]
@@ -511,7 +511,7 @@ mod vulkan {
         assert_eq!(None, texture.depth);
         assert!(matches!(texture.native_kind(), Some(mln_runtime::FrameTextureKind::Vulkan { .. })));
         drop(frame);
-        wait(session.detach());
+        wait(session.detach_target());
     }
 }
 

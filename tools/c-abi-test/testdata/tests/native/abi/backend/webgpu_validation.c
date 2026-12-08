@@ -72,7 +72,7 @@ static void webgpu_set_target_rejects_malformed_replacements(void) {
   mln_map map = mln_test_create_map(runtime);
   mln_test_target_call call =
     mln_test_target_call_default(map, MLN_RENDER_DRIVER_CORE_WORKER);
-  call.session = mln_test_create_disposed_session(map);
+  call.map = mln_test_create_disposed_map(runtime);
   describe_ring(&call);
   static const mln_test_validation_case ring_rows[] = {
     MLN_TEST_BORROWED_CASES(web_gpu_borrowed_textures),

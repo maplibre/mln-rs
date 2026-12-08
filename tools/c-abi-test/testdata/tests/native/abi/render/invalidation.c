@@ -10,8 +10,8 @@ static void read_center_pixel(
   const mln_test_render_fixture* fixture, uint8_t out[4]
 ) {
   mln_test_completion readback = mln_test_completion_readback();
-  MLN_TEST_OK(mln_render_session_read_texture(
-    fixture->session, &readback.descriptor, NULL
+  MLN_TEST_OK(mln_map_read_texture(
+    fixture->map, &readback.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(fixture, &readback));
   mln_texture_readback_result result = {0};
@@ -108,8 +108,8 @@ static void select_then_clear_renderer_data(
   expect_center_pixel(fixture, green, "the selected point");
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_render_session_clear_data(
-      fixture->session, &completion.descriptor, NULL
+    mln_map_clear_data(
+      fixture->map, &completion.descriptor, NULL
     )
   );
 }
@@ -512,7 +512,7 @@ static bool frame_matches(void* context) {
   mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
   demand.flags = seek->flags;
   MLN_TEST_OK(
-    mln_render_session_demand_frame(seek->fixture->session, &demand, NULL)
+    mln_map_demand_frame(seek->fixture->map, &demand, NULL)
   );
   const mln_render_frame_batch batch =
     mln_test_render_wait_for_results(seek->fixture);
@@ -634,7 +634,7 @@ static void frame_results_report_whether_the_map_was_fully_loaded(void) {
   while (mln_test_provider_requests(provider, held_tile_url) == 0) {
     mln_frame_demand demand = {.size = sizeof(mln_frame_demand)};
     MLN_TEST_OK(
-      mln_render_session_demand_frame(fixture.session, &demand, NULL)
+      mln_map_demand_frame(fixture.map, &demand, NULL)
     );
     mln_render_frame_batch_release(mln_test_render_wait_for_results(&fixture));
     TEST_ASSERT_FALSE_MESSAGE(

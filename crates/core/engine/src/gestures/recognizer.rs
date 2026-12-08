@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use glam::DVec2;
-use mln_style::size::Size;
 use mln_style::unitbezier::UnitBezier;
 
 use crate::camera::{
@@ -137,6 +136,8 @@ struct Step {
     zoom: f64,
     bearing: f64,
     pitch: f64,
+    /// The screen point the pan holds.
+    pan_around: Option<DVec2>,
     zoom_around: Option<DVec2>,
     bearing_around: Option<DVec2>,
     pitch_around: Option<DVec2>,
@@ -149,6 +150,7 @@ struct Release {
     zoom: Option<f64>,
     bearing: Option<f64>,
     pitch: Option<f64>,
+    pan_anchor: Option<DVec2>,
     zoom_anchor: Option<DVec2>,
     bearing_anchor: Option<DVec2>,
     pitch_anchor: Option<DVec2>,
@@ -164,6 +166,7 @@ struct Tracking {
     pitch: f64,
     /// Pan x and y, zoom, bearing, pitch.
     trackers: [VelocityTracker; 5],
+    pan_anchor: Option<DVec2>,
     zoom_anchor: Option<DVec2>,
     bearing_anchor: Option<DVec2>,
     pitch_anchor: Option<DVec2>,
@@ -187,6 +190,9 @@ impl Tracking {
         self.zoom += step.zoom;
         self.bearing += step.bearing;
         self.pitch += step.pitch;
+        if step.pan != DVec2::ZERO {
+            self.pan_anchor = step.pan_around;
+        }
         if step.zoom != 0.0 {
             self.zoom_anchor = step.zoom_around;
         }
@@ -225,6 +231,7 @@ impl Tracking {
             zoom: some(zoom),
             bearing: some(bearing),
             pitch: some(pitch),
+            pan_anchor: self.pan_anchor,
             zoom_anchor: self.zoom_anchor,
             bearing_anchor: self.bearing_anchor,
             pitch_anchor: self.pitch_anchor,
@@ -237,6 +244,7 @@ impl Tracking {
         {
             if release.pan.is_none() {
                 release.pan = staged.pan;
+                release.pan_anchor = staged.pan_anchor;
             }
             if release.zoom.is_none() {
                 release.zoom = staged.zoom;
@@ -295,6 +303,7 @@ impl Release {
         };
         CameraMomentum {
             pan,
+            pan_anchor: self.pan_anchor.map(to_screen),
             zoom: scalar(&options.axes.zoom, self.zoom, self.zoom_anchor, caught.zoom),
             bearing: scalar(&options.axes.bearing, self.bearing, self.bearing_anchor, caught.bearing),
             pitch: scalar(&options.axes.pitch, self.pitch, self.pitch_anchor, caught.pitch),
@@ -510,6 +519,23 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         &self.options
     }
 
+    /// The camera that the recognizer drives.
+    #[must_use]
+    pub fn camera(&self) -> &C {
+        &self.camera
+    }
+
+    /// Mutable access to the camera that the recognizer drives.
+    pub fn camera_mut(&mut self) -> &mut C {
+        &mut self.camera
+    }
+
+    /// Consumes the recognizer and returns the camera it drove.
+    #[must_use]
+    pub fn into_camera(self) -> C {
+        self.camera
+    }
+
     /// Takes effect with the next input (and for gesture recognition, the next
     /// gesture), if the options are in range.
     pub fn set_options(&mut self, options: GestureOptions) -> Result<(), InvalidGestureOptions> {
@@ -652,6 +678,16 @@ impl<C: GestureCamera> GestureRecognizer<C> {
         // whose notches end: host commands report none.
         if !self.begun {
             self.notch_watch = None;
+        }
+        if let Some(watch) = &mut self.notch_watch {
+            // A command can repeat a value it doesn't change.
+            let current = self.camera.camera();
+            let moves = |to: Option<f64>, from: Option<f64>| to.is_some() && to != from;
+            watch.drive(
+                moves(set.zoom, current.zoom),
+                moves(set.bearing, current.bearing),
+                moves(set.pitch, current.pitch),
+            );
         }
         let phase = if self.begun { GesturePhase::Update } else { GesturePhase::End };
         self.camera.update_camera(&CameraUpdate { phase, ..*update });
@@ -848,6 +884,9 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     /// One step of the gesture, at once.
     fn update(&mut self, delta: &CameraDelta) {
         self.begin();
+        if let Some(watch) = &mut self.notch_watch {
+            watch.drive(delta.scale.is_some(), delta.bearing.is_some(), delta.pitch.is_some());
+        }
         self.camera.apply_camera_delta(&CameraDelta { phase: GesturePhase::Update, ..*delta });
     }
 
@@ -856,6 +895,15 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     fn end_phase(&mut self, momentum: Option<&CameraMomentum>) {
         if !std::mem::replace(&mut self.begun, false) {
             return;
+        }
+        // A glide can move an axis the gesture's steps didn't, as a fling
+        // the platform measured does; a snap settles only what they moved.
+        if let (Some(watch), Some(momentum)) = (&mut self.notch_watch, momentum) {
+            watch.drive(
+                momentum.zoom.glide.is_some(),
+                momentum.bearing.glide.is_some(),
+                momentum.pitch.glide.is_some(),
+            );
         }
         let animation =
             AnimationOptions { transition_id: Some(self.options.transition_id), ..AnimationOptions::default() };
@@ -1212,7 +1260,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     anchor: Some(to_screen(to)),
                     ..CameraDelta::default()
                 };
-                let step = Step { pan: delta, ..Step::default() };
+                let step = Step { pan: delta, pan_around: Some(to), ..Step::default() };
                 Some((camera, step))
             }
             _ => None,
@@ -1357,8 +1405,18 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             });
         }
         pinch.tap = false;
-        self.tracking
-            .record(now, Step { pan, zoom, bearing, zoom_around, bearing_around: rotate_around, ..Step::default() });
+        self.tracking.record(
+            now,
+            Step {
+                pan,
+                zoom,
+                bearing,
+                pan_around: Some(mid),
+                zoom_around,
+                bearing_around: rotate_around,
+                ..Step::default()
+            },
+        );
     }
 
     fn up(&mut self, id: u32, position: Option<DVec2>, now: f64) -> bool {
@@ -1562,21 +1620,19 @@ impl<C: GestureCamera> GestureRecognizer<C> {
     }
 
     /// Zooms so the box from `a` to `b` fills the view, centred on its
-    /// middle; a box without area does nothing.
+    /// ground footprint; a box without area or covering no visible ground does
+    /// nothing.
     fn zoom_to_box(&mut self, a: DVec2, b: DVec2) {
         let size = (b - a).abs();
         if size.x < 1.0 || size.y < 1.0 {
             return;
         }
-        let Some(center) = self.camera.lat_lng_for_pixel(to_screen((a + b) / 2.0)) else {
+        let Some((center, zoom)) = self.camera.camera_for_box(to_screen(a), to_screen(b)) else {
             return;
         };
-        let Size { width, height } = self.camera.viewport();
-        let viewport = DVec2::new(f64::from(width), f64::from(height));
-        let zoom = (viewport.x / size.x).min(viewport.y / size.y).log2();
         // The box is what the user sees now: setting the zoom stops a
         // running notch ease.
-        let target = clamp_zoom(&self.camera, zoom_of(&self.camera) + zoom);
+        let target = clamp_zoom(&self.camera, zoom);
         let duration = self.options.gestures.box_zoom.duration;
         let (mode, animation) = if duration.is_zero() {
             (CameraUpdateMode::Jump, AnimationOptions::default())
@@ -1651,6 +1707,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
                     zoom,
                     bearing,
                     pitch,
+                    pan_around: anchor,
                     zoom_around: anchor,
                     bearing_around: anchor,
                     pitch_around: anchor,
@@ -1701,6 +1758,7 @@ impl<C: GestureCamera> GestureRecognizer<C> {
             zoom: part(axes.zoom.enabled, fling.zoom),
             bearing: part(axes.bearing.enabled, fling.bearing),
             pitch: part(axes.pitch.enabled, fling.pitch),
+            pan_anchor: anchor,
             zoom_anchor: anchor,
             bearing_anchor: anchor,
             pitch_anchor: anchor,

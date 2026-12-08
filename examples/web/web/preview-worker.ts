@@ -72,13 +72,15 @@ addEventListener("error", (event) => fatal(event.error ?? event.message));
 addEventListener("unhandledrejection", (event) => fatal(event.reason));
 
 // The previews' maps, by their index in `previews`, each from when it starts.
-const maps = new Map<number, WebMap>();
-// With WebGL2, the canvas that every map draws into, and what shows a
-// frame taken from it in each preview's canvas. A preview's canvas is as
-// large as the frames it shows.
+const maps = new Map<
+  number,
+  { map: WebMap; show: ImageBitmapRenderingContext | null }
+>();
+// With WebGL2, the canvas that every map draws into, and each preview's canvas
+// to resize alongside it. A preview's canvas is as large as the frames it
+// shows.
 const shared = webgl2 ? new OffscreenCanvas(1, 1) : null;
-const shown: { canvas: OffscreenCanvas; show: ImageBitmapRenderingContext }[] =
-  [];
+const shown: OffscreenCanvas[] = [];
 let size: [number, number] = [1, 1];
 let ratio = 1;
 function fit(canvas: OffscreenCanvas) {
@@ -111,18 +113,18 @@ onmessage = ({ data }: MessageEvent<ToPreviews>) => {
 function handle(data: ToPreviews) {
   switch (data.type) {
     case "projection":
-      for (const map of maps.values())
+      for (const { map } of maps.values())
         map.set_projection(data.projection ?? undefined);
       break;
     case "resize":
       size = [data.width, data.height];
-      for (const { canvas } of shown) fit(canvas);
-      for (const map of maps.values()) map.resize(data.width, data.height);
+      for (const canvas of shown) fit(canvas);
+      for (const { map } of maps.values()) map.resize(data.width, data.height);
       break;
     case "pixelRatio":
       ratio = data.ratio;
-      for (const { canvas } of shown) fit(canvas);
-      for (const map of maps.values()) map.set_pixel_ratio(data.ratio);
+      for (const canvas of shown) fit(canvas);
+      for (const { map } of maps.values()) map.set_pixel_ratio(data.ratio);
       break;
     case "start":
     case "camera":
@@ -169,16 +171,8 @@ async function run(start: StartPreviews) {
     const show = shared ? canvas.getContext("bitmaprenderer") : null;
     if (show) {
       fit(canvas);
-      shown.push({ canvas, show });
+      shown.push(canvas);
     }
-    // The map rendered frames: the shared canvas has the last one until
-    // this task ends, or another map draws.
-    let rendering: WebMap | undefined;
-    const onFrame = () =>
-      guard(() => {
-        if (rendering && rendering.drain_frames() > 0 && shared && show)
-          show.transferFromImageBitmap(shared.transferToImageBitmap());
-      });
     const map = await WebMap.create(
       shared ?? canvas,
       start.width,
@@ -187,9 +181,7 @@ async function run(start: StartPreviews) {
       loadShaper,
       start.fallbackFontFaces,
       start.localIdeographs,
-      onFrame,
     );
-    rendering = map;
     guard(() => {
       const terrainJson =
         terrain === undefined ? undefined : JSON.stringify(terrain);
@@ -199,7 +191,7 @@ async function run(start: StartPreviews) {
       const camera = cameras[index] ?? [0, 0, 0, 0, 0];
       map.jump_to(...camera);
       showing[index] = camera;
-      maps.set(index, map);
+      maps.set(index, { map, show });
     });
   };
 
@@ -209,13 +201,15 @@ async function run(start: StartPreviews) {
       const now = performance.now();
       const jump = moved;
       moved = false;
-      for (const [index, map] of maps) {
+      for (const [index, { map, show }] of maps) {
         const camera = cameras[index];
         if (jump && camera && !sameCamera(camera, showing[index])) {
           map.jump_to(...camera);
           showing[index] = camera;
         }
-        map.frame(now);
+        if (map.frame(now) && shared && show) {
+          show.transferFromImageBitmap(shared.transferToImageBitmap());
+        }
       }
     });
     if (!stopped) requestAnimationFrame(frame);

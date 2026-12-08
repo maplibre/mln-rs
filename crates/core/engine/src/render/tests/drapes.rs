@@ -1,13 +1,10 @@
-//! The terrain's drapes: the stencil a drape clears, the frame's tiles a
-//! drape draws, the drapes that hold a texture, and the meshes they share.
+//! The terrain's drapes: the frame's tiles a drape draws, the drapes that
+//! hold a texture, and the meshes they share.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use glam::DVec4;
-use mln_gfx::gpu::Scissor;
 use mln_style::bitmap::PremultipliedImage;
-use mln_style::constants::EXTENT;
 use mln_style::geo::LatLng;
 use mln_style::size::Size;
 use mln_style::tile_id::CanonicalTileID;
@@ -18,10 +15,6 @@ use crate::camera::{CameraOptions, ConstrainMode, Elevation};
 use crate::exec::pool::Pool;
 use crate::layer::render_layer::FrameSourceTiles;
 use crate::map::MapMode;
-use crate::render::clip_masks::ClipMasks;
-use crate::render::frame::Frame;
-use crate::render::layer_composite::LayerComposite;
-use crate::render::paint_parameters::{PaintParameters, TransformParameters};
 use crate::render::terrain::Drapes;
 use crate::render::tile::{FoundTile, RenderTile};
 use crate::render::update_parameters::UpdateParameters;
@@ -31,54 +24,6 @@ use crate::{RenderMode, RendererEvent};
 
 fn tile(wrap: i16, z: u8, x: u32, y: u32) -> UnwrappedTileID {
     UnwrappedTileID::with_wrap(wrap, CanonicalTileID::new(z, x, y))
-}
-
-/// Where a pass clears the stencil only as it begins, a drape clears it by
-/// drawing the mask of a tile that covers its whole target, also in another
-/// world copy than the first: its own tile.
-#[test]
-fn a_drape_clears_its_stencil_over_its_whole_target() {
-    crate::tests::with_context(|_, context| {
-        let mut transform = Transform::new(ConstrainMode::HeightOnly);
-        transform.resize(Size::new(512, 512)).unwrap();
-        transform.jump_to(&CameraOptions {
-            center: Some(LatLng::new(30.0, 20.0).unwrap()),
-            zoom: Some(3.7),
-            ..Default::default()
-        });
-        let view = transform.view();
-        let frame = Frame::new(view, false, None);
-        let (mut clip_masks, mut layer_composite) = (ClipMasks::default(), LayerComposite::default());
-        let size = mln_gfx::Size::new(512, 512);
-        let scissor = Scissor::whole(size);
-        let mut parameters = PaintParameters::new(
-            context,
-            &mut clip_masks,
-            &mut layer_composite,
-            &frame,
-            crate::render::paint_parameters::PaintTarget {
-                pixel_ratio: 1.0,
-                renderable_size: size,
-                scissor_rect: scissor,
-                composites_with_frame_depth: false,
-            },
-        );
-        assert_eq!(parameters.context.caps().stencil_clear, mln_gfx::gpu::StencilClearMethod::Draw);
-        let drape = tile(1, 3, 5, 2);
-        let transform = TransformParameters::for_drape(view, 1.0, &drape);
-        let (mut drape_masks, mut drape_composite) = (ClipMasks::default(), LayerComposite::default());
-        let drape_parameters =
-            parameters.drape(&transform, &mut drape_masks, &mut drape_composite, mln_gfx::Size::new(1024, 1024), drape);
-        let [clear] = drape_parameters.stencil_clear_tiles(&[drape])[..] else {
-            panic!("one tile that clears the stencil");
-        };
-        let extent = f64::from(EXTENT);
-        let clip = |x, y| transform.proj_matrix * transform.view.tile_matrix(&clear) * DVec4::new(x, y, 0.0, 1.0);
-        let (north_west, south_east) = (clip(0.0, 0.0), clip(extent, extent));
-        let covers = |corner: DVec4, x: f64, y: f64| corner.x * x >= 1.0 - 1e-9 && corner.y * y >= 1.0 - 1e-9;
-        assert!(covers(north_west, -1.0, 1.0), "{clear:?}: {north_west}");
-        assert!(covers(south_east, 1.0, -1.0), "{clear:?}: {south_east}");
-    });
 }
 
 /// A drape draws the frame's tiles that overlap its tile, its own, its

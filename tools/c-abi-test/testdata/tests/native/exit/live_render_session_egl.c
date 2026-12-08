@@ -9,8 +9,7 @@
 static mln_status attach(
   mln_map map, const mln_test_graphics_context* context,
   const mln_test_graphics_texture_info* texture,
-  const mln_render_session_attach_options* options,
-  mln_render_session* out_session, const mln_completion* completion
+  const mln_render_attach_options* options, const mln_completion* completion
 ) {
   // A borrowed OpenGL texture needs the host's graphics thread, so the core
   // worker renders offscreen instead.
@@ -20,8 +19,8 @@ static mln_status attach(
       .kind = MLN_RENDER_TARGET_KIND_OFFSCREEN,
       .data.offscreen = {.logical_size = probe_size},
     };
-    return mln_map_attach(
-      map, &target, MLN_HANDLE_NULL, options, out_session, completion, NULL
+    return mln_map_attach_target(
+      map, &target, MLN_HANDLE_NULL, options, completion, NULL
     );
   }
   const mln_gpu_device_descriptor host = {
@@ -51,8 +50,8 @@ static mln_status attach(
       .target = texture->opengl_target,
     },
   };
-  const mln_status status = mln_map_attach(
-    map, &target, device, options, out_session, completion, NULL
+  const mln_status status = mln_map_attach_target(
+    map, &target, device, options, completion, NULL
   );
   mln_gpu_device_release(device);
   return status;

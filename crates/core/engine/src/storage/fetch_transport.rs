@@ -79,8 +79,7 @@ impl FetchTransport {
                 return;
             }
             let controller = web_sys::AbortController::new().ok();
-            let signal = controller.as_ref().map(web_sys::AbortController::signal);
-            match until_cancelled(&request, fetch(&request, take, signal.as_ref())).await {
+            match until_cancelled(&request, fetch(&request, take, controller.as_ref())).await {
                 Some(transfer) => request.finish(transfer),
                 None => {
                     if let Some(controller) = controller {
@@ -121,8 +120,9 @@ async fn until_cancelled<T>(request: &TransferRequest, transfer: impl Future<Out
 async fn fetch(
     request: &TransferRequest,
     take: Option<js_sys::Function>,
-    signal: Option<&web_sys::AbortSignal>,
+    controller: Option<&web_sys::AbortController>,
 ) -> Result<Transfer, Box<ResourceError>> {
+    let signal = controller.map(web_sys::AbortController::signal);
     let connection_error = |error: JsValue| {
         let message = error.as_string().unwrap_or_else(|| format!("{error:?}"));
         Box::new(ResourceError::new(Reason::Connection, message))
@@ -139,11 +139,11 @@ async fn fetch(
     let cache = if revalidate { web_sys::RequestCache::NoCache } else { web_sys::RequestCache::Default };
     let (response, stale) = match early {
         Some(response) => (response, false),
-        None => match send(request, range.as_deref(), signal, cache).await {
+        None => match send(request, range.as_deref(), signal.as_ref(), cache).await {
             Ok(response) => (response, false),
             // A requester with a copy keeps showing it.
             Err(error) if revalidate => return Err(connection_error(error)),
-            Err(error) => match stored_copy(request, range.as_deref(), signal).await {
+            Err(error) => match stored_copy(request, range.as_deref(), signal.as_ref()).await {
                 Some(response) => (response, true),
                 None => return Err(connection_error(error)),
             },
@@ -154,6 +154,12 @@ async fn fetch(
             Reason::Other,
             "A request with the host's HTTP headers can't follow a redirect in the browser",
         )));
+    }
+    if http_file_source::range_ignored(resource, i64::from(response.status())) {
+        if let Some(controller) = controller {
+            controller.abort();
+        }
+        return Err(Box::new(http_file_source::range_not_supported_error()));
     }
     transfer(&response, stale).await.map_err(connection_error)
 }

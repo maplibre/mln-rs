@@ -5,7 +5,7 @@
 use core::ffi::c_void;
 
 use crate::error::Error;
-use crate::generated::types::{mln_diagnostic, mln_render_abandon_result, mln_render_session, mln_status, mln_wake};
+use crate::generated::types::{mln_diagnostic, mln_map, mln_render_abandon_result, mln_status, mln_wake};
 use crate::handles::{self, HandleKind};
 use crate::{
     abi, acquired_frame, delivery, gesture, gpu_device, log_target, map, projection, render_session, resources,
@@ -72,16 +72,15 @@ unsafe fn take(token: *mut c_void) -> Option<Box<OwnerToken>> {
 
 /// Disposes of the object that `handle` owns, of whichever kind. A host's
 /// finalizers can run while the process exits, after the host's graphics
-/// objects are gone, so a render session keeps its graphics objects.
+/// objects are gone, so a map keeps its attached target's graphics objects.
 fn dispose_owner(handle: u64) -> Result<(), Error> {
     let Some(kind) = HandleKind::of(handle) else {
         return Err(Error::invalid_argument(format!("{handle:#x} is not a handle that owns an object")));
     };
     match kind {
         HandleKind::Runtime => runtime::dispose(handle),
-        HandleKind::Map => map::dispose(handle),
+        HandleKind::Map => map::dispose_keeping_graphics(handle),
         HandleKind::MapProjection => projection::release(handle),
-        HandleKind::RenderSession => render_session::dispose_keeping_graphics(handle),
         HandleKind::ResourceRequest => resources::release(handle),
         HandleKind::ResourceTransformRequest => transforms::release(handle),
         HandleKind::RenderFrameBatch => render_session::release_batch(handle),
@@ -96,14 +95,14 @@ fn dispose_owner(handle: u64) -> Result<(), Error> {
     }
 }
 
-/// `mln_binding_render_session_abandon_at_exit()`.
+/// `mln_binding_map_abandon_target_at_exit()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_binding_render_session_abandon_at_exit(
-    session: mln_render_session,
+pub(crate) unsafe extern "C" fn mln_binding_map_abandon_target_at_exit(
+    map: mln_map,
     out_result: *mut mln_render_abandon_result,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
@@ -111,7 +110,7 @@ pub(crate) unsafe extern "C" fn mln_binding_render_session_abandon_at_exit(
         // Checked before the abandon, which can't be undone.
         // SAFETY: the caller's contract.
         unsafe { abi::write_sized(out_result, &render_session::abandon_result(0)) }?;
-        let kept = render_session::abandon_keeping_graphics(session)?;
+        let kept = render_session::abandon_keeping_graphics(map)?;
         // SAFETY: the caller's contract, which the write above checked.
         unsafe { abi::write_sized(out_result, &render_session::abandon_result(kept)) }?;
         Ok(())
@@ -207,26 +206,26 @@ pub(crate) unsafe extern "C" fn mln_binding_dart_wake_create(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acquired_frame::{mln_acquired_frame_get_result, mln_render_session_acquire_frame};
+    use crate::acquired_frame::{mln_acquired_frame_get_result, mln_map_acquire_frame};
     use crate::generated::types::{
         MLN_FRAME_DEMAND_FORCE, MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, MLN_RENDER_RESULT_RENDERED,
         MLN_RENDER_TARGET_KIND_EXPORTED_RING, MLN_STATUS_INVALID_ARGUMENT, MLN_STATUS_INVALID_STATE, MLN_STATUS_OK,
         mln_acquired_frame, mln_dma_buf_format, mln_exported_ring_target, mln_gpu_device_capabilities,
-        mln_gpu_device_options, mln_logical_size, mln_map, mln_render_frame_result, mln_render_target,
-        mln_render_target_data, mln_runtime,
+        mln_gpu_device_options, mln_logical_size, mln_render_frame_result, mln_render_target, mln_render_target_data,
+        mln_runtime,
     };
     use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities, mln_gpu_device_release};
     use crate::map::tests::{create_map, options, release_map};
     use crate::render_session::abandon_result;
-    use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
-    use crate::render_target::mln_map_attach;
+    use crate::render_session::tests::{attach_options, demand, sized, snapshot, wait_for_result};
+    use crate::render_target::mln_map_attach_target;
     use crate::runtime::tests::{Waiter, create, release};
 
     const NO_DIAGNOSTIC: *mut mln_diagnostic = core::ptr::null_mut();
 
-    /// An exported-ring session with one acquired frame, or `None` when the
+    /// A map with an exported ring and one acquired frame, or `None` when the
     /// default GPU device exports no ring image kind on this machine.
-    fn acquired_exported_frame() -> Option<(mln_runtime, mln_map, mln_render_session, mln_acquired_frame)> {
+    fn acquired_exported_frame() -> Option<(mln_runtime, mln_map, mln_acquired_frame)> {
         let device_options = sized::<mln_gpu_device_options>();
         let mut device = 0;
         // SAFETY: local arguments.
@@ -258,28 +257,27 @@ mod tests {
             data: mln_render_target_data { exported_ring: ring },
             ..sized()
         };
-        let (mut session, attached, attach) = (0, Waiter::new(), attach_options());
+        let (attached, attach) = (Waiter::new(), attach_options());
         // SAFETY: local arguments.
         let status = unsafe {
-            mln_map_attach(
+            mln_map_attach_target(
                 map,
                 &raw const target,
                 device,
                 &raw const attach,
-                &raw mut session,
                 &raw const attached.descriptor,
                 NO_DIAGNOSTIC,
             )
         };
         mln_gpu_device_release(device);
         assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-        assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
-        assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED);
+        assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, 1), MLN_STATUS_OK);
+        assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED);
         let mut frame = 0;
         // SAFETY: local output.
-        assert_eq!(unsafe { mln_render_session_acquire_frame(session, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
+        assert_eq!(unsafe { mln_map_acquire_frame(map, &raw mut frame, NO_DIAGNOSTIC) }, MLN_STATUS_OK);
         assert_ne!(frame, handles::NULL);
-        Some((runtime, map, session, frame))
+        Some((runtime, map, frame))
     }
 
     #[test]
@@ -299,14 +297,14 @@ mod tests {
     }
 
     #[test]
-    fn abandon_at_exit_keeps_a_rendered_sessions_graphics() {
-        let (runtime, map, session) = render_session::tests::rendered_session();
+    fn abandon_at_exit_keeps_a_rendered_maps_graphics() {
+        let (runtime, map) = render_session::tests::rendered_map();
         let mut result = abandon_result(0);
         // SAFETY: each pointer is null or to a local.
         unsafe {
-            let status = mln_binding_render_session_abandon_at_exit(session, core::ptr::null_mut(), NO_DIAGNOSTIC);
+            let status = mln_binding_map_abandon_target_at_exit(map, core::ptr::null_mut(), NO_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
-            let status = mln_binding_render_session_abandon_at_exit(session, &raw mut result, NO_DIAGNOSTIC);
+            let status = mln_binding_map_abandon_target_at_exit(map, &raw mut result, NO_DIAGNOSTIC);
             assert_eq!(status, MLN_STATUS_OK);
         }
         assert_eq!(
@@ -314,34 +312,32 @@ mod tests {
             (MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED, 2)
         );
         // SAFETY: as above.
-        let again = unsafe { mln_binding_render_session_abandon_at_exit(session, &raw mut result, NO_DIAGNOSTIC) };
+        let again = unsafe { mln_binding_map_abandon_target_at_exit(map, &raw mut result, NO_DIAGNOSTIC) };
         assert_eq!(again, MLN_STATUS_INVALID_STATE);
-        release_session(session);
         release_map(map);
         release(runtime);
     }
 
     #[test]
-    fn a_finalized_session_is_released_and_frees_its_map() {
-        let (runtime, map, session) = render_session::tests::rendered_session();
+    fn a_finalized_map_is_released_and_frees_its_runtime() {
+        let (runtime, map) = render_session::tests::rendered_map();
         // SAFETY: a token from `mln_binding_owner_token_create`, used once.
-        unsafe { mln_binding_owner_finalize(mln_binding_owner_token_create(session)) };
-        assert_eq!(snapshot(session).unwrap_err(), MLN_STATUS_INVALID_STATE);
-        release_map(map);
+        unsafe { mln_binding_owner_finalize(mln_binding_owner_token_create(map)) };
+        assert_eq!(snapshot(map).unwrap_err(), MLN_STATUS_INVALID_STATE);
         release(runtime);
     }
 
     #[test]
-    fn a_finalized_acquired_frame_is_discarded_before_or_after_its_session() {
-        for session_first in [false, true] {
-            let Some((runtime, map, session, frame)) = acquired_exported_frame() else {
+    fn a_finalized_acquired_frame_is_discarded_before_or_after_its_map() {
+        for map_first in [false, true] {
+            let Some((runtime, map, frame)) = acquired_exported_frame() else {
                 return;
             };
-            assert_eq!(snapshot(session).unwrap().acquired_frame_count, 1);
-            if session_first {
+            assert_eq!(snapshot(map).unwrap().acquired_frame_count, 1);
+            if map_first {
                 // SAFETY: a token from `mln_binding_owner_token_create`, used once.
-                unsafe { mln_binding_owner_finalize(mln_binding_owner_token_create(session)) };
-                assert_eq!(snapshot(session).unwrap_err(), MLN_STATUS_INVALID_STATE);
+                unsafe { mln_binding_owner_finalize(mln_binding_owner_token_create(map)) };
+                assert_eq!(snapshot(map).unwrap_err(), MLN_STATUS_INVALID_STATE);
             }
             // SAFETY: a token from `mln_binding_owner_token_create`, used once.
             unsafe { mln_binding_owner_finalize(mln_binding_owner_token_create(frame)) };
@@ -351,11 +347,10 @@ mod tests {
                 unsafe { mln_acquired_frame_get_result(frame, &raw mut result, NO_DIAGNOSTIC) },
                 MLN_STATUS_INVALID_STATE
             );
-            if !session_first {
-                assert_eq!(snapshot(session).unwrap().acquired_frame_count, 0);
-                release_session(session);
+            if !map_first {
+                assert_eq!(snapshot(map).unwrap().acquired_frame_count, 0);
+                release_map(map);
             }
-            release_map(map);
             release(runtime);
         }
     }

@@ -1,5 +1,6 @@
 //! `runtime.h`'s resource providers: the host's callback that serves a
-//! runtime's network requests, and the request handles it answers through.
+//! runtime's network requests, the routes that say which requests it serves,
+//! and the request handles it answers through.
 //!
 //! A request's handle lives until an answer or a release ends it. Answering
 //! a request ends its handle whether the answer is taken or refused, and a
@@ -15,27 +16,112 @@ use mln_engine::storage::resource::{Kind, Priority, Usage};
 use mln_engine::storage::response::{Caching, Reason};
 use mln_engine::storage::{LoadingMethod, Resource, ResourceError, Response, StoragePolicy};
 
-use crate::buffer::LentText;
+use crate::buffer::{self, LentText};
 use crate::callback::Registration;
 use crate::completion::PendingCompletion;
 use crate::error::Error;
-use crate::generated::abi::KNOWN_RESOURCE_RESPONSE_FIELDS;
+use crate::generated::abi::{KNOWN_RESOURCE_KIND_FLAGS, KNOWN_RESOURCE_RESPONSE_FIELDS};
 use crate::generated::types::{
     MLN_RESOURCE_ERROR_REASON_CONNECTION, MLN_RESOURCE_ERROR_REASON_NOT_FOUND, MLN_RESOURCE_ERROR_REASON_RATE_LIMIT,
-    MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RESOURCE_LOADING_METHOD_ALL, MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY,
-    MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY, MLN_RESOURCE_PRIORITY_LOW, MLN_RESOURCE_PRIORITY_REGULAR,
-    MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, MLN_RESOURCE_REQUEST_PRIOR_MODIFIED, MLN_RESOURCE_REQUEST_RANGE,
-    MLN_RESOURCE_RESPONSE_EXPIRES, MLN_RESOURCE_RESPONSE_MODIFIED, MLN_RESOURCE_RESPONSE_RETRY_AFTER,
-    MLN_RESOURCE_RESPONSE_STATUS_ERROR, MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
+    MLN_RESOURCE_ERROR_REASON_SERVER, MLN_RESOURCE_KIND_FLAG_ALL, MLN_RESOURCE_KIND_GLYPHS, MLN_RESOURCE_KIND_IMAGE,
+    MLN_RESOURCE_KIND_PLUGIN, MLN_RESOURCE_KIND_SOURCE, MLN_RESOURCE_KIND_SPRITE_IMAGE, MLN_RESOURCE_KIND_SPRITE_JSON,
+    MLN_RESOURCE_KIND_STYLE, MLN_RESOURCE_KIND_TILE, MLN_RESOURCE_KIND_UNKNOWN, MLN_RESOURCE_LOADING_METHOD_ALL,
+    MLN_RESOURCE_LOADING_METHOD_CACHE_ONLY, MLN_RESOURCE_LOADING_METHOD_NETWORK_ONLY, MLN_RESOURCE_PRIORITY_LOW,
+    MLN_RESOURCE_PRIORITY_REGULAR, MLN_RESOURCE_REQUEST_PRIOR_EXPIRES, MLN_RESOURCE_REQUEST_PRIOR_MODIFIED,
+    MLN_RESOURCE_REQUEST_RANGE, MLN_RESOURCE_RESPONSE_EXPIRES, MLN_RESOURCE_RESPONSE_MODIFIED,
+    MLN_RESOURCE_RESPONSE_RETRY_AFTER, MLN_RESOURCE_RESPONSE_STATUS_ERROR, MLN_RESOURCE_RESPONSE_STATUS_NO_CONTENT,
     MLN_RESOURCE_RESPONSE_STATUS_NOT_MODIFIED, MLN_RESOURCE_RESPONSE_STATUS_OK, MLN_RESOURCE_STORAGE_POLICY_PERMANENT,
     MLN_RESOURCE_STORAGE_POLICY_VOLATILE, MLN_RESOURCE_USAGE_OFFLINE, MLN_RESOURCE_USAGE_ONLINE, MLN_STATUS_OK,
-    mln_completion, mln_diagnostic, mln_resource_error_reason, mln_resource_provider, mln_resource_range,
-    mln_resource_request, mln_resource_request_cancel_handler, mln_resource_request_info, mln_resource_response,
-    mln_runtime, mln_status,
+    mln_completion, mln_diagnostic, mln_resource_error_reason, mln_resource_kind, mln_resource_provider,
+    mln_resource_range, mln_resource_request, mln_resource_request_cancel_handler, mln_resource_request_info,
+    mln_resource_response, mln_resource_route, mln_runtime, mln_status,
 };
 use crate::handles::{HandleKind, HandleTable};
-use crate::url_rules::{self, Routes, abi_kind};
 use crate::{abi, runtime};
+
+/// The header's value for a resource kind.
+pub(crate) fn abi_kind(kind: Kind) -> mln_resource_kind {
+    match kind {
+        Kind::Unknown => MLN_RESOURCE_KIND_UNKNOWN,
+        Kind::Style => MLN_RESOURCE_KIND_STYLE,
+        Kind::Source => MLN_RESOURCE_KIND_SOURCE,
+        Kind::Tile => MLN_RESOURCE_KIND_TILE,
+        Kind::Glyphs => MLN_RESOURCE_KIND_GLYPHS,
+        Kind::SpriteImage => MLN_RESOURCE_KIND_SPRITE_IMAGE,
+        Kind::SpriteJSON => MLN_RESOURCE_KIND_SPRITE_JSON,
+        Kind::Image => MLN_RESOURCE_KIND_IMAGE,
+        Kind::Plugin => MLN_RESOURCE_KIND_PLUGIN,
+    }
+}
+
+/// The requests that a route covers: kinds, and the start of their URLs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Route {
+    kinds: u32,
+    url_prefix: String,
+}
+
+/// A resource provider's routes. Without routes, it serves every request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Routes(Vec<Route>);
+
+const _: () = assert!(core::mem::offset_of!(mln_resource_route, size) == 0);
+
+impl Routes {
+    /// Checks and copies a caller's `count` routes, stepping by each one's
+    /// declared size, which a caller built against later headers may make
+    /// larger. A route smaller than this library's struct, or whose size
+    /// would misalign the next, is rejected.
+    ///
+    /// # Safety
+    ///
+    /// `routes` is null, or points to `count` readable routes, each of the
+    /// size it declares, whose `url_prefix` is a valid view.
+    unsafe fn copy(routes: *const mln_resource_route, count: usize) -> Result<Self, Error> {
+        if count == 0 {
+            return Ok(Self::default());
+        }
+        if routes.is_null() {
+            return Err(Error::invalid_argument("routes must not be null with a nonzero route_count"));
+        }
+        let mut copied = Vec::with_capacity(count.min(1024));
+        let mut cursor = routes;
+        for index in 0..count {
+            let reject = |reason: &str| Error::invalid_argument(format!("route {index} {reason}"));
+            // SAFETY: the caller's contract makes the route readable, the
+            // checks on the sizes before keep it aligned, and it starts with
+            // its `size: u32`.
+            let size = unsafe { cursor.cast::<u32>().read() } as usize;
+            if size < size_of::<mln_resource_route>() || !size.is_multiple_of(align_of::<mln_resource_route>()) {
+                return Err(reject("has an invalid size"));
+            }
+            // SAFETY: as above, and the route holds at least this struct.
+            let route = unsafe { cursor.read() };
+            // SAFETY: the caller's contract.
+            let url_prefix = unsafe { buffer::text(route.url_prefix, "url_prefix") }
+                .map_err(|_| reject("has an invalid url_prefix"))?;
+            if route.kinds & !KNOWN_RESOURCE_KIND_FLAGS != 0 {
+                return Err(reject("has unknown kind bits"));
+            }
+            // Zero kinds cover every kind.
+            let kinds = if route.kinds == 0 { MLN_RESOURCE_KIND_FLAG_ALL } else { route.kinds };
+            copied.push(Route { kinds, url_prefix: url_prefix.to_owned() });
+            // SAFETY: the next route starts `size` bytes on, within the
+            // caller's array, or just past its end after the last.
+            cursor = unsafe { cursor.byte_add(size) };
+        }
+        Ok(Self(copied))
+    }
+
+    fn matches(&self, kind: Kind, url: &str) -> bool {
+        let kind = abi_kind(kind);
+        self.0.is_empty()
+            || self
+                .0
+                .iter()
+                .any(|route| kind < 32 && (route.kinds >> kind) & 1 != 0 && url.starts_with(&route.url_prefix))
+    }
+}
 
 /// A request that the host holds a handle to, until it answers or releases
 /// it.
@@ -341,9 +427,9 @@ unsafe fn host_response(response: *const mln_resource_response) -> Result<Respon
         )
     };
     // SAFETY: the caller's contract.
-    let etag = unsafe { url_rules::c_text(etag, "etag") }?;
+    let etag = unsafe { buffer::text(etag, "etag") }?;
     // SAFETY: the caller's contract.
-    let error_message = unsafe { url_rules::c_text(error_message, "error_message") }?;
+    let error_message = unsafe { buffer::text(error_message, "error_message") }?;
 
     if fields & !KNOWN_RESOURCE_RESPONSE_FIELDS != 0 {
         return Ok(failed("mln_resource_response.fields contains unknown bits"));

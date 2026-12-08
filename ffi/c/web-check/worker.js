@@ -219,17 +219,17 @@ const failureLength = alloc(8);
 const wake = glue.mlnWebUpcallPointer("mln_wake_callback");
 let frames = 0;
 
-/** The message of a failed session. */
-function failureOf(session) {
+/** The message of a failed render target on `targetMap`. */
+function failureOf(targetMap) {
   check(
-    wasm.mln_render_session_get_failure(
-      session,
+    wasm.mln_map_get_render_failure(
+      targetMap,
       failure,
       1024,
       failureLength,
       prepare(),
     ),
-    "mln_render_session_get_failure",
+    "mln_map_get_render_failure",
   );
   const length = Math.min(view().getUint32(failureLength, true), 1023);
   return new TextDecoder().decode(
@@ -238,10 +238,9 @@ function failureOf(session) {
 }
 
 /**
- * Attaches a session on a device of its own to a new OffscreenCanvas,
- * renders until the canvas shows the layer, and ends the session by `end`:
- * "detach" detaches and then releases it, and "abandon" abandons and then
- * releases it, as a binding's finalizer does.
+ * Attaches a target on a device of its own to a new OffscreenCanvas, renders
+ * until the canvas shows the layer, and ends the target by `end`: "detach"
+ * detaches it, and "abandon" abandons it.
  */
 async function show(label, end) {
   const canvas = new OffscreenCanvas(SIZE, SIZE);
@@ -253,17 +252,17 @@ async function show(label, end) {
   view().setUint32(target + 12, SIZE, true);
   view().setUint32(target + 16, handle, true);
 
-  let session = 0n;
+  let detaching = false;
   let released = false;
   const demandFrame = () => {
-    if (!released)
+    if (!released && !detaching)
       check(
-        wasm.mln_render_session_demand_frame(session, demand, prepare()),
+        wasm.mln_map_demand_frame(map, demand, prepare()),
         `${label}: demand`,
       );
   };
   // What the last frame showed. A map that is done drawing renders no more
-  // frames, so a timer, not a frame, fails the session.
+  // frames, so a timer, not a frame, fails the check.
   let seen = "no frame";
   const outcome = new Promise(
     (resolve, reject) => (settled = { resolve, reject }),
@@ -283,16 +282,11 @@ async function show(label, end) {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
-        wasm.mln_render_session_drain_frame_results(
-          session,
-          batch,
-          results,
-          prepare(),
-        ),
+        wasm.mln_map_drain_frame_results(map, batch, results, prepare()),
         `${label}: drain`,
       );
       const count = view().getUint32(results + 12, true);
@@ -307,7 +301,7 @@ async function show(label, end) {
       }
       wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
-        settled.reject(new Error(`${label} failed: ${failureOf(session)}`));
+        settled.reject(new Error(`${label} failed: ${failureOf(map)}`));
       if (!rendered) return;
       frames++;
       scratch.clearRect(0, 0, SIZE, SIZE);
@@ -335,7 +329,7 @@ async function show(label, end) {
           queued = false;
           if (!released)
             check(
-              wasm.mln_render_session_service_driver_work(session, prepare()),
+              wasm.mln_map_service_driver_work(map, prepare()),
               `${label}: service`,
             );
         });
@@ -344,47 +338,39 @@ async function show(label, end) {
     );
   }
   const attached = completion();
-  out = alloc(8);
   check(
-    wasm.mln_map_attach(
+    wasm.mln_map_attach_target(
       map,
       target,
       0n,
       attach,
-      out,
       attached.pointer,
       prepare(),
     ),
-    `${label}: mln_map_attach`,
+    `${label}: mln_map_attach_target`,
   );
-  session = view().getBigUint64(out, true);
   check(await attached.done, `${label}: the attach`);
   log(label, "attached");
   check(await styled.done, "the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log(label, "shown; ending it with", end);
 
   if (end === "detach") {
     const detached = completion();
     check(
-      wasm.mln_render_session_detach(session, detached.pointer, prepare()),
-      `${label}: mln_render_session_detach`,
+      wasm.mln_map_detach_target(map, detached.pointer, prepare()),
+      `${label}: mln_map_detach_target`,
     );
     check(await detached.done, `${label}: the detach`);
   } else {
     view().setUint32(abandoned, 16, true);
     check(
-      wasm.mln_render_session_abandon(session, abandoned, prepare()),
-      `${label}: mln_render_session_abandon`,
+      wasm.mln_map_abandon_target(map, abandoned, prepare()),
+      `${label}: mln_map_abandon_target`,
     );
   }
-  const release = completion();
-  check(
-    wasm.mln_render_session_release(session, release.pointer, prepare()),
-    `${label}: mln_render_session_release`,
-  );
-  check(await release.done, `${label}: the release`);
   released = true;
   wasm.mln_web_object_release(handle);
 }
@@ -514,7 +500,7 @@ async function showBorrowedWebGl() {
   let activeRing = makeRing();
   const initialTarget = makeTarget(activeRing);
 
-  let session = 0n;
+  let detaching = false;
   let released = false;
   let swapping = false;
   let replaced = false;
@@ -529,10 +515,10 @@ async function showBorrowedWebGl() {
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
 
   const demandFrame = () => {
-    if (!released) {
+    if (!released && !detaching) {
       dirtyHostState();
       check(
-        wasm.mln_render_session_demand_frame(session, demand, prepare()),
+        wasm.mln_map_demand_frame(map, demand, prepare()),
         "borrowed WebGL: demand",
       );
     }
@@ -553,16 +539,11 @@ async function showBorrowedWebGl() {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
-        wasm.mln_render_session_drain_frame_results(
-          session,
-          batch,
-          results,
-          prepare(),
-        ),
+        wasm.mln_map_drain_frame_results(map, batch, results, prepare()),
         "borrowed WebGL: drain",
       );
       const count = view().getUint32(results + 12, true);
@@ -577,14 +558,12 @@ async function showBorrowedWebGl() {
       }
       wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
-        settled.reject(
-          new Error(`borrowed WebGL failed: ${failureOf(session)}`),
-        );
+        settled.reject(new Error(`borrowed WebGL failed: ${failureOf(map)}`));
       if (!rendered) return;
 
       view().setBigUint64(acquiredOut, 0n, true);
       check(
-        wasm.mln_render_session_acquire_frame(session, acquiredOut, prepare()),
+        wasm.mln_map_acquire_frame(map, acquiredOut, prepare()),
         "borrowed WebGL: acquire",
       );
       const frame = view().getBigUint64(acquiredOut, true);
@@ -690,8 +669,8 @@ async function showBorrowedWebGl() {
           const swapDone = completion();
           dirtyHostState();
           check(
-            wasm.mln_render_session_set_target(
-              session,
+            wasm.mln_map_set_target(
+              map,
               nextTarget.target,
               swapDone.pointer,
               prepare(),
@@ -730,7 +709,7 @@ async function showBorrowedWebGl() {
           if (!released) {
             dirtyHostState();
             check(
-              wasm.mln_render_session_service_driver_work(session, prepare()),
+              wasm.mln_map_service_driver_work(map, prepare()),
               "borrowed WebGL: service",
             );
           }
@@ -741,41 +720,33 @@ async function showBorrowedWebGl() {
   }
 
   const attached = completion();
-  out = alloc(8);
   dirtyHostState();
   check(
-    wasm.mln_map_attach(
+    wasm.mln_map_attach_target(
       map,
       initialTarget.target,
       device,
       attach,
-      out,
       attached.pointer,
       prepare(),
     ),
     "borrowed WebGL: attach",
   );
   initialTarget.handles.forEach((h) => wasm.mln_web_object_release(h));
-  session = view().getBigUint64(out, true);
   check(await attached.done, "borrowed WebGL: the attach");
   log("borrowed WebGL attached");
   check(await styled.done, "the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log("borrowed WebGL shown and replaced; detaching");
 
   const detached = completion();
   check(
-    wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+    wasm.mln_map_detach_target(map, detached.pointer, prepare()),
     "borrowed WebGL: detach",
   );
   check(await detached.done, "borrowed WebGL: the detach");
-  const release = completion();
-  check(
-    wasm.mln_render_session_release(session, release.pointer, prepare()),
-    "borrowed WebGL: release",
-  );
-  check(await release.done, "borrowed WebGL: the release");
   released = true;
   wasm.mln_gpu_device_release(device);
 }
@@ -1125,7 +1096,7 @@ async function showPluginSourceAndLayer() {
   view().setUint32(target + 12, SIZE, true);
   view().setUint32(target + 16, handle, true);
 
-  let session = 0n;
+  let detaching = false;
   let released = false;
   let seen = "no plugin frame";
   const outcome = new Promise(
@@ -1138,9 +1109,9 @@ async function showPluginSourceAndLayer() {
   outcome.finally(() => clearTimeout(timer)).catch(() => {});
 
   const demandFrame = () => {
-    if (!released)
+    if (!released && !detaching)
       check(
-        wasm.mln_render_session_demand_frame(session, demand, prepare()),
+        wasm.mln_map_demand_frame(pluginMap, demand, prepare()),
         "plugin: demand",
       );
   };
@@ -1152,16 +1123,11 @@ async function showPluginSourceAndLayer() {
   view().setUint32(
     attach + 20,
     callback(() => {
-      if (released) return;
+      if (released || detaching) return;
       view().setBigUint64(batch, 0n, true);
       view().setUint32(results, 16, true);
       check(
-        wasm.mln_render_session_drain_frame_results(
-          session,
-          batch,
-          results,
-          prepare(),
-        ),
+        wasm.mln_map_drain_frame_results(pluginMap, batch, results, prepare()),
         "plugin: drain",
       );
       const count = view().getUint32(results + 12, true);
@@ -1176,7 +1142,7 @@ async function showPluginSourceAndLayer() {
       }
       wasm.mln_render_frame_batch_release(view().getBigUint64(batch, true));
       if (failed)
-        settled.reject(new Error(`plugin failed: ${failureOf(session)}`));
+        settled.reject(new Error(`plugin failed: ${failureOf(pluginMap)}`));
       if (!rendered) return;
       frames++;
       scratch.clearRect(0, 0, SIZE, SIZE);
@@ -1208,7 +1174,7 @@ async function showPluginSourceAndLayer() {
           queued = false;
           if (!released)
             check(
-              wasm.mln_render_session_service_driver_work(session, prepare()),
+              wasm.mln_map_service_driver_work(pluginMap, prepare()),
               "plugin: service",
             );
         });
@@ -1218,38 +1184,30 @@ async function showPluginSourceAndLayer() {
   }
 
   const attached = completion();
-  view().setBigUint64(outHandle, 0n, true);
   check(
-    wasm.mln_map_attach(
+    wasm.mln_map_attach_target(
       pluginMap,
       target,
       0n,
       attach,
-      outHandle,
       attached.pointer,
       prepare(),
     ),
-    "plugin: mln_map_attach",
+    "plugin: mln_map_attach_target",
   );
-  session = view().getBigUint64(outHandle, true);
   check(await attached.done, "plugin: the attach");
   check(await pluginStyled.done, "plugin: the style");
   demandFrame();
   await outcome;
+  detaching = true;
   log("plugin source + wasm dynamic layer rendered", seen);
 
   const detached = completion();
   check(
-    wasm.mln_render_session_detach(session, detached.pointer, prepare()),
+    wasm.mln_map_detach_target(pluginMap, detached.pointer, prepare()),
     "plugin: detach",
   );
   check(await detached.done, "plugin: the detach");
-  const sessionRel = completion();
-  check(
-    wasm.mln_render_session_release(session, sessionRel.pointer, prepare()),
-    "plugin: session release",
-  );
-  check(await sessionRel.done, "plugin: the session release");
   released = true;
   wasm.mln_web_object_release(handle);
 

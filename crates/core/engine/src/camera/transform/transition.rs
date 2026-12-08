@@ -334,6 +334,12 @@ fn anchored_end(
     view.world().wrap(on_ground.map_or(center, |hit| hit.location(view.world(), WrapMode::Unwrapped)))
 }
 
+/// Whether a command's zoom is the current one, give or take the rounding of
+/// the globe's latitude adjustment.
+fn same_zoom(target: f64, current: f64) -> bool {
+    (target - current).abs() <= 1e-9
+}
+
 /// A command made of several transitions, which ends once with the
 /// outcome that covers them all: cancelled if any was, otherwise closed if
 /// any was, otherwise replaced if any was.
@@ -344,27 +350,78 @@ pub(super) struct JointEnd {
 }
 
 impl Transform {
-    /// Resolves `camera`'s anchor into a y-up screen point, its world location,
-    /// and the plane/sphere height it holds on, ignoring anchors overridden by
-    /// an explicit center or with no valid location.
-    fn resolve_anchor(&self, camera: &CameraOptions) -> Option<(ScreenCoordinate, LatLng, f64)> {
-        let mut anchor = if camera.center.is_some() { None } else { camera.anchor }?;
-        let anchor_height = self.anchor_height(&anchor, &anchor);
-        anchor.y = f64::from(self.state.view().size().height) - anchor.y;
+    /// Resolves `anchor` (y down) for a move affecting the given axes into a
+    /// y-up screen point, its world location, and the plane/sphere height it
+    /// holds on.
+    ///
+    /// On flat maps, pure zoom anchors saturate their ground reach near the
+    /// horizon and decay smoothly in the sky ([`Transform::conditioned_zoom_anchor`]),
+    /// while bearing and pitch pivots slide smoothly toward the padded view
+    /// center ([`Transform::conditioned_flat_pivot_anchor`]). On the globe,
+    /// bearing and pitch pivots slide toward the center via
+    /// [`VerticalPerspectiveProjection::conditioned_pivot_anchor`].
+    pub(super) fn resolve_conditioned_anchor(
+        &self,
+        anchor: ScreenCoordinate,
+        changes_zoom: bool,
+        changes_bearing: bool,
+        changes_pitch: bool,
+    ) -> Option<(ScreenCoordinate, LatLng, f64)> {
+        let mut height = self.anchor_height(&anchor, &anchor);
+        let mut point = ScreenCoordinate::new(anchor.x, f64::from(self.state.view().size().height) - anchor.y);
+        if self.state.view().is_globe() {
+            if !changes_zoom && (changes_bearing || changes_pitch) {
+                point = VerticalPerspectiveProjection::conditioned_pivot_anchor(
+                    self.state.view(),
+                    &point,
+                    height,
+                    changes_pitch,
+                )?;
+            }
+        } else if changes_zoom && !changes_bearing && !changes_pitch {
+            (point, height) = self.conditioned_zoom_anchor(&anchor, height)?;
+        } else if changes_bearing || changes_pitch {
+            if changes_zoom {
+                // Combined zoom + pivot in a single transition (e.g. animated
+                // ease_to): cap reach first, and if pitching also guard the
+                // quadratic pitch sensitivity.
+                (point, height) = self.conditioned_zoom_anchor(&anchor, height)?;
+                if changes_pitch {
+                    let ydown = ScreenCoordinate::new(point.x, f64::from(self.state.view().size().height) - point.y);
+                    point = self.conditioned_flat_pivot_anchor(&ydown, height, changes_bearing, true)?;
+                }
+            } else {
+                point = self.conditioned_flat_pivot_anchor(&anchor, height, changes_bearing, changes_pitch)?;
+            }
+        }
         // An anchor past a registered projection's edge holds nothing, and
         // the command turns around the center instead.
-        if !self.state.view().has_lat_lng_at(&anchor, anchor_height) {
+        if !self.state.view().has_lat_lng_at(&point, height) {
             return None;
         }
         // An anchor that has no LatLng (NaN or infinite) is logged and
         // ignored.
-        match self.state.view().screen_coordinate_to_lat_lng_at(&anchor, anchor_height, WrapMode::Unwrapped) {
-            Ok(lat_lng) => Some((anchor, lat_lng, anchor_height)),
+        match self.state.view().screen_coordinate_to_lat_lng_at(&point, height, WrapMode::Unwrapped) {
+            Ok(lat_lng) => Some((point, lat_lng, height)),
             Err(e) => {
                 tracing::error!(target: log_target::GENERAL, error = %e.message, "Ignoring an anchor that has no location");
                 None
             }
         }
+    }
+
+    /// Resolves `camera`'s anchor into a y-up screen point, its world location,
+    /// and the plane/sphere height it holds on, ignoring anchors overridden by
+    /// an explicit center or with no valid location.
+    fn resolve_anchor(
+        &self,
+        camera: &CameraOptions,
+        changes_zoom: bool,
+        changes_bearing: bool,
+        changes_pitch: bool,
+    ) -> Option<(ScreenCoordinate, LatLng, f64)> {
+        let anchor = if camera.center.is_some() { None } else { camera.anchor }?;
+        self.resolve_conditioned_anchor(anchor, changes_zoom, changes_bearing, changes_pitch)
     }
 
     /// Reads the globe anchor location and zoom before placing a frame so a
@@ -402,7 +459,7 @@ impl Transform {
     ) {
         let (anchor, anchor_lat_lng, height, index) = anchored;
         match globe_zoom_around {
-            Some((location, zoom_before)) if self.state.view().zoom() != zoom_before => {
+            Some((location, zoom_before)) if !same_zoom(self.state.view().zoom(), zoom_before) => {
                 let zoom_delta = self.state.view().zoom() - zoom_before;
                 let free_bearing = self.state.view().globe_free_bearing();
                 VerticalPerspectiveProjection::zoom_around_point(
@@ -413,6 +470,16 @@ impl Transform {
                     zoom_delta,
                     free_bearing,
                 );
+                // A zoom out may give the anchor up for a zoom around the
+                // center, so a later frame that keeps the zoom holds what is
+                // under the anchor now, not what was at the start.
+                if let Some(index) = index
+                    && zoom_delta < 0.0
+                    && let Ok(now_under) =
+                        self.state.view().screen_coordinate_to_lat_lng_at(&anchor, height, WrapMode::Unwrapped)
+                {
+                    self.transitions[index].anchor_lat_lng = now_under;
+                }
             }
             _ => self.hold_anchor(&anchor_lat_lng, &anchor, height, before_center, index),
         }
@@ -430,8 +497,26 @@ impl Transform {
         if self.clamped() {
             fields &= !ALTITUDE;
         }
-        let own_anchor = self.resolve_anchor(camera);
-        if own_anchor.is_some() {
+        let changes_zoom = fields & ZOOM != 0 && !same_zoom(target.zoom, self.state.view().zoom());
+        let changes_bearing = fields & BEARING != 0 && (target.angle - self.state.view().angle()).abs() > 1e-12;
+        let changes_pitch = fields & PITCH != 0 && (target.pitch - self.state.view().pitch()).abs() > 1e-12;
+        let raw_anchor = if camera.center.is_some() { None } else { camera.anchor };
+        // When a single immediate step both zooms and rotates/tilts around an
+        // anchor near the horizon, zoom and pivot have different conditioned
+        // anchors (zoom saturates reach; pivot slides to center). Detect that
+        // up front so we can apply zoom then pivot within one event pair,
+        // while keeping the exact zone on the fast single-placement path.
+        let (own_anchor, split_pivot) = if let Some(raw) = raw_anchor
+            && changes_zoom
+            && (changes_bearing || changes_pitch)
+        {
+            let zoom_anchor = self.resolve_conditioned_anchor(raw, true, false, false);
+            let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
+            if zoom_anchor == pivot_anchor { (zoom_anchor, None) } else { (zoom_anchor, Some(raw)) }
+        } else {
+            (self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch), None)
+        };
+        if own_anchor.is_some() || split_pivot.is_some() {
             fields |= CENTER;
         }
 
@@ -445,6 +530,9 @@ impl Transform {
         self.emit(TransformEvent::CameraWillChange(change));
 
         let anchored = own_anchor.map(|(anchor, lat_lng, height)| (anchor, lat_lng, height, None)).or_else(|| {
+            if raw_anchor.is_some() {
+                return None;
+            }
             self.transitions.iter().enumerate().rev().find_map(|(index, transition)| {
                 let anchor = transition.anchor.filter(|_| transition.fields & CENTER != 0)?;
                 Some((anchor, transition.anchor_lat_lng, transition.anchor_height, Some(index)))
@@ -502,18 +590,50 @@ impl Transform {
             }
         }
 
-        self.state.place_camera(CameraPlacement {
-            padding,
-            fov,
-            angle,
-            roll,
-            pitch: Some(pitch),
-            center_altitude,
-            lat_lng_zoom: Some((center, zoom)),
-        });
+        if let Some(raw) = split_pivot {
+            // Apply zoom (and non-pivot fields) with the zoom-conditioned
+            // anchor first, then bearing/pitch with the pivot-conditioned anchor.
+            let before_pitch = self.state.view().pitch();
+            self.state.place_camera(CameraPlacement {
+                padding,
+                fov,
+                angle: None,
+                roll,
+                pitch: Some(before_pitch),
+                center_altitude,
+                lat_lng_zoom: Some((center, zoom)),
+            });
+            if let Some(anchored) = anchored {
+                self.apply_anchor(anchored, globe_zoom_around, before_center);
+            }
+            let pivot_center = self.state.view().center(WrapMode::Unwrapped);
+            let pivot_anchor = self.resolve_conditioned_anchor(raw, false, changes_bearing, changes_pitch);
+            self.state.place_camera(CameraPlacement {
+                padding: None,
+                fov: None,
+                angle,
+                roll: None,
+                pitch: Some(pitch),
+                center_altitude: None,
+                lat_lng_zoom: None,
+            });
+            if let Some((anchor, lat_lng, height)) = pivot_anchor {
+                self.hold_anchor(&lat_lng, &anchor, height, pivot_center, None);
+            }
+        } else {
+            self.state.place_camera(CameraPlacement {
+                padding,
+                fov,
+                angle,
+                roll,
+                pitch: Some(pitch),
+                center_altitude,
+                lat_lng_zoom: Some((center, zoom)),
+            });
 
-        if let Some(anchored) = anchored {
-            self.apply_anchor(anchored, globe_zoom_around, before_center);
+            if let Some(anchored) = anchored {
+                self.apply_anchor(anchored, globe_zoom_around, before_center);
+            }
         }
         if lands {
             self.stand_on_ground();
@@ -554,16 +674,22 @@ impl Transform {
         let mut coupled_fields = if flight { CENTER | ZOOM } else { 0 };
         fields |= coupled_fields;
 
-        let (anchor, anchor_lat_lng, anchor_height) = match self.resolve_anchor(camera) {
-            Some((anchor, lat_lng, height)) => {
-                fields |= CENTER;
-                coupled_fields = fields;
-                (Some(anchor), lat_lng, height)
-            }
-            None => (None, LatLng::default(), 0.0),
-        };
-
         let target = frame(&self.state, 1.0);
+        let changes_zoom = target.zoom.is_some_and(|zoom| !same_zoom(zoom, self.view().zoom()));
+        let changes_bearing = fields & BEARING != 0
+            && target.bearing.is_some_and(|b| (mln_style::math::deg2rad(-b) - self.view().angle()).abs() > 1e-12);
+        let changes_pitch = fields & PITCH != 0
+            && target.pitch.is_some_and(|p| (mln_style::math::deg2rad(p) - self.view().pitch()).abs() > 1e-12);
+        let (anchor, anchor_lat_lng, anchor_height) =
+            match self.resolve_anchor(camera, changes_zoom, changes_bearing, changes_pitch) {
+                Some((anchor, lat_lng, height)) => {
+                    fields |= CENTER;
+                    coupled_fields = fields;
+                    (Some(anchor), lat_lng, height)
+                }
+                None => (None, LatLng::default(), 0.0),
+            };
+
         let panning = flight || anchor.is_some() || camera.center != Some(self.view().center(WrapMode::Unwrapped));
         let scaling = flight || target.zoom != Some(self.view().zoom());
         let rotating = target.bearing != Some(-mln_style::math::rad2deg(self.view().angle()));

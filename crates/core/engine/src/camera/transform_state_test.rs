@@ -640,6 +640,50 @@ fn a_flat_maps_far_plane_reaches_sea_level() {
     }
 }
 
+/// A registered projection's far plane is Mercator's for a view of the same
+/// share of the world, however many meters its world is: centered on its
+/// world, it is Mercator's at the equator at the same zoom and pitch, for a
+/// camera above and below Mercator's 100 m.
+#[test]
+fn a_registered_projections_far_plane_is_mercators_for_the_same_share_of_the_world() {
+    use crate::camera::ViewProjection;
+    use crate::tests::crs;
+
+    let floor_plan = crs::mapping(crs::crs(
+        "test:floor-plan",
+        |[lng, lat]| [lng * 100.0 / 180.0, lat * 100.0 / 180.0],
+        |[x, y]| [x * 180.0 / 100.0, y * 180.0 / 100.0],
+        [-50.0, 50.0],
+        100.0,
+    ));
+    let state = |projection: ViewProjection, zoom: f64, pitch: f64| {
+        MapView {
+            camera: Camera {
+                center: LatLng::new(0.0, 0.0).unwrap(),
+                zoom,
+                pitch,
+                fov: mln_style::math::rad2deg(DEFAULT_FOV),
+                ..Camera::default()
+            },
+            extent: LogicalExtent::new(Size::new(512, 512), 1.0),
+            projection_mode: ProjectionMode::default(),
+            viewport: Viewport::default(),
+            projection,
+        }
+        .to_state()
+        .unwrap()
+    };
+    for world in [crs::identity(), floor_plan] {
+        // Mercator's camera is hundreds of meters up at zoom 14, and a few at
+        // zoom 21.
+        for (zoom, pitch) in [(14.0, 60.0), (14.0, 77.0), (21.0, 85.0)] {
+            let mercator = state(ProjectionDefinition::default().into(), zoom, pitch).view().far_z();
+            let registered = state(ViewProjection::Registered(world.clone()), zoom, pitch).view().far_z();
+            assert_relative_eq!(mercator, registered, max_relative = 1e-9);
+        }
+    }
+}
+
 /// The camera's distance to sea level along its line of sight, at least half
 /// the distance to the center: for a center above, at and below sea level,
 /// and past the horizon's pitch.

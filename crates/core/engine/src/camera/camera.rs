@@ -25,14 +25,16 @@ pub struct CameraOptions {
     /// Padding around the interior of the view that affects the frame of
     /// reference for `center`.
     pub padding: Option<EdgeInsets>,
-    /// Point of reference for `zoom` and `angle`, assuming an origin at the
+    /// Point of reference for `zoom` and `bearing`, assuming an origin at the
     /// top-left corner of the view: a command keeps the location under it in
     /// place, over terrain the ground drawn there.
     pub anchor: Option<ScreenCoordinate>,
     /// Zero-based zoom level. Constrained to the minimum and maximum zoom
     /// levels.
     pub zoom: Option<f64>,
-    /// Bearing, measured in degrees from true north. Wrapped to [0, 360).
+    /// The rotation from north, in degrees clockwise. In a registered
+    /// projection, the rotation is from the projection's y axis, which
+    /// needn't point north.
     pub bearing: Option<f64>,
     /// Pitch toward the horizon measured in degrees, with 0 deg resulting in
     /// a two-dimensional map.
@@ -51,7 +53,9 @@ pub struct CameraFitOptions {
     /// The fitted camera's padding. `None` keeps the padding that the map's
     /// running camera changes head for, or else the map's padding.
     pub padding: Option<EdgeInsets>,
-    /// The rotation from north, in degrees. `None` keeps the map's.
+    /// The rotation from north, in degrees clockwise. In a registered
+    /// projection, the rotation is from the projection's y axis, which
+    /// needn't point north. `None` keeps the map's.
     pub bearing: Option<f64>,
     /// The tilt toward the horizon, in degrees. `None` keeps the map's.
     pub pitch: Option<f64>,

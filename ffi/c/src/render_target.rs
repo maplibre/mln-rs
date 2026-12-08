@@ -5,7 +5,8 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ::mln_runtime::{
-    BorrowedRing, DmaBufFormat, ExportKind, ExportKinds, ExportedRing, RenderTarget, Surface, SurfaceType,
+    BorrowedRing, DmaBufFormat, ExportKind, ExportKinds, ExportedRing, RenderSessionState, RenderTarget, Surface,
+    SurfaceType,
 };
 use mln_style::error::ErrorKind;
 use mln_style::size::Size;
@@ -26,9 +27,9 @@ use crate::generated::types::{
     MLN_RENDER_TARGET_KIND_WEB_GL_BORROWED_TEXTURES, MLN_RENDER_TARGET_KIND_WEB_GPU_BORROWED_TEXTURES,
     MLN_RENDER_TARGET_KIND_WIN32_WINDOW, MLN_RENDER_TARGET_KIND_XLIB_WINDOW, mln_completion, mln_diagnostic,
     mln_gpu_device, mln_gpu_sync, mln_logical_extent, mln_logical_size, mln_map, mln_open_gl_context_provider_flags,
-    mln_render_session, mln_render_session_attach_options, mln_render_target, mln_status,
+    mln_render_attach_options, mln_render_target, mln_status,
 };
-use crate::{abi, acquired_frame, gpu_device, handles, map, render_session};
+use crate::{abi, acquired_frame, gpu_device, map, render_session};
 
 /// The pixels that a logical extent covers, by the rule the runtime sizes
 /// its targets by ([`LogicalExtent::physical_size`](::mln_runtime::LogicalExtent::physical_size)).
@@ -1035,30 +1036,28 @@ fn unsupported(message: impl Into<std::borrow::Cow<'static, str>>) -> Error {
     Error::new(ErrorKind::Unsupported, message)
 }
 
-/// `mln_map_attach()`.
+/// `mln_map_attach_target()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_attach(
+pub(crate) unsafe extern "C" fn mln_map_attach_target(
     map: mln_map,
     target: *const mln_render_target,
     device: mln_gpu_device,
-    options: *const mln_render_session_attach_options,
-    out_session: *mut mln_render_session,
+    options: *const mln_render_attach_options,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let map = map::resolve(map)?;
+        let map_handle = map;
+        let map = map::resolve(map_handle)?;
         // SAFETY: the caller's contract.
         let target = unsafe { read_target(target, Some(map.map.scale_factor())) }?;
         let device = gpu_device::resolve(device)?;
         // SAFETY: the caller's contract.
         let options = unsafe { render_session::attach_options(options) }?;
-        // SAFETY: the caller's contract.
-        let out_session = unsafe { handles::out_handle(out_session, "out_session") }?;
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         if options.keep_depth && !matches!(target, Target::Exported { .. }) {
@@ -1066,7 +1065,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
         }
         let target = match target {
             Target::Offscreen(size) => {
-                options.require_core_worker("an offscreen session renders on a core worker")?;
+                options.require_core_worker("an offscreen target renders on a core worker")?;
                 RenderTarget::Offscreen { size, device }
             }
             Target::Surface { size, kind, surface } => {
@@ -1078,7 +1077,7 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
                 // A layer is the host's to present to from its own thread,
                 // and a window the library's.
                 if kind != SurfaceType::MetalLayer {
-                    options.require_core_worker("a window session renders on a core worker")?;
+                    options.require_core_worker("a window target renders on a core worker")?;
                 }
                 // SAFETY: the caller's contract.
                 let surface = unsafe { surface.into_surface() }?;
@@ -1121,19 +1120,16 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
                 let surface = unsafe { composition.into_surface() }?;
                 if panel {
                     options.require_caller_thread(
-                        "a SwapChainPanel takes its swap chain on its UI thread, which drives the session",
+                        "a SwapChainPanel takes its swap chain on its UI thread, which drives the target",
                     )?;
                 } else {
-                    options.require_core_worker("a DirectComposition visual's session renders on a core worker")?;
+                    options.require_core_worker("a DirectComposition visual renders on a core worker")?;
                 }
                 RenderTarget::Surface { size, surface, device }
             }
             Target::Unsupported(message) => return Err(unsupported(message)),
         };
-        render_session::attach(&map, target, options, |handle, attached| {
-            // The completion may run before this call returns, and the caller
-            // may read the handle there.
-            *out_session = handle;
+        render_session::attach(map_handle, &map, target, options, |attached| {
             completion::forward(attached, Some(pending.accept()), |result| {
                 (result.map_err(Error::from), Generations::default())
             });
@@ -1141,21 +1137,21 @@ pub(crate) unsafe extern "C" fn mln_map_attach(
     })
 }
 
-/// `mln_render_session_set_target()`.
+/// `mln_map_set_target()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_render_session_set_target(
-    session: mln_render_session,
+pub(crate) unsafe extern "C" fn mln_map_set_target(
+    map: mln_map,
     target: *const mln_render_target,
     completion: *const mln_completion,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        // A stale session has no scale factor to check the target's size with:
-        // the session checks it once it's found.
+        // A stale map has no scale factor to check the target's size with:
+        // we check it once the map and target are found.
         // SAFETY: the caller's contract.
         let target = unsafe { read_target(target, None) }?;
         if let Target::Offscreen(_) = target {
@@ -1163,8 +1159,21 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
         }
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::optional(completion) }?;
-        let object = render_session::resolve(session)?;
-        let scale_factor = object.session.snapshot()?.extent.scale_factor;
+        let map_obj = map::resolve(map)?;
+        let snapshot = map_obj
+            .map
+            .render_snapshot()?
+            .ok_or_else(|| Error::invalid_state("the map has no attached render target"))?;
+        match snapshot.state {
+            RenderSessionState::Attaching | RenderSessionState::Attached => {}
+            RenderSessionState::Failed => {
+                return Err(snapshot.failure.map_or_else(|| Error::failed("the render target failed"), Error::from));
+            }
+            RenderSessionState::Detaching | RenderSessionState::Detached | RenderSessionState::Abandoned => {
+                return Err(Error::invalid_state("the map has no attached render target"));
+            }
+        }
+        let scale_factor = snapshot.extent.scale_factor;
         if let Some(size) = target.size() {
             physical_size(mln_logical_extent { width: size.width, height: size.height, scale_factor })?;
         }
@@ -1187,8 +1196,8 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
             Target::Borrowed { size, ring } => {
                 // SAFETY: the caller's contract.
                 let ring = unsafe { ring.into_ring() };
-                let map = object.map.clone();
-                return render_session::send_then(&object.session, |session| session.set_ring(size, ring), pending, {
+                let map = map_obj.map.clone();
+                return render_session::send_then(&map_obj.map, |m| m.set_ring(size, ring), pending, {
                     move |result| {
                         let applied = result.as_ref().map(|(applied, _)| *applied).map_err(Clone::clone);
                         let generations = map::generations(&map, &applied);
@@ -1198,24 +1207,19 @@ pub(crate) unsafe extern "C" fn mln_render_session_set_target(
                 });
             }
             Target::Exported { size, ring } => {
-                let map = object.map.clone();
-                return render_session::send_then(
-                    &object.session,
-                    |session| session.set_exported(size, &ring),
-                    pending,
-                    {
-                        move |result| {
-                            let generations = map::generations(&map, &result);
-                            (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
-                        }
-                    },
-                );
+                let map = map_obj.map.clone();
+                return render_session::send_then(&map_obj.map, |m| m.set_exported(size, &ring), pending, {
+                    move |result| {
+                        let generations = map::generations(&map, &result);
+                        (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
+                    }
+                });
             }
             Target::Unsupported(message) => return Err(unsupported(message)),
             Target::Offscreen(_) => return Err(unsupported("an offscreen target replaces no window")),
         };
-        let map = object.map.clone();
-        render_session::send_then(&object.session, |session| session.set_surface(size, surface), pending, {
+        let map = map_obj.map.clone();
+        render_session::send_then(&map_obj.map, |m| m.set_surface(size, surface), pending, {
             move |result| {
                 let generations = map::generations(&map, &result);
                 (result.map(|_| None::<Plain<mln_gpu_sync>>).map_err(Error::from), generations)
@@ -1382,16 +1386,15 @@ mod tests {
         use parking_lot::{Condvar, Mutex};
 
         use crate::generated::types::{
-            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION,
-            MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW, MLN_STATUS_OK, mln_gpu_device_capabilities,
-            mln_gpu_device_options, mln_render_session_capabilities,
+            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_CAPABILITY_PRESENTATION,
+            MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY, MLN_RENDER_TARGET_KIND_FLAG_OHOS_WINDOW,
+            MLN_STATUS_OK, mln_gpu_device_capabilities, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::{mln_gpu_device_create, mln_gpu_device_get_capabilities};
         use crate::map::mln_map_set_style_json;
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::render_session::mln_render_session_get_capabilities;
-        use crate::render_session::tests::{attach_options, demand, release_session, sized, wait_for_result};
+        use crate::render_session::mln_map_get_render_capabilities;
+        use crate::render_session::tests::{attach_options, demand, detach_target, sized, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 
         /// `OH_NativeBuffer_Config`.
@@ -1529,20 +1532,19 @@ mod tests {
         // Memory that is no native object, which an attach turns down.
         let mut not_a_window = [0u64; 8];
         let not_a_window = not_a_window.as_mut_ptr().cast::<c_void>();
-        let (mut session, attached) = (0, Waiter::new());
+        let attached = Waiter::new();
         // SAFETY: local arguments.
         let status = unsafe {
-            mln_map_attach(
+            mln_map_attach_target(
                 map,
                 &ohos(8, 8, not_a_window),
                 0,
                 &attach_options(),
-                &raw mut session,
                 &raw const attached.descriptor,
                 core::ptr::null_mut(),
             )
         };
-        assert_eq!((status, session), (MLN_STATUS_INVALID_ARGUMENT, 0));
+        assert_eq!(status, MLN_STATUS_INVALID_ARGUMENT);
 
         let mut presented = 0;
         for (index, (backend, value, _)) in gpu_device::BACKENDS.iter().enumerate() {
@@ -1577,43 +1579,40 @@ mod tests {
             assert!(!window.is_null(), "the consumer surface's window");
 
             let (target, attach) = (ohos(48, 40, window), attach_options());
-            let (mut session, attached) = (0, Waiter::new());
+            let attached = Waiter::new();
             // SAFETY: local arguments.
             let status = unsafe {
-                mln_map_attach(
+                mln_map_attach_target(
                     map,
                     &raw const target,
                     device,
                     &raw const attach,
-                    &raw mut session,
                     &raw const attached.descriptor,
                     core::ptr::null_mut(),
                 )
             };
             gpu_device::mln_gpu_device_release(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "{backend:?}");
-            let mut session_capabilities = sized::<mln_render_session_capabilities>();
+            let mut render_capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.
-            unsafe {
-                mln_render_session_get_capabilities(session, &raw mut session_capabilities, core::ptr::null_mut())
-            };
-            assert_eq!(session_capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
+            unsafe { mln_map_get_render_capabilities(map, &raw mut render_capabilities, core::ptr::null_mut()) };
+            assert_eq!(render_capabilities.flags, MLN_RENDER_CAPABILITY_PRESENTATION);
             let token = 10 * index as u64;
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 1), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_RENDERED, "{backend:?}");
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token + 1), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_RENDERED, "{backend:?}");
             // SAFETY: the live image.
             assert_eq!(unsafe { newest_frame(image) }, ((48, 40), [0xff, 0, 0]), "{backend:?}");
 
             // A frame may still present to the window as its consumer goes,
             // and the next finds no window.
-            // SAFETY: the image is the test's. The session holds the window.
+            // SAFETY: the image is the test's. The map holds the window.
             unsafe { OH_NativeImage_Destroy(&raw mut image) };
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 2), MLN_STATUS_OK);
-            let first = wait_for_result(session).disposition;
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token + 2), MLN_STATUS_OK);
+            let first = wait_for_result(map).disposition;
             assert!([MLN_RENDER_RESULT_RENDERED, MLN_RENDER_RESULT_TARGET_NOT_READY].contains(&first), "{backend:?}");
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token + 3), MLN_STATUS_OK);
-            assert_eq!(wait_for_result(session).disposition, MLN_RENDER_RESULT_TARGET_NOT_READY, "{backend:?}");
-            release_session(session);
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token + 3), MLN_STATUS_OK);
+            assert_eq!(wait_for_result(map).disposition, MLN_RENDER_RESULT_TARGET_NOT_READY, "{backend:?}");
+            detach_target(map);
             presented += 1;
         }
         assert!(presented > 0, "no backend presents to an OpenHarmony window");
@@ -1658,15 +1657,14 @@ mod tests {
         use winit::window::Window;
 
         use crate::generated::types::{
-            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_RESULT_RENDERED,
-            MLN_RENDER_SESSION_CAPABILITY_PRESENTATION, MLN_STATUS_OK, mln_gpu_device_options,
-            mln_render_session_capabilities,
+            MLN_FRAME_DEMAND_FORCE, MLN_GPU_DEVICE_OPTION_BACKEND, MLN_RENDER_CAPABILITY_PRESENTATION,
+            MLN_RENDER_RESULT_RENDERED, MLN_STATUS_OK, mln_gpu_device_options, mln_render_capabilities,
         };
         use crate::gpu_device::mln_gpu_device_create;
-        use crate::map::mln_map_set_style_json;
         use crate::map::tests::{create_map, options, release_map, view};
-        use crate::render_session::tests::{attach_options, demand, release_session, sized, snapshot, wait_for_result};
-        use crate::render_session::{mln_render_session_get_capabilities, mln_render_session_resize};
+        use crate::map::{mln_map_resize, mln_map_set_style_json};
+        use crate::render_session::mln_map_get_render_capabilities;
+        use crate::render_session::tests::{attach_options, demand, detach_target, sized, snapshot, wait_for_result};
         use crate::runtime::tests::{Waiter, create, release};
 
         let Ok(event_loop) = EventLoop::builder().with_x11().with_any_thread(true).build() else {
@@ -1686,14 +1684,14 @@ mod tests {
         // SAFETY: local arguments.
         unsafe { mln_map_set_style_json(map, view(style), &raw const styled.descriptor, core::ptr::null_mut()) };
         assert_eq!(styled.status(), MLN_STATUS_OK);
-        let rendered = |session, token| {
-            assert_eq!(demand(session, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
-            let result = wait_for_result(session);
+        let rendered = |map, token| {
+            assert_eq!(demand(map, MLN_FRAME_DEMAND_FORCE, token), MLN_STATUS_OK);
+            let result = wait_for_result(map);
             assert_eq!(result.disposition, MLN_RENDER_RESULT_RENDERED);
             result
         };
 
-        // A session on a library device of each backend, then one that makes
+        // A target on a library device of each backend, then one that makes
         // its own.
         let mut devices: Vec<_> = gpu_device::BACKENDS
             .iter()
@@ -1713,50 +1711,42 @@ mod tests {
         for (index, device) in devices.into_iter().enumerate() {
             let token = 10 * index as u64;
             let (target, options) = (xlib(&first, 64, 48), attach_options());
-            let (mut session, attached) = (0, Waiter::new());
+            let attached = Waiter::new();
             // SAFETY: local arguments.
             let status = unsafe {
-                mln_map_attach(
+                mln_map_attach_target(
                     map,
                     &raw const target,
                     device,
                     &raw const options,
-                    &raw mut session,
                     &raw const attached.descriptor,
                     core::ptr::null_mut(),
                 )
             };
             gpu_device::mln_gpu_device_release(device);
             assert_eq!((status, attached.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "device {index}");
-            let mut capabilities = sized::<mln_render_session_capabilities>();
+            let mut capabilities = sized::<mln_render_capabilities>();
             // SAFETY: local capabilities.
-            unsafe { mln_render_session_get_capabilities(session, &raw mut capabilities, core::ptr::null_mut()) };
-            assert_eq!(capabilities.flags, MLN_RENDER_SESSION_CAPABILITY_PRESENTATION);
-            rendered(session, token + 1);
+            unsafe { mln_map_get_render_capabilities(map, &raw mut capabilities, core::ptr::null_mut()) };
+            assert_eq!(capabilities.flags, MLN_RENDER_CAPABILITY_PRESENTATION);
+            rendered(map, token + 1);
 
             let (target, moved) = (xlib(&second, 80, 40), Waiter::new());
             // SAFETY: local arguments.
             let status = unsafe {
-                mln_render_session_set_target(
-                    session,
-                    &raw const target,
-                    &raw const moved.descriptor,
-                    core::ptr::null_mut(),
-                )
+                mln_map_set_target(map, &raw const target, &raw const moved.descriptor, core::ptr::null_mut())
             };
             assert_eq!((status, moved.status()), (MLN_STATUS_OK, MLN_STATUS_OK), "device {index}");
-            assert_eq!(rendered(session, token + 2).view.extent.width, 80);
+            assert_eq!(rendered(map, token + 2).view.extent.width, 80);
 
             let extent = mln_logical_extent { width: 40, height: 20, scale_factor: 2.0 };
             let resized = Waiter::new();
             // SAFETY: local arguments.
-            let status = unsafe {
-                mln_render_session_resize(session, extent, &raw const resized.descriptor, core::ptr::null_mut())
-            };
+            let status = unsafe { mln_map_resize(map, extent, &raw const resized.descriptor, core::ptr::null_mut()) };
             assert_eq!((status, resized.status()), (MLN_STATUS_OK, MLN_STATUS_OK));
-            assert_eq!(rendered(session, token + 3).view.extent.scale_factor, 2.0);
-            assert_eq!(snapshot(session).map(|snapshot| snapshot.extent.scale_factor), Ok(2.0));
-            release_session(session);
+            assert_eq!(rendered(map, token + 3).view.extent.scale_factor, 2.0);
+            assert_eq!(snapshot(map).map(|snapshot| snapshot.extent.scale_factor), Ok(2.0));
+            detach_target(map);
         }
 
         release_map(map);

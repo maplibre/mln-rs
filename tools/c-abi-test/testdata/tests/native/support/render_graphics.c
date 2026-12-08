@@ -542,8 +542,7 @@ mln_gpu_device mln_test_create_presenting_device(void) {
 }
 
 bool mln_test_backend_attach_borrowed(
-  mln_map map, const mln_render_session_attach_options* options,
-  void** out_state, mln_render_session* out_session,
+  mln_map map, const mln_render_attach_options* options, void** out_state,
   const mln_completion* completion, mln_status* out_status
 ) {
   const size_t depth = mln_test_render_ring_depth();
@@ -604,21 +603,20 @@ bool mln_test_backend_attach_borrowed(
     return false;
   }
   *out_state = state;
-  mln_render_session_attach_options attach = *options;
+  mln_render_attach_options attach = *options;
   attach.producer_sync_kinds |= attach_sync_kinds;
-  *out_status = mln_map_attach(
-    map, &target, device, &attach, out_session, completion, MLN_TEST_DIAGNOSTIC
+  *out_status = mln_map_attach_target(
+    map, &target, device, &attach, completion, MLN_TEST_DIAGNOSTIC
   );
-  // The session holds the device.
+  // The map holds the device.
   if (device != shared_device) mln_gpu_device_release(device);
   return true;
 }
 
-// The session holds the device, so the fixture releases it once the attach
+// The map holds the device, so the fixture releases it once the attach
 // call returns.
 static bool attach_surface(
-  mln_map map, const mln_render_session_attach_options* options,
-  void** out_state, mln_render_session* out_session,
+  mln_map map, const mln_render_attach_options* options, void** out_state,
   const mln_completion* completion, mln_status* out_status
 ) {
   host_state* state = host_state_create();
@@ -647,8 +645,8 @@ static bool attach_surface(
 #else
   const mln_gpu_device device = mln_test_create_presenting_device();
 #endif
-  *out_status = mln_map_attach(
-    map, &target, device, options, out_session, completion, MLN_TEST_DIAGNOSTIC
+  *out_status = mln_map_attach_target(
+    map, &target, device, options, completion, MLN_TEST_DIAGNOSTIC
   );
   mln_gpu_device_release(device);
   return true;
@@ -755,7 +753,7 @@ void mln_test_render_fixture_destroy_textures(
 }
 
 mln_status mln_test_render_fixture_start_surface_attach(
-  mln_map map, const mln_render_session_attach_options* options,
+  mln_map map, const mln_render_attach_options* options,
   const mln_completion* completion, mln_test_render_fixture* fixture
 ) {
   return mln_test_render_fixture_start_attach_with(
@@ -972,8 +970,8 @@ mln_status mln_test_render_fixture_set_textures(
   ) {
     return MLN_STATUS_NATIVE_ERROR;
   }
-  return mln_render_session_set_target(
-    fixture->session, &target, completion, MLN_TEST_DIAGNOSTIC
+  return mln_map_set_target(
+    fixture->map, &target, completion, MLN_TEST_DIAGNOSTIC
   );
 }
 
@@ -985,7 +983,7 @@ mln_status mln_test_render_fixture_set_surface(
   if (!describe_surface(fixture->backend_state, surface, &target)) {
     return MLN_STATUS_NATIVE_ERROR;
   }
-  return mln_render_session_set_target(
-    fixture->session, &target, completion, MLN_TEST_DIAGNOSTIC
+  return mln_map_set_target(
+    fixture->map, &target, completion, MLN_TEST_DIAGNOSTIC
   );
 }

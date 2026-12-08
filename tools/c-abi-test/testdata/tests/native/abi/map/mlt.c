@@ -186,8 +186,8 @@ static size_t count_admin_features(const mlt_map* map) {
   options.source_layer_ids = source_layers;
   options.source_layer_id_count = 1;
   mln_test_completion query = mln_test_completion_default(0);
-  MLN_TEST_OK(mln_render_session_query_source_features(
-    map->fixture.session, MLN_BUFFER_LITERAL("mlt-source"), &options,
+  MLN_TEST_OK(mln_map_query_source_features(
+    map->fixture.map, MLN_BUFFER_LITERAL("mlt-source"), &options,
     &query.descriptor, NULL
   ));
   MLN_TEST_OK(mln_test_render_fixture_finish_operation(&map->fixture, &query));

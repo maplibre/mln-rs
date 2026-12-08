@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use mln_style::StyleLoadError;
 
+use crate::exec::pool::Pool;
 use crate::exec::queue::Queue;
 use crate::map::{Map, MapEvent, MapOptions};
 use crate::storage::response::{Reason, ResourceError};
@@ -40,6 +41,24 @@ fn style_response(json: &str) -> Response {
     response
 }
 
+/// Processes queued replies, waits for the loader's background jobs, and
+/// processes the replies they posted.
+fn finish_style_jobs(map: &mut Map) {
+    map.process_events();
+    map.style_loader().wait_jobs();
+    map.process_events();
+}
+
+/// A map on a local pool whose background jobs run only when the test runs
+/// the pool, with a manual file source.
+fn map_on_local_pool() -> (Map, Pool) {
+    let pool = Pool::local();
+    let file_source = Arc::new(StubFileSource::new(ResponseType::Manual));
+    let map = Map::with_file_source(file_source, MapOptions::default(), crate::tests::registry(), &pool).expect("map");
+    super::hold_clock(&map);
+    (map, pool)
+}
+
 fn load_failures(events: &[MapEvent]) -> Vec<StyleLoadError> {
     events
         .iter()
@@ -63,7 +82,7 @@ fn a_url_loads_the_style_it_answers_with() {
     assert_eq!(Some("http://some-url"), map.style_url());
     run_loop.run_once(&mut ());
     assert!(map.has_reports());
-    map.process_events();
+    finish_style_jobs(&mut map);
     assert!(map.style_document_loaded());
     assert_eq!("Remote", map.style().name());
     assert_eq!(Some("http://some-url"), map.style_url());
@@ -100,6 +119,7 @@ fn load_url_ignores_no_content_and_not_modified_after_a_style() {
     let (mut map, run_loop) = map_with_style_response(|_| Some(style_response(REMOTE)));
     map.load_style_url("http://some-url");
     run_loop.run_once(&mut ());
+    finish_style_jobs(&mut map);
     map.drain_events();
     assert!(map.style_document_loaded());
     // A revalidation that confirms the style the first response brought.
@@ -136,6 +156,7 @@ fn a_streak_of_errors_fails_the_load_once() {
     assert_eq!(1, load_failures(&events).len());
     // A success ends the streak.
     map.style_loader().push_style_response(style_response(REMOTE));
+    finish_style_jobs(&mut map);
     map.drain_events();
     assert!(map.style_document_loaded());
 }
@@ -146,6 +167,7 @@ fn failed_revalidations_keep_the_style() {
     let (mut map, run_loop) = map_with_style_response(|_| Some(style_response(REMOTE)));
     map.load_style_url("http://some-url");
     run_loop.run_once(&mut ());
+    finish_style_jobs(&mut map);
     map.drain_events();
     for _ in 0..3 {
         map.style_loader().push_style_response(connection_error());
@@ -403,8 +425,133 @@ fn edits_fail_during_a_url_load_and_the_old_version_stays_published() {
 
     file_source.respond_to_all();
     run_loop.run_once(&mut ());
-    map.process_events();
+    finish_style_jobs(&mut map);
     assert!(map.style_document_loaded());
     assert_eq!("Remote", map.style().name());
     map.edit_loaded_style(|style| style.add_layer_json(r#"{"id":"paper","type":"background"}"#, None)).unwrap();
+}
+
+const FIRST: &str = r#"{"version": 8, "name": "First", "sources": {}, "layers": []}"#;
+const SECOND: &str = r#"{"version": 8, "name": "Second", "sources": {}, "layers": []}"#;
+
+/// An older response whose background parse finishes after a newer response
+/// does not overwrite or preempt the newer response.
+#[test]
+fn a_late_parse_of_an_older_response_does_not_overwrite_a_newer_one() {
+    // Response #1 finishes parsing after response #2 has already applied.
+    let (mut map, pool) = map_on_local_pool();
+    map.load_style_url("http://some-url");
+    map.style_loader().push_style_response(style_response(FIRST));
+    map.process_events();
+    pool.run_all();
+    let late_first = map.style_loader().take_replies();
+    assert_eq!(late_first.len(), 1);
+
+    map.style_loader().push_style_response(style_response(SECOND));
+    map.process_events();
+    pool.run_all();
+    map.drain_events();
+    assert!(map.style_document_loaded());
+    assert_eq!("Second", map.style().name());
+
+    for reply in late_first {
+        map.style_loader().push_reply(reply);
+    }
+    let events = map.drain_events();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!("Second", map.style().name());
+
+    // Response #2 arrives while response #1 is still queued; response #1's
+    // parse finishes first and is discarded rather than applying before #2.
+    let (mut map, pool) = map_on_local_pool();
+    map.load_style_url("http://some-url");
+    map.style_loader().push_style_response(style_response(FIRST));
+    map.process_events();
+    map.style_loader().push_style_response(style_response(SECOND));
+    map.drain_events();
+
+    let _ = pool.run_until(|| true);
+    let events = map.drain_events();
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!map.style_document_loaded());
+
+    pool.run_all();
+    map.process_events();
+    assert!(map.style_document_loaded());
+    assert_eq!("Second", map.style().name());
+}
+
+/// Starting a JSON load or another URL load while a URL style is parsing
+/// discards the in-flight parse.
+#[test]
+fn a_new_load_discards_an_in_flight_url_parse() {
+    // A JSON load discards an in-flight URL parse.
+    let (mut map, pool) = map_on_local_pool();
+    map.load_style_url("http://first");
+    map.style_loader().push_style_response(style_response(FIRST));
+    map.process_events();
+    assert!(!map.style_document_loaded());
+
+    map.load_style_json(SECOND);
+    map.drain_events();
+    assert!(map.style_document_loaded());
+    assert_eq!("Second", map.style().name());
+    assert_eq!(None, map.style_url());
+
+    pool.run_all();
+    let events = map.drain_events();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!("Second", map.style().name());
+    assert_eq!(None, map.style_url());
+
+    // A newer URL load discards the earlier URL's in-flight parse.
+    let (mut map, pool) = map_on_local_pool();
+    map.load_style_url("http://first");
+    map.style_loader().push_style_response(style_response(FIRST));
+    map.process_events();
+
+    map.load_style_url("http://second");
+    map.drain_events();
+
+    pool.run_all();
+    let events = map.drain_events();
+    assert!(events.is_empty(), "{events:?}");
+    assert!(!map.style_document_loaded());
+    assert_ne!("First", map.style().name());
+
+    map.style_loader().push_style_response(style_response(SECOND));
+    map.process_events();
+    pool.run_all();
+    map.process_events();
+    assert!(map.style_document_loaded());
+    assert_eq!("Second", map.style().name());
+    assert_eq!(Some("http://second"), map.style_url());
+}
+
+/// Editing an already-loaded style while a revalidation response is parsing
+/// prevents the stale revalidation from replacing the edited style.
+#[test]
+fn editing_a_loaded_style_discards_an_in_flight_revalidation_parse() {
+    let (mut map, pool) = map_on_local_pool();
+    map.load_style_url("http://some-url");
+    map.style_loader().push_style_response(style_response(FIRST));
+    map.process_events();
+    pool.run_all();
+    map.drain_events();
+    assert!(map.style_document_loaded());
+    assert_eq!("First", map.style().name());
+
+    // Revalidation arrives before the edit and queues its parse on the pool.
+    map.style_loader().push_style_response(style_response(SECOND));
+    map.drain_events();
+
+    // The style is edited while the revalidation is still parsing.
+    map.edit_loaded_style(|style| style.add_layer_json(r#"{"id":"paper","type":"background"}"#, None)).unwrap();
+    map.drain_events();
+
+    pool.run_all();
+    let events = map.drain_events();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!("First", map.style().name());
+    assert!(map.style().layer("paper").is_some());
 }

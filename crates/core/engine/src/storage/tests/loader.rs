@@ -16,7 +16,7 @@ use crate::storage::database_file_source::DatabaseFileSource;
 use crate::storage::file_source::{Cache, FileSource};
 use crate::storage::loader::Loader;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, StoragePolicy};
-use crate::storage::resource_transform::FinishedCallback;
+use crate::storage::resource_transform::{FinishedCallback, Transformed};
 use crate::storage::response::{Caching, Data, Reason, Response};
 
 /// The URL of `path` on the simulated server.
@@ -299,7 +299,8 @@ fn the_resource_transform_rewrites_urls_until_cleared() {
     let mut sources = Sources::new();
     let target = url("/test");
     sources.network.source.set_resource_transform(Some(Arc::new(move |_: Kind, url: &str, done: FinishedCallback| {
-        done(Ok(if url == "localhost://test" { target.clone() } else { url.to_owned() }));
+        let url = (url == "localhost://test").then(|| target.clone());
+        done(Ok(Transformed { url, ..Transformed::default() }));
     })));
     let res = sources.answer(&Resource::new(Kind::Unknown, "localhost://test"));
     assert_eq!((None, b"Hello World!".as_slice()), (res.error.clone(), data(&res)));

@@ -9,6 +9,7 @@ use approx::assert_abs_diff_eq;
 use mln_style::geo::{LatLng, LatLngBounds, WrapMode};
 use mln_style::hash::HashMap;
 use mln_style::range::Range;
+use mln_style::size::Size;
 use mln_style::time::Instant;
 use mln_style::types::ProjectionDefinition;
 
@@ -25,6 +26,8 @@ struct TestCamera {
     /// Where the end of each release's command goes, until it ends.
     ends: HashMap<CameraCommandId, PendingEnd>,
     changes: Vec<CameraChange>,
+    /// The momentum of the last release.
+    released: Option<CameraMomentum>,
 }
 
 impl TestCamera {
@@ -76,6 +79,10 @@ impl GestureCamera for TestCamera {
         self.transform.screen_coordinate_to_lat_lng(&pixel, WrapMode::Unwrapped).ok()
     }
 
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        crate::camera::MapProjection::from_state(self.transform.state().clone()).camera_for_box(a, b)
+    }
+
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
         let applied = self.transform.apply_camera_delta(delta);
         assert!(applied.is_ok(), "{applied:?}");
@@ -83,6 +90,7 @@ impl GestureCamera for TestCamera {
     }
 
     fn release(&mut self, delta: &CameraDelta) -> PendingEnd {
+        self.released = delta.momentum;
         let command = self.transform.apply_camera_delta(delta).expect("a valid delta");
         let end = PendingEnd::default();
         self.ends.insert(command, end.clone());
@@ -159,7 +167,7 @@ impl Rig {
         let mut camera = transform();
         let time = crate::tests::hold_clock(&camera.frame_clock());
         camera.drain_events().for_each(drop);
-        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new() };
+        let camera = TestCamera { transform: camera, ends: HashMap::default(), changes: Vec::new(), released: None };
         Rig { input: GestureRecognizer::with_options(camera, options.clone()).unwrap(), now: 1000.0, time }
     }
 
@@ -1428,6 +1436,79 @@ fn a_drag_on_the_globe_turns_it_around_the_cursor() {
     );
 }
 
+// A release glides on from where its pan was held: a mouse's last position,
+// two fingers' midpoint, the platform's deltas' anchor, or its fling's.
+#[test]
+fn a_release_carries_where_its_pan_was_held() {
+    type Gesture = fn(&mut Rig);
+    let gestures: [(&str, Gesture, ScreenCoordinate); 4] = [
+        (
+            "mouse",
+            |rig| {
+                rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+                for i in 1..=8 {
+                    rig.now += 16.0;
+                    rig.to(1, 400.0 + 10.0 * f64::from(i), 300.0);
+                }
+                rig.up(1, 480.0, 300.0);
+            },
+            p(480.0, 300.0),
+        ),
+        (
+            "two fingers",
+            |rig| {
+                rig.down(1, PointerKind::Touch, 300.0, 300.0);
+                rig.down(2, PointerKind::Touch, 500.0, 300.0);
+                for i in 1..=8 {
+                    rig.now += 16.0;
+                    rig.to(1, 300.0 + 10.0 * f64::from(i), 300.0 + 5.0 * f64::from(i));
+                    rig.to(2, 500.0 + 10.0 * f64::from(i), 300.0 + 5.0 * f64::from(i));
+                }
+                rig.up(1, 380.0, 340.0);
+                rig.up(2, 580.0, 340.0);
+            },
+            p(480.0, 340.0),
+        ),
+        (
+            "deltas",
+            |rig| {
+                for _ in 0..8 {
+                    rig.now += 16.0;
+                    let pan = p(10.0, 0.0);
+                    rig.send(Input::Delta {
+                        anchor: Some(p(200.0, 150.0)),
+                        discrete: false,
+                        pan,
+                        zoom: 0.0,
+                        bearing: 0.0,
+                        pitch: 0.0,
+                    });
+                }
+                assert!(rig.delta_end(None));
+            },
+            p(200.0, 150.0),
+        ),
+        (
+            "fling",
+            |rig| {
+                assert!(rig.delta_end(Some(Fling {
+                    pan: p(1000.0, 0.0),
+                    anchor: Some(p(250.0, 350.0)),
+                    ..Fling::default()
+                })));
+            },
+            p(250.0, 350.0),
+        ),
+    ];
+    for (name, gesture, held) in gestures {
+        let mut rig = Rig::new();
+        gesture(&mut rig);
+        let momentum = rig.input.camera.released.unwrap_or_else(|| panic!("{name}: no release"));
+        assert!(momentum.pan.is_some(), "{name}: no glide");
+        assert_eq!(momentum.pan_anchor, Some(held), "{name}");
+    }
+}
+
 /// A rig on the globe, centered at `latitude`.
 fn globe_rig(latitude: f64, zoom: f64, pitch: f64) -> Rig {
     let mut rig = Rig::new();
@@ -1666,6 +1747,53 @@ fn a_delta_reports_zoom_notches() {
 }
 
 #[test]
+fn a_pan_reports_no_notches_on_the_zoom_it_carries_along() {
+    // A pan on the globe changes the zoom with the center's latitude, to keep
+    // the planet's size: here across a whole level, during the drag.
+    let mut rig = globe_rig(0.0, 2.5, 0.0);
+    let mut options = GestureOptions::default();
+    options.axes.zoom.notches = vec![Notch { spacing: 1.0, offset: 0.0, kind: 7 }];
+    rig.input.set_options(options).unwrap();
+    let path = line(p(400.0, 100.0), p(400.0, 500.0), 8.0);
+    rig.down(1, PointerKind::Mouse, path[0].x, path[0].y);
+    for at in &path[1..] {
+        rig.now += 16.0;
+        rig.to(1, at.x, at.y);
+        rig.frame();
+    }
+    assert!(rig.zoom() < 1.9, "the pan carried the zoom to {}", rig.zoom());
+    rig.up(1, 400.0, 500.0);
+    rig.settle();
+    assert_eq!(notch_events(&mut rig), []);
+}
+
+#[test]
+fn a_fling_and_a_command_in_a_gesture_report_the_notches_they_reach() {
+    let mut options = GestureOptions::default();
+    options.axes.zoom.notches = vec![Notch { spacing: 1.0, offset: 0.0, kind: 7 }];
+
+    // A fling the platform measured moves the zoom in its glide alone.
+    let mut rig = Rig::with(&options);
+    rig.input.camera.jump_to(&CameraOptions { zoom: Some(11.9), ..Default::default() });
+    assert!(rig.delta_end(Some(Fling { zoom: 2.0, ..Fling::default() })));
+    rig.settle();
+    assert!(rig.zoom() > 12.1, "{}", rig.zoom());
+    assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 12.0, 7)]);
+
+    // A host's command under a press is an update of the press's gesture.
+    let mut rig = Rig::with(&options);
+    rig.down(1, PointerKind::Mouse, 400.0, 300.0);
+    rig.input.step_to(&CameraUpdate {
+        mode: CameraUpdateMode::Jump,
+        camera: CameraOptions { zoom: Some(13.5), ..Default::default() },
+        animation: AnimationOptions::default(),
+        phase: GesturePhase::None,
+    });
+    rig.frame();
+    assert_eq!(notch_events(&mut rig), [(Axis::Zoom, 13.0, 7)]);
+}
+
+#[test]
 fn commands_after_a_gesture_report_no_notches() {
     let mut rig = Rig::new();
     rig.input.camera.jump_to(&CameraOptions { bearing: Some(25.0), ..Default::default() });
@@ -1736,7 +1864,7 @@ fn options_out_of_range_are_rejected() {
     let mut options = GestureOptions::default();
     options.axes.bearing.notches = vec![Notch { spacing: 0.0, offset: 0.0, kind: 0 }];
     assert_eq!(rig.input.set_options(options.clone()), Err(InvalidGestureOptions::Notch("bearing")));
-    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new() };
+    let camera = TestCamera { transform: transform(), ends: HashMap::default(), changes: Vec::new(), released: None };
     assert!(GestureRecognizer::with_options(camera, options).is_err());
 
     let mut options = GestureOptions::default();
@@ -3159,4 +3287,26 @@ fn confirm_tap_ignores_stale_paired_or_already_confirmed_taps() {
     );
     assert!(!rig.input.handle(Input::ConfirmTap { id: 1 }, rig.now));
     assert_eq!(rig.input.take_events(), []);
+}
+
+#[test]
+fn box_zoom_in_sky_at_extreme_tilt_does_not_move_camera() {
+    let mut rig = Rig::new();
+    let mut limits = *rig.input.camera().transform.state().limits();
+    limits.max_pitch = mln_style::math::deg2rad(85.0);
+    rig.input.camera_mut().transform.set_limits(limits).unwrap();
+    rig.input.camera_mut().transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
+    let before = rig.input.camera().camera();
+
+    rig.input.handle(Input::Modes(BOX), rig.now);
+    rig.down(1, PointerKind::Mouse, 200.0, 20.0);
+    rig.now += 16.0;
+    rig.to(1, 500.0, 140.0);
+    rig.now += 16.0;
+    rig.up(1, 500.0, 140.0);
+    rig.settle();
+
+    let after = rig.input.camera().camera();
+    assert_eq!(before.center, after.center);
+    assert_eq!(before.zoom, after.zoom);
 }

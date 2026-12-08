@@ -4,13 +4,14 @@
 // cancel handler (`TransferRequest::set_cancel_handler`) stops an in-flight
 // transfer if it has one.
 //
-// Request headers: `Range` for data ranges, `If-None-Match` from
+// Request headers: `Range` for data ranges (a 200 response that ignores it
+// is rejected before the body is read), `If-None-Match` from
 // the prior etag, else `If-Modified-Since` from the prior modification date,
 // default user agent (`USER_AGENT` unless configured otherwise), redirects
 // followed. A tile or image request also sends an `Accept` naming what it
 // decodes as (`accept_header`), so that a server that serves a tileset as
 // either MVT or MLT, such as Martin, sends the format the source's `encoding`
-// names. Then the host's headers from the `HttpHeaderTransform`, which a
+// names. Then the host's headers from the resource transform, which a
 // redirect to another origin drops; a host's `Accept` or `User-Agent`
 // replaces the file source's default. Response headers are
 // read with case-insensitive names: `Last-Modified`, `ETag`, `Retry-After`,
@@ -39,9 +40,9 @@ use crate::storage::chrono::{now, parse_http_date};
 #[cfg(not(target_family = "wasm"))]
 use crate::storage::file_source::FileSource;
 use crate::storage::http_header::{CacheControl, CachingHeaders, parse_retry_headers};
-use crate::storage::http_header_transform::{HttpHeaderTransform, HttpHeaders};
 use crate::storage::request::Responder;
 use crate::storage::resource::{Kind, Resource, TileFormat};
+use crate::storage::resource_transform::HttpHeaders;
 use crate::storage::response::{Caching, Reason, ResourceError, Response};
 
 /// The default `User-Agent` of network requests outside the browser.
@@ -78,7 +79,8 @@ fn header_value<'a>(name: &str, header: &str, line: &'a str) -> Option<&'a str> 
 }
 
 /// What a transport hands back: the status code, the response headers in
-/// order, and the body, which only a 200 or 206 reads.
+/// order, and the body, which only a 200 (for an unranged request) or 206
+/// reads.
 pub(crate) struct Transfer {
     pub(crate) status: i64,
     pub(crate) headers: Vec<(String, String)>,
@@ -103,7 +105,7 @@ impl TransferRequest {
         &self.resource
     }
 
-    /// The host's headers (`HttpHeaderTransform`), which the transport sends
+    /// The host's headers (`Transformed::headers`), which the transport sends
     /// besides its own, and drops when a redirect leaves the origin of the
     /// URL that sent them. A transport that can't drop them fails a
     /// redirect instead of following it.
@@ -197,6 +199,10 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
             return response;
         }
     };
+    if range_ignored(resource, transfer.status) {
+        response.error = Some(Box::new(range_not_supported_error()));
+        return response;
+    }
 
     let mut retry_after: Option<String> = None;
     let mut x_rate_limit_reset: Option<String> = None;
@@ -306,6 +312,27 @@ fn build_response(resource: &Resource, transfer: Result<Transfer, Box<ResourceEr
         response.error = Some(Box::new(ResourceError::new(Reason::Other, format!("HTTP status code {response_code}"))));
     }
     response
+}
+
+/// Whether a response with `status` to `resource` ignored its `Range`
+/// header (a 200 to a ranged request), so the transport must stop before
+/// reading the body.
+#[must_use]
+pub(crate) fn range_ignored(resource: &Resource, status: i64) -> bool {
+    resource.data_range.is_some() && status == 200
+}
+
+/// The error for a server that answered 200 to a ranged request, ignoring
+/// its `Range` header. Transports return this before reading the body so a
+/// large archive isn't downloaded to discover the server doesn't support
+/// range requests; [`build_response`] rejects the same case for any
+/// transport that hands a 200 through.
+#[must_use]
+pub(crate) fn range_not_supported_error() -> ResourceError {
+    ResourceError::new(
+        Reason::Other,
+        "HTTP server responded with 200 OK to a ranged request; HTTP Range requests must be supported",
+    )
 }
 
 /// The `Range` request header for a resource's data range, for transports
@@ -455,7 +482,6 @@ pub(crate) struct HTTPFileSource {
     /// The browser's fetch, which is the transport.
     #[cfg(target_family = "wasm")]
     fetch: crate::storage::fetch_transport::FetchTransport,
-    header_transform: HttpHeaderTransform,
 }
 
 impl HTTPFileSource {
@@ -472,32 +498,21 @@ impl HTTPFileSource {
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub(crate) fn with_user_agent(user_agent: Arc<str>) -> Self {
-        HTTPFileSource {
-            transport: std::sync::OnceLock::new(),
-            user_agent,
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { transport: std::sync::OnceLock::new(), user_agent }
     }
 
     /// An HTTP file source over `transport` (`crate::storage::simulated_network`).
     #[cfg(all(any(test, feature = "bench"), not(target_family = "wasm")))]
     #[must_use]
     pub(crate) fn with_transport(transport: Arc<dyn HttpTransport>) -> Self {
-        HTTPFileSource {
-            transport: std::sync::OnceLock::from(transport),
-            user_agent: Arc::from(USER_AGENT),
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { transport: std::sync::OnceLock::from(transport), user_agent: Arc::from(USER_AGENT) }
     }
 
     /// An HTTP file source over the browser's fetch.
     #[cfg(target_family = "wasm")]
     #[must_use]
     pub(crate) fn new() -> Self {
-        HTTPFileSource {
-            fetch: crate::storage::fetch_transport::FetchTransport::default(),
-            header_transform: HttpHeaderTransform::default(),
-        }
+        HTTPFileSource { fetch: crate::storage::fetch_transport::FetchTransport::default() }
     }
 
     /// Sets the responses that the host fetched ahead (`FetchTransport`).
@@ -506,15 +521,9 @@ impl HTTPFileSource {
         self.fetch.set_preloads(take);
     }
 
-    /// Sets the headers to add to requests.
-    pub(crate) fn set_http_header_transform(&mut self, transform: HttpHeaderTransform) {
-        self.header_transform = transform;
-    }
-
-    /// Starts the transfer of `resource`, whose response goes to
-    /// `responder`, without blocking.
-    pub(crate) fn start(&self, resource: &Resource, responder: Responder) {
-        let headers = self.header_transform.headers(resource.kind, &resource.url);
+    /// Starts the transfer of `resource` with the host's `headers`, whose
+    /// response goes to `responder`, without blocking.
+    pub(crate) fn start(&self, resource: &Resource, headers: HttpHeaders, responder: Responder) {
         let request = TransferRequest { resource: resource.clone(), headers, responder };
         #[cfg(not(target_family = "wasm"))]
         self.transport.get_or_init(|| default_transport(&self.user_agent)).start(request);
@@ -526,7 +535,7 @@ impl HTTPFileSource {
 #[cfg(not(target_family = "wasm"))]
 impl FileSource for HTTPFileSource {
     fn load(&self, resource: &Resource, responder: Responder) {
-        self.start(resource, responder);
+        self.start(resource, HttpHeaders::new(), responder);
     }
 
     fn can_request(&self, _resource: &Resource) -> bool {
@@ -566,6 +575,25 @@ mod tests {
         assert!(stale.caching.expires.is_some_and(|expires| expires <= now()));
         assert!(!stale.caching.must_revalidate);
         assert!(stale.data.is_some() && stale.error.is_none());
+    }
+
+    /// A 200 to a ranged request is rejected as an error without caching rules;
+    /// a 206 delivers the range as usual.
+    #[test]
+    fn a_200_to_a_ranged_request_is_an_error_without_caching_rules() {
+        let mut resource = Resource::new(Kind::Source, "https://example.com/archive.pmtiles");
+        resource.data_range = Some((1, 2));
+        let ignored = response(200, &[("Cache-Control", "max-age=600")], &resource);
+        let error = ignored.error.expect("error");
+        assert_eq!(Reason::Other, error.reason);
+        assert!(error.message.contains("Range"), "{}", error.message);
+        assert!(ignored.data.is_none());
+        assert_eq!(None, ignored.caching.expires);
+
+        let partial = response(206, &[("Cache-Control", "max-age=600")], &resource);
+        assert_eq!(None, partial.error);
+        assert_eq!(Some(b"tile".as_slice()), partial.data.as_deref().map(Vec::as_slice));
+        assert!(partial.caching.expires.is_some());
     }
 
     fn tile() -> Resource {

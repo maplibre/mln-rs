@@ -1,16 +1,18 @@
 // The HTTP client against a local HTTP server (httpmock), and over a
 // transport of the test's that holds its transfers.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::sync::Arc;
 
 use httpmock::MockServer;
 use parking_lot::Mutex;
 
-use super::answer;
+use super::{answer, watch};
 use crate::storage::chrono::{Timestamp, now, rfc1123};
 use crate::storage::file_source::FileSourceExt as _;
 use crate::storage::http_file_source::{HTTPFileSource, HttpTransport, Transfer, TransferRequest, same_origin};
-use crate::storage::http_header_transform::HttpHeaderTransform;
+use crate::storage::request::Request;
 use crate::storage::resource::{Kind, LoadingMethod, Resource, TileFormat};
 use crate::storage::response::{Reason, Response};
 
@@ -121,6 +123,52 @@ fn a_range_request_returns_its_bytes() {
     assert_eq!((None, b"lo Wor".as_slice()), (res.error.clone(), data(&res)));
 }
 
+/// A server that ignores `Range` and answers 200 fails as soon as its
+/// headers arrive, without waiting for (or reading) the body.
+#[test]
+fn a_200_to_a_range_request_fails_before_reading_the_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        while !request.ends_with(b"\r\n\r\n") {
+            let read = stream.read(&mut buffer).unwrap();
+            assert_ne!(read, 0, "the request ended early");
+            request.extend_from_slice(&buffer[..read]);
+        }
+        let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+        assert!(head.contains("\r\nrange: bytes=3-8\r\n"), "{head}");
+        // Promise a 1 TiB body and send only a 2 KiB opening chunk (enough for
+        // NSURLSession's MIME sniffer to deliver `didReceiveResponse:`): a
+        // transport that waits for the body before checking the status hangs
+        // until timeout or OOMs.
+        let mut head_and_prefix =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1099511627776\r\n\r\n"
+                .to_vec();
+        head_and_prefix.resize(head_and_prefix.len() + 2048, 0);
+        stream.write_all(&head_and_prefix).unwrap();
+        stream.flush().unwrap();
+        // Wait for the client to drop the connection rather than sending the body.
+        while stream.read(&mut buffer).is_ok_and(|read| read != 0) {}
+    });
+
+    let fs = http_file_source();
+    let mut resource = Resource::new(Kind::Unknown, format!("http://{addr}/archive.pmtiles"));
+    resource.data_range = Some((3, 8));
+
+    let res = answer(&fs, &resource);
+    let error = res.error.expect("error");
+    assert_eq!(Reason::Other, error.reason, "{error:?}");
+    assert!(error.message.contains("Range"), "{}", error.message);
+    assert!(res.data.is_none());
+    assert_eq!(None, res.caching.expires);
+    // The connection closed without dropping the transport.
+    server.join().unwrap();
+    drop(fs);
+}
+
 #[test]
 fn a_response_takes_its_validators_and_expiry_from_its_headers() {
     let server = MockServer::start();
@@ -143,13 +191,18 @@ fn a_response_takes_its_validators_and_expiry_from_its_headers() {
 const TOKEN_HEADER: &str = "X-Test-Token";
 const TOKEN_VALUE: &str = "secret-token";
 
-/// Adds the token header to every request, recording the kind and URL of
-/// each.
-fn token_transform(seen: Arc<Mutex<Vec<(Kind, String)>>>) -> HttpHeaderTransform {
-    HttpHeaderTransform::new(Some(Arc::new(move |kind: Kind, url: &str| {
-        seen.lock().push((kind, url.to_owned()));
-        vec![(TOKEN_HEADER.to_owned(), TOKEN_VALUE.to_owned())]
-    })))
+const TOKEN: &[(&str, &str)] = &[(TOKEN_HEADER, TOKEN_VALUE)];
+
+/// Loads `resource` with `fs` and the host's `headers`, and returns the
+/// response.
+fn answer_with(fs: &HTTPFileSource, resource: &Resource, headers: &[(&str, &str)]) -> Response {
+    let (answered, answer) = std::sync::mpsc::channel();
+    let (_request, responder) = Request::new(move |response| {
+        let _ = answered.send(response);
+    });
+    let headers = headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    fs.start(resource, headers, responder);
+    answer.recv().expect("an answer")
 }
 
 /// Loads `url` with `fs`, and returns the response.
@@ -157,33 +210,34 @@ fn load_once(fs: &HTTPFileSource, kind: Kind, url: String) -> Response {
     answer(fs, &Resource::new(kind, url))
 }
 
+/// Loads the style at `url` with `fs` and the host's `headers`, and returns
+/// the response.
+fn load_with(fs: &HTTPFileSource, url: String, headers: &[(&str, &str)]) -> Response {
+    answer_with(fs, &Resource::new(Kind::Style, url), headers)
+}
+
 #[test]
-fn a_header_transform_adds_headers_until_cleared() {
+fn a_request_sends_the_hosts_headers() {
     let server = MockServer::start();
     let with_token = server.mock(|when, then| {
         when.method("GET").path("/with-token.json").header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(200).body("with token");
     });
-    let after_clear = server.mock(|when, then| {
-        when.method("GET").path("/after-clear.json").header_missing(TOKEN_HEADER);
-        then.status(200).body("after clear");
+    let without = server.mock(|when, then| {
+        when.method("GET").path("/without.json").header_missing(TOKEN_HEADER);
+        then.status(200).body("without");
     });
-    let mut fs = http_file_source();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    fs.set_http_header_transform(token_transform(Arc::clone(&seen)));
+    let fs = http_file_source();
 
-    let res = load_once(&fs, Kind::Style, server.url("/with-token.json"));
+    let res = load_with(&fs, server.url("/with-token.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"with token", data(&res));
-    assert_eq!(vec![(Kind::Style, server.url("/with-token.json"))], *seen.lock());
 
-    fs.set_http_header_transform(HttpHeaderTransform::default());
-    let res = load_once(&fs, Kind::Style, server.url("/after-clear.json"));
+    let res = load_once(&fs, Kind::Style, server.url("/without.json"));
     assert_eq!(None, res.error);
-    assert_eq!(b"after clear", data(&res));
-    assert_eq!(1, seen.lock().len());
+    assert_eq!(b"without", data(&res));
     with_token.assert_calls(1);
-    after_clear.assert_calls(1);
+    without.assert_calls(1);
 }
 
 #[test]
@@ -206,15 +260,14 @@ fn a_redirect_keeps_headers_only_within_the_origin() {
         when.method("GET").path("/cross-origin.json").header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(302).header("Location", other.url("/elsewhere.json"));
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(token_transform(Arc::default()));
+    let fs = http_file_source();
 
-    let res = load_once(&fs, Kind::Style, server.url("/same-origin.json"));
+    let res = load_with(&fs, server.url("/same-origin.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"redirected", data(&res));
     redirected.assert_calls(1);
 
-    let res = load_once(&fs, Kind::Style, server.url("/cross-origin.json"));
+    let res = load_with(&fs, server.url("/cross-origin.json"), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);
@@ -238,10 +291,7 @@ fn a_tile_accepts_its_format_past_a_redirect_that_drops_the_hosts_headers() {
         when.method("GET").path("/tile.mlt").header("Accept", MLT_ACCEPT).header(TOKEN_HEADER, TOKEN_VALUE);
         then.status(302).header("Location", other.url("/elsewhere.mlt"));
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(token_transform(Arc::default()));
-
-    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let res = answer_with(&http_file_source(), &mlt_tile(&server.url("/tile.mlt")), TOKEN);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);
@@ -254,19 +304,41 @@ fn a_hosts_accept_replaces_a_tiles() {
         when.method("GET").path("/tile.mlt").header("Accept", "application/x-custom");
         then.status(200).body("custom");
     });
-    let mut fs = http_file_source();
-    fs.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(|_: Kind, _: &str| {
-        vec![("Accept".to_owned(), "application/x-custom".to_owned())]
-    }))));
-
-    let res = answer(&fs, &mlt_tile(&server.url("/tile.mlt")));
+    let accept = [("Accept", "application/x-custom")];
+    let res = answer_with(&http_file_source(), &mlt_tile(&server.url("/tile.mlt")), &accept);
     assert_eq!(None, res.error);
     assert_eq!(b"custom", data(&res));
     custom.assert_calls(1);
 }
 
+/// The platform's transport hands the file source the response's
+/// `Content-Type`, which it warns of on the thread the transfer ends on.
 #[test]
-fn user_agent_defaults_follow_redirects_and_transforms_stay_same_origin() {
+fn a_tile_served_as_the_other_vector_format_warns_over_the_default_transport() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method("GET").path("/tile.mlt");
+        then.status(200).header("Content-Type", "application/x-protobuf").body("tile");
+    });
+    let url = server.url("/tile.mlt");
+    let (warned, warnings) = std::sync::mpsc::channel();
+    let _unwatch = watch({
+        let url = url.clone();
+        move |fields| {
+            if fields.contains("content type isn't the tileset's tile format") && fields.contains(&url) {
+                let _ = warned.send(());
+            }
+        }
+    });
+
+    let res = answer(&http_file_source(), &mlt_tile(&url));
+    assert_eq!(None, res.error);
+    // The warning comes before the answer.
+    assert_eq!(1, warnings.try_iter().count());
+}
+
+#[test]
+fn user_agent_defaults_follow_redirects_and_the_hosts_stay_same_origin() {
     let other = MockServer::start();
     let elsewhere = other.mock(|when, then| {
         when.method("GET").path("/elsewhere.json").header("User-Agent", "RuntimeApp/1.0");
@@ -290,21 +362,19 @@ fn user_agent_defaults_follow_redirects_and_transforms_stay_same_origin() {
         then.status(302).header("Location", other.url("/elsewhere.json"));
     });
 
-    let mut fs = HTTPFileSource::with_user_agent(Arc::from("RuntimeApp/1.0"));
+    let fs = HTTPFileSource::with_user_agent(Arc::from("RuntimeApp/1.0"));
     let res = load_once(&fs, Kind::Style, server.url("/default.json"));
     assert_eq!(None, res.error);
     assert_eq!(b"default", data(&res));
     direct.assert_calls(1);
 
-    fs.set_http_header_transform(HttpHeaderTransform::new(Some(Arc::new(|_: Kind, _: &str| {
-        vec![("User-Agent".to_owned(), "OverrideApp/2.0".to_owned())]
-    }))));
-    let res = load_once(&fs, Kind::Style, server.url("/same-origin.json"));
+    let user_agent = [("User-Agent", "OverrideApp/2.0")];
+    let res = load_with(&fs, server.url("/same-origin.json"), &user_agent);
     assert_eq!(None, res.error);
     assert_eq!(b"redirected", data(&res));
     redirected.assert_calls(1);
 
-    let res = load_once(&fs, Kind::Style, server.url("/cross-origin.json"));
+    let res = load_with(&fs, server.url("/cross-origin.json"), &user_agent);
     assert_eq!(None, res.error);
     assert_eq!(b"elsewhere", data(&res));
     elsewhere.assert_calls(1);

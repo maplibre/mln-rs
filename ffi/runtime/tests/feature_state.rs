@@ -3,8 +3,8 @@
 
 use mln_engine::geo::ScreenCoordinate;
 use mln_runtime::{
-    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderSession,
-    RenderTarget, RenderedQueryGeometry, RenderedQueryOptions,
+    AttachOptions, DemandMode, ErrorKind, FeatureState, FeatureStateSelector, FrameDisposition, Map, RenderTarget,
+    RenderedQueryGeometry, RenderedQueryOptions,
 };
 use mln_style::feature::{Identifier, Value};
 use mln_style::size::Size;
@@ -42,18 +42,17 @@ fn render(session: &Session) -> mln_runtime::FrameResult {
     result
 }
 
-/// The premultiplied RGBA of the center pixel of the session's last frame.
-fn center_pixel(session: &RenderSession) -> [u8; 4] {
-    let image = wait(session.read_texture());
+/// The premultiplied RGBA of the center pixel of the map's last frame.
+fn center_pixel(map: &Map) -> [u8; 4] {
+    let image = wait(map.read_texture());
     let offset = ((SIZE.height / 2 * SIZE.width + SIZE.width / 2) * 4) as usize;
     image.data[offset..offset + 4].try_into().unwrap()
 }
 
-/// The state of the features drawn at the center in the session's last
-/// frame.
-fn center_states(session: &RenderSession) -> Vec<FeatureState> {
+/// The state of the features drawn at the center in the map's last frame.
+fn center_states(map: &Map) -> Vec<FeatureState> {
     let center = RenderedQueryGeometry::Point(ScreenCoordinate::new(32.0, 32.0));
-    let features = wait(session.query_rendered_features(center, RenderedQueryOptions::default()));
+    let features = wait(map.query_rendered_features(center, RenderedQueryOptions::default()));
     features.into_iter().map(|feature| feature.state).collect()
 }
 

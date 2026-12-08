@@ -126,7 +126,7 @@ LOG_STATE_CASE(a_queue_handler_copies_each_record) {
     TEST_ASSERT_EQUAL_PTR(&tag, seen.user_data[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_SEVERITY_INFO, seen.severities[index]);
     TEST_ASSERT_EQUAL_UINT32(MLN_LOG_EVENT_GENERAL, seen.events[index]);
-    TEST_ASSERT_EQUAL_INT64(-1, seen.codes[index]);
+    TEST_ASSERT_EQUAL_INT64(INT64_MIN, seen.codes[index]);
     TEST_ASSERT_EQUAL_STRING(expected[index], seen.messages[index]);
   }
   TEST_ASSERT_EQUAL_CHAR('r', seen.kinds[3]);

@@ -70,19 +70,17 @@ pub type mln_map = u64;
 pub type mln_gesture_recognizer = u64;
 /// A parsed style expression.
 pub type mln_style_expression = u64;
-/// A GPU, and the queue that render sessions on it share.
+/// A GPU, and the queue that maps attached to it share.
 pub type mln_gpu_device = u64;
 /// A camera view for converting between screen points and coordinates.
 pub type mln_map_projection = u64;
 /// A resource load that a resource provider answers.
 pub type mln_resource_request = u64;
-/// A URL rewrite that a resource transform answers with the URL to load.
+/// A network request that a resource transform answers with its changes.
 pub type mln_resource_transform_request = u64;
-/// A render session draws a map into a surface or a texture.
-pub type mln_render_session = u64;
 /// A rendered frame that the caller holds to read or show.
 pub type mln_acquired_frame = u64;
-/// The frame results that mln_render_session_drain_frame_results() took.
+/// The frame results that mln_map_drain_frame_results() took.
 pub type mln_render_frame_batch = u64;
 /// A queue that holds callback calls until the caller dispatches them.
 pub type mln_delivery_queue = u64;
@@ -155,11 +153,11 @@ pub type mln_completion_callback = ::core::option::Option<
  Threads:
  Without a `queue`, the callback runs on a library thread, or on your own
  thread during a library call: the call that takes the completion, when the
- result is ready before it returns; mln_render_session_service_driver_work(),
- for a session that your thread drives; or a call that ends the work, such
- as mln_render_session_abandon(). In a browser, the library's tasks run on
- the thread that loaded its module, in place of a library thread. Don't hold
- a lock that the callback takes across a library call.
+ result is ready before it returns; mln_map_service_driver_work(), for a
+ target that your thread drives; or a call that ends the work, such as
+ mln_map_abandon_target(). In a browser, the library's tasks run on the
+ thread that loaded its module, in place of a library thread. Don't hold a
+ lock that the callback takes across a library call.
 
  Lifetimes:
  When the function returns MLN_STATUS_OK, the callback runs once, and it can
@@ -477,7 +475,7 @@ pub struct mln_runtime_options {
  registry (the MapLibre Style Spec built-ins).*/
     pub registry: mln_registry,
     /** The `User-Agent` header of the runtime's HTTP requests outside the
- browser, when a header transform doesn't set its own. Empty uses the
+ browser, when the resource transform doesn't set its own. Empty uses the
  library's default.*/
     pub user_agent: mln_buffer_view,
 }
@@ -673,15 +671,6 @@ pub const MLN_RESOURCE_KIND_FLAG_ALL: mln_resource_kind_flag = 511;
 pub type mln_resource_kind_flag = u32;
 /// A set of mln_resource_kind_flag bits.
 pub type mln_resource_kind_flags = u32;
-#[doc = " The URL matches the pattern as a glob. `*` matches any characters except\n `/`, `**` matches any characters, and `?` matches one character except\n `/`. `\\` makes the next character match only itself. For example,\n `https://*.example.com/tiles/**` matches every URL under `/tiles/` on\n each subdomain of `example.com`."]
-pub const MLN_URL_MATCH_GLOB: mln_url_match_flag = 1;
-/** How a URL pattern matches a request's URL.
-
- A pattern matches the whole URL, query included. Without flags, it matches
- only the URL that equals it exactly.*/
-pub type mln_url_match_flag = u32;
-/// A set of mln_url_match_flag bits.
-pub type mln_url_match_flags = u32;
 /// The requests that a resource provider serves.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -689,38 +678,27 @@ pub struct mln_resource_route {
     pub size: u32,
     /// The kinds of resource that the route covers. Zero covers every kind.
     pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
+    /** The start of the URLs that the route covers, such as `app://`. The route
+ covers a URL that begins with these exact bytes. Empty covers every URL.*/
+    pub url_prefix: mln_buffer_view,
 }
-/** An HTTP header.
-
- `name` follows the rules of
- mln_http_header_transform_response_set_header().*/
+/// An HTTP header.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_http_header {
     pub name: mln_buffer_view,
     pub value: mln_buffer_view,
 }
-/// Headers to add to the HTTP requests whose URL matches a pattern.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_rule {
-    pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
-    pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
-    pub headers: *const mln_http_header,
-    pub header_count: usize,
-}
-/** Rewrites the URL of a network request before the library sends it.
+/** Changes a network request before the library sends it.
 
  The request waits until you answer with
  mln_resource_transform_request_complete() or
- mln_resource_transform_request_fail(). To keep `url`, complete with it.
- Releasing `request` without an answer fails the request. You can answer now
- or later, from any thread.
+ mln_resource_transform_request_fail(). Releasing `request` without an answer
+ fails the request. You can answer now or later, from any thread.
+
+ The library calls the transform before every attempt to send a request: the
+ first, each retry, and each check of a cached copy with its server. `url` is
+ the request's URL before any transform, every time.
 
  Lifetimes:
  `url` stays valid until the callback returns. The callback owns `request`.*/
@@ -732,6 +710,30 @@ pub type mln_resource_transform_callback = ::core::option::Option<
         request: mln_resource_transform_request,
     ),
 >;
+/** The changes that a resource transform makes to a request, for
+ mln_resource_transform_request_complete().*/
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_resource_transform_response {
+    pub size: u32,
+    /// The URL to load instead. Empty keeps the request's URL.
+    pub url: mln_buffer_view,
+    /** Headers to add to the request when it goes out over HTTP.
+
+ Header names ignore letter case, and a header named again replaces the
+ one before. `Accept` and `User-Agent` replace the defaults the library
+ sends for the request. A name can't be a header that the library or the
+ platform manages: `Accept-Encoding`, `Connection`, `Content-Length`,
+ `Host`, `If-Modified-Since`, `If-None-Match`, `Keep-Alive`,
+ `Proxy-Authorization`, `Proxy-Connection`, `Range`, `TE`, `Trailer`,
+ `Transfer-Encoding`, or `Upgrade`.
+
+ A redirect to another origin drops these headers. In a browser, a request
+ with added headers fails if the server redirects it, and a cross-origin
+ one needs the server's CORS preflight to allow the headers.*/
+    pub headers: *const mln_http_header,
+    pub header_count: usize,
+}
 pub const MLN_RESOURCE_TRANSFORM_ERROR_RETRY_AFTER: mln_resource_transform_error_field = 1;
 /// The fields that mln_resource_transform_error sets.
 pub type mln_resource_transform_error_field = u32;
@@ -748,36 +750,7 @@ pub struct mln_resource_transform_error {
     /// When to retry, for MLN_RESOURCE_ERROR_REASON_RATE_LIMIT.
     pub retry_after_unix_ms: i64,
 }
-/** A query parameter that a resource transform rule adds to a URL.
-
- Pass `name` and `value` unencoded. The library percent-encodes every byte
- of them except the letters, digits, `-`, `.`, `_`, and `~`, and adds them as
- `name=value`.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_url_query_parameter {
-    pub name: mln_buffer_view,
-    pub value: mln_buffer_view,
-}
-/** Query parameters to add to the URLs of requests that match a pattern.
-
- The library adds the parameters, in order, at the end of the URL's query and
- before any fragment. It keeps the parameters that the URL already has, even
- one with the same name.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_resource_transform_rule {
-    pub size: u32,
-    /// The kinds of resource that the rule covers. Zero covers every kind.
-    pub kinds: mln_resource_kind_flags,
-    pub flags: mln_url_match_flags,
-    pub url: mln_buffer_view,
-    pub parameters: *const mln_url_query_parameter,
-    pub parameter_count: usize,
-}
-/** How to rewrite request URLs, for mln_runtime_set_resource_transform().
-
- Set either `callback` or `rules`, not both.*/
+/// A resource transform, for mln_runtime_set_resource_transform().
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_resource_transform {
@@ -786,49 +759,6 @@ pub struct mln_resource_transform {
     pub user_data: *mut ::core::ffi::c_void,
     pub release_user_data: mln_user_data_release,
     pub queue: mln_delivery_queue,
-    /** The first rule that matches a request adds its parameters, and no other.
- A request that no rule matches keeps its URL.*/
-    pub rules: *const mln_resource_transform_rule,
-    pub rule_count: usize,
-}
-/// The headers that an HTTP header transform callback sets.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_transform_response {
-    pub size: u32,
-    pub context: *mut ::core::ffi::c_void,
-}
-/** Sets the headers of an HTTP request before the library sends it.
-
- `url` is the request's URL after any resource transform. The request waits
- for the callback, so return quickly.
-
- Threads:
- Runs on a library thread.
-
- Lifetimes:
- `url` and `out_response` stay valid until the callback returns.*/
-pub type mln_http_header_transform_callback = ::core::option::Option<
-    unsafe extern "C" fn(
-        user_data: *mut ::core::ffi::c_void,
-        kind: mln_resource_kind,
-        url: mln_buffer_view,
-        out_response: *mut mln_http_header_transform_response,
-    ) -> mln_status,
->;
-/** Headers to add to HTTP requests, for mln_runtime_set_http_header_transform().
-
- Set either `callback` or `rules`, not both.*/
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_http_header_transform {
-    pub size: u32,
-    pub callback: mln_http_header_transform_callback,
-    pub user_data: *mut ::core::ffi::c_void,
-    pub release_user_data: mln_user_data_release,
-    /// The first rule that matches a request adds its headers, and no other.
-    pub rules: *const mln_http_header_rule,
-    pub rule_count: usize,
 }
 /// The bytes from `start` to `end` of a resource, both included.
 #[repr(C)]
@@ -1022,7 +952,8 @@ pub const MLN_NORTH_ORIENTATION_UP: mln_north_orientation = 0;
 pub const MLN_NORTH_ORIENTATION_RIGHT: mln_north_orientation = 1;
 pub const MLN_NORTH_ORIENTATION_DOWN: mln_north_orientation = 2;
 pub const MLN_NORTH_ORIENTATION_LEFT: mln_north_orientation = 3;
-/// The screen direction that north points to when the bearing is 0.
+/** The screen direction that north points to when the bearing is 0. In a
+ registered projection, the direction that its y axis points to.*/
 pub type mln_north_orientation = u32;
 pub const MLN_CONSTRAIN_MODE_NONE: mln_constrain_mode = 0;
 /// Keeps the world filling the view from top to bottom.
@@ -1104,9 +1035,8 @@ pub type mln_map_option_fields = u32;
 pub struct mln_map_options {
     pub size: u32,
     pub fields: mln_map_option_fields,
-    /** The map's first size, and its scale factor. Render sessions of the map
- render at its scale factor. mln_map_resize() changes both, or
- mln_render_session_resize() while a render session is attached.*/
+    /** The map's first size, and its scale factor. The map renders at its scale
+ factor, and mln_map_resize() changes both.*/
     pub initial_extent: mln_logical_extent,
     pub map_mode: mln_map_mode,
     /// The events that the map reports. Without it, the map reports them all.
@@ -1188,7 +1118,9 @@ pub struct mln_camera_options {
  place. A `center` overrides it.*/
     pub anchor: mln_screen_point,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1207,7 +1139,9 @@ pub struct mln_camera {
     /// Insets from the map's edges. The camera centers within the rest.
     pub padding: mln_edge_insets,
     pub zoom: f64,
-    /// The rotation from north, in degrees.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. 0 looks straight down.
     pub pitch: f64,
@@ -1371,7 +1305,9 @@ pub struct mln_camera_fit_options {
     /** The camera's padding. Without it, the camera keeps the padding that the
  map's camera animations head for, or else the map's padding.*/
     pub padding: mln_edge_insets,
-    /// The rotation from north, in degrees. Without it, the map's.
+    /** The rotation from north, in degrees clockwise. In a registered
+ projection, the rotation is from the projection's y axis, which needn't
+ point north. Without it, the map's.*/
     pub bearing: f64,
     /// The tilt toward the horizon, in degrees. Without it, the map's.
     pub pitch: f64,
@@ -1838,7 +1774,7 @@ pub struct mln_map_snapshot {
     pub gesture_in_progress: bool,
     pub transition_in_progress: bool,
     pub event_mask: mln_runtime_event_flags,
-    /// Counts the render updates that the map has made for its render session.
+    /// Counts the render updates that the map has published.
     pub latest_render_update_generation: u64,
     pub tile: mln_map_tile_settings,
     pub bounds: mln_camera_bounds,
@@ -2605,7 +2541,8 @@ pub struct mln_gesture_metrics {
  - Zoom stops at 0.01 levels per second and glides at most 2.5 levels. Its
    snap, when on, settles on the nearest whole level within half a level.
  - Bearing stops at 1 degree per second and needs a release of at least 60.
-   It snaps to north within 7 degrees, and has a notch of kind 0 at north.
+   It snaps to a bearing of 0 within 7 degrees, and has a notch of kind 0
+   there.
  - Pitch stops at 1 degree per second and needs a release of at least 5. Its
    snap, when on, settles flat within 7 degrees.
 
@@ -2966,40 +2903,40 @@ pub type mln_web_object = u32;
 pub type mln_vulkan_non_dispatchable_handle = u64;
 /// A library thread.
 pub const MLN_RENDER_DRIVER_CORE_WORKER: mln_render_driver_kind = 1;
-/// Your thread, when it calls mln_render_session_service_driver_work().
+/// Your thread, when it calls mln_map_service_driver_work().
 pub const MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD: mln_render_driver_kind = 2;
-/// The thread that runs a render session's graphics work.
+/// The thread that runs a map's graphics work.
 pub type mln_render_driver_kind = u32;
-/// mln_render_session_acquire_frame() can take the frames it renders.
-pub const MLN_RENDER_SESSION_CAPABILITY_FRAME_ACQUISITION: mln_render_session_capability_flag = 1;
-/// mln_render_session_read_texture() can copy its texture to memory.
-pub const MLN_RENDER_SESSION_CAPABILITY_READBACK: mln_render_session_capability_flag = 2;
+/// mln_map_acquire_frame() can take the frames it renders.
+pub const MLN_RENDER_CAPABILITY_FRAME_ACQUISITION: mln_render_capability_flag = 1;
+/// mln_map_read_texture() can copy its texture to memory.
+pub const MLN_RENDER_CAPABILITY_READBACK: mln_render_capability_flag = 2;
 /// It shows frames on a surface.
-pub const MLN_RENDER_SESSION_CAPABILITY_PRESENTATION: mln_render_session_capability_flag = 4;
-/// Something that a render session can do.
-pub type mln_render_session_capability_flag = u32;
-/// A set of mln_render_session_capability_flag bits.
-pub type mln_render_session_capability_flags = u32;
-/** Locks or unlocks the Vulkan queue that you share with the render sessions of
- a GPU device.
+pub const MLN_RENDER_CAPABILITY_PRESENTATION: mln_render_capability_flag = 4;
+/// Something that an attached render target can do.
+pub type mln_render_capability_flag = u32;
+/// A set of mln_render_capability_flag bits.
+pub type mln_render_capability_flags = u32;
+/** Locks or unlocks the Vulkan queue that you share with the maps attached to a
+ GPU device.
 
  Threads:
  It can run on a library thread, and it can't call the library.*/
 pub type mln_queue_lock_callback = ::core::option::Option<
     unsafe extern "C" fn(user_data: *mut ::core::ffi::c_void),
 >;
-/** Your lock on a Vulkan queue that you and the render sessions of a GPU device
+/** Your lock on a Vulkan queue that you and the maps attached to a GPU device
  all submit to.
 
- A session holds the lock only while it submits or presents to the queue, or
+ A map holds the lock only while it submits or presents to the queue, or
  submits the empty batch that drains its work from the queue. It never holds
  the lock while it waits. Set both `lock` and `unlock`, or neither when you
  don't submit to the queue yourself.
 
  Don't hold the lock while you call the library. A call such as
- mln_render_session_abandon(), mln_render_session_release(),
- mln_render_session_dispose(), or mln_render_session_service_driver_work()
- can wait for a session's work, which takes the lock.*/
+ mln_map_abandon_target(), mln_map_release(), mln_map_dispose(), or
+ mln_map_service_driver_work() can wait for graphics work, which takes the
+ lock.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_queue_lock {
@@ -3080,13 +3017,12 @@ pub const MLN_DEPTH_STENCIL_FORMAT_FLAG_DEPTH32_FLOAT_STENCIL8: mln_depth_stenci
 pub type mln_depth_stencil_format_flag = u32;
 /// A set of mln_depth_stencil_format_flag bits.
 pub type mln_depth_stencil_format_flags = u32;
-/// Options for attaching a render session to a map.
+/// Options for attaching a render target to a map.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_render_session_attach_options {
+pub struct mln_render_attach_options {
     pub size: u32,
-    /** The thread that runs the session's graphics work, which depends on the
- target:
+    /** The thread that runs the map's graphics work, which depends on the target:
 
  - MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD for a borrowed ring of WebGPU
    textures.
@@ -3097,7 +3033,7 @@ pub struct mln_render_session_attach_options {
  - Either one for a web canvas or a borrowed ring of WebGL2 textures. In a
    browser both run on the thread that loaded the library:
    MLN_RENDER_DRIVER_CORE_WORKER in the library's own tasks, and
-   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the session.
+   MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD when you service the map.
  - Either one for a Metal layer, a Vulkan surface, an OpenGL surface, or a
    borrowed ring of Metal, Vulkan, D3D12, or OpenGL textures. A build may
    drive these on MLN_RENDER_DRIVER_CORE_WORKER only, and fails an attach
@@ -3106,26 +3042,25 @@ pub struct mln_render_session_attach_options {
  An attach with another driver fails with MLN_STATUS_UNSUPPORTED.*/
     pub driver: mln_render_driver_kind,
     /** The kinds of mln_gpu_sync that you can wait on before you read an acquired
- frame. The session uses one of them that its target supports. Zero lets the
- session pick a kind that names no object to wait on.*/
+ frame. The map uses one of them that its target supports. Zero lets the
+ map pick a kind that names no object to wait on.*/
     pub producer_sync_kinds: mln_gpu_sync_kind_flags,
-    /** Called when frame results are waiting for
- mln_render_session_drain_frame_results(). It isn't called again until a
- drain takes them. A call that the wake's queue holds is skipped when a
- drain takes the results before the queue runs it.*/
+    /** Called when frame results are waiting for mln_map_drain_frame_results().
+ It isn't called again until a drain takes them. A call that the wake's
+ queue holds is skipped when a drain takes the results before the queue
+ runs it.*/
     pub frame_wake: mln_wake,
-    /** Called when the session has something new to draw. Demand a frame at your
- next display refresh. It isn't called again until you demand a frame, or
- while the session has no target. A call that the wake's queue holds is
- skipped when you demand a frame before the queue runs it.*/
+    /** Called when the map has something new to draw. Demand a frame at your next
+ display refresh. It isn't called again until you demand a frame, or while
+ the map has no target. A call that the wake's queue holds is skipped when
+ you demand a frame before the queue runs it.*/
     pub redraw_wake: mln_wake,
-    /** Called when a session driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
- has work for mln_render_session_service_driver_work(). It isn't called
- again until a service runs. It's never called on your graphics thread
- during a service: the service runs the work that comes while it runs, so
- you can call mln_render_session_service_driver_work() from the wake. A
- call that the wake's queue holds is skipped when a service runs before
- the queue runs it.*/
+    /** Called when a target driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD
+ has work for mln_map_service_driver_work(). It isn't called again until a
+ service runs. It's never called on your graphics thread during a service:
+ the service runs the work that comes while it runs, so you can call
+ mln_map_service_driver_work() from the wake. A call that the wake's queue
+ holds is skipped when a service runs before the queue runs it.*/
     pub driver_work_wake: mln_wake,
     /** Whether an exported ring keeps the depth and stencil of each frame for
  you, so that you can draw into the frame depth-tested against the map, as
@@ -3139,15 +3074,15 @@ pub struct mln_render_session_attach_options {
  them with `keep_depth` fails with MLN_STATUS_UNSUPPORTED.*/
     pub keep_depth: bool,
 }
-/// What an attached render session supports.
+/// What an attached render target supports.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
-pub struct mln_render_session_capabilities {
+pub struct mln_render_capabilities {
     pub size: u32,
     pub driver: mln_render_driver_kind,
-    /// How many textures the session's texture ring has.
+    /// How many textures the target's texture ring has.
     pub texture_ring_depth: u32,
-    pub flags: mln_render_session_capability_flags,
+    pub flags: mln_render_capability_flags,
     /** The kind of mln_gpu_sync that mln_acquired_frame_get_producer_sync()
  reports.*/
     pub producer_sync_kind: mln_gpu_sync_kind,
@@ -3242,7 +3177,7 @@ pub type mln_render_target_kind_flag = u32;
 /// A set of mln_render_target_kind_flag bits.
 pub type mln_render_target_kind_flags = u32;
 /** An image that the session allocates, renders at the map's scale factor, and
- reads back with mln_render_session_read_texture().*/
+ reads back with mln_map_read_texture().*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_offscreen_target {
@@ -3301,8 +3236,8 @@ pub struct mln_wayland_surface_target {
  The session takes its own reference to the window, so you can release yours
  once the call returns. When the platform destroys the window, such as in
  `SurfaceHolder.Callback.surfaceDestroyed`, release the target with
- mln_render_session_release_target(), or give the session another window
- with mln_render_session_set_target(), without waiting for that to complete.
+ mln_map_release_target(), or give the map another window with
+ mln_map_set_target(), without waiting for that to complete.
  A frame to the destroyed window finishes with
  MLN_RENDER_RESULT_TARGET_NOT_READY, or with MLN_RENDER_RESULT_RENDERED if
  the window went away while the frame was presenting.*/
@@ -3668,13 +3603,13 @@ pub struct mln_dma_buf_format {
  you, in one of the ways that you can import.
 
  Each texture has the size in pixels of `logical_size` at the map's scale
- factor. mln_render_session_resize() gives the ring textures of the new size,
+ factor. mln_map_resize() gives the ring textures of the new size,
  and a frame that you hold keeps its texture of the old size until you
  release or discard it.
 
  The ring shares its textures in the first kind of `export_kinds` that the
  device exports, in this order, and
- mln_render_session_capabilities.export_kind reports it:
+ mln_render_capabilities.export_kind reports it:
 
  - MLN_GPU_EXPORT_KIND_IO_SURFACE: IOSurfaces of the pixel format
    kCVPixelFormatType_32BGRA, which Metal names MTLPixelFormatBGRA8Unorm.
@@ -3717,7 +3652,7 @@ pub struct mln_dma_buf_format {
  the device has them. For a reader that waits on none of them, such as a
  Wayland compositor without explicit synchronization or Flutter's
  `copyPixelBuffer`, leave them out of
- mln_render_session_attach_options.producer_sync_kinds, so that each frame
+ mln_render_attach_options.producer_sync_kinds, so that each frame
  finishes before you acquire it, and release each frame only once the
  reader is done with its texture. Give the ring 3 textures, so the session
  can render while you hold two frames.*/
@@ -3771,7 +3706,7 @@ pub union mln_render_target_data {
 
  Every target has a size in logical pixels, which sets the map's size. The
  session renders it at the map's scale factor. A borrowed or exported ring
- hands each frame to you: acquire it with mln_render_session_acquire_frame(),
+ hands each frame to you: acquire it with mln_map_acquire_frame(),
  and release it with your GPU's synchronization once you have read it.
 
  The session uses the objects that the descriptor names until a replacement
@@ -3785,6 +3720,144 @@ pub struct mln_render_target {
     pub size: u32,
     pub kind: mln_render_target_kind,
     pub data: mln_render_target_data,
+}
+pub const MLN_RENDER_RESULT_RENDERED: mln_render_result = 0;
+/// The map had nothing new to draw.
+pub const MLN_RENDER_RESULT_NO_UPDATE: mln_render_result = 1;
+/** The target couldn't take a frame, such as while a window is hidden or
+ destroyed, or after mln_map_release_target(). Demand a frame again later.*/
+pub const MLN_RENDER_RESULT_TARGET_NOT_READY: mln_render_result = 2;
+/// A later demand with the same flags replaced this one.
+pub const MLN_RENDER_RESULT_SUPERSEDED: mln_render_result = 3;
+/** Rendering failed, and mln_map_get_render_failure() reports why. Once
+ mln_map_detach_target() completes or mln_map_abandon_target() returns, you
+ can attach a new target.*/
+pub const MLN_RENDER_RESULT_FAILED: mln_render_result = 4;
+/// How a frame demand finished.
+pub type mln_render_result = u32;
+pub const MLN_RENDER_STATE_ATTACHING: mln_render_state = 1;
+pub const MLN_RENDER_STATE_ATTACHED: mln_render_state = 2;
+pub const MLN_RENDER_STATE_DETACHING: mln_render_state = 3;
+pub const MLN_RENDER_STATE_DETACHED: mln_render_state = 4;
+pub const MLN_RENDER_STATE_FAILED: mln_render_state = 5;
+pub const MLN_RENDER_STATE_ABANDONED: mln_render_state = 6;
+/// Where a map's render target is in its life.
+pub type mln_render_state = u32;
+/** Draws a frame even when nothing changed since the last one. It can't be
+ combined with MLN_FRAME_DEMAND_WAIT_FOR_UPDATE.*/
+pub const MLN_FRAME_DEMAND_FORCE: mln_frame_demand_flag = 1;
+/** When the map has nothing new to draw, waits for its next update instead of
+ finishing with MLN_RENDER_RESULT_NO_UPDATE.*/
+pub const MLN_FRAME_DEMAND_WAIT_FOR_UPDATE: mln_frame_demand_flag = 4;
+/** How a frame demand behaves.
+
+ Without flags, a demand draws a frame when the map changed since the last
+ one, and otherwise finishes with MLN_RENDER_RESULT_NO_UPDATE. A map attached
+ to a surface target shows each frame that it draws.*/
+pub type mln_frame_demand_flag = u32;
+/// A set of mln_frame_demand_flag bits.
+pub type mln_frame_demand_flags = u32;
+/// A demand for one frame.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_frame_demand {
+    pub size: u32,
+    pub flags: mln_frame_demand_flags,
+    /** A value of your choice that the demand's frame result carries, other than
+ MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.*/
+    pub token: u64,
+}
+/// How one frame demand finished.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_render_frame_result {
+    pub size: u32,
+    pub disposition: mln_render_result,
+    /** The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
+ map's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the map's
+ demand of a still image.*/
+    pub token: u64,
+    /** The map update that a rendered frame shows. The frame includes a command's
+ change when this is at least the command's
+ mln_completion_result.render_update_generation.*/
+    pub map_update_generation: u64,
+    pub generation: u64,
+    pub frame_generation: u64,
+    pub needs_repaint: bool,
+    /// The camera and extent that a rendered frame shows.
+    pub view: mln_map_view,
+    /** Where a rendered frame drew the map, for drawing into its frame with
+ depth. All zero for a demand that rendered nothing.*/
+    pub frame_projection: mln_frame_projection,
+    pub mode: mln_render_mode,
+}
+/// The frame results that mln_map_drain_frame_results() took.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_render_frame_batch_view {
+    pub size: u32,
+    pub result_size: u32,
+    pub results: *const mln_render_frame_result,
+    pub result_count: usize,
+}
+/// The state of a map's rendering at one moment.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_render_snapshot {
+    pub size: u32,
+    pub state: mln_render_state,
+    /// The target's logical size, and the map's scale factor.
+    pub extent: mln_logical_extent,
+    /** Grows strictly monotonically on each attach, resize, or target replacement
+ across the life of the map.*/
+    pub generation: u64,
+    pub frame_generation: u64,
+    pub acquired_frame_count: u32,
+    /** MLN_STATUS_OK until rendering fails. Then MLN_STATUS_TARGET_LOST when it
+ failed because it lost its target, or MLN_STATUS_NATIVE_ERROR when it
+ failed for another reason.*/
+    pub failure_status: mln_status,
+    /** Whether the map has an attached target to render to. It's false before
+ attaching, after detaching or abandoning, and from when
+ mln_map_release_target() completes until you give the map a new target.*/
+    pub has_target: bool,
+}
+pub const MLN_RENDER_ABANDON_DISPOSITION_CLEAN: mln_render_abandon_disposition = 0;
+/** It kept some objects that it couldn't destroy safely. They stay allocated
+ until the process exits.*/
+pub const MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED: mln_render_abandon_disposition = 1;
+/// What mln_map_abandon_target() did with the target's graphics objects.
+pub type mln_render_abandon_disposition = u32;
+/// The outcome of mln_map_abandon_target().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_render_abandon_result {
+    pub size: u32,
+    pub disposition: mln_render_abandon_disposition,
+    pub quarantined_resource_count: u32,
+    pub reserved: u32,
+}
+pub const MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND: mln_frame_pacing_option_field = 1;
+pub const MLN_FRAME_PACING_OPTION_VIEW: mln_frame_pacing_option_field = 2;
+/// The optional settings of a map's frame pacing.
+pub type mln_frame_pacing_option_field = u32;
+/// A set of mln_frame_pacing_option_field bits.
+pub type mln_frame_pacing_option_fields = u32;
+/// Options for mln_map_set_frame_pacing().
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct mln_frame_pacing_options {
+    pub size: u32,
+    pub fields: mln_frame_pacing_option_fields,
+    /** The most frames per second that the library demands, greater than zero.
+ It skips display refreshes to stay within it. By default, it can demand a
+ frame at every refresh.*/
+    pub maximum_frames_per_second: u32,
+    /** The `NSView*` on macOS, or the `UIView*` on iOS and tvOS, that shows the
+ map's frames, to pace them to its window's display rather than the main
+ one. On iOS and tvOS, set the pacing again when the scene moves to another
+ screen, as `windowScene:didUpdateEffectiveGeometry:` reports.*/
+    pub view: *mut ::core::ffi::c_void,
 }
 pub const MLN_GPU_DEVICE_OPTION_BACKEND: mln_gpu_device_option_field = 1;
 pub const MLN_GPU_DEVICE_OPTION_ADAPTER_INDEX: mln_gpu_device_option_field = 2;
@@ -3854,7 +3927,7 @@ pub struct mln_gpu_device_capabilities {
     /// The formats of the depth textures that a borrowed ring takes.
     pub depth_stencil_formats: mln_depth_stencil_format_flags,
     /** The kinds of `export_kinds` whose rings also share each frame's depth
- texture, with mln_render_session_attach_options.keep_depth. An IOSurface
+ texture, with mln_render_attach_options.keep_depth. An IOSurface
  or a dmabuf holds no depth format, so only MLN_GPU_EXPORT_KIND_OPAQUE_FD
  can be here.*/
     pub depth_export_kinds: mln_gpu_export_kind_flags,
@@ -4460,142 +4533,6 @@ pub struct mln_plugin_tile_response {
     pub kind: mln_plugin_tile_response_kind,
     pub data: mln_plugin_tile_response_data,
 }
-pub const MLN_RENDER_RESULT_RENDERED: mln_render_result = 0;
-/// The map had nothing new to draw.
-pub const MLN_RENDER_RESULT_NO_UPDATE: mln_render_result = 1;
-/** The target couldn't take a frame, such as while a window is hidden or
- destroyed, or after mln_render_session_release_target(). Demand a frame
- again later.*/
-pub const MLN_RENDER_RESULT_TARGET_NOT_READY: mln_render_result = 2;
-/// A later demand with the same flags replaced this one.
-pub const MLN_RENDER_RESULT_SUPERSEDED: mln_render_result = 3;
-/** The session failed, and mln_render_session_get_failure() reports why. Once
- mln_render_session_release() completes, you can attach a new session.*/
-pub const MLN_RENDER_RESULT_FAILED: mln_render_result = 4;
-/// How a frame demand finished.
-pub type mln_render_result = u32;
-pub const MLN_RENDER_SESSION_STATE_ATTACHING: mln_render_session_state = 1;
-pub const MLN_RENDER_SESSION_STATE_ATTACHED: mln_render_session_state = 2;
-pub const MLN_RENDER_SESSION_STATE_DETACHING: mln_render_session_state = 3;
-pub const MLN_RENDER_SESSION_STATE_DETACHED: mln_render_session_state = 4;
-pub const MLN_RENDER_SESSION_STATE_FAILED: mln_render_session_state = 5;
-pub const MLN_RENDER_SESSION_STATE_ABANDONED: mln_render_session_state = 6;
-/// Where a render session is in its life.
-pub type mln_render_session_state = u32;
-/** Draws a frame even when nothing changed since the last one. It can't be
- combined with MLN_FRAME_DEMAND_WAIT_FOR_UPDATE.*/
-pub const MLN_FRAME_DEMAND_FORCE: mln_frame_demand_flag = 1;
-/** When the map has nothing new to draw, waits for its next update instead of
- finishing with MLN_RENDER_RESULT_NO_UPDATE.*/
-pub const MLN_FRAME_DEMAND_WAIT_FOR_UPDATE: mln_frame_demand_flag = 4;
-/** How a frame demand behaves.
-
- Without flags, a demand draws a frame when the map changed since the last
- one, and otherwise finishes with MLN_RENDER_RESULT_NO_UPDATE. A session with
- a surface target shows each frame that it draws.*/
-pub type mln_frame_demand_flag = u32;
-/// A set of mln_frame_demand_flag bits.
-pub type mln_frame_demand_flags = u32;
-/// A demand for one frame.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_frame_demand {
-    pub size: u32,
-    pub flags: mln_frame_demand_flags,
-    /** A value of your choice that the demand's frame result carries, other than
- MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE and MLN_FRAME_DEMAND_TOKEN_PACED.*/
-    pub token: u64,
-}
-/// How one frame demand finished.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_render_frame_result {
-    pub size: u32,
-    pub disposition: mln_render_result,
-    /** The token of your demand, MLN_FRAME_DEMAND_TOKEN_PACED for a demand of the
- session's frame pacing, or MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE for the
- session's demand of a still image.*/
-    pub token: u64,
-    /** The map update that a rendered frame shows. The frame includes a command's
- change when this is at least the command's
- mln_completion_result.render_update_generation.*/
-    pub map_update_generation: u64,
-    pub generation: u64,
-    pub frame_generation: u64,
-    pub needs_repaint: bool,
-    /// The camera and extent that a rendered frame shows.
-    pub view: mln_map_view,
-    /** Where a rendered frame drew the map, for drawing into its frame with
- depth. All zero for a demand that rendered nothing.*/
-    pub frame_projection: mln_frame_projection,
-    pub mode: mln_render_mode,
-}
-/// The frame results that mln_render_session_drain_frame_results() took.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_render_frame_batch_view {
-    pub size: u32,
-    pub result_size: u32,
-    pub results: *const mln_render_frame_result,
-    pub result_count: usize,
-}
-/// The state of a render session at one moment.
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_render_session_snapshot {
-    pub size: u32,
-    pub state: mln_render_session_state,
-    /// The target's logical size, and the map's scale factor.
-    pub extent: mln_logical_extent,
-    pub generation: u64,
-    pub frame_generation: u64,
-    pub acquired_frame_count: u32,
-    /** MLN_STATUS_OK until the session fails. Then MLN_STATUS_TARGET_LOST when
- it failed because it lost its target, or MLN_STATUS_NATIVE_ERROR when it
- failed for another reason.*/
-    pub failure_status: mln_status,
-    /** Whether the session is attached and has a target to render to. It's false
- from when mln_render_session_release_target() completes until you give the
- session a new target.*/
-    pub has_target: bool,
-}
-pub const MLN_RENDER_ABANDON_DISPOSITION_CLEAN: mln_render_abandon_disposition = 0;
-/** It kept some objects that it couldn't destroy safely. They stay allocated
- until the process exits.*/
-pub const MLN_RENDER_ABANDON_DISPOSITION_QUARANTINED: mln_render_abandon_disposition = 1;
-/// What mln_render_session_abandon() did with a session's graphics objects.
-pub type mln_render_abandon_disposition = u32;
-/// The outcome of mln_render_session_abandon().
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_render_abandon_result {
-    pub size: u32,
-    pub disposition: mln_render_abandon_disposition,
-    pub quarantined_resource_count: u32,
-    pub reserved: u32,
-}
-pub const MLN_FRAME_PACING_OPTION_MAXIMUM_FRAMES_PER_SECOND: mln_frame_pacing_option_field = 1;
-pub const MLN_FRAME_PACING_OPTION_VIEW: mln_frame_pacing_option_field = 2;
-/// The optional settings of a render session's frame pacing.
-pub type mln_frame_pacing_option_field = u32;
-/// A set of mln_frame_pacing_option_field bits.
-pub type mln_frame_pacing_option_fields = u32;
-/// Options for mln_render_session_set_frame_pacing().
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct mln_frame_pacing_options {
-    pub size: u32,
-    pub fields: mln_frame_pacing_option_fields,
-    /** The most frames per second that the library demands, greater than zero.
- It skips display refreshes to stay within it. By default, it can demand a
- frame at every refresh.*/
-    pub maximum_frames_per_second: u32,
-    /** The `NSView*` on macOS, or the `UIView*` on iOS and tvOS, that shows the
- session's frames, to pace them to its window's display rather than the
- main one. On iOS and tvOS, set the pacing again when the scene moves to
- another screen, as `windowScene:didUpdateEffectiveGeometry:` reports.*/
-    pub view: *mut ::core::ffi::c_void,
-}
 /// Any type.
 pub const MLN_STYLE_EXPRESSION_TYPE_VALUE: mln_style_expression_type_kind = 0;
 /// Any type.
@@ -4654,7 +4591,8 @@ pub struct mln_style_expression_options {
 #[derive(Debug, Copy, Clone)]
 pub struct mln_style_expression_camera {
     pub zoom: f64,
-    /// Bearing in degrees clockwise from north.
+    /** Bearing in degrees clockwise from north, or from a registered
+ projection's y axis.*/
     pub bearing: f64,
     /// Pitch in degrees from nadir.
     pub pitch: f64,
@@ -4736,7 +4674,7 @@ pub struct mln_acquired_frame_info {
 
  The depth members are set when the frame has a depth texture: one of a
  borrowed ring's `depth_textures`, or an exported ring's with
- mln_render_session_attach_options.keep_depth. Otherwise they are zero.*/
+ mln_render_attach_options.keep_depth. Otherwise they are zero.*/
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_metal_texture_frame {
@@ -4915,7 +4853,7 @@ pub struct mln_dxgi_shared_texture_frame {
  glTexStorageMem2DEXT() at offset 0. Each frame leaves the image in
  VK_IMAGE_LAYOUT_GENERAL, released to VK_QUEUE_FAMILY_EXTERNAL.
 
- With mln_render_session_attach_options.keep_depth, on a device whose
+ With mln_render_attach_options.keep_depth, on a device whose
  mln_gpu_device_capabilities.depth_export_kinds has
  MLN_GPU_EXPORT_KIND_OPAQUE_FD, the depth members share the memory of the
  frame's depth image in the same way. Otherwise `depth_fd` is -1 and the
@@ -4948,7 +4886,7 @@ pub struct mln_opaque_fd_frame {
     /// The depth image's `VkFormat`.
     pub depth_format: u32,
 }
-/// The layout of the pixels that mln_render_session_read_texture() reads.
+/// The layout of the pixels that mln_map_read_texture() reads.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_texture_image_info {
@@ -4958,7 +4896,7 @@ pub struct mln_texture_image_info {
     pub stride: u32,
     pub byte_length: usize,
 }
-/// The pixels that mln_render_session_read_texture() reads.
+/// The pixels that mln_map_read_texture() reads.
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct mln_texture_readback_result {

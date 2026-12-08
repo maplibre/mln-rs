@@ -11,6 +11,8 @@ mod terrain_camera;
 mod terrain_conversions;
 mod terrain_gestures;
 mod terrain_rest;
+#[cfg(not(target_family = "wasm"))]
+mod unified;
 
 use std::sync::Arc;
 

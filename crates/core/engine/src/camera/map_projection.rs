@@ -79,16 +79,6 @@ impl MapProjection {
         self.state.view().drawn_height_at(lat_lng, &**self.ground.as_ref()?)
     }
 
-    /// How many meters a pixel spans at `latitude` on the meridian through
-    /// the camera's center, as [`meters_per_pixel_at`](Self::meters_per_pixel_at)
-    /// measures them.
-    #[must_use]
-    pub fn meters_per_pixel_at_latitude(&self, latitude: f64) -> f64 {
-        let view = self.state.view();
-        let longitude = view.center(WrapMode::Unwrapped).longitude();
-        view.meters_per_pixel_at_lng_lat([longitude, latitude])
-    }
-
     /// How many meters a pixel spans at `lat_lng`, at the camera's zoom,
     /// whatever its pitch, as [`View::meters_per_pixel_at`] measures them: in
     /// a registered projection, along the screen's x axis.
@@ -110,6 +100,16 @@ impl MapProjection {
     /// infinite pixel.
     pub fn lat_lng_for_pixel(&self, pixel: &ScreenCoordinate, wrap_mode: WrapMode) -> Result<LatLng, Error> {
         lat_lng_for_pixel(self.state.view(), self.ground.as_deref(), pixel, wrap_mode)
+    }
+
+    /// The `(center, zoom)` that fits the screen box from `a` to `b` (logical
+    /// pixels, y down) into the padded viewport at the current bearing, pitch,
+    /// and roll, over the projection's ground. Returns `None` when the box is
+    /// degenerate or covers no visible ground (such as a box drawn in the sky
+    /// or off the globe).
+    #[must_use]
+    pub fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        crate::camera::fit::camera_for_box(self.state.view(), self.ground.as_deref(), a, b)
     }
 
     /// Moves the camera as a map's [`jump_to`](Map::jump_to) would, without

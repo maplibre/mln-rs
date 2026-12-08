@@ -114,7 +114,7 @@ impl LiveLocationProbe {
         .to_string()
     }
 
-    fn attach(&self, cx: &ProbeCx<'_>) {
+    fn attach(&self, cx: &mut ProbeCx<'_>) {
         cx.remove_layer(PUCK_LAYER);
         cx.remove_layer(ROUTE_LAYER);
         cx.remove_source(ROUTE_SOURCE);
@@ -140,7 +140,7 @@ impl LiveLocationProbe {
         cx.add_layer_json(&self.puck_layer_json(), None);
     }
 
-    fn sync_puck_layer(&self, cx: &ProbeCx<'_>) {
+    fn sync_puck_layer(&self, cx: &mut ProbeCx<'_>) {
         cx.set_layer_property(PUCK_LAYER, "puck-position", &serde_json::json!(self.position).to_string());
         cx.set_layer_property(PUCK_LAYER, "puck-bearing", &format!("{:.2}", self.bearing));
     }

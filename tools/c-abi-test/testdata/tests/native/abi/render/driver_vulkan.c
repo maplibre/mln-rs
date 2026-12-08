@@ -291,7 +291,7 @@ static void render_one_frame(
 static void detach(const mln_test_render_fixture* fixture) {
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_render_session_detach(fixture->session, &completion.descriptor, NULL)
+    mln_map_detach_target(fixture->map, &completion.descriptor, NULL)
   );
 }
 
@@ -852,11 +852,11 @@ static void assert_no_live_objects(void) {
 
 // Abandons a session that can destroy everything it holds, and asserts that it
 // did: the host may then destroy its device.
-static void abandon_destroying_everything(mln_render_session session) {
+static void abandon_destroying_everything(mln_map session) {
   mln_render_abandon_result abandoned = {
     .size = sizeof(mln_render_abandon_result)
   };
-  MLN_TEST_OK(mln_render_session_abandon(session, &abandoned, NULL));
+  MLN_TEST_OK(mln_map_abandon_target(session, &abandoned, NULL));
   TEST_ASSERT_EQUAL_UINT32(
     MLN_RENDER_ABANDON_DISPOSITION_CLEAN, abandoned.disposition
   );
@@ -884,11 +884,11 @@ static void abandon_drains_under_the_host_queue_lock_and_releases_it(void) {
   // The barrier orders the rest of the frame's driver call before the watch.
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_barrier(fixture.session, &completion.descriptor, NULL)
+    mln_map_render_barrier(fixture.map, &completion.descriptor, NULL)
   );
   atomic_store(&watching_teardown, true);
 
-  abandon_destroying_everything(fixture.session);
+  abandon_destroying_everything(fixture.map);
   TEST_ASSERT_GREATER_THAN_UINT(0, atomic_load(&drains_waited));
   TEST_ASSERT_EQUAL_UINT(0, atomic_load(&destroys_before_drain));
   TEST_ASSERT_EQUAL_UINT(0, atomic_load(&waits_holding_queue_lock));
@@ -921,7 +921,7 @@ static void abandon_destroys_a_borrowed_rings_objects_under_a_held_frame(void) {
   mln_acquired_frame frame = mln_test_render_and_acquire(&fixture, 1);
   TEST_ASSERT_GREATER_THAN_INT(0, live_object_total());
 
-  abandon_destroying_everything(fixture.session);
+  abandon_destroying_everything(fixture.map);
   mln_test_render_release_frame(&frame);
 
   mln_test_render_fixture_destroy(&fixture);

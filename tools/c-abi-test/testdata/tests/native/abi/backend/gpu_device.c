@@ -316,7 +316,7 @@ static void render_one_frame(
 static void detach(const mln_test_render_fixture* fixture) {
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, fixture,
-    mln_render_session_detach(fixture->session, &completion.descriptor, NULL)
+    mln_map_detach_target(fixture->map, &completion.descriptor, NULL)
   );
 }
 
@@ -459,8 +459,8 @@ static void a_released_device_lasts_until_its_session_detaches(void) {
   // The host's own objects on the device go before the session does.
   MLN_TEST_RENDER_AWAIT(
     MLN_STATUS_OK, &fixture,
-    mln_render_session_release_target(
-      fixture.session, &completion.descriptor, NULL
+    mln_map_release_target(
+      fixture.map, &completion.descriptor, NULL
     )
   );
   mln_test_render_fixture_destroy_textures(&fixture);

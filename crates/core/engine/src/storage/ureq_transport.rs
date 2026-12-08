@@ -44,7 +44,8 @@ use ureq::unversioned::transport::{
 
 use crate::storage::chrono::rfc1123;
 use crate::storage::http_file_source::{
-    HttpTransport, Transfer, TransferRequest, accept_header, range_header, same_origin,
+    HttpTransport, Transfer, TransferRequest, accept_header, range_header, range_ignored, range_not_supported_error,
+    same_origin,
 };
 use crate::storage::redirect::redirect_url;
 use crate::storage::resource::Resource;
@@ -523,12 +524,15 @@ impl Client {
                 url = next;
                 continue;
             }
+            let status = i64::from(status);
+            if range_ignored(resource, status) {
+                return Err(Box::new(range_not_supported_error()));
+            }
             let response_headers = http_response
                 .headers()
                 .iter()
                 .filter_map(|(name, value)| Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned())))
                 .collect();
-            let status = i64::from(status);
             let body = if status == 200 || status == 206 {
                 http_response.body_mut().with_config().limit(u64::MAX).read_to_vec().map_err(|e| Box::new(error(&e)))
             } else {
@@ -721,7 +725,7 @@ mod tests {
 
     #[test]
     fn a_hosts_user_agent_replaces_the_default_without_duplicating_it() {
-        let (addr, server) = serve_one();
+        let (addr, server) = serve_one("200 OK");
         Client::new("RuntimeApp/1.0")
             .transfer(
                 &Resource::style(&format!("http://{addr}/style.json")),
@@ -784,9 +788,9 @@ mod tests {
         drop(transport);
     }
 
-    /// Answers one request on a loopback port with 200 and returns the
+    /// Answers one request on a loopback port with `status` and returns the
     /// port and the request's head.
-    fn serve_one() -> (SocketAddr, JoinHandle<String>) {
+    fn serve_one(status: &'static str) -> (SocketAddr, JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -798,7 +802,8 @@ mod tests {
                 assert_ne!(read, 0, "the request ended early");
                 request.extend_from_slice(&buffer[..read]);
             }
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+            let response = format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\nok");
+            stream.write_all(response.as_bytes()).unwrap();
             String::from_utf8(request).unwrap().to_ascii_lowercase()
         });
         (addr, server)
@@ -892,7 +897,7 @@ mod tests {
 
     #[test]
     fn a_range_asks_for_the_identity_encoding() {
-        let (addr, server) = serve_one();
+        let (addr, server) = serve_one("206 Partial Content");
         let mut resource = Resource::source(&format!("http://{addr}/archive.pmtiles"));
         resource.data_range = Some((0, 126));
         Client::new(USER_AGENT).transfer(&resource, &[]).unwrap();
@@ -902,7 +907,7 @@ mod tests {
         assert_eq!(request.matches("accept-encoding").count(), 1, "{request}");
 
         // A whole resource may come compressed.
-        let (addr, server) = serve_one();
+        let (addr, server) = serve_one("200 OK");
         Client::new(USER_AGENT).transfer(&Resource::style(&format!("http://{addr}/style.json")), &[]).unwrap();
         let request = server.join().unwrap();
         assert!(request.contains("\r\naccept-encoding: gzip\r\n"), "{request}");

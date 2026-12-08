@@ -19,8 +19,11 @@ pub mod bench;
 #[cfg(feature = "gpu-conformance")]
 pub mod conformance;
 pub mod layers;
+mod map_ext;
 pub mod shaders;
 pub mod sources;
+
+pub use map_ext::{BuiltinSourcesExt, GeoJsonSourceOptions, check_clusterable, parse_geojson};
 
 /// The `tracing` targets of the layer types' events, which name the event
 /// that `mln_c` reports them under (`mln_c::logging`).

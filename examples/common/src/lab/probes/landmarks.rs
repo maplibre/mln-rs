@@ -309,18 +309,18 @@ impl LandmarksProbe {
         });
     }
 
-    fn clear_overlay(cx: &ProbeCx<'_>) {
+    fn clear_overlay(cx: &mut ProbeCx<'_>) {
         for layer in ALL_LAYERS {
             cx.remove_layer(layer);
         }
         cx.remove_source(SOURCE_ID);
     }
 
-    fn restore_liberty_filters(cx: &ProbeCx<'_>) {
+    fn restore_liberty_filters(cx: &mut ProbeCx<'_>) {
         cx.edit_style(restore_liberty_cutouts_in_style);
     }
 
-    fn apply_carve_outs(&self, cx: &ProbeCx<'_>) {
+    fn apply_carve_outs(&self, cx: &mut ProbeCx<'_>) {
         let Some(data) = self.active_data() else {
             Self::restore_liberty_filters(cx);
             return;
@@ -337,7 +337,7 @@ impl LandmarksProbe {
         });
     }
 
-    fn attach(&self, cx: &ProbeCx<'_>) {
+    fn attach(&self, cx: &mut ProbeCx<'_>) {
         Self::clear_overlay(cx);
         let Some(data) = self.active_data() else {
             return;
@@ -350,7 +350,7 @@ impl LandmarksProbe {
         self.apply_carve_outs(cx);
     }
 
-    fn attach_layers_only(&self, cx: &ProbeCx<'_>) {
+    fn attach_layers_only(&self, cx: &mut ProbeCx<'_>) {
         for layer in ALL_LAYERS {
             cx.remove_layer(layer);
         }

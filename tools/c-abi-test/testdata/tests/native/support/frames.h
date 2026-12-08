@@ -6,10 +6,10 @@
 //
 // A case that checks that something on the driver has not happened yet, such
 // as a barrier that must still be pending, fences the driver first with a
-// session maintenance command such as mln_render_session_reduce_memory_use().
+// maintenance command such as mln_map_reduce_memory_use().
 // That command runs after every work item that the driver already holds.
 // Reducing memory use makes the map publish an update, so a case whose demand
-// waits for one fences with mln_render_session_dump_debug_logs() instead.
+// waits for one fences with mln_map_dump_render_debug_logs() instead.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -51,10 +51,10 @@ void mln_test_render_wait_for_update(
   const mln_test_render_fixture* fixture, uint64_t generation
 );
 
-// Drains frame results as mln_render_session_drain_frame_results() does, and
+// Drains frame results as mln_map_drain_frame_results() does, and
 // records the drained batch's view for mln_test_render_batch_view().
 mln_status mln_test_drain_frame_results(
-  mln_render_session session, mln_render_frame_batch* out_batch,
+  mln_map map, mln_render_frame_batch* out_batch,
   mln_diagnostic* out_diagnostic
 );
 

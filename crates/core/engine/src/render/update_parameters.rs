@@ -84,6 +84,9 @@ pub struct UpdateParameters {
     pub tile_lod_zoom_shift: f64,
     pub tile_lod_mode: TileLodMode,
 
+    /// How finely tiles are subdivided: the style projection's granularity
+    /// while `view` shows any of the sphere, none while it draws plain
+    /// Mercator.
     pub subdivision_granularity: SubdivisionGranularitySetting,
     /// Invalidation epochs for `Dependency::HOST` expression functions.
     pub host_expression_epochs: Arc<HostExpressionEpochs>,

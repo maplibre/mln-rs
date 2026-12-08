@@ -190,9 +190,9 @@ static void a_registered_projection_converts_and_releases_user_data(void) {
 
   // Planar world extent is 180 * 0.5 = 90 m across a 512 px zoom-0 tile.
   double mpp = 0.0;
-  MLN_TEST_OK(mln_map_projection_meters_per_pixel_at_latitude(
-    projection, target.latitude, &mpp, NULL
-  ));
+  MLN_TEST_OK(
+    mln_map_projection_get_meters_per_pixel(projection, target, &mpp, NULL)
+  );
   TEST_ASSERT_DOUBLE_WITHIN(1e-3, 90.0 / 512.0, mpp);
 
   mln_map_projection_release(projection);

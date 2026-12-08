@@ -25,8 +25,11 @@
 # wasm-bindgen's output for a crate's module into the out directory. In a
 # release build it then shrinks the module with wasm-opt -Oz, which inlines a
 # function with one caller only when it is small. Its default, at any size,
-# made the module bigger after brotli and slower to start. The flags go to
-# wasm-opt: `--strip-debug` to ship, or `-g` to keep the function names.
+# made the module bigger after brotli and slower to start. wasm-opt also sorts
+# the functions by name, which puts the instances of a generic function and
+# the functions of a type or module side by side, where a compressor finds
+# what they share. The flags go to wasm-opt: `--strip-debug` to ship, or `-g`
+# to keep the function names.
 
 # Leaf crates whose inner loops decompress, decode, and triangulate tile
 # geometry; small enough for opt-level 3 while larger engine crates stay at
@@ -98,6 +101,7 @@ web_bind() {
             # actual features (avoiding --all-features, which enables
             # experimental encodings such as compact-imports).
             wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
+                --reorder-functions-by-name \
                 --strip-producers "${opt_flags[@]}" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
             mkdir -p "$MLN_WASM_KEEP_NAMES_DIR"
             local named="${crate}_bg.wasm"
@@ -113,6 +117,7 @@ web_bind() {
             fi
         else
             wasm-opt -Oz --converge --one-caller-inline-max-function-size=20 --zero-filled-memory --low-memory-unused \
+                --reorder-functions-by-name \
                 --strip-producers --strip-target-features "$@" "$out/${crate}_bg.wasm" -o "$out/${crate}_bg.wasm"
         fi
     fi

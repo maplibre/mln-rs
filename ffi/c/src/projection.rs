@@ -495,23 +495,21 @@ pub(crate) unsafe extern "C" fn mln_map_projection_lat_lngs_for_pixels_unwrapped
     })
 }
 
-/// `mln_map_projection_meters_per_pixel_at_latitude()`.
+/// `mln_map_projection_get_meters_per_pixel()`.
 ///
 /// # Safety
 ///
 /// Each pointer is null or valid for the header's use of it.
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mln_map_projection_meters_per_pixel_at_latitude(
+pub(crate) unsafe extern "C" fn mln_map_projection_get_meters_per_pixel(
     projection: mln_map_projection,
-    latitude: f64,
+    coordinate: mln_lat_lng,
     out_meters_per_pixel: *mut f64,
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, non_null(out_meters_per_pixel), {
-        if !(-90.0..=90.0).contains(&latitude) {
-            return Err(Error::invalid_argument("latitude must be finite and within [-90, 90]"));
-        }
-        let meters = with_projection(projection, |projection| projection.meters_per_pixel_at_latitude(latitude))?;
+        let coordinate = geo::lat_lng(coordinate)?;
+        let meters = with_projection(projection, |projection| projection.meters_per_pixel_at(&coordinate))?;
         // SAFETY: non-null, and the caller's contract.
         unsafe { out_meters_per_pixel.write(meters) };
         Ok(())

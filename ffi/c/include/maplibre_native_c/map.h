@@ -104,7 +104,10 @@ typedef enum MLN_BINDING(
 /** A set of mln_projection_mode_option_field bits. */
 typedef uint32_t mln_projection_mode_option_fields;
 
-/** The screen direction that north points to when the bearing is 0. */
+/**
+ * The screen direction that north points to when the bearing is 0. In a
+ * registered projection, the direction that its y axis points to.
+ */
 typedef enum mln_north_orientation : uint32_t {
   MLN_NORTH_ORIENTATION_UP = 0,
   MLN_NORTH_ORIENTATION_RIGHT = 1,
@@ -212,9 +215,8 @@ typedef struct mln_map_options {
   uint32_t size;
   mln_map_option_fields fields;
   /**
-   * The map's first size, and its scale factor. Render sessions of the map
-   * render at its scale factor. mln_map_resize() changes both, or
-   * mln_render_session_resize() while a render session is attached.
+   * The map's first size, and its scale factor. The map renders at its scale
+   * factor, and mln_map_resize() changes both.
    */
   mln_logical_extent initial_extent MLN_BINDING("required=true");
   mln_map_mode map_mode;
@@ -316,7 +318,11 @@ typedef struct mln_camera_options {
   mln_screen_point anchor
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ANCHOR");
   double zoom MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_ZOOM");
-  /** The rotation from north, in degrees. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north.
+   */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_BEARING");
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_OPTION_PITCH");
@@ -334,7 +340,11 @@ typedef struct mln_camera {
   /** Insets from the map's edges. The camera centers within the rest. */
   mln_edge_insets padding;
   double zoom;
-  /** The rotation from north, in degrees. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north.
+   */
   double bearing;
   /** The tilt toward the horizon, in degrees. 0 looks straight down. */
   double pitch;
@@ -568,7 +578,11 @@ typedef struct mln_camera_fit_options {
    */
   mln_edge_insets padding
     MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PADDING");
-  /** The rotation from north, in degrees. Without it, the map's. */
+  /**
+   * The rotation from north, in degrees clockwise. In a registered
+   * projection, the rotation is from the projection's y axis, which needn't
+   * point north. Without it, the map's.
+   */
   double bearing MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_BEARING");
   /** The tilt toward the horizon, in degrees. Without it, the map's. */
   double pitch MLN_BINDING("mask=fields;bit=MLN_CAMERA_FIT_OPTION_PITCH");
@@ -1303,7 +1317,7 @@ typedef struct mln_map_snapshot {
   bool gesture_in_progress;
   bool transition_in_progress;
   mln_runtime_event_flags event_mask;
-  /** Counts the render updates that the map has made for its render session. */
+  /** Counts the render updates that the map has published. */
   uint64_t latest_render_update_generation;
   mln_map_tile_settings tile;
   mln_camera_bounds bounds;
@@ -1357,18 +1371,25 @@ MLN_API mln_status mln_map_get_snapshot(
 ) MLN_NOEXCEPT;
 
 /**
- * Sets the map's size and scale factor.
+ * Sets the map's size and scale factor, and resizes any attached render
+ * target.
  *
- * The map keeps its loaded tiles. A map with a render session takes its size
- * and scale factor from the session, so resize the session with
- * mln_render_session_resize() instead.
+ * The map keeps its loaded tiles, and draws its next frame at the new size
+ * and scale factor. When a target is attached, you can call this once
+ * mln_map_attach_target() returns; while the attach runs, the resize waits for
+ * it to complete. An exported ring gets textures of the new size, while
+ * already-acquired frames keep their textures until you release or discard
+ * them.
  *
  * Returns:
- * - MLN_STATUS_INVALID_STATE when the map has a render session.
+ * - MLN_STATUS_UNSUPPORTED when the attached target is a borrowed ring. Give
+ *   it new textures of the new size with mln_map_set_target() instead.
+ * - MLN_STATUS_INVALID_STATE when the map's attached target is detaching or
+ *   failed.
  *
  * Completes with:
- * - MLN_STATUS_INVALID_STATE when a render session attached to the map before
- *   the resize applied.
+ * - MLN_STATUS_TARGET_LOST when the attached target is lost before the resize
+ *   applies.
  */
 MLN_BINDING("execution=command")
 MLN_API mln_status mln_map_resize(
@@ -1443,8 +1464,8 @@ MLN_API mln_status mln_map_remove_feature_state(
 /**
  * Renders a still image of a static or tile map.
  *
- * The map's render session draws the image once every resource that the image
- * needs has loaded. While the image waits, the session holds a demand of its
+ * The map draws the image to its attached target once every resource that the
+ * image needs has loaded. While the image waits, the map holds a demand of its
  * own for it, whose frame result carries MLN_FRAME_DEMAND_TOKEN_STILL_IMAGE:
  *
  * - It waits for the map to load what the image needs, and while every
@@ -1452,11 +1473,10 @@ MLN_API mln_status mln_map_remove_feature_state(
  * - It finishes with the image's frame, and the image completes once that
  *   frame's result is queued. Frames of your own demands complete no image.
  * - Your demands never replace it, nor it them.
- * - mln_render_session_barrier() ends it with MLN_RENDER_RESULT_NO_UPDATE, and
- *   a detach or mln_render_session_release_target() ends it with
+ * - mln_map_render_barrier() ends it with MLN_RENDER_RESULT_NO_UPDATE, and a
+ *   detach or mln_map_release_target() ends it with
  *   MLN_RENDER_RESULT_TARGET_NOT_READY. The image gets a new demand once the
- *   barrier runs, the session has a target again, or the next session
- *   attaches.
+ *   barrier runs, the map has a target again, or the next target attaches.
  * - An image that fails ends its demand with MLN_RENDER_RESULT_NO_UPDATE.
  *
  * Completes with:
@@ -1470,9 +1490,19 @@ MLN_API mln_status mln_map_request_still_image(
 ) MLN_NOEXCEPT;
 
 /**
- * Releases the map.
+ * Releases the map, detaching any attached render target first.
  *
- * Detach the map's render session first.
+ * Pending frame demands finish with MLN_RENDER_RESULT_TARGET_NOT_READY. Once
+ * the release completes, the library no longer uses your graphics objects.
+ *
+ * A target driven by MLN_RENDER_DRIVER_CALLER_GRAPHICS_THREAD detaches at your
+ * next mln_map_service_driver_work(), so keep servicing it until the release
+ * completes. When the target isn't attached, such as while it attaches or after
+ * it fails, the release abandons it as mln_map_abandon_target() does.
+ *
+ * Returns:
+ * - MLN_STATUS_INVALID_STATE while you hold one of the map's acquired frames.
+ *   Release or discard them first.
  */
 MLN_BINDING("execution=lifecycle")
 MLN_API mln_status mln_map_release(
@@ -1483,7 +1513,8 @@ MLN_API mln_status mln_map_release(
  * Releases the map in any state, and finishes in the background.
  *
  * Use it from destructors and finalizers. Otherwise, use mln_map_release().
- * A map that was released or disposed already is left as it is.
+ * Any attached target is detached or abandoned, ending any held acquired
+ * frames. A map that was released or disposed already is left as it is.
  */
 MLN_API mln_status
 mln_map_dispose(mln_map map, mln_diagnostic* out_diagnostic) MLN_NOEXCEPT;

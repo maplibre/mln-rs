@@ -136,25 +136,24 @@ mod tests {
     fn live_location_ticks_smoothly_and_unlocks_on_pan() {
         use mln_engine::camera::CameraUpdateMode;
         use mln_engine::map::{CameraChange, CameraChangeMode, CameraChangeSource, CameraParts};
-        use mln_runtime::{MapOptions, Runtime, RuntimeOptions};
+        use mln_engine::{Context, ContextOptions, MapOptions};
 
         use crate::lab::{ControlKind, ControlValue, Lab, LabEffect};
 
-        let runtime = Runtime::new(&RuntimeOptions::default()).expect("runtime starts");
-        let (map, created) = runtime.create_map(MapOptions::default()).expect("create map");
-        created.wait().expect("map created");
+        let context = Context::with_registry(&ContextOptions::default(), registry()).expect("context starts");
+        let mut map = context.create_map(MapOptions::default()).expect("create map");
 
         let mut lab = Lab::new();
-        let _ = lab.select_probe(Some("live-location"), &map);
+        let _ = lab.select_probe(Some("live-location"), &mut map);
 
         // Entering Heading mode enables center-anchored zoom and eases onto the puck.
-        let effects = lab.set_control("follow", ControlValue::String("heading".to_owned()), &map);
+        let effects = lab.set_control("follow", ControlValue::String("heading".to_owned()), &mut map);
         assert!(effects.iter().any(|e| matches!(e, LabEffect::SetCenterAnchoredZoom(true))));
         assert!(effects.iter().any(|e| matches!(e, LabEffect::Camera(u) if u.mode == CameraUpdateMode::Ease)));
 
         // After the short recenter ease finishes, a single 16 ms frame steps smoothly with Jump.
-        let _ = lab.tick(300.0, &map);
-        let frame_effects = lab.tick(16.0, &map);
+        let _ = lab.tick(300.0, &mut map);
+        let frame_effects = lab.tick(16.0, &mut map);
         assert!(
             frame_effects.iter().any(|e| matches!(e, LabEffect::Camera(u) if u.mode == CameraUpdateMode::Jump)),
             "expected per-frame Jump camera update in Heading mode"
@@ -179,7 +178,7 @@ mod tests {
             source: CameraChangeSource::Gesture,
             parts: CameraParts { zoom: true, ..CameraParts::default() },
         };
-        let zoom_effects = lab.on_camera_change(zoom_change, &map);
+        let zoom_effects = lab.on_camera_change(zoom_change, &mut map);
         assert!(zoom_effects.is_empty());
         assert_eq!(follow_value(&lab), "heading");
 
@@ -189,7 +188,7 @@ mod tests {
             source: CameraChangeSource::Gesture,
             parts: CameraParts { bearing: true, ..CameraParts::default() },
         };
-        let _ = lab.on_camera_change(rotate_change, &map);
+        let _ = lab.on_camera_change(rotate_change, &mut map);
         assert_eq!(follow_value(&lab), "follow");
 
         // Pan gesture disengages Follow back to Free and restores focal-point zoom.
@@ -198,7 +197,7 @@ mod tests {
             source: CameraChangeSource::Gesture,
             parts: CameraParts { pan: true, ..CameraParts::default() },
         };
-        let pan_effects = lab.on_camera_change(pan_change, &map);
+        let pan_effects = lab.on_camera_change(pan_change, &mut map);
         assert!(pan_effects.iter().any(|e| matches!(e, LabEffect::SetCenterAnchoredZoom(false))));
         assert_eq!(follow_value(&lab), "free");
     }

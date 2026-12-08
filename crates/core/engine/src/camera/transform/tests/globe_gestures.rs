@@ -5,6 +5,7 @@ use approx::assert_abs_diff_eq;
 use mln_style::constants::LATITUDE_MAX;
 
 use super::*;
+use crate::camera::AnchoredMomentum;
 
 #[test]
 fn move_by_puts_the_dragged_point_at_the_center() {
@@ -66,6 +67,65 @@ fn zooming_out_around_an_anchor_near_the_horizon_stays_continuous() {
         assert!((center.latitude() - last_center.latitude()).abs() < 5.0, "step {i}");
         last_radius = radius;
         last_center = center;
+    }
+}
+
+// Zooming out around a point off the center with the whole planet in view,
+// as a scroll wheel does at the cursor, shrinks the planet in place: the
+// center stays where it is rather than turning towards the point.
+#[test]
+fn zooming_out_around_a_point_at_whole_planet_scale_shrinks_the_planet_in_place() {
+    for free_bearing in [false, true] {
+        let start = ll(20.0, 10.0);
+        let mut transform = globe(start, 2.0, 0.0, 0.0);
+        transform.set_globe_free_bearing(free_bearing);
+        let anchor = sc(400.0, 150.0);
+        let mut last_zoom = transform.view().zoom();
+        for step in 1..=8 {
+            transform.jump_to(&CameraOptions {
+                zoom: Some(2.0 - f64::from(step) * 0.25),
+                anchor: Some(anchor),
+                ..Default::default()
+            });
+            let center = transform.view().center(WrapMode::Wrapped);
+            assert_abs_diff_eq!(start.latitude(), center.latitude(), epsilon = 0.05);
+            assert_abs_diff_eq!(start.longitude(), center.longitude(), epsilon = 0.05);
+            assert!(transform.view().zoom() < last_zoom, "free bearing {free_bearing}, step {step}");
+            last_zoom = transform.view().zoom();
+        }
+
+        // Animated, with each frame drawn twice: a frame that leaves the zoom
+        // as it was keeps the center too.
+        let mut animated = globe(start, 2.0, 0.0, 0.0);
+        animated.set_globe_free_bearing(free_bearing);
+        let clock = start_clock(&mut animated);
+        animated
+            .ease_to(&CameraOptions { zoom: Some(0.0), anchor: Some(anchor), ..Default::default() }, &linear_second());
+        for frame in 1..=10 {
+            for _ in 0..2 {
+                run_to(&mut animated, clock, f64::from(frame) / 10.0);
+                let center = animated.view().center(WrapMode::Wrapped);
+                assert_abs_diff_eq!(start.latitude(), center.latitude(), epsilon = 0.05);
+                assert_abs_diff_eq!(start.longitude(), center.longitude(), epsilon = 0.05);
+            }
+        }
+    }
+}
+
+// Zooming out around a point across a city, pitched or not, holds the
+// location under the point.
+#[test]
+fn zooming_out_around_a_point_at_city_scale_holds_the_location_under_it() {
+    for (pitch, anchor) in [(0.0, sc(250.0, 180.0)), (60.0, sc(400.0, 100.0))] {
+        for free_bearing in [false, true] {
+            let mut transform = globe(ll(48.0, 10.0), 12.0, 0.0, pitch);
+            transform.set_globe_free_bearing(free_bearing);
+            let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+            transform.jump_to(&CameraOptions { zoom: Some(11.0), anchor: Some(anchor), ..Default::default() });
+            let after = transform.lat_lng_to_screen_coordinate(&location);
+            assert_abs_diff_eq!(anchor.x, after.x, epsilon = 0.5);
+            assert_abs_diff_eq!(anchor.y, after.y, epsilon = 0.5);
+        }
     }
 }
 
@@ -660,5 +720,392 @@ fn free_bearing_fling_carries_on_over_the_pole() {
             assert_eq!(90.0, transform.view().center(WrapMode::Wrapped).latitude());
             assert_abs_diff_eq!(0.0, mln_style::math::rad2deg(transform.view().angle()), epsilon = 1e-9);
         }
+    }
+}
+
+/// `turns` times around a circle of `radius` px that starts and ends at
+/// `start`, its points at most `step` px apart.
+fn circles(start: ScreenCoordinate, radius: f64, turns: f64, step: f64) -> Vec<ScreenCoordinate> {
+    let steps = (turns * std::f64::consts::TAU * radius / step).ceil();
+    (0..=steps as u32)
+        .map(|i| {
+            let angle = turns * std::f64::consts::TAU * f64::from(i) / steps;
+            sc(start.x - radius + radius * angle.cos(), start.y + radius * angle.sin())
+        })
+        .collect()
+}
+
+/// The points along the lines from one corner to the next, at most `step` px
+/// apart.
+fn polyline(corners: &[ScreenCoordinate], step: f64) -> Vec<ScreenCoordinate> {
+    let mut points = vec![corners[0]];
+    for pair in corners.windows(2) {
+        let steps = ((pair[1].x - pair[0].x).hypot(pair[1].y - pair[0].y) / step).ceil();
+        points.extend((1..=steps as u32).map(|i| {
+            let t = f64::from(i) / steps;
+            sc(pair[0].x + (pair[1].x - pair[0].x) * t, pair[0].y + (pair[1].y - pair[0].y) * t)
+        }));
+    }
+    points
+}
+
+// With a free bearing, a drag that comes back to where it started brings the
+// camera back to where it was, bearing and all, around the middle of the
+// planet, over a pole, from one and pitched; the location it grabbed stays under the
+// cursor all the way.
+#[test]
+fn free_bearing_drag_that_returns_to_its_start_returns_the_camera() {
+    struct Loop {
+        name: &'static str,
+        center: LatLng,
+        zoom: f64,
+        pitch: f64,
+        path: Vec<ScreenCoordinate>,
+    }
+    for drag in [
+        Loop {
+            name: "mid-globe",
+            center: ll(30.0, 20.0),
+            zoom: 1.5,
+            pitch: 0.0,
+            path: circles(sc(480.0, 300.0), 80.0, 2.0, 6.0),
+        },
+        Loop {
+            name: "over the pole",
+            center: ll(80.0, -100.0),
+            zoom: 1.0,
+            pitch: 0.0,
+            path: polyline(
+                &[sc(400.0, 250.0), sc(400.0, 450.0), sc(550.0, 450.0), sc(550.0, 250.0), sc(400.0, 250.0)],
+                6.0,
+            ),
+        },
+        Loop {
+            name: "from the pole",
+            center: ll(90.0, 45.0),
+            zoom: 1.5,
+            pitch: 0.0,
+            path: circles(sc(480.0, 300.0), 80.0, 2.0, 6.0),
+        },
+        Loop {
+            name: "pitched",
+            center: ll(40.0, 30.0),
+            zoom: 2.5,
+            pitch: 40.0,
+            path: circles(sc(460.0, 380.0), 60.0, 3.0, 6.0),
+        },
+    ] {
+        let mut transform = globe(drag.center, drag.zoom, 0.0, drag.pitch);
+        transform.set_globe_free_bearing(true);
+        let grabbed = transform.screen_coordinate_to_lat_lng(&drag.path[0], WrapMode::Wrapped).unwrap();
+        let point = sc(330.0, 240.0);
+        let at_point = transform.screen_coordinate_to_lat_lng(&point, WrapMode::Wrapped).unwrap();
+        let mut latitudes = (90.0f64, -90.0f64);
+        for pair in drag.path.windows(2) {
+            let offset = sc(pair[1].x - pair[0].x, pair[1].y - pair[0].y);
+            transform.move_by_with_anchor(&offset, Some(pair[1]), &AnimationOptions::default()).unwrap();
+            let point = transform.lat_lng_to_screen_coordinate(&grabbed);
+            let slip = (point.x - pair[1].x).hypot(point.y - pair[1].y);
+            assert!(slip < 1e-6, "{}: {slip} px", drag.name);
+            let latitude = transform.view().center(WrapMode::Wrapped).latitude();
+            latitudes = (latitudes.0.min(latitude), latitudes.1.max(latitude));
+        }
+        let name = drag.name;
+        if name == "over the pole" {
+            assert!(latitudes.1 > 89.0, "{name}: {latitudes:?}");
+        }
+        // The view is as it was: what was under a point is there again.
+        // (Over a pole only the longitude and bearing together say so.)
+        let back = transform.lat_lng_to_screen_coordinate(&at_point);
+        assert!((back.x - point.x).hypot(back.y - point.y) < 1e-6, "{name}: {back:?}");
+        assert_abs_diff_eq!(
+            drag.center.latitude(),
+            transform.view().center(WrapMode::Wrapped).latitude(),
+            epsilon = 1e-6
+        );
+        assert_abs_diff_eq!(drag.zoom, transform.view().zoom(), epsilon = 1e-6);
+    }
+}
+
+// With a free bearing, a glide turns the planet about the axis that a drag at
+// the point the pan held turns it about, not one for a drag at the view's
+// center: the location on that axis stays where it is while the rest of the
+// planet turns.
+#[test]
+fn free_bearing_glide_turns_about_the_axis_of_the_drag_it_carries_on() {
+    for (anchor, velocity) in [(sc(530.0, 300.0), sc(0.0, 600.0)), (sc(450.0, 250.0), sc(400.0, 300.0))] {
+        let mut transform = globe(ll(20.0, 0.0), 1.0, 0.0, 0.0);
+        transform.set_globe_free_bearing(true);
+        // The axis of a drag at the anchor, across a pixel in the glide's
+        // direction, and the end of it the camera sees.
+        let speed = velocity.x.hypot(velocity.y);
+        let surface = |dt: f64| {
+            let point = sc(anchor.x + velocity.x / speed * dt, 600.0 - (anchor.y + velocity.y / speed * dt));
+            VerticalPerspectiveProjection::screen_coordinate_to_surface(transform.state().view(), &point, 0.0)
+        };
+        let axis = surface(-0.5).cross(surface(0.5)).normalize();
+        let pole = [axis, -axis]
+            .into_iter()
+            .map(|end| VerticalPerspectiveProjection::surface_vector_to_lat_lng(end).unwrap())
+            .find(|pole| !transform.is_location_occluded(pole))
+            .unwrap();
+        let pole_before = transform.lat_lng_to_screen_coordinate(&pole);
+        let grabbed = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+
+        let momentum = CameraMomentum {
+            pan: Some(glide(velocity, MomentumDecay::DEFAULT)),
+            pan_anchor: Some(anchor),
+            ..CameraMomentum::default()
+        };
+        let begin = start_clock(&mut transform);
+        transform.start_momentum(&momentum, &AnimationOptions::default());
+        transform.update_transitions(Some(begin + Duration::from_secs(3)));
+        assert!(!transform.in_transition());
+
+        let pole_after = transform.lat_lng_to_screen_coordinate(&pole);
+        let moved = transform.lat_lng_to_screen_coordinate(&grabbed);
+        assert!((moved.x - anchor.x).hypot(moved.y - anchor.y) > 20.0, "{anchor:?}: {moved:?}");
+        assert_abs_diff_eq!(pole_before.x, pole_after.x, epsilon = 1e-6);
+        assert_abs_diff_eq!(pole_before.y, pole_after.y, epsilon = 1e-6);
+    }
+}
+
+// With a free bearing, a glide north over the pole turns the planet on over
+// it and down the far side, the bearing turning round, rather than stopping
+// on the pole or spinning around it.
+#[test]
+fn free_bearing_glide_carries_on_over_the_pole() {
+    let mut transform = globe(ll(80.0, -100.0), 1.0, 0.0, 0.0);
+    transform.set_globe_free_bearing(true);
+    let start = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
+    let momentum = CameraMomentum {
+        pan: Some(glide(sc(0.0, 3000.0), MomentumDecay::DEFAULT)),
+        pan_anchor: Some(sc(400.0, 300.0)),
+        ..CameraMomentum::default()
+    };
+    let begin = start_clock(&mut transform);
+    transform.start_momentum(&momentum, &AnimationOptions::default());
+    let mut previous = 0.0;
+    for frame in 1..=200 {
+        transform.update_transitions(Some(begin + Duration::from_millis(16 * frame)));
+        let center = VerticalPerspectiveProjection::surface_vector(&transform.view().center(WrapMode::Wrapped));
+        let distance = start.dot(center).clamp(-1.0, 1.0).acos();
+        assert!(distance >= previous - 1e-9, "frame {frame}");
+        previous = distance;
+    }
+    assert!(!transform.in_transition());
+    let center = transform.view().center(WrapMode::Wrapped);
+    assert!(center.latitude() < 80.0, "{center:?}");
+    assert_abs_diff_eq!(80.0, center.longitude(), epsilon = 1e-6);
+    assert_abs_diff_eq!(180.0, mln_style::math::rad2deg(transform.view().angle()).abs(), epsilon = 1e-6);
+}
+
+/// How a turn or tilt around an anchor reaches the camera: one anchored
+/// command per step, or a momentum that takes a step a frame.
+#[derive(Clone, Copy, Debug)]
+enum Turning {
+    Commands,
+    Momentum,
+}
+
+/// Turns `transform` by `bearing` and tilts it by `pitch` degrees a step
+/// around `anchor`, for `steps` steps, calling `step` after each.
+fn turn_in_steps(
+    transform: &mut Transform,
+    turning: Turning,
+    anchor: ScreenCoordinate,
+    (bearing, pitch): (f64, f64),
+    steps: u32,
+    mut step: impl FnMut(&Transform),
+) {
+    match turning {
+        Turning::Commands => {
+            for _ in 0..steps {
+                let camera = CameraOptions {
+                    bearing: Some(bearing_degrees(transform) + bearing),
+                    pitch: Some(pitch_degrees(transform) + pitch),
+                    anchor: Some(anchor),
+                    ..Default::default()
+                };
+                transform.jump_to(&camera);
+                step(transform);
+            }
+        }
+        Turning::Momentum => {
+            // An even glide for one step more than it is sampled, so that no
+            // sample is its last, partial frame.
+            const FRAME: f64 = 1.0 / 60.0;
+            let duration = Duration::from_secs_f64(FRAME * f64::from(steps + 1));
+            let part = |speed: f64| AnchoredMomentum {
+                glide: (speed != 0.0).then(|| glide(speed / FRAME, even(speed.abs() / FRAME, duration))),
+                anchor: Some(anchor),
+                snap: None,
+            };
+            let momentum = CameraMomentum { bearing: part(bearing), pitch: part(pitch), ..CameraMomentum::default() };
+            let start = start_clock(transform);
+            transform.start_momentum(&momentum, &AnimationOptions::default());
+            for frame in 1..=steps {
+                transform.update_transitions(Some(start + Duration::from_secs_f64(FRAME * f64::from(frame))));
+                step(transform);
+            }
+        }
+    }
+}
+
+/// The angle in degrees between two locations, seen from the planet's center.
+fn arc_degrees(a: &LatLng, b: &LatLng) -> f64 {
+    let dot = VerticalPerspectiveProjection::surface_vector(a).dot(VerticalPerspectiveProjection::surface_vector(b));
+    dot.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+// Turning or tilting around a point near the limb, or around one whose
+// location no center could hold for long with the bearing fixed, moves the
+// center by about as much each step as the step before, and never far:
+// the camera doesn't stall and leap or shake back and forth.
+#[test]
+fn turning_around_a_point_near_the_rim_moves_the_center_smoothly() {
+    // (name, center, zoom, pitch, anchor, bearing and pitch per step, whether
+    // the center moves) on a 512 by 512 globe whose disk is 163 pixels across
+    // at zoom 1.
+    let cases = [
+        ("turn at the rim", ll(0.0, 0.0), 1.0, 0.0, sc(256.0 + 130.0, 256.0), (2.0, 0.0), false),
+        ("turn toward the rim", ll(0.0, 0.0), 1.0, 0.0, sc(256.0 + 90.0, 256.0), (2.0, 0.0), true),
+        ("tilt toward the horizon", ll(0.0, 0.0), 2.0, 52.0, sc(256.0, 220.0), (0.0, 0.25), true),
+        ("turn near the pole", ll(60.0, 0.0), 1.5, 0.0, sc(300.0, 140.0), (2.0, 0.0), false),
+    ];
+    for turning in [Turning::Commands, Turning::Momentum] {
+        for (name, center, zoom, pitch, anchor, step, moves) in cases {
+            let mut transform = globe_of(512, 512, center, zoom, 0.0, pitch);
+            let mut last_center = transform.view().center(WrapMode::Unwrapped);
+            let mut last_move: Option<f64> = None;
+            let mut total = 0.0;
+            let mut index = 0;
+            turn_in_steps(&mut transform, turning, anchor, step, 30, |transform| {
+                let center = transform.view().center(WrapMode::Unwrapped);
+                let moved = arc_degrees(&last_center, &center);
+                assert!(moved < 1.0, "{turning:?} {name}, step {index}: moved {moved}");
+                if let Some(last_move) = last_move {
+                    assert!(
+                        (moved - last_move).abs() < 0.1,
+                        "{turning:?} {name}, step {index}: moved {moved} after {last_move}"
+                    );
+                }
+                last_center = center;
+                last_move = Some(moved);
+                total += moved;
+                index += 1;
+            });
+            // Inside the taper it still turns partly around the anchor.
+            if moves {
+                assert!(total > 0.5, "{turning:?} {name}: moved {total} in all");
+            }
+        }
+    }
+}
+
+// A turn or tilt around a point where the planet faces the camera keeps that
+// point's location under it.
+#[test]
+fn turning_around_a_point_facing_the_camera_keeps_it_in_place() {
+    let cases = [("turn", (2.0, 0.0)), ("tilt", (0.0, 1.0)), ("turn and tilt", (2.0, 1.0))];
+    let anchor = sc(300.0, 200.0);
+    for turning in [Turning::Commands, Turning::Momentum] {
+        for (name, step) in cases {
+            let mut transform = square_globe(ll(30.0, 10.0), 2.0);
+            let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+            let mut index = 0;
+            turn_in_steps(&mut transform, turning, anchor, step, 10, |transform| {
+                let point = transform.lat_lng_to_screen_coordinate(&location);
+                assert!(
+                    (point.x - anchor.x).abs() < 0.5 && (point.y - anchor.y).abs() < 0.5,
+                    "{turning:?} {name}, step {index}: {point:?}"
+                );
+                index += 1;
+            });
+            let moved = arc_degrees(&ll(30.0, 10.0), &transform.view().center(WrapMode::Unwrapped));
+            // It turned around the anchor, not the view's center.
+            assert!(moved > 0.25, "{turning:?} {name}: moved {moved}");
+        }
+
+        // Across a city the planet faces the camera up to the top of a
+        // pitched view, where the ground is seen at a slant.
+        let mut transform = globe_of(512, 512, ll(48.0, 10.0), 12.0, 0.0, 60.0);
+        let anchor = sc(256.0, 106.0);
+        let location = transform.screen_coordinate_to_lat_lng(&anchor, WrapMode::Wrapped).unwrap();
+        turn_in_steps(&mut transform, turning, anchor, (2.0, 0.0), 10, |transform| {
+            let point = transform.lat_lng_to_screen_coordinate(&location);
+            assert!(
+                (point.x - anchor.x).abs() < 0.5 && (point.y - anchor.y).abs() < 0.5,
+                "{turning:?} pitched city: {point:?}"
+            );
+        });
+    }
+}
+
+// At city zoom and extreme pitch on the globe, zooming near or above the
+// spherical horizon stays bounded and decays smoothly in open sky, and
+// twisting near the horizon slides smoothly to center instead of slinging
+// thousands of ground pixels.
+#[test]
+fn city_zoom_at_extreme_pitch_on_globe_bounds_horizon_zoom_and_twist() {
+    let setup = |free_bearing: bool| {
+        let mut transform = globe_of(800, 600, ll(48.0, 10.0), 12.0, 0.0, 0.0);
+        limit(&mut transform, |limits| limits.max_pitch = mln_style::math::deg2rad(85.0)).unwrap();
+        transform.jump_to(&CameraOptions { pitch: Some(85.0), ..Default::default() });
+        transform.set_globe_free_bearing(free_bearing);
+        transform
+    };
+    let ground_moved_px = |before: &Transform, after: &Transform| {
+        let view = before.view();
+        VerticalPerspectiveProjection::surface_distance_pixels(
+            Projection::world_size(view.scale()),
+            view.center(WrapMode::Unwrapped).latitude(),
+            &view.center(WrapMode::Unwrapped),
+            &after.view().center(WrapMode::Unwrapped),
+        )
+    };
+
+    for free_bearing in [false, true] {
+        let base = setup(free_bearing);
+        // Find the spherical horizon row in screen coordinates (y down).
+        let mut horizon_y = 0.0;
+        for y in 0..600 {
+            let pt = sc(400.0, 600.0 - f64::from(y));
+            if VerticalPerspectiveProjection::screen_coordinate_hits_globe(base.view(), &pt, 0.0) {
+                horizon_y = f64::from(y);
+                break;
+            }
+        }
+        assert!(horizon_y > 150.0 && horizon_y < 300.0, "horizon_y={horizon_y}");
+
+        // Zooming in +1 at the horizon stays bounded (well below the ~4300 px
+        // unconditioned jump) and decays to 0 in open sky.
+        let mut at_horizon = setup(free_bearing);
+        at_horizon.jump_to(&CameraOptions {
+            zoom: Some(13.0),
+            anchor: Some(sc(400.0, horizon_y + 1.0)),
+            ..Default::default()
+        });
+        let horizon_move = ground_moved_px(&base, &at_horizon);
+        assert!(
+            horizon_move > 200.0 && horizon_move < 750.0,
+            "free_bearing={free_bearing}: horizon +1 zoom moved {horizon_move} px"
+        );
+
+        let mut in_sky = setup(free_bearing);
+        in_sky.jump_to(&CameraOptions { zoom: Some(13.0), anchor: Some(sc(400.0, 10.0)), ..Default::default() });
+        let sky_move = ground_moved_px(&base, &in_sky);
+        assert!(sky_move < 1.0, "free_bearing={free_bearing}: open sky zoom moved {sky_move} px");
+
+        // Twisting 10° near the horizon slides smoothly to center instead of
+        // slinging ~1500 px sideways.
+        let mut twist = setup(free_bearing);
+        twist.jump_to(&CameraOptions {
+            bearing: Some(10.0),
+            anchor: Some(sc(400.0, horizon_y + 2.0)),
+            ..Default::default()
+        });
+        let twist_move = ground_moved_px(&base, &twist);
+        assert!(twist_move < 1.0, "free_bearing={free_bearing}: horizon twist moved {twist_move} px");
     }
 }

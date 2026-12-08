@@ -14,6 +14,7 @@ mod ground;
 pub(crate) mod map_projection;
 mod map_view;
 mod mode;
+mod options;
 mod projection;
 mod projection_mode;
 
@@ -34,6 +35,10 @@ pub(crate) use ground::GroundHit;
 pub use map_projection::MapProjection;
 pub use map_view::{Camera, LogicalExtent, MapView, ViewProjection, Viewport};
 pub use mode::ConstrainMode;
+pub(crate) use options::fit_camera_on;
+pub use options::{CameraFitArea, CameraFitUpdate, TileOptions, ViewportOptions, camera_for};
+#[doc(hidden)]
+pub use options::{set_tile_options, set_viewport};
 pub use projection_mode::{AxonometricMode, ProjectionMode};
 mod camera_pose;
 pub mod constants;

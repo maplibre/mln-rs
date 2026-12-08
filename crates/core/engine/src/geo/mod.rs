@@ -20,7 +20,8 @@ use mln_style::size::Size;
 
 pub type ScreenCoordinate = Point<f64>;
 
-/// Determines the orientation of the map.
+/// The screen direction that north points to when the bearing is 0. In a
+/// registered projection, the direction that its y axis points to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NorthOrientation {
     #[default]

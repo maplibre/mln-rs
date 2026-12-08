@@ -603,7 +603,9 @@ fn a_tilt_that_carries_its_anchor_into_the_sky_turns_around_the_center() {
 
     let mut transform = flat_map(60.0);
     let start = start_clock(&mut transform);
-    let anchor = sc(330.0, horizon_row(&transform) + 150.0);
+    // Well-conditioned at 60° pitch (holds 1:1 at the start), then carried
+    // above the horizon before 85°.
+    let anchor = sc(330.0, 225.0);
     let grabbed = flat_ground_under(&transform, anchor);
     transform.ease_to(
         &CameraOptions { pitch: Some(85.0), anchor: Some(anchor), ..Default::default() },
@@ -958,4 +960,286 @@ fn invalid_camera_deltas_are_refused() {
     let (animation, ended) = record_end();
     transform.apply_camera_delta(&CameraDelta { animation, ..CameraDelta::default() }).unwrap();
     assert_eq!(outcome(&transform, &ended), Some(TransitionOutcome::Completed));
+}
+
+/// Anchored zoom at extreme pitch (75°, 85°, and 88.5°) stays 1:1 in the
+/// foreground, saturates smoothly toward the horizon without blowing up or
+/// cliff-dropping at the far plane or `r_exact`, decays smoothly to
+/// center-zoom in open sky, is frame-rate independent, and round-trips cleanly
+/// on zoom-in then zoom-out.
+#[test]
+fn anchored_zoom_at_extreme_pitch_is_bounded_continuous_and_reversible() {
+    let setup = |pitch: f64| {
+        let mut transform = new_transform();
+        limit(&mut transform, |limits| limits.max_pitch = deg2rad(89.0)).unwrap();
+        transform.resize(Size::new(800, 600)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(30.0, 20.0)),
+            zoom: Some(12.0),
+            pitch: Some(pitch),
+            ..Default::default()
+        });
+        transform
+    };
+    let world_px = |transform: &Transform, scale: f64| {
+        transform.view().world().project(&transform.view().center(WrapMode::Unwrapped), scale)
+    };
+
+    for pitch in [75.0, 85.0, 88.5] {
+        // Foreground zoom stays locked 1:1 under the pointer.
+        let mut fg = setup(pitch);
+        let fg_anchor = sc(520.0, 500.0);
+        let grabbed = flat_ground_under(&fg, fg_anchor);
+        fg.apply_camera_delta(&CameraDelta {
+            scale: Some(2.0),
+            anchor: Some(fg_anchor),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+        let off = off_by(&fg, &grabbed, fg_anchor);
+        assert!(off < 0.01, "pitch={pitch}: foreground zoom is {off} px off");
+
+        // Sweeping anchor from foreground through the horizon into open sky:
+        // displacement for +1 zoom stays bounded (`<= 0.75 * d = 675 px`),
+        // varies monotonically on each side of the horizon with no cliff across
+        // `r_exact`, `far_z`, or the horizon, and fades to 0 in open sky.
+        let base = setup(pitch);
+        let scale0 = base.view().scale();
+        let before = world_px(&base, scale0);
+        let horizon = horizon_row(&base);
+        let true_horizon = base.view().padding().center_in(base.view().size()).y
+            - base.view().camera_to_center_distance() / base.view().pitch().tan();
+        let zoom_shift = |y: f64| {
+            let mut t = setup(pitch);
+            t.apply_camera_delta(&CameraDelta {
+                scale: Some(2.0),
+                anchor: Some(sc(400.0, y)),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+            let after = world_px(&t, scale0);
+            let (dx, dy) = (after.x - before.x, before.y - after.y);
+            assert_abs_diff_eq!(dx, 0.0, epsilon = 1e-4);
+            assert!(dy.abs() <= 680.0, "pitch={pitch}, y={y}: zoom shift {dy} px exceeded bound");
+            dy
+        };
+
+        // Fine sweep across the horizon band catches any discontinuity at
+        // `r_exact`, `far_z`, or the geometric horizon itself (including 88.5°
+        // pitch where the far plane sits inside `ZOOM_ANCHOR_EXACT_REACH`).
+        let mut prev: Option<(f64, f64)> = None;
+        for step in -80..=160 {
+            let y = (true_horizon + f64::from(step) * 0.25).clamp(20.0, 560.0);
+            let dy = zoom_shift(y);
+            if let Some((prev_y, prev_dy)) = prev {
+                assert!((dy - prev_dy).abs() < 25.0, "pitch={pitch}, y={prev_y}->{y}: cliff from {prev_dy} to {dy}");
+                if prev_y >= true_horizon {
+                    assert!(
+                        dy <= prev_dy + 1e-4,
+                        "pitch={pitch}, y={prev_y}->{y}: non-monotonic below horizon ({prev_dy} -> {dy})"
+                    );
+                } else if y <= true_horizon {
+                    assert!(
+                        dy >= prev_dy - 1e-4,
+                        "pitch={pitch}, y={prev_y}->{y}: non-monotonic in sky ({prev_dy} -> {dy})"
+                    );
+                }
+            }
+            prev = Some((y, dy));
+        }
+
+        // Coarse sweep across the full viewport height.
+        let mut prev_dy: Option<f64> = None;
+        for y in (20..=560).step_by(4) {
+            let y = f64::from(y);
+            let dy = zoom_shift(y);
+            if let Some(prev) = prev_dy {
+                if y > true_horizon + 4.0 {
+                    assert!(dy <= prev + 1e-4, "pitch={pitch}, y={y}: non-monotonic ground zoom");
+                } else if y < true_horizon - 4.0 {
+                    assert!(dy >= prev - 1e-4, "pitch={pitch}, y={y}: non-monotonic sky fade");
+                }
+            }
+            prev_dy = Some(dy);
+        }
+
+        // Open sky well above the horizon zooms strictly around the center.
+        if horizon > 140.0 {
+            let mut sky = setup(pitch);
+            sky.apply_camera_delta(&CameraDelta {
+                scale: Some(2.0),
+                anchor: Some(sc(550.0, 10.0)),
+                phase: GesturePhase::Begin,
+                ..Default::default()
+            })
+            .unwrap();
+            let after = world_px(&sky, scale0);
+            assert_abs_diff_eq!(after.x, before.x, epsilon = 1e-6);
+            assert_abs_diff_eq!(after.y, before.y, epsilon = 1e-6);
+        }
+
+        // Frame-rate independence in the saturated near-horizon zone:
+        // 1 step of +1 zoom matches 60 micro-steps of +1/60 zoom.
+        let near_horizon = sc(480.0, horizon + 1.0);
+        let mut one = setup(pitch);
+        one.apply_camera_delta(&CameraDelta {
+            scale: Some(2.0),
+            anchor: Some(near_horizon),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut many = setup(pitch);
+        let step_scale = (1.0_f64 / 60.0).exp2();
+        for i in 0..60 {
+            many.apply_camera_delta(&CameraDelta {
+                scale: Some(step_scale),
+                anchor: Some(near_horizon),
+                phase: if i == 0 { GesturePhase::Begin } else { GesturePhase::Update },
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let p_one = world_px(&one, scale0);
+        let p_many = world_px(&many, scale0);
+        assert_abs_diff_eq!(p_one.x, p_many.x, epsilon = 1e-3);
+        assert_abs_diff_eq!(p_one.y, p_many.y, epsilon = 1e-3);
+
+        // Zooming in +1 and back out -1 at a stationary near-horizon anchor
+        // returns to the starting center.
+        one.apply_camera_delta(&CameraDelta {
+            scale: Some(0.5),
+            anchor: Some(near_horizon),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        })
+        .unwrap();
+        let roundtrip = world_px(&one, scale0);
+        assert_abs_diff_eq!(roundtrip.x, before.x, epsilon = 1e-4);
+        assert_abs_diff_eq!(roundtrip.y, before.y, epsilon = 1e-4);
+    }
+}
+
+/// Anchored bearing and pitch pivots at extreme pitch stay 1:1 in the
+/// foreground, slide smoothly to the view center near the horizon (for both
+/// direct deltas and momentum/north-snap), and simultaneous zoom+twist near
+/// the horizon keeps zoom directional without slinging the camera sideways.
+#[test]
+fn anchored_pivots_at_extreme_pitch_slide_smoothly_to_center() {
+    let setup = || {
+        let mut transform = new_transform();
+        limit(&mut transform, |limits| limits.max_pitch = deg2rad(85.0)).unwrap();
+        transform.resize(Size::new(800, 600)).unwrap();
+        transform.jump_to(&CameraOptions {
+            center: Some(ll(30.0, 20.0)),
+            zoom: Some(12.0),
+            bearing: Some(6.0),
+            pitch: Some(85.0),
+            ..Default::default()
+        });
+        transform
+    };
+    let world_px = |transform: &Transform| {
+        let view = transform.view();
+        view.world().project(&view.center(WrapMode::Unwrapped), view.scale())
+    };
+    let base = setup();
+    let before = world_px(&base);
+    let horizon = horizon_row(&base);
+    let near_horizon = sc(450.0, horizon + 2.0);
+
+    // Foreground twist stays 1:1 under the pointer.
+    let mut fg = setup();
+    let fg_anchor = sc(520.0, 500.0);
+    let grabbed = flat_ground_under(&fg, fg_anchor);
+    fg.apply_camera_delta(&CameraDelta {
+        bearing: Some(15.0),
+        anchor: Some(fg_anchor),
+        phase: GesturePhase::Begin,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(off_by(&fg, &grabbed, fg_anchor) < 0.01);
+
+    // Sweeping a 10° bearing twist from foreground to horizon keeps lateral
+    // center swing bounded and reaches 0 before the horizon.
+    for y in (200..=560).step_by(8) {
+        let mut t = setup();
+        t.apply_camera_delta(&CameraDelta {
+            bearing: Some(10.0),
+            anchor: Some(sc(400.0, f64::from(y))),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+        let moved = (world_px(&t).x - before.x).hypot(world_px(&t).y - before.y);
+        assert!(moved < 450.0, "y={y}: 10° twist swung center {moved} px");
+    }
+
+    // Just below the horizon, bearing twist, north-snap momentum, and 1° pitch
+    // tilt all pivot cleanly in place around the view center.
+    let mut twist = setup();
+    twist
+        .apply_camera_delta(&CameraDelta {
+            bearing: Some(15.0),
+            anchor: Some(near_horizon),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!((world_px(&twist).x - before.x).hypot(world_px(&twist).y - before.y) < 1e-6);
+
+    let mut snap = setup();
+    snap.apply_camera_delta(&CameraDelta {
+        bearing: Some(-1.0),
+        anchor: Some(near_horizon),
+        phase: GesturePhase::Begin,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut momentum = CameraMomentum::default();
+    momentum.bearing.anchor = Some(near_horizon);
+    momentum.bearing.snap = Some(MomentumSnap::BEARING);
+    snap.apply_camera_delta(&CameraDelta { momentum: Some(momentum), phase: GesturePhase::End, ..Default::default() })
+        .unwrap();
+    snap.update_transitions(None);
+    assert_abs_diff_eq!(snap.camera_options(None).bearing.unwrap(), 0.0, epsilon = 1e-6);
+    assert!((world_px(&snap).x - before.x).hypot(world_px(&snap).y - before.y) < 1e-6);
+
+    let mut tilt = setup();
+    tilt.apply_camera_delta(&CameraDelta {
+        pitch: Some(-1.0),
+        anchor: Some(near_horizon),
+        phase: GesturePhase::Begin,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!((world_px(&tilt).x - before.x).hypot(world_px(&tilt).y - before.y) < 1e-6);
+
+    // Simultaneous zoom + bearing near the horizon: zoom advances forward at
+    // capped reach, while the twist does not sling the center sideways.
+    let mut zoom_only = setup();
+    zoom_only
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(1.05),
+            anchor: Some(near_horizon),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let mut pinch = setup();
+    pinch
+        .apply_camera_delta(&CameraDelta {
+            scale: Some(1.05),
+            bearing: Some(15.0),
+            anchor: Some(near_horizon),
+            phase: GesturePhase::Begin,
+            ..Default::default()
+        })
+        .unwrap();
+    let p_zoom = world_px(&zoom_only);
+    let p_pinch = world_px(&pinch);
+    assert!((p_pinch.x - p_zoom.x).hypot(p_pinch.y - p_zoom.y) < 1.0);
 }

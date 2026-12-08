@@ -9,15 +9,16 @@ pub mod theme;
 use std::sync::Arc;
 
 use mln_building::BuildingPlugin;
+use mln_builtins::register_builtins;
 use mln_camera_scale::CameraScalePlugin;
 use mln_debug_overlays::{CollisionBoxesPlugin, TileBoundariesPlugin, TileDebugColorPlugin};
+use mln_engine::{Registry, RegistryBuilder};
 use mln_gltf::GltfPlugin;
 use mln_location_puck::LocationPuckPlugin;
 use mln_opening_hours::IsOpenNowPlugin;
 pub use mln_opening_hours::{IS_OPEN_NOW_EXPRESSION, OpeningHoursClock};
 use mln_projections::{Epsg3413Plugin, Epsg4326Plugin, PlanarPlugin};
 use mln_regex::{RegexCache, RegexMatchPlugin, RegexReplacePlugin};
-use mln_runtime::registry::{Registry, RegistryBuilder, register_builtins};
 
 /// Default simulated local timestamp for `org.maplibre.is-open-now`:
 /// Wednesday, 2024-01-10 14:30:00 (a normal non-holiday weekday afternoon).

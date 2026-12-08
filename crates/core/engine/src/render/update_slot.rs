@@ -111,6 +111,14 @@ impl UpdateSlot {
         self.shared.state.lock().generation
     }
 
+    /// The latest update published to the slot, if any.
+    #[must_use]
+    pub(crate) fn latest(&self) -> Option<Update> {
+        let state = self.shared.state.lock();
+        let parameters = state.latest.clone()?;
+        Some(Update { generation: state.generation, parameters })
+    }
+
     /// The generation of the update that shows what was published last:
     /// the current one, or while a group holds an update back, the one its
     /// end shows.

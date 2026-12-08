@@ -1,5 +1,5 @@
-//! `map.h`: maps' lifecycle, snapshots, size, command groups, styles by URL
-//! or JSON, event masks and feature state.
+//! `map.h`: maps' lifecycle, snapshots, size, styles by URL or JSON, event
+//! masks and feature state.
 
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use ::mln_runtime::{Applied, EventMask, FeatureState, FeatureStateSelector, MapO
 use mln_style::feature::{Identifier, Value};
 use mln_style::geo::LatLngBounds;
 use mln_style::size::Size;
+use parking_lot::Mutex;
 
 use crate::buffer::LentText;
 use crate::completion::{self, CompletionValue, Generations, PendingCompletion};
@@ -39,11 +40,22 @@ pub(crate) struct MapObject {
     /// The scale factor as the caller created the map with, which the map's
     /// views report rather than its single-precision pixel ratio.
     pub(crate) scale_factor: f64,
+    /// The queued wakes of the map's current or most recent attached render
+    /// target, if any.
+    pub(crate) wakes: Mutex<Option<crate::render_session::TargetWakes>>,
+}
+
+impl MapObject {
+    /// Returns the queued wakes of the attached render target, or
+    /// `InvalidState` when none has been attached yet.
+    pub(crate) fn wakes(&self) -> Result<crate::render_session::TargetWakes, Error> {
+        self.wakes.lock().clone().ok_or_else(|| Error::invalid_state("the map has no attached render target"))
+    }
 }
 
 /// The scale factor that the caller gave for one that the runtime reports:
 /// the map's first, `initial`, which the runtime keeps at single precision,
-/// or one that a session's resize gave the runtime as it is.
+/// or one that a resize gave the runtime as it is.
 pub(crate) fn exact_scale_factor(initial: f64, reported: f64) -> f64 {
     if reported == f64::from(initial as f32) { initial } else { reported }
 }
@@ -53,6 +65,11 @@ static MAPS: HandleTable<MapObject> = HandleTable::new(HandleKind::Map);
 /// The map that `map` names.
 pub(crate) fn resolve(map: mln_map) -> Result<Arc<MapObject>, Error> {
     MAPS.get(map)
+}
+
+/// The map that `map` names, or `None` when it was retired.
+pub(crate) fn find(map: mln_map) -> Result<Option<Arc<MapObject>>, Error> {
+    MAPS.find(map)
 }
 
 /// The generations of the map's latest snapshot, which a query or a failed
@@ -237,6 +254,7 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
                 handles: Arc::clone(&runtime.maps),
                 keep_alive: Arc::clone(&runtime.keep_alive),
                 scale_factor,
+                wakes: Mutex::new(None),
             }))?;
             handles.insert(id, handle);
             (handle, created)
@@ -257,29 +275,6 @@ pub(crate) unsafe extern "C" fn mln_runtime_create_map(
     })
 }
 
-/// Lets go of a released map's handle: it leaves the table now, and the
-/// runtime's table once the map's last events are out, when `completion`
-/// runs too.
-fn retire(
-    map: mln_map,
-    object: &MapObject,
-    released: ::mln_runtime::Completion<()>,
-    completion: Option<completion::Completion>,
-) {
-    // A caller that released the map at the same time lost to this one.
-    let _ = MAPS.remove(map);
-    let id = object.map.id();
-    let handles = Arc::clone(&object.handles);
-    let keep_alive = Arc::clone(&object.keep_alive);
-    released.on_complete(move |result| {
-        handles.lock().remove(&id);
-        drop(keep_alive);
-        if let Some(completion) = completion {
-            completion.complete(result.map_err(Error::from), Generations::default());
-        }
-    });
-}
-
 /// `mln_map_release()`.
 ///
 /// # Safety
@@ -295,10 +290,31 @@ pub(crate) unsafe extern "C" fn mln_map_release(
         // SAFETY: the caller's contract.
         let pending = unsafe { PendingCompletion::new(completion) }?;
         let object = resolve(map)?;
-        // A map that can't be released keeps its handle, and the caller its
-        // completion.
-        let released = object.map.release()?;
-        retire(map, &object, released, Some(pending.accept()));
+        let id = object.map.id();
+        let handles = Arc::clone(&object.handles);
+        let keep_alive = Arc::clone(&object.keep_alive);
+        let retiring_id = Arc::new(Mutex::new(None));
+        let retiring_cb = Arc::clone(&retiring_id);
+        object.map.release_then(
+            |target_id| {
+                if let Some(target_id) = target_id {
+                    *retiring_id.lock() = Some(target_id);
+                    crate::render_session::mark_retiring(map, target_id);
+                } else if let Some(wakes) = object.wakes.lock().as_ref() {
+                    crate::render_session::mark_retiring_if_servicing(map, wakes.id);
+                }
+                let _ = MAPS.remove(map);
+            },
+            move |result| {
+                let target_id = retiring_cb.lock().take();
+                if let Some(target_id) = target_id {
+                    crate::render_session::clear_retiring(map, target_id);
+                }
+                handles.lock().remove(&id);
+                drop(keep_alive);
+                pending.accept().complete(result.map_err(Error::from), Generations::default());
+            },
+        )?;
         Ok(())
     })
 }
@@ -317,9 +333,43 @@ pub(crate) unsafe extern "C" fn mln_map_dispose(map: mln_map, out_diagnostic: *m
 /// `mln_map_dispose()` does. A map that was released or disposed already
 /// leaves nothing to do.
 pub(crate) fn dispose(map: mln_map) -> Result<(), Error> {
-    let Some(object) = MAPS.find(map)? else { return Ok(()) };
-    let disposed = object.map.dispose()?;
-    retire(map, &object, disposed, None);
+    dispose_inner(map, false)
+}
+
+/// Releases `map` whatever its state, without waiting and keeping any attached
+/// target's graphics objects until process exit, for host GC finalizers.
+pub(crate) fn dispose_keeping_graphics(map: mln_map) -> Result<(), Error> {
+    dispose_inner(map, true)
+}
+
+fn dispose_inner(map: mln_map, keep_graphics: bool) -> Result<(), Error> {
+    let Some(object) = MAPS.retire(map)? else { return Ok(()) };
+    let id = object.map.id();
+    let handles = Arc::clone(&object.handles);
+    let keep_alive = Arc::clone(&object.keep_alive);
+    let retiring_id = Arc::new(Mutex::new(None));
+    let retiring_cb = Arc::clone(&retiring_id);
+    object.map.dispose_then(
+        keep_graphics,
+        |target_id| {
+            let previous = object.wakes.lock().take();
+            if let Some(target_id) = target_id {
+                *retiring_id.lock() = Some(target_id);
+                crate::render_session::mark_retiring(map, target_id);
+            } else if let Some(wakes) = previous {
+                crate::render_session::mark_retiring_if_servicing(map, wakes.id);
+            }
+            let _ = MAPS.remove(map);
+        },
+        move |_| {
+            let target_id = retiring_cb.lock().take();
+            if let Some(target_id) = target_id {
+                crate::render_session::clear_retiring(map, target_id);
+            }
+            handles.lock().remove(&id);
+            drop(keep_alive);
+        },
+    )?;
     Ok(())
 }
 
@@ -402,9 +452,30 @@ pub(crate) unsafe extern "C" fn mln_map_resize(
     out_diagnostic: *mut mln_diagnostic,
 ) -> mln_status {
     export!(out_diagnostic, {
-        let extent = ::mln_runtime::LogicalExtent::new(Size::new(extent.width, extent.height), extent.scale_factor);
+        let object = resolve(map)?;
+        let logical = ::mln_runtime::LogicalExtent::new(Size::new(extent.width, extent.height), extent.scale_factor);
+        if let Some(snapshot) = object.map.render_snapshot()?
+            && !matches!(
+                snapshot.state,
+                ::mln_runtime::RenderSessionState::Detached | ::mln_runtime::RenderSessionState::Abandoned
+            )
+        {
+            crate::render_target::physical_size(extent)?;
+            // SAFETY: the caller's contract.
+            let pending = unsafe { PendingCompletion::optional(completion) }?;
+            let map_handle = object.map.clone();
+            return crate::render_session::send_then(
+                &object.map,
+                move |m| m.resize(logical),
+                pending,
+                move |result| {
+                    let generations = generations(&map_handle, &result);
+                    (result.map(drop).map_err(Error::from), generations)
+                },
+            );
+        }
         // SAFETY: the caller's contract.
-        unsafe { command(map, completion, |map| map.resize(extent)) }
+        unsafe { command(map, completion, |m| m.resize(logical)) }
     })
 }
 

@@ -64,6 +64,10 @@ impl GestureCamera for Map {
         self.projection(None).ok()?.lat_lng_for_pixel(&pixel, WrapMode::Unwrapped).ok()
     }
 
+    fn camera_for_box(&self, a: ScreenCoordinate, b: ScreenCoordinate) -> Option<(LatLng, f64)> {
+        self.projection(None).ok()?.camera_for_box(a, b)
+    }
+
     fn apply_camera_delta(&mut self, delta: &CameraDelta) {
         sent(Map::apply_camera_delta(self, delta.clone()));
     }

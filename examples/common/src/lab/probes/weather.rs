@@ -207,13 +207,13 @@ impl WeatherProbe {
         .to_string()
     }
 
-    fn attach(&self, cx: &ProbeCx<'_>) {
+    fn attach(&self, cx: &mut ProbeCx<'_>) {
         cx.set_style_image(leaf_sdf_image());
         cx.remove_layer(WEATHER_LAYER);
         cx.add_layer_json(&self.layer_json(), None);
     }
 
-    fn sync_all_properties(&self, cx: &ProbeCx<'_>) {
+    fn sync_all_properties(&self, cx: &mut ProbeCx<'_>) {
         let s = self.spec();
         cx.set_layer_property(WEATHER_LAYER, "particle-density", &format!("{:.2}", self.intensity));
         cx.set_layer_property(WEATHER_LAYER, "particle-color", &json!(s.color).to_string());
